@@ -325,34 +325,8 @@
   .hint{font-size:10.5px; color:#8a94a6}
   .kv{grid-template-columns:82px minmax(0,1fr); font-size:11.5px; gap:7px 13px}
   .kv .k{color:#8893a6;font-size:10.5px}
-  .empty:not(.welcome){padding:28px;border:1px solid #e6eaf1;border-radius:13px;background:rgba(255,255,255,.72);color:#7e899d}
-  .empty:not(.welcome):before{content:none}
-  .welcome{
-    position:relative; display:block; width:min(100%,1020px); margin:18px auto;
-    min-height:0; padding:24px 34px 26px; overflow:hidden; text-align:left; color:var(--ink);
-    border:1px solid #e4e9f3; border-radius:18px;
-    background:linear-gradient(112deg,#fff 0%,#fff 46%,#f6f8ff 100%);
-    box-shadow:0 12px 30px rgba(34,51,90,.055)
-  }
-  .welcome:before{content:none}
-  .welcome:after{content:"";position:absolute;right:-110px;top:-170px;width:330px;height:330px;border-radius:50%;background:radial-gradient(circle,rgba(111,132,232,.09),rgba(111,132,232,0) 68%);pointer-events:none}
-  .welcome-flow{position:relative;z-index:1;max-width:760px;margin:0 auto;padding-top:0;border-top:0;background:transparent}
-  .welcome-foot i{width:7px;height:7px;border-radius:50%;background:#6e82e7;box-shadow:0 0 0 4px #edf0ff}
-  .welcome-flow-title{display:flex;align-items:center;gap:9px;margin:0 0 10px;color:#34425e;font-size:10px}
-  .welcome-flow-title:before{content:"";width:3px;height:12px;border-radius:3px;background:#657be0}
-  .welcome-flow-title span{margin-left:auto;color:#929caf;font-size:9px;font-weight:500}
-  .welcome-step{position:relative;display:grid;grid-template-columns:25px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:12px;row-gap:3px;min-height:54px;padding:5px 0 7px;border:0;border-radius:0;background:transparent}
-  .welcome-number{position:relative;z-index:1;grid-column:1;grid-row:1 / span 2;display:grid;place-items:center;align-self:start;flex:none;width:25px;height:25px;border:1px solid #dfe5fb;border-radius:50%;background:#f2f4ff;color:#5068d3;font-size:8.5px;font-weight:750}
-  .welcome-step-copy{grid-column:2;grid-row:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:1px}
-  .welcome-step-copy b{color:#34415b;font-size:10px}
-  .welcome-step-copy small{color:#929bad;font-size:9px}
-  .welcome-arrow{grid-column:2;grid-row:2;justify-self:start;margin:1px 0 0;padding:2px 7px;border-radius:6px;background:#f6f7fb;color:#778399;font-size:8.5px}
-  .welcome-step.final .welcome-number{border-color:#ccebe2;background:#eef9f5;color:#168477}
-  .welcome-step.final .welcome-arrow{background:#eaf7f2;color:#168477}
-  .welcome-connector{height:9px;margin-left:12px;border-left:1px solid #dbe1ef}
-  .welcome-foot{display:flex;align-items:center;gap:8px;margin:12px 0 0 2px;color:#8792a6;font-size:9px}
-  .welcome-foot i{width:6px;height:6px;box-shadow:none;background:#20a184}
-  #pane-spec:has(#specEmpty:not([style])){display:block;min-height:100%}
+  .empty{padding:28px;border:1px solid #e6eaf1;border-radius:13px;background:rgba(255,255,255,.72);color:#7e899d}
+  .empty:before{content:none}
   .spec-entry{width:min(100%,1020px);margin:0 auto 14px;padding:16px 20px 14px}
   .spec-entry-head,.spec-entry-foot{display:flex;align-items:center;justify-content:space-between;gap:16px}
   .spec-entry-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -663,8 +637,6 @@
     .panes{padding:13px}
     .card{padding:15px;margin-bottom:12px}
     table{display:block;overflow-x:auto;white-space:nowrap}
-    .welcome{width:100%;margin:8px auto;padding:20px 20px}
-    .welcome-step-copy{flex-direction:column;gap:1px}
     .spec-entry{padding:14px}
     .spec-entry-head{align-items:flex-start;flex-direction:column;gap:8px}
     .spec-entry .chips{justify-content:flex-start}
@@ -706,16 +678,6 @@
   .hint{font-size:11.5px;line-height:1.6}
   .kv{font-size:13px;gap:8px 14px}
   .kv .k{font-size:12px}
-  .welcome{padding:28px 38px 30px}
-  .welcome-flow-title{font-size:12px;margin-bottom:13px}
-  .welcome-flow-title span{font-size:11px}
-  .welcome-step{min-height:62px;grid-template-columns:31px minmax(0,1fr);column-gap:14px;row-gap:4px}
-  .welcome-number{width:30px;height:30px;font-size:10px}
-  .welcome-step-copy b{font-size:13px}
-  .welcome-step-copy small{font-size:11.5px}
-  .welcome-arrow{font-size:10.5px;padding:4px 9px}
-  .welcome-connector{height:11px;margin-left:14px}
-  .welcome-foot{font-size:11px;margin-top:15px}
   .spec-entry{padding:19px 24px 17px;margin-bottom:17px}
   .spec-entry-title b{font-size:14px}
   .spec-entry-title span,.spec-entry-foot .hint{font-size:11.5px}
@@ -726,7 +688,7 @@
   .verification-card{padding:20px 24px}
   .history{font-size:12px;gap:7px}
   .history div{padding:7px 0}
-  .empty:not(.welcome){font-size:14px;padding:32px}
+  .empty{font-size:14px;padding:32px}
   .lane{gap:16px;padding:16px 0}
   .lane-id{font-size:11px}.lane-id b{font-size:13px}
   .tchip{font-size:12px;padding:7px 11px}
@@ -754,8 +716,6 @@
     .tabs{padding:8px 12px 0}.tab{font-size:12.5px;padding:9px 11px}
     .panes{padding:14px}
     .card{padding:16px;margin-bottom:13px}
-    .welcome{padding:24px 22px}
-    .welcome-step{min-height:60px}
     .spec-entry{padding:15px}
     .spec-entry textarea{height:100px;min-height:100px;font-size:12px}
     .spec-entry-head{align-items:flex-start;flex-direction:column;gap:9px}
@@ -802,16 +762,6 @@
   ul.plain,ul.rationale{font-size:14px;line-height:1.7}
   .kv{font-size:14px;gap:9px 15px}
   .kv .k{font-size:13px}
-  .welcome{padding:30px 40px 32px}
-  .welcome-flow-title{font-size:14px;margin-bottom:15px}
-  .welcome-flow-title span{font-size:12.5px}
-  .welcome-step{min-height:70px;grid-template-columns:35px minmax(0,1fr);column-gap:15px;row-gap:5px}
-  .welcome-number{width:34px;height:34px;font-size:11.5px}
-  .welcome-step-copy b{font-size:15px}
-  .welcome-step-copy small{font-size:13.5px}
-  .welcome-arrow{font-size:12px;padding:5px 10px}
-  .welcome-connector{height:12px;margin-left:16px}
-  .welcome-foot{font-size:13px;margin-top:17px}
   .spec-entry{padding:21px 26px 19px;margin-bottom:19px}
   .spec-entry-title b{font-size:16px}
   .spec-entry-title span,.spec-entry-foot .hint{font-size:13px}
@@ -821,7 +771,7 @@
   .spec-entry-actions button{height:40px;padding:8px 15px;font-size:14px}
   .history{font-size:13.5px;gap:8px}
   .history div{padding:8px 0}
-  .empty:not(.welcome){font-size:15px;padding:34px}
+  .empty{font-size:15px;padding:34px}
   .lane{gap:17px;padding:17px 0}
   .lane-id{font-size:12.5px}.lane-id b{font-size:14.5px}
   .tchip{font-size:13.5px;padding:8px 12px}
@@ -845,10 +795,6 @@
     .panes{padding:15px}
     .card{padding:17px;margin-bottom:14px}
     .card > h4{font-size:15.5px}
-    .welcome{padding:24px 22px}
-    .welcome-step-copy b{font-size:14px}
-    .welcome-step-copy small{font-size:12.5px}
-    .welcome-arrow{font-size:11px}
     .spec-entry{padding:16px}
     .spec-entry textarea{height:110px;min-height:110px;font-size:13.5px}
     .spec-entry-title b{font-size:15px}
@@ -907,6 +853,21 @@
   .sidebar-link{width:100%;height:38px;padding:0 12px;text-align:left;border:0;background:transparent;color:#596273;border-radius:9px;font-size:12.5px}
   .sidebar-link:hover,.sidebar-link.on{background:#e4e6eb;color:#293247}
   .sidebar-section{display:flex;align-items:center;justify-content:space-between;margin:15px 7px 2px;color:#858c99;font-size:11px;font-weight:700;letter-spacing:.3px}
+  /* 工作流路径：从规格页那张空态大卡搬来的。搬过来就得有用——三行都能点，
+     指到对应页签。侧栏只有 258px，所以去掉「结构化需求」那类产出标签：
+     它们是解释，不是信息；留一句这一步在干什么就够。 */
+  .sidebar-section.sec-flow i{font-style:normal;font-weight:600;color:#9aa1ae;font-size:10px}
+  /* flex:none 是必须的：侧栏是 flex 列，任务列表抢空间时这三行会被压扁，
+     缩到比内容还矮，副标题就被切掉一半——看起来像字体问题，实际是 flex 缩了。 */
+  .side-flow{display:flex;flex:none;flex-direction:column;gap:1px;padding:2px 3px 0}
+  .side-flow-step{display:flex;align-items:center;gap:8px;width:100%;height:auto;min-height:34px;padding:3px 7px;border:0;border-radius:8px;background:transparent;text-align:left;color:#4f5869;cursor:pointer}
+  .side-flow-step:hover{background:#e8eaf0}
+  .side-flow-step.on{background:#e1e4eb;color:#293247}
+  .side-flow-step b{flex:none;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#eef1ff;color:#5168cf;font-size:9px;font-weight:750}
+  .side-flow-step:last-child b{background:#e9f7f2;color:#168477}
+  .side-flow-step span{display:flex;flex-direction:column;min-width:0;font-size:11.5px;font-weight:600;line-height:1.25}
+  .side-flow-step small{font-size:9.5px;font-weight:500;color:#8d94a3;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .side-flow-step.on small{color:#6d7688}
   /* 角色区：参会专家是开项目时最先要定的事，排在项目列表上面 */
   .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
   .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
@@ -930,6 +891,10 @@
   .roster-act:hover{background:#f2f5fc;border-color:#b9c6e8}
   .roster-act.primary{border-color:#8ea5ee;background:#eef3ff;color:#3d54b5;font-weight:700}
   .project-list{max-height:none;gap:3px}
+  /* 任务列表自己滚，路径与页脚钉在下面：任务只会越加越多，
+     让整个侧栏一起滚的话，刚搬到这儿的三行路径马上又被顶出去，
+     等于白搬。列表给个下限，免得只剩一个任务时路径贴在页头下面。 */
+  .app-sidebar>.project-list{flex:1 1 auto;min-height:64px;overflow:auto}
   .project-item{position:relative;height:auto;min-height:38px;padding:8px 10px;border:0;background:transparent;border-radius:8px;color:#515a6a}
   .project-item b{font-size:12.5px;font-weight:550}.project-item small{display:none}
   .project-item:hover{background:#e8eaf0;border-color:transparent}.project-item.on{background:#e1e4eb;border-color:transparent;color:#293247}
@@ -1004,8 +969,10 @@
     .sidebar-new{height:36px;padding:0 8px;font-size:11px}.sidebar-link{height:34px;padding:0 8px;font-size:11px}
     .sidebar-section{margin:6px 4px 0}
     .sidebar-roles{flex-wrap:wrap;max-height:none}
-    .app-sidebar>.project-list{flex-direction:row;max-height:44px;overflow-x:auto;overflow-y:hidden}
+    .app-sidebar>.project-list{flex:none;flex-direction:row;max-height:44px;overflow-x:auto;overflow-y:hidden}
     .project-row{flex:none;width:170px}.project-item{flex:none;min-height:32px}.sidebar-footer{display:none}
+    /* 窄屏侧栏已经挤成一条，路径图鉴在这里只是把正文推得更远；页签本身就是这个顺序。 */
+    .sidebar-section.sec-flow,.side-flow{display:none}
     .content:has(#pane-workspace.on) .panes{padding:10px}
     .workspace-main{min-height:calc(100vh - 280px)}
     .workspace-files{padding:10px}.workspace-project-head{padding:12px 14px}
@@ -1241,6 +1208,15 @@
     <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">正在读取专家库…</div></div>
     <div class="sidebar-section sec-projects"><span>任务</span></div>
     <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取任务…</div></div>
+    <!-- 工作流路径原来是一张占满规格页的空态卡片：一张只能看的说明卡，占掉半个屏幕，
+         而它讲的三步在页头步骤条和页签上各有一份。挪到这里之后三行都能点，
+         从「装饰」变成「跳转入口」——侧栏里放得下的说明，才有资格留下。 -->
+    <div class="sidebar-section sec-flow"><span>工作流路径</span><i>3 步</i></div>
+    <div class="side-flow" id="sideFlow">
+      <button type="button" class="side-flow-step on" data-goto-pane="spec"><b>01</b><span>设计规格<small>提取需求与约束</small></span></button>
+      <button type="button" class="side-flow-step" data-goto-pane="tasks"><b>02</b><span>PM 任务分解<small>形成有出处的开发任务</small></span></button>
+      <button type="button" class="side-flow-step" data-goto-pane="plan"><b>03</b><span>任务编排<small>依赖分析与批次规划</small></span></button>
+    </div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
   </aside>
   <div class="content">
@@ -1310,17 +1286,6 @@
               <span class="hint">更换产品只需更换规格文本，无需修改工作流代码。</span>
               <div class="spec-entry-actions"><button class="ghost" id="clearBtn">清空</button><button class="primary" id="runBtn">解析并分解</button></div>
             </div>
-          </div>
-        </div>
-        <div class="empty welcome" id="specEmpty">
-          <div class="welcome-flow">
-            <div class="welcome-flow-title"><b>工作流路径</b><span>3 个阶段</span></div>
-            <div class="welcome-step"><span class="welcome-number">01</span><span class="welcome-step-copy"><b>设计规格</b><small>提取需求与约束</small></span><span class="welcome-arrow">结构化需求</span></div>
-            <div class="welcome-connector"></div>
-            <div class="welcome-step"><span class="welcome-number">02</span><span class="welcome-step-copy"><b>PM 任务分解</b><small>形成有出处的开发任务</small></span><span class="welcome-arrow">可审核任务集</span></div>
-            <div class="welcome-connector"></div>
-            <div class="welcome-step final"><span class="welcome-number">03</span><span class="welcome-step-copy"><b>任务编排</b><small>依赖分析与批次规划</small></span><span class="welcome-arrow">依赖图与执行批次</span></div>
-            <div class="welcome-foot"><i></i> 无需配置模型密钥，可直接体验规则模式</div>
           </div>
         </div>
         <div id="specBody" style="display:none"></div>
@@ -2745,7 +2710,6 @@ function pushHistory(data) {
 /* ---------------- 规格面板 ---------------- */
 function renderSpec() {
   const s = state.spec;
-  $("#specEmpty").style.display = "none";
   $("#specBody").style.display = "block";
   if (!s) return;
   const qs = s.questions || [];
@@ -4438,6 +4402,10 @@ function switchTab(name) {
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p === target));
   if (changed) $(".panes").scrollTop = 0;
   $("#workflowNav").classList.toggle("on", name !== "workspace");
+  // 侧栏的路径图鉴跟着页签亮：点了「任务分解」，那里就得亮起来，
+  // 否则三行看起来只是装饰，用户不知道自己走到第几步。
+  document.querySelectorAll(".side-flow-step").forEach(b =>
+    b.classList.toggle("on", b.dataset.gotoPane === name));
   if (name === "runs") loadRuns();
 }
 
@@ -4449,6 +4417,7 @@ $("#pane-plan").addEventListener("click", event => {
   if (event.target.closest("#execBtn")) showDeliveryStart();
 });
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => switchTab(t.dataset.pane));
+document.querySelectorAll(".side-flow-step").forEach(b => b.onclick = () => switchTab(b.dataset.gotoPane));
 $("#loadRunBtn").onclick = () => openRunReview();
 $("#replayRunBtn").onclick = replayRun;
 $("#exportRunBtn").onclick = exportRunReport;
@@ -5201,7 +5170,7 @@ function resetWorkflow() {
   state.traceGate = null;
   state.planDiff = null; state.selected = null; state.impactReqId = null; state.simIndex = -1;
   $("#specText").value = "";
-  $("#specEmpty").removeAttribute("style"); $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";
+  $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";
   $("#taskEmpty").removeAttribute("style"); $("#taskBody").style.display = "none"; $("#taskBody").innerHTML = "";
   $("#planEmpty").removeAttribute("style"); $("#planBody").style.display = "none"; $("#planBody").innerHTML = "";
   $("#rePlanBtn").disabled = true;
