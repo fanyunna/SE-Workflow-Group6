@@ -101,6 +101,10 @@
   table{width:100%; border-collapse:collapse; font-size:12.5px}
   th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle}
   th{font-size:11.5px; color:var(--muted); font-weight:600; position:sticky; top:0; z-index:1; background:var(--panel)}
+  /* 规格表列多，表头和按钮一旦换行就会把「优先级」压成两行，看着像排版坏了 */
+  #specBody table th, #specBody table td button{white-space:nowrap}
+  #specBody table td:first-child{white-space:nowrap}
+  #specBody table span.src{display:inline-block; max-width:132px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
   tr:last-child td{border-bottom:none}
   tbody tr:hover td{background:#fafbfd}
   td.num,th.num{text-align:right; font-family:var(--mono)}
@@ -2678,15 +2682,22 @@ function renderSpec() {
     </div>
 
     <div class="card">
-      <h4>结构化需求<span class="sub">每条都带出处，任务必须引用到这里才会被判定为"已确认"</span></h4>
+      <h4>结构化需求<span class="sub">${(() => {
+        const fn = (s.requirements || []).filter(r => (r.kind || "functional") === "functional");
+        const withQuote = fn.filter(r => (r.quote || "").trim()).length;
+        return `功能需求 ${fn.length} 条，其中 ${withQuote} 条能指回你的原话；指不回去的就是模型自己加的，编排前会被拦下`;
+      })()}</span></h4>
       <table>
-        <thead><tr><th style="width:60px">编号</th><th style="width:104px">模块</th><th>需求</th><th style="width:56px">优先级</th><th style="width:64px">行号</th><th style="width:76px">任务覆盖</th><th style="width:62px">追踪</th></tr></thead>
+        <thead><tr><th style="width:60px">编号</th><th style="width:104px">模块</th><th>需求</th><th style="width:150px">你的原话</th><th style="width:56px">优先级</th><th style="width:64px">行号</th><th style="width:76px">任务覆盖</th><th style="width:62px">追踪</th></tr></thead>
         <tbody>
         ${(s.requirements || []).map(r => `
           <tr>
             <td class="src">${esc(r.req_id)}</td>
             <td>${esc(r.module || "—")}${r.kind !== "functional" ? ` <span class="tag">${r.kind === "non_functional" ? "非功能" : r.kind === "constraint" ? "约束" : "验收"}</span>` : ""}</td>
             <td>${esc(r.text)}</td>
+            <td>${(r.quote || "").trim()
+              ? `<span class="src" title="${esc(r.quote)}">「${esc(r.quote)}」</span>`
+              : (r.kind || "functional") === "functional" ? `<span class="tag pending">无出处</span>` : `<span class="src">—</span>`}</td>
             <td><span class="tag p${(r.priority || "P1")[1]}">${esc(r.priority)}</span></td>
             <td class="src" title="${esc(r.section)}">${r.line ? "L" + r.line : "—"}</td>
             <td class="num">${coverMap[r.req_id] ? coverMap[r.req_id] + " 条" : "<span class='tag pending'>未覆盖</span>"}</td>
