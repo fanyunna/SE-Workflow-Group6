@@ -511,6 +511,33 @@
   .dp-card-chev{flex:none;color:#a8b0be;font-size:9px;transition:transform .15s}
   .dp-card[open] .dp-card-chev{transform:rotate(90deg)}
   .dp-card-body{padding:10px 12px 12px}
+  /* 轮次卡片网格：一轮一张卡，卡上只放结论与摘要，整轮正文点开弹层读。
+     原来每轮一条折叠行，一屏只放得下两轮，看不出"到底吵到第几轮、哪轮是空的"。 */
+  .dp-rounds{margin:10px 0;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .dp-rounds-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .dp-rounds-t{color:#34415b;font-size:11px;font-weight:700}
+  .round-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(226px,1fr));gap:8px}
+  .round-card{display:flex;flex-direction:column;gap:5px;padding:9px 11px;border:1.5px solid #e2e7f0;border-radius:9px;background:#fff;cursor:pointer;text-align:left;transition:border-color .15s,box-shadow .15s}
+  .round-card:hover{border-color:#9db1ef;box-shadow:0 2px 10px rgba(76,99,208,.08)}
+  .round-card:focus-visible{outline:2px solid #4c63d0;outline-offset:2px}
+  .round-card.off{border-style:dashed;background:#fbfcfe}
+  .round-card-head{display:flex;align-items:center;gap:6px}
+  .round-card-t{flex:1;min-width:0;color:#222c44;font-size:11.5px;font-weight:700}
+  .round-card-meta{color:#8d93a0;font-size:10px}
+  .round-card-list{margin:0;padding-left:14px;color:#5b6b7d;font-size:10.5px;line-height:1.6}
+  .round-card-list span{margin-left:5px;color:#a0a7b4;font-size:9.5px}
+  .round-card-why{color:#9a6a13;font-size:10.5px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .round-card-more{margin-top:auto;padding-top:4px;color:#4c63d0;font-size:10px;font-weight:700}
+  .round-card.off .round-card-more{color:#a0a7b4}
+  /* 轮次详情弹层：卡只负责"概览"，整轮论据在这儿读，不再撑长整页 */
+  .dp-modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;background:rgba(23,31,48,.42);overflow:auto}
+  .dp-modal[hidden]{display:none}
+  .dp-modal-panel{display:flex;flex-direction:column;width:min(920px,100%);max-height:calc(100vh - 80px);border-radius:12px;background:#fff;box-shadow:0 18px 48px rgba(16,24,40,.28);overflow:hidden}
+  .dp-modal-head{display:flex;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid #eef1f7;background:#fbfcfe}
+  .dp-modal-t{flex:1;min-width:0;font-size:13px;font-weight:700;color:#25334d}
+  .dp-modal-close{flex:none;width:26px;height:26px;border:1px solid #e3e8f2;border-radius:8px;background:#fff;color:#5b6b7d;font:inherit;font-size:13px;line-height:1;cursor:pointer}
+  .dp-modal-close:hover{border-color:#c3cfe6;color:#25334d}
+  .dp-modal-body{padding:12px 14px 16px;overflow:auto}
   .dp-role{margin:0 0 8px;padding:9px 11px;border:1px solid #e9edf5;border-left:3px solid #b9c6ee;border-radius:8px;background:#fff}
   .dp-role:last-child{margin-bottom:0}
   .dp-role-head{display:flex;align-items:center;gap:7px;margin-bottom:5px}
@@ -1525,8 +1552,7 @@ function workflowMarkup(session) {
     });
     // 每轮交锋各一张卡，紧跟决策点：先看"哪些点定了"，再看"没定的怎么吵的"。
     // 没有交锋时它自己返回空数组，不会多出一张空卡。
-    roundCardStages(exRounds, s.debate_rounds).forEach(c => cards.push(c));
-    if (reviews.length) cards.push({
+    roundCardStages(exRounds, s.debate_rounds).forEach(c => cards.push(c));    if (reviews.length) cards.push({
       slug: "review", open: reviews.some(isOpen),
       title: "评审判定点 · 规格能不能过",
       meta: reviews.length + " 点 · " + reviews.filter(isOpen).length + " 未了结",
@@ -1547,6 +1573,20 @@ function workflowMarkup(session) {
       body: '<pre class="wf-pre">' + esc(s.draft) + '</pre>',
     });
 
+    // 交锋轮次在档案页也摊成卡片网格（与想法页同一套长相）：一轮一张，
+    // 整轮论据放进 <template> 跟着卡片走，点开才塞进弹层——档案页篇幅本来就长，
+    // 再让每轮各占一条可展开的长行，等于把"吵了几轮"压到看不见。
+    const roundOnly = cards.filter(c => /^round-/.test(c.slug));
+    if (roundOnly.length) {
+      const at = cards.findIndex(c => /^round-/.test(c.slug));
+      const exN = roundOnly.reduce((n, c) => n + (c.total || 0), 0);
+      cards.splice(at, roundOnly.length, { raw:
+        '<div class="dp-rounds"><div class="dp-rounds-head">' +
+        '<span class="dp-rounds-t">交锋轮次 · 点卡片看细节</span>' +
+        '<span class="disc-sec-note">' + roundOnly.length + ' 轮 · ' + exN + ' 条论据</span></div>' +
+        '<div class="round-cards">' + roundOnly.map(c => roundCardHtml(c, true)).join("") + '</div></div>' });
+    }
+
     details = '<div class="dp-sum">' +
       '<span class="dp-sum-item"><b>' + discuss.length + '</b><span>决策点</span></span>' +
       (reviews.length ? '<span class="dp-sum-item"><b>' + reviews.length + '</b><span>评审点</span></span>' : "") +
@@ -1554,13 +1594,16 @@ function workflowMarkup(session) {
       '<span class="dp-sum-item ok"><b>' + (points.length - openN) + '</b><span>已了结</span></span>' +
       (s.feedback.length ? '<span class="dp-sum-item warn"><b>' + s.feedback.length + '</b><span>退回意见</span></span>' : "") +
       '</div>' +
-      '<div class="dp-tl">' + cards.map((c, i) =>
-        '<details class="dp-card" data-stage="' + c.slug + '"' + (c.open ? " open" : "") + '>' +
-        '<summary><span class="dp-card-no">' + (i + 1) + '</span>' +
-        '<span class="dp-card-t">' + esc(c.title) + '</span>' + (c.badge || "") +
-        '<span class="dp-card-meta">' + esc(c.meta || "") + '</span>' +
-        '<span class="dp-card-chev">▶</span></summary>' +
-        '<div class="dp-card-body">' + c.body + '</div></details>').join("") + '</div>' +
+      '<div class="dp-tl">' + (() => {
+        let no = 0;
+        return cards.map(c => c.raw ? c.raw :
+          '<details class="dp-card" data-stage="' + c.slug + '"' + (c.open ? " open" : "") + '>' +
+          '<summary><span class="dp-card-no">' + (++no) + '</span>' +
+          '<span class="dp-card-t">' + esc(c.title) + '</span>' + (c.badge || "") +
+          '<span class="dp-card-meta">' + esc(c.meta || "") + '</span>' +
+          '<span class="dp-card-chev">▶</span></summary>' +
+          '<div class="dp-card-body">' + c.body + '</div></details>').join("");
+      })() + '</div>' +
       // 第二道门：效果图之后还要有一份施工图。这块在会话渲染后异步补上，
       // 因为施工图状态存在会话目录里，跟着会话编号查。
       // 只在规格通过之后才出现：审查还没过就挂一个"读取中"，等于先问用户要施工图。
@@ -1614,11 +1657,17 @@ function showWorkflowSession(container, session) {
   if (download) download.href = API_BASE + "/api/workflow-artifacts?id=" + encodeURIComponent(session.id);
   if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
   container.onclick = event => {
-    // 决策点上的「N 轮 · M 条交锋 ›」：展开那一轮的卡再滚过去。
+    // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
+    const roundCard = event.target.closest(".round-card[data-round]");
+    if (roundCard) { openRoundCard(roundCard, ""); return; }
+    // 决策点上的「N 轮 · M 条交锋 ›」：滚到那一轮再把弹层打开。
     const jumpRound = event.target.closest("[data-goto-round]");
     if (jumpRound) {
-      const card = container.querySelector('details[data-stage="round-' + jumpRound.dataset.gotoRound + '"]');
-      if (card) { card.open = true; card.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      const card = container.querySelector('.round-card[data-round="round-' + jumpRound.dataset.gotoRound + '"]');
+      if (card) {
+        card.scrollIntoView({ block: "center", behavior: "smooth" });
+        openRoundCard(card, "");
+      }
       return;
     }
     const escalateKey = event.target.closest("[data-escalate]")?.dataset.escalate;
@@ -1650,6 +1699,14 @@ function showWorkflowSession(container, session) {
     if (action === "design-generate") generateDesign(session.id, container);
     if (action === "design-approve") approveDesign(session.id, container);
     if (action === "advance") driveWorkflow(session.kind, container, session);
+  };
+  // 卡片是 div 不是 button（里面要放 badge 与列表），键盘得自己接一下。
+  container.onkeydown = event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const card = event.target.closest(".round-card[data-round]");
+    if (!card) return;
+    event.preventDefault();
+    openRoundCard(card, "");
   };
 }
 
@@ -2214,7 +2271,8 @@ function roundCardStages(exRounds, debateRounds) {
     if (!list.length) {
       // 没开成的轮次也留一张卡：否则"只吵了一轮"看着像"本来就只该一轮"。
       const why = info.skipped || info.stop || info.error || "这一轮没有产出论据";
-      return { slug, title, open: false, meta: "", badge: "<span class=\"conv-badge warn\">未开</span>",
+      return { slug, title, open: false, meta: "", off: true, why, total: 0, changedN: 0, picks: [],
+               badge: "<span class=\"conv-badge warn\">未开</span>",
                body: "<div class=\"dp-why\">这一轮没有开：" + esc(why) + "</div>" };
     }
     const byPoint = new Map();
@@ -2224,6 +2282,9 @@ function roundCardStages(exRounds, debateRounds) {
       byPoint.get(key).items.push(ex);
     });
     const changedN = (info.changed || []).length;
+    const picks = [...byPoint.values()].map(({ point, items }) => ({
+      no: point.index || point.id || "", title: point.title || "", n: items.length,
+    }));
     const body = [...byPoint.values()].map(({ point, items }) => {
       // 编号可能没有（工作流的讨论点只有 id），空着会留一个空胶囊，干脆不画。
       const no = point.index || point.id || "";
@@ -2237,10 +2298,86 @@ function roundCardStages(exRounds, debateRounds) {
           "<span class=\"dp-ex-kind\">" + esc(e.kind_label || e.kind || "") + "</span></div>" +
           "<div class=\"dp-ex-body\">" + esc(e.content || "") + "</div></div>").join("") + "</div>";
     }).join("");
-    return { slug, title, open: false, meta: byPoint.size + " 个决策点" + (changedN ? " · " + changedN + " 次改立场" : ""),
+    return { slug, title, open: false, total: list.length, changedN, picks, meta: byPoint.size + " 个决策点" + (changedN ? " · " + changedN + " 次改立场" : ""),
              badge: "<span class=\"conv-badge ok\">" + list.length + " 条论据</span>",
              body: "<div class=\"disc-sec-note\" style=\"margin-bottom:9px\">这一轮只吵还有分歧的点；改立场必须指名被哪条论据说服</div>" + body };
   });
+}
+
+// 卡上放什么：标题 + 条数 + 前三个决策点（带"这轮在这个点上吵了几条"）+ 打开入口。
+// 不在这张卡里铺论据正文——一铺就把网格撑成全页长条，卡片的意义没了。
+// `withBody` 把整轮 HTML 塞进 <template>：档案页没有 JS 侧的轮次数据，
+// 让正文跟着卡片走，点开时直接从 DOM 里取，不用再挂一份全局表。
+function roundCardHtml(st, withBody) {
+  const list = (st.picks || []).slice(0, 3).map(p =>
+    "<li>" + esc((p.no ? p.no + " " : "") + (p.title || "")) +
+    (p.n ? "<span>" + p.n + " 条</span>" : "") + "</li>").join("");
+  const more = (st.picks || []).length > 3
+    ? "查看全部 " + st.picks.length + " 个点 ›" : "查看细节 ›";
+  return "<div class=\"round-card" + (st.off ? " off" : "") + "\" data-round=\"" + esc(st.slug) + "\"" +
+    " role=\"button\" tabindex=\"0\" aria-label=\"" + esc(st.title) + "：查看细节\">" +
+    "<div class=\"round-card-head\"><span class=\"round-card-t\">" + esc(st.title) + "</span>" + (st.badge || "") + "</div>" +
+    (st.meta ? "<div class=\"round-card-meta\">" + st.meta + "</div>" : "") +
+    (st.off
+      ? "<div class=\"round-card-why\">" + esc(st.why || "这一轮没有产出论据") + "</div>"
+      : (list ? "<ul class=\"round-card-list\">" + list + "</ul>" : "")) +
+    "<div class=\"round-card-more\">" + more + "</div>" +
+    (withBody ? "<template class=\"round-body\">" + (st.body || "") + "</template>" : "") +
+    "</div>";
+}
+
+// 轮次详情弹层：卡上只有摘要，整轮论据放这儿读。两个面板共用一份。
+// 每次打开都重建 innerHTML——正文里带 data-seq，重开时高亮与滚动都得重新挂。
+function openRoundModal(st, seq) {
+  if (!st) return;
+  let modal = document.getElementById("dpRoundModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "dpRoundModal";
+    modal.className = "dp-modal";
+    modal.hidden = true;
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = "<div class=\"dp-modal-panel\" role=\"dialog\" aria-modal=\"true\" aria-label=\"" + esc(st.title) + "\">" +
+    "<div class=\"dp-modal-head\"><span class=\"dp-modal-t\">" + esc(st.title) + "</span>" + (st.badge || "") +
+    "<button type=\"button\" class=\"dp-modal-close\" data-close=\"1\" aria-label=\"关闭\">✕</button></div>" +
+    "<div class=\"dp-modal-body\">" + (st.body || "") + "</div></div>";
+  modal.hidden = false;
+  document.body.style.overflow = "hidden";
+  const onKey = (ev) => { if (ev.key === "Escape") close(); };
+  function close() {
+    modal.hidden = true;
+    modal.innerHTML = "";
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", onKey);
+  }
+  modal.onclick = (ev) => {
+    if (ev.target === modal || (ev.target.closest && ev.target.closest("[data-close]"))) close();
+  };
+  document.addEventListener("keydown", onKey);
+  modal.querySelector(".dp-modal-close").focus();
+  // "因 D2-E2"指到的原话要能看见：滚到那一条并高亮，跟折叠时代一致。
+  if (seq) {
+    const hit = modal.querySelector(".dp-ex[data-seq=\"" + seq + "\"]");
+    if (hit) {
+      hit.scrollIntoView({ block: "center" });
+      hit.classList.add("hit");
+      setTimeout(() => hit.classList.remove("hit"), 1800);
+    }
+  }
+}
+
+// 卡片张开：整轮 HTML 就挂在卡内的 <template> 上，取出来塞进弹层。
+// 两个面板都走这一条路，免得一处查表、一处取模板，改一边忘一边。
+function openRoundCard(card, seq) {
+  if (!card) return;
+  const tpl = card.querySelector("template.round-body");
+  const titleEl = card.querySelector(".round-card-t");
+  openRoundModal({
+    title: titleEl ? titleEl.textContent : "轮次细节",
+    badge: (card.querySelector(".round-card-head .conv-badge") || {}).outerHTML || "",
+    body: tpl ? tpl.innerHTML : "",
+  }, seq);
 }
 
 function renderDiscussion(d, selected) {
@@ -2466,9 +2603,27 @@ function renderDiscussion(d, selected) {
     (d.discussion || []).length + " 专家 · " + pointN + " 条观点",
     "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">参会专家由本任务决定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
   if (ledgerSec) addStage("ledger", "决策点与逐点表决", ledgerSec.badge, ledgerSec.meta, ledgerSec.body, true);
-  // 交锋卡紧跟在决策点后面：先看"哪些点定了"，再看"没定的那些是怎么吵的"。
-  roundStages.forEach(r => addStage(r.slug, r.title, r.badge, r.meta, r.body, r.open));
-  addStage("critiques", "第一轮互评 · 看了别人的发言后表态", "", (d.critiques || []).length + " 条", critiques, false);
+  // 交锋轮次与互评：摊成卡片网格，点开弹层看整轮。原来每轮一条折叠行，
+  // 轮次一多就变成一列"第 N 轮交锋"，看不出哪轮是空的、哪轮最凶。
+  const processCards = roundStages.slice();
+  const critList = d.critiques || [];
+  if (critList.length) {
+    processCards.push({
+      slug: "critiques", title: "第一轮互评 · 看了别人的发言后表态", off: false, meta: "",
+      badge: "<span class=\"conv-badge ok\">" + critList.length + " 条</span>",
+      picks: critList.slice(0, 3).map(rb => ({
+        title: rb.role + " → 评 " + (rb.target_role || "") + "：" + (rb.stance || ""), n: 0,
+      })),
+      body: critiques,
+    });
+  }
+  const roundsBlock = processCards.length
+    ? "<div class=\"dp-rounds\"><div class=\"dp-rounds-head\">" +
+      "<span class=\"dp-rounds-t\">交锋与互评 · 点卡片看细节</span>" +
+      "<span class=\"disc-sec-note\">" + roundStages.length + " 轮交锋 · " + critList.length + " 条互评</span></div>" +
+      "<div class=\"round-cards\">" + processCards.map(c => roundCardHtml(c, true)).join("") + "</div></div>"
+    : "";
+  if (roundsBlock) stages.push({ raw: roundsBlock });
   addStage("proposals", "建设方案 · 点击卡片选定", "", (d.proposals || []).length + " 个",
     "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">只有选定的方案会进入规格；不合适可暂缓或不采纳</div>" +
     "<div class=\"prop-cards\">" + proposals + "</div>", true);
@@ -2479,6 +2634,7 @@ function renderDiscussion(d, selected) {
   addStage("decisions", "你的取舍 · 决策记录", "", (d.decisions || []).length + " 条", decisions, true);
   addStage("openq", "未决问题 · 需你拍板", "", (d.open_questions || []).length + " 条", openq, true);
   const cardHtml = (s, i) => {
+    if (s.raw) return s.raw;            // 卡片网格自带外框，不再套一层折叠行
     const open = Object.prototype.hasOwnProperty.call(openState, s.slug) ? openState[s.slug] : s.open;
     return "<details class=\"dp-card\" data-stage=\"" + s.slug + "\"" + (open ? " open" : "") + ">" +
       "<summary><span class=\"dp-card-no\">" + i + "</span>" +
@@ -2487,33 +2643,31 @@ function renderDiscussion(d, selected) {
       "<span class=\"dp-card-chev\">▶</span></summary>" +
       "<div class=\"dp-card-body\">" + s.body + "</div></details>";
   };
+  let no = 0;
   box.innerHTML =
     "<div class=\"dp-tl\">" + overview + escCard +
-    stages.map((s, i) => cardHtml(s, i + 1)).join("") + "</div>" +
+    stages.map(s => cardHtml(s, s.raw ? 0 : ++no)).join("") + "</div>" +
     "<div class=\"disc-export\"><button type=\"button\" id=\"exportDiscussionBtn\">导出讨论与评价记录（Markdown）</button></div>";
   box.hidden = false;
-  // 从决策点跳到它那一轮：展开目标卡再滚过去。折叠状态写在 data-stage 上，
-  // 这里手动 open 之后重渲染也会记住，不会被弹回去。
-  const openStage = (slug) => {
-    const el = slug ? box.querySelector("details[data-stage=\"" + slug + "\"]") : null;
-    if (el) el.open = true;
-    return el;
-  };
+  // 轮次详情：卡上只有摘要，整轮论据在 <template> 里，点开塞进弹层（两个面板同一条路）。
+  const openRound = (slug, seq) => openRoundCard(
+    box.querySelector('.round-card[data-round="' + slug + '"]'), seq);
+  box.querySelectorAll(".round-card[data-round]").forEach(card => {
+    const go = () => openRound(card.dataset.round, "");
+    card.onclick = go;
+    card.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); }
+    };
+  });
+  // 从决策点跳到它那一轮：打开那一轮的弹层。
   box.querySelectorAll("[data-goto-round]").forEach(btn => btn.onclick = (ev) => {
     ev.stopPropagation();
-    const el = openStage("round-" + btn.dataset.gotoRound);
-    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    openRound("round-" + btn.dataset.gotoRound, "");
   });
   // 立场变化里的"因 D2-E2"要能点：编号是归因凭据，指不到原话就只剩一个空编号。
   box.querySelectorAll("[data-goto-ex]").forEach(btn => btn.onclick = (ev) => {
     ev.stopPropagation();
-    const el = openStage("round-" + btn.dataset.round);
-    if (!el) return;
-    const hit = el.querySelector(".dp-ex[data-seq=\"" + btn.dataset.gotoEx + "\"]");
-    if (!hit) return;
-    hit.scrollIntoView({ block: "center", behavior: "smooth" });
-    hit.classList.add("hit");
-    setTimeout(() => hit.classList.remove("hit"), 1800);
+    openRound("round-" + btn.dataset.round, btn.dataset.gotoEx);
   });
   box.querySelectorAll(".prop-card").forEach(card => card.onclick = (ev) => {
     if (ev.target && ev.target.closest("button,input")) return;
