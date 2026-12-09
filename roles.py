@@ -5,9 +5,13 @@
 讨论出来的东西就换一套；而「该有谁来吵」本来就该由项目决定——
 做一个校园小程序，测试和运维可能比商业分析更有话说。
 
-这一层只做三件事：给出可选清单、把 key/中文名归一、给出兜底默认值。
+这一层只做四件事：给出可选清单、把 key/中文名归一、给出兜底默认值、
+把每位专家的模型配置清洗成可用的值。
 真正的发言立场提示词（stance）也放在这里，因为立场是角色的定义，
 不是讨论流程的实现细节——两处各写一份，改一处必然漏另一处。
+
+「库里有哪些专家」由 `experts.py` 负责（全局、要落盘）；这一层只认条目、不碰文件，
+所以离线模板、历史回放、单元测试都可以直接调它，不必先造一份库存。
 
 目录里的八个角色是「常见视角」，不是「允许的视角」。真实项目里经常缺一个
 目录没有的人——做食堂点餐时该有「食堂档口阿姨」，做实验预约时该有「实验室管理员」。
@@ -104,6 +108,33 @@ ROLE_CATALOG: tuple = (
 # 保证「以前能跑的项目现在照样能跑」，不因为新增选择项而全部失效。
 DEFAULT_ROLE_KEYS: tuple = ("biz", "ux", "critic", "arch")
 
+# 每位专家可以指定用哪个模型。空字符串＝跟随全局默认（config.DEFAULT_MODEL）。
+#
+# 为什么只认这两项、拼错的一律当空：模型名写错不会在界面上报错，它会在
+# 那位专家发言时收到 HTTP 400，整场讨论随后降级成模板——用户只动了一个下拉，
+# 却看到「本轮讨论失败」。相比之下「这角色没配模型、走了默认」是可解释的降级。
+MODEL_CHOICES: tuple = (
+    {"key": "deepseek-chat", "desc": "快、便宜，讨论与起草够用"},
+    {"key": "deepseek-reasoner", "desc": "推理更稳，慢且贵，适合挑刺与架构"},
+)
+MODEL_KEYS: tuple = tuple(m["key"] for m in MODEL_CHOICES)
+
+
+def clean_model(value: Any) -> str:
+    """模型名 → 清单内的值；空或认不出 → 空串（跟随全局默认）。"""
+    raw = str(value or "").strip()
+    return raw if raw in MODEL_KEYS else ""
+
+
+def model_choices(default_model: str = "") -> List[Dict[str, str]]:
+    """给前端的下拉选项。把全局默认也列进来——自定义部署里 DEEPSEEK_MODEL
+    可能不在这两项里，不给它一项「当前默认」，用户就只能二选一去覆盖它。"""
+    items = [{"key": k, "desc": d["desc"], "current": k == default_model} for k, d in
+             ((m["key"], m) for m in MODEL_CHOICES)]
+    if default_model and default_model not in MODEL_KEYS:
+        items.append({"key": default_model, "desc": "全局默认（.env 里配的）", "current": True})
+    return items
+
 _BY_KEY: Dict[str, Dict[str, Any]] = {r["key"]: r for r in ROLE_CATALOG}
 _BY_NAME: Dict[str, Dict[str, Any]] = {r["name"]: r for r in ROLE_CATALOG}
 _ORDER: Dict[str, int] = {r["key"]: i for i, r in enumerate(ROLE_CATALOG)}
@@ -146,7 +177,7 @@ def new_key(taken: Iterable[str] = ()) -> str:
             return key
 
 
-def _custom_entry(key: str, name: str, duty: Any) -> Dict[str, Any]:
+def _custom_entry(key: str, name: str, duty: Any, model: Any = "") -> Dict[str, Any]:
     duty = _clean_text(duty, DUTY_LIMIT)
     return {
         "key": key,
@@ -155,6 +186,7 @@ def _custom_entry(key: str, name: str, duty: Any) -> Dict[str, Any]:
         "group": CUSTOM_GROUP,
         "desc": duty,
         "duty": duty,
+        "model": clean_model(model),
         "stance": stance_for(name, duty),
         "custom": True,
     }
@@ -182,7 +214,7 @@ def clean_custom(raw: Any) -> List[Dict[str, Any]]:
         # roles 里存的那个 key 永远对不上，那位角色会「凭空消失」且没有任何报错。
         if not _CUSTOM_KEY_RE.match(key) or key in seen_key:
             continue
-        out.append(_custom_entry(key, name, item.get("duty")))
+        out.append(_custom_entry(key, name, item.get("duty"), item.get("model")))
         seen_key.add(key)
         seen_name.add(name.lower())
     return out
@@ -204,7 +236,7 @@ def _entry_from(item: Any, table: Dict[str, Dict[str, Any]]) -> Optional[Dict[st
         # 内联定义（前端直接把 {key,name,duty} 传上来）：只要 key 合法就收。
         if not _CUSTOM_KEY_RE.match(key):
             return None
-        return _custom_entry(key, name, item.get("duty"))
+        return _custom_entry(key, name, item.get("duty"), item.get("model"))
     raw = str(item or "").strip()
     if not raw:
         return None
@@ -253,18 +285,24 @@ def normalize(items: Optional[Sequence[Any]] = None, custom: Any = None) -> List
     return [e["key"] for e in _collect(items, custom)]
 
 
-def specs(items: Optional[Sequence[Any]] = None, custom: Any = None) -> List[Dict[str, Any]]:
-    """选择列表 → 带职责的角色规格，供讨论层直接用（内置也有 duty，取 desc）。
+def specs(items: Optional[Sequence[Any]] = None, custom: Any = None,
+          models: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """选择列表 → 带职责与模型的角色规格，供讨论层直接用（内置也有 duty，取 desc）。
+
+    models 是内置角色的模型覆盖表（key → model）。自定义角色的模型存在条目自己身上，
+    这张表不参与——否则用户改了内置的模型，两个同名配置会互相打架，以谁为准说不清。
 
     空输入保持 DEFAULT_ROLE_KEYS 的次序，不按目录序重排：老存档的讨论记录里
     「商业分析」一直在第一位，这里换个顺序，历史回放看起来就像换了个人先说话。
     """
     chosen = [_BY_KEY[k] for k in DEFAULT_ROLE_KEYS] if not items else _collect(items, custom)
+    overrides = models or {}
     return [
         {
             "key": e["key"],
             "name": e["name"],
             "duty": e.get("duty") or e.get("desc") or "",
+            "model": e.get("model") or clean_model(overrides.get(e["key"])),
             "custom": bool(e.get("custom")),
         }
         for e in chosen[:MAX_ROLES]
@@ -314,12 +352,17 @@ def clamp_warning(items: Sequence[Any], custom: Any = None) -> str:
     return f"最多 {MAX_ROLES} 个讨论角色，已忽略：{dropped}"
 
 
-def catalog(custom: Any = None) -> List[Dict[str, Any]]:
-    """给前端的可选清单（不含提示词正文——那是后端实现细节）。
+def catalog(custom: Any = None, models: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """给前端的专家库清单（不含提示词正文——那是后端实现细节）。
 
-    自定义角色排在最后并带 custom 标记：前端要给它画「编辑 / 删除」，
-    而这两颗按钮出现在内置角色上会让人以为能改「测试工程师」的职责。
+    自定义专家排在最后并带 custom 标记：前端要给它画「编辑 / 删除」，
+    而这两颗按钮出现在内置专家上会让人以为能改「测试工程师」的职责。
+
+    每项都带 model（空串＝跟随全局默认）。内置专家的职责来自目录、改不了，
+    但用哪个模型是可配置的——同一场内，挑刺那位用推理模型、其余用快模型，
+    是最省钱也最合理的分工。
     """
+    overrides = models or {}
     items = [
         {
             "key": r["key"],
@@ -327,6 +370,8 @@ def catalog(custom: Any = None) -> List[Dict[str, Any]]:
             "short": r["short"],
             "group": r["group"],
             "desc": r["desc"],
+            "duty": r["desc"],
+            "model": clean_model(overrides.get(r["key"])),
             "default": r["key"] in DEFAULT_ROLE_KEYS,
             "custom": False,
         }
@@ -339,6 +384,8 @@ def catalog(custom: Any = None) -> List[Dict[str, Any]]:
             "short": e["short"],
             "group": CUSTOM_GROUP,
             "desc": e["duty"],
+            "duty": e["duty"],
+            "model": e.get("model", ""),
             "default": False,
             "custom": True,
         }

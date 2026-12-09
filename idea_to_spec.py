@@ -207,6 +207,9 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         raise LLMError("未配置 DEEPSEEK_API_KEY，无法用模型生成规格")
 
     client = DeepSeekClient(llm_cfg)
+    # 每位专家可以配自己的模型；主持人（议程/交锋）始终用全局默认。
+    model_map = _model_map(roles)
+    client_for = _client_factory(llm_cfg, model_map)
     idea_payload = json.dumps({"idea": idea, "details": details}, ensure_ascii=False)
     call_log: List[Dict[str, Any]] = []
 
@@ -214,11 +217,12 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     views: Dict[str, Dict[str, Any]] = {}
     for role in role_names:
         t0 = _time.time()
-        data = client.chat_json(
+        data = client_for(role).chat_json(
             ROLE_VIEW_SYSTEM + "\n\n" + stances.get(role, ""),
             idea_payload,
         )
-        call_log.append({"stage": "propose", "role": role, "ms": int((_time.time() - t0) * 1000)})
+        call_log.append({"stage": "propose", "role": role, "model": model_map.get(role) or llm_cfg.model,
+                         "ms": int((_time.time() - t0) * 1000)})
         v = _view(data)
         if not v["points"]:
             raise LLMError(f"{role}角色没有给出有效观点")
@@ -240,7 +244,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
             AGENDA_SYSTEM,
             json.dumps({"idea": idea, "details": details, "positions": positions}, ensure_ascii=False),
         )
-        call_log.append({"stage": "agenda", "role": "Moderator", "ms": int((_time.time() - t0) * 1000)})
+        call_log.append({"stage": "agenda", "role": "Moderator", "model": llm_cfg.model, "ms": int((_time.time() - t0) * 1000)})
         ledger = decision_ledger.merge_points(_agenda_points(agenda, role_names), round_no=1)
         if not ledger:
             ledger_error = "主持人没有给出可表决的决策点（标题为空或候选项不足两个）"
@@ -254,12 +258,14 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
             ]
             for role in role_names:
                 t0 = _time.time()
-                data = client.chat_json(
+                data = client_for(role).chat_json(
                     STANCE_SYSTEM + f"\n\n你的角色是「{role}」：{stances.get(role, '')}",
                     json.dumps({"idea": idea, "points": point_view, "positions": positions},
                                ensure_ascii=False),
                 )
-                call_log.append({"stage": "stance", "role": role, "ms": int((_time.time() - t0) * 1000)})
+                call_log.append({"stage": "stance", "role": role,
+                                 "model": model_map.get(role) or llm_cfg.model,
+                                 "ms": int((_time.time() - t0) * 1000)})
                 decision_ledger.apply_stances(ledger, voter=role, stances=_stances(data), round_no=1)
     except (LLMError, ValueError) as exc:
         # 表决环节失败不拖垮整场讨论：账本留空，其余阶段照常走完。
@@ -295,7 +301,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
                         "points": [_point_for_debate(p, voters) for p in contested],
                     }, ensure_ascii=False),
                 )
-                call_log.append({"stage": f"exchange{round_no}", "role": "Moderator",
+                call_log.append({"stage": f"exchange{round_no}", "role": "Moderator", "model": llm_cfg.model,
                                  "ms": int((_time.time() - t0) * 1000)})
                 added = 0
                 for row in _exchanges(data, role_names):
@@ -312,7 +318,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
 
                 for role in role_names:
                     t0 = _time.time()
-                    data = client.chat_json(
+                    data = client_for(role).chat_json(
                         RESTANCE_SYSTEM + f"\n\n你的角色是「{role}」：{stances.get(role, '')}",
                         json.dumps({
                             "idea": idea,
@@ -322,6 +328,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
                         }, ensure_ascii=False),
                     )
                     call_log.append({"stage": f"restance{round_no}", "role": role,
+                                     "model": model_map.get(role) or llm_cfg.model,
                                      "ms": int((_time.time() - t0) * 1000)})
                     decision_ledger.apply_stances(
                         ledger, voter=role, stances=_restances(data), round_no=round_no + 1)
@@ -379,11 +386,13 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         peers = {r: {"points": views[r]["points"], "direction": views[r]["direction"]}
                  for r in role_names if r != role}
         t0 = _time.time()
-        data = client.chat_json(
+        data = client_for(role).chat_json(
             CRITIQUE_SYSTEM + f"\n\n你的角色是「{role}」。",
             json.dumps({"idea": idea, "peers": peers}, ensure_ascii=False),
         )
-        call_log.append({"stage": "critique", "role": role, "ms": int((_time.time() - t0) * 1000)})
+        call_log.append({"stage": "critique", "role": role,
+                         "model": model_map.get(role) or llm_cfg.model,
+                         "ms": int((_time.time() - t0) * 1000)})
         critiques.extend(_critiques(data, role, role_names))
     if len(critiques) < 2:
         raise LLMError("互评有效记录过少，讨论没有真实交锋")
@@ -417,7 +426,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         user_payload["selected_proposal"] = proposal
     t0 = _time.time()
     data = client.chat_json(DRAFT_SYSTEM, json.dumps(user_payload, ensure_ascii=False))
-    call_log.append({"stage": "moderate", "role": "Moderator", "ms": int((_time.time() - t0) * 1000)})
+    call_log.append({"stage": "moderate", "role": "Moderator", "model": llm_cfg.model, "ms": int((_time.time() - t0) * 1000)})
     if isinstance(data, dict) and isinstance(data.get("spec"), dict):
         data = data["spec"]
     if not isinstance(data, dict):
@@ -531,6 +540,42 @@ def _stance_map(roles: Optional[Sequence[str]] = None) -> Dict[str, str]:
             if name and name not in mapping:
                 mapping[name] = role_catalog.stance_for(name, str(item.get("duty") or ""))
     return mapping
+
+
+def _model_map(roles: Optional[Sequence[str]] = None) -> Dict[str, str]:
+    """参会角色 → 各自指定的模型。空值不进来，表示跟随全局默认。"""
+    mapping: Dict[str, str] = {}
+    for item in roles or []:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            model = role_catalog.clean_model(item.get("model"))
+            if name and model:
+                mapping[name] = model
+    return mapping
+
+
+def _client_factory(llm_cfg: LLMConfig, models: Dict[str, str]):
+    """按角色取 client：没配模型的角色共用同一个，配了的单独构造。
+
+    同一场内不同角色走不同模型，是「挑刺那位用推理模型、其余用快模型」这种
+    分工的前提。失败时不回退到默认模型——静默换模型会让用户以为配的那个生效了，
+    而实际跑的是另一个，复盘时对不上账。
+    """
+    shared = DeepSeekClient(llm_cfg)
+    cache: Dict[str, DeepSeekClient] = {}
+
+    def get(role: str) -> DeepSeekClient:
+        model = models.get(role)
+        if not model or model == llm_cfg.model:
+            return shared
+        if model not in cache:
+            cache[model] = DeepSeekClient(LLMConfig(
+                api_key=llm_cfg.api_key, base_url=llm_cfg.base_url, model=model,
+                timeout=llm_cfg.timeout, enabled=llm_cfg.enabled,
+            ))
+        return cache[model]
+
+    return get
 
 
 def _role_names(roles: Optional[Sequence[str]]) -> List[str]:

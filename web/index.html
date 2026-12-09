@@ -911,11 +911,24 @@
   .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
   .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
   .sidebar-role-act:hover{background:#e4e6eb}
-  .role-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 9px;border:1px solid #dde1ea;border-radius:999px;background:#fff;color:#3c465c;font-size:11px;line-height:1.3}
+  .role-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 9px;border:1px solid #dde1ea;border-radius:999px;background:#fff;color:#3c465c;font-size:11px;line-height:1.3;height:auto}
   .role-chip i{width:6px;height:6px;border-radius:50%;background:#6b7ce0;flex:none}
   .role-chip.def{border-style:dashed;color:#7d8698;background:#f7f8fa}
   .role-chip.pick{border-style:dashed;border-color:#eedcbe;background:#fdf7ec;color:#9a6b2f;cursor:pointer;font-weight:600}
   .role-chip.pick:hover{background:#fbf0dd}
+  .role-chip.manage{border-style:dashed;border-color:#cdd6ea;background:#f8f9fc;color:#4a5568;cursor:pointer;font-weight:600;text-align:left;white-space:normal;line-height:1.4}
+  .role-chip.manage:hover{background:#eef1f8;border-color:#aab8d8}
+  /* 模型徽标：只有配过的才画。空着＝跟随默认，画一个「默认」会脏了每一张卡 */
+  .role-model{margin-left:5px;padding:0 5px;border-radius:4px;background:#eef1fb;color:#5a6ea8;font-size:9.5px;font-weight:700;font-style:normal;vertical-align:1px}
+  .role-card b .role-model{font-weight:700}
+  /* 本次会议：谁来看这件事，摆在需求输入最上面一行 */
+  .roster-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 2px;padding:7px 10px;border:1px solid #e6e9f0;border-radius:9px;background:#fafbfe}
+  .roster-label{font-size:11px;font-weight:700;color:#6d7688;letter-spacing:.2px}
+  .roster-warn{font-size:11.5px;font-weight:700;color:#9a6b2f}
+  .roster-hint{flex:1;min-width:120px;font-size:11px;color:#8d94a3;line-height:1.4}
+  .roster-act{margin-left:auto;height:auto;padding:3px 9px;border:1px solid #dde1ea;border-radius:7px;background:#fff;color:#4a5568;font-size:11px;cursor:pointer}
+  .roster-act:hover{background:#f2f5fc;border-color:#b9c6e8}
+  .roster-act.primary{border-color:#8ea5ee;background:#eef3ff;color:#3d54b5;font-weight:700}
   .project-list{max-height:none;gap:3px}
   .project-item{position:relative;height:auto;min-height:38px;padding:8px 10px;border:0;background:transparent;border-radius:8px;color:#515a6a}
   .project-item b{font-size:12.5px;font-weight:550}.project-item small{display:none}
@@ -952,15 +965,16 @@
   .role-card .role-acts i:hover{background:#e7ecff}
   .role-editor{padding:0 22px 14px;border-top:1px solid #eceef4;background:#fbfbfd}
   .role-editor[hidden]{display:none}
-  .role-editor-fields{display:flex;gap:10px;padding-top:12px}
-  .role-editor-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#6d7688}
-  .role-editor-fields label:first-child{flex:0 0 240px}
-  .role-editor-fields label:last-child{flex:1 1 auto;min-width:0}
-  .role-editor-fields input{height:34px;padding:7px 9px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;font-family:inherit;font-size:12.5px;color:#2c3547}
+  .role-editor-note{padding:9px 0 0;color:#6d7688;font-size:11.5px;line-height:1.5}
+  /* 三列：名字 / 职责 / 模型。职责那列弹性，因为它要装整句话。 */
+  .role-editor-fields{display:grid;grid-template-columns:190px minmax(0,1fr) 186px;gap:10px;padding-top:8px;align-items:start}
+  .role-editor-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#6d7688;min-width:0}
+  .role-editor-fields input,.role-editor-fields select{height:34px;padding:7px 9px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;font-family:inherit;font-size:12.5px;color:#2c3547;min-width:0}
+  .role-editor-fields input:disabled,.role-editor-fields textarea:disabled{background:#f3f4f7;color:#8a92a2;cursor:not-allowed}
   /* 固定高度：不固定的话 textarea 在 flex 列里会被拉到跟左边等高，
      一个「写一句职责」的框子长到 200px，把底下的角色卡全挤出去。 */
   .role-editor-fields textarea{height:58px;min-height:58px;padding:7px 9px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;font-family:inherit;font-size:12.5px;color:#2c3547;resize:vertical}
-  .role-editor-fields input:focus,.role-editor-fields textarea:focus{outline:none;border-color:#8ea5ee;box-shadow:0 0 0 2px #e3eaff}
+  .role-editor-fields input:focus,.role-editor-fields select:focus,.role-editor-fields textarea:focus{outline:none;border-color:#8ea5ee;box-shadow:0 0 0 2px #e3eaff}
   .role-editor-foot{display:flex;align-items:center;gap:9px;margin-top:9px}
   .role-editor-tip{flex:1;font-size:11.5px;color:#b4552f;line-height:1.5}
   .role-add{flex:none;padding:0 10px;border:1px dashed #b9c6e8;border-radius:8px;background:#f4f7ff;color:#4056b8;font-size:11.5px;cursor:pointer}
@@ -1191,6 +1205,9 @@
     .idea-actions,.idea-confirm{align-items:flex-start;flex-wrap:wrap}
     .plan-hero{padding:14px}
     .hero-actions{gap:6px}
+    /* 编辑器三列在窄屏塞不下：名字和模型各占一行，职责单独一行。 */
+    .role-editor-fields{grid-template-columns:minmax(0,1fr)}
+    .roster-act{margin-left:0}
   }
 </style>
 </head>
@@ -1220,8 +1237,8 @@
       <button id="bindWorkspaceBtn" type="button" hidden>绑定当前任务</button></div>
     </div>
     <button class="sidebar-link on" id="workflowNav">▦　SE Workflow 工作流</button>
-    <div class="sidebar-section sec-roles"><span>专家</span><button class="sidebar-role-act" id="editRolesBtn" type="button">设置</button></div>
-    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">先选择任务</div></div>
+    <div class="sidebar-section sec-roles"><span>专家</span><button class="sidebar-role-act" id="editRolesBtn" type="button">管理</button></div>
+    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">正在读取专家库…</div></div>
     <div class="sidebar-section sec-projects"><span>任务</span></div>
     <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取任务…</div></div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
@@ -1264,6 +1281,9 @@
           <div class="tpl-bar"><span class="tpl-label">任务类型模板</span><div class="chips" id="templateChips"></div></div>
           <div class="hint" id="tplHint" style="margin-top:4px">选一个任务类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。</div>
           <div class="entry-scope" id="entryScope"></div>
+          <!-- 本次会议：谁来看这件事。选择动作发生在「新建任务」流程里（以及这里补选），
+               侧栏的「专家」只负责管库（谁能被请），不负责选人。 -->
+          <div class="roster-bar" id="rosterBar"></div>
           <div class="entry-modes">
             <button class="entry-mode on" id="ideaModeBtn" type="button">先说产品想法</button>
             <button class="entry-mode" id="specModeBtn" type="button">我已有设计规格</button>
@@ -1369,10 +1389,13 @@ const state = {
   events: [], planDiff: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
-  // 参会专家：roles 是项目显式选定的 key；rolesImplicit 表示这项目根本没有 roles 字段
-  // （老存档），此时按目录里的默认四角色显示，但不算「用户选过」。
-  // customRoles 是项目自己的角色定义（名字 + 职责）：目录里没有的视角，得让用户自己写。
+  // 参会专家：roles 是任务显式选定的 key；rolesImplicit 表示这个任务根本没有 roles 字段
+  // （老存档），此时按默认四专家显示，但不算「用户选过」。
+  // customRoles 与 expertModels 是**全局专家库**：跨任务共享，跟项目管理弹层走，
+  // 不再是「本任务自己加的人」——新建任务时项目还不存在，名单只能来自库。
   roles: [], rolesImplicit: false, roleCatalog: [], defaultRoles: [], customRoles: [],
+  legacyRoles: [],   // 老存档 entry.custom_roles：只读、只用于显示与选人，不回写专家库
+  expertModels: {}, modelChoices: [], defaultModel: "",
   roleBounds: {min: 2, max: 6}, maxCustom: 6,
   heatMode: "off", runEventsCache: null,
   templateKey: "", templates: [],
@@ -2094,7 +2117,7 @@ async function makeIdeaDraft(proposal, standalone) {
   // 先让他选，别等 20 秒后拿回一份四个陌生人开的会。
   if (state.project && !state.roles.length && !state.rolesImplicit) {
     status.textContent = "这个任务还没定参会专家：先选 2–6 位，再开始讨论。";
-    openRolePicker();
+    openRolePicker("select");
     return;
   }
   if (state.busy || ideaDrafting) return;
@@ -4433,7 +4456,7 @@ $("#refreshRunsBtn").onclick = loadRuns;
 $("#runSelect").onchange = () => openRunReview();
 $("#showCreateProjectBtn").onclick = () => { const box = $("#sidebarProjectCreate"); box.classList.toggle("on"); if (box.classList.contains("on")) $("#projectName").focus(); };
 $("#workflowNav").onclick = () => { switchTab("spec"); $("#workflowNav").classList.add("on"); };
-$("#editRolesBtn").onclick = () => openRolePicker();
+$("#editRolesBtn").onclick = () => openExpertLibrary();
 $("#createProjectBtn").onclick = createProject;
 $("#bindWorkspaceBtn").onclick = () => createProject(true);
 $("#pickWorkspaceBtn").onclick = async () => {
@@ -4538,13 +4561,10 @@ function collectEntry() {
     saved_at: new Date().toISOString(),
   };
   // roles 只在「用户真的选过」时写盘。老存档没有这个字段，一旦被自动保存顺手补成
-  // 空数组，后端就会把它当成「新建未选」并拦下讨论——一个改标题的动作不该锁死项目。
-  // custom_roles 同理跟着 roles 一起写：定义池和选中项分开存，但同一次选择产生的，
-  // 分开写会出现「人还在名单里，定义没了」——那位角色就退化成只剩名字的哑巴。
-  if (!state.rolesImplicit) {
-    entry.roles = state.roles.slice();
-    entry.custom_roles = state.customRoles.map(r => ({key: r.key, name: r.name, duty: r.duty}));
-  }
+  // 空数组，后端就会把它当成「新建未选」并拦下讨论——一个改标题的动作不该锁死任务。
+  // custom_roles 不再写了：专家定义住在全局专家库（data/experts.json），
+  // 任务只记「请了谁」。老存档里那份由后端在保存 entry 时原样保留，不会被这次覆盖抹掉。
+  if (!state.rolesImplicit) entry.roles = state.roles.slice();
   return entry;
 }
 
@@ -4629,28 +4649,47 @@ function renderProjectList() {
   renderEntryScope();
   renderRoleList();
 }
-/* ---------------- 参会专家（多体讨论的与会者） ---------------- */
-// 角色是项目级的：同一套系统给「校园二手交易」和「医院随访」开会，该请的人不一样。
-// 所以它既不是全局配置，也不该藏进设置页——放在侧栏项目列表上面，
-// 让「这个项目由谁来看」和「这个项目叫什么」一样显眼。
+/* ---------------- 专家库 + 本次会议 ---------------- */
+// 两层，别混：
+//   专家库（全局）＝ 有哪些专家、叫什么、盯什么、用哪个模型。跨任务共享。
+//   本次会议（任务级）＝ 这次请了谁。只存 key。
+// 为什么必须分开：新建任务时项目还不存在，而「先定请谁」恰恰发生在创建之前；
+// 名单如果只能挂在项目上，用户就得先建一个空任务再回去补选人。
+//
 // 目录里的八个只是常见视角。真实项目经常缺一个人（食堂档口阿姨、实验室管理员），
-// 所以这里允许自己加：名字 + 一句职责。职责不是备注，它就是这位角色的发言立场。
+// 所以库里允许自己加：名字 + 一句职责。职责不是备注，它就是这位专家的发言立场。
 async function loadRoleCatalog() {
   try {
-    const data = await api("/api/roles");
+    const data = await api("/api/experts");
     state.roleCatalog = Array.isArray(data.roles) ? data.roles : [];
     state.defaultRoles = Array.isArray(data.default) ? data.default : [];
     state.roleBounds = {min: Number(data.min) || 2, max: Number(data.max) || 6};
     state.maxCustom = Number(data.max_custom) || 6;
+    state.customRoles = (Array.isArray(data.custom) ? data.custom : [])
+      .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
+      .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                  model: typeof r.model === "string" ? r.model : ""}));
+    state.expertModels = (data.models && typeof data.models === "object") ? data.models : {};
+    state.modelChoices = Array.isArray(data.model_choices) ? data.model_choices : [];
+    state.defaultModel = data.default_model || "";
   } catch (_) {
     state.roleCatalog = [];
     state.defaultRoles = [];
   }
   renderRoleList();
+  renderRosterBar();
 }
 function allRoles() {
-  const custom = state.customRoles.map(r => ({key: r.key, name: r.name, group: "自定义", desc: r.duty || "", custom: true}));
-  return state.roleCatalog.map(r => ({...r, custom: false})).concat(custom);
+  const custom = state.customRoles.map(r => ({
+    key: r.key, name: r.name, group: "自定义", desc: r.duty || "", duty: r.duty || "",
+    model: r.model || "", custom: true,
+  }));
+  const builtin = state.roleCatalog.map(r => ({
+    ...r, model: state.expertModels[r.key] || r.model || "", custom: false,
+  }));
+  // 老存档带来的定义排在最后：它们不在库里，前端也不写回库，
+  // 但只要还有任务请着这几位，就得认得出名字、选得中人。
+  return builtin.concat(custom).concat(state.legacyRoles || []);
 }
 function findRole(key) {
   return allRoles().find(r => r.key === key) || null;
@@ -4663,98 +4702,166 @@ function roleDuty(key) {
   const found = findRole(key);
   return found ? (found.duty || found.desc || "") : "";
 }
+// 模型徽标：空＝跟随默认，不画（画了会让每张卡都变脏）。
+function modelBadge(model) {
+  if (!model) return "";
+  const short = model === "deepseek-reasoner" ? "推理" : model === "deepseek-chat" ? "快" : model;
+  return '<span class="role-model" title="这一位用 ' + esc(model) + ' 发言">' + esc(short) + "</span>";
+}
 function renderRoleList() {
   const box = $("#roleList");
   if (!box) return;
-  if (!state.project) { box.innerHTML = '<div class="sidebar-empty">先选择任务</div>'; return; }
-  // 显式空（新项目还没选）和「老存档没有这个字段」是两件事：
-  // 前者要显示「还没选」并引导去选，后者把系统默认四角色摆出来并标「默认」。
-  if (!state.roles.length && !state.rolesImplicit) {
-    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会专家</button>';
-    $("#roleListPick").onclick = () => openRolePicker();
-    return;
-  }
-  const keys = state.roles.length ? state.roles : state.defaultRoles;
+  // 专家库与任务无关，没选任务时也能管：这正是「先管库、再建任务」的顺序。
+  const builtin = state.roleCatalog.length;
+  const custom = state.customRoles.length;
+  const parts = [builtin ? builtin + " 位内置" : "8 位内置"];
+  if (custom) parts.push(custom + " 位自定义");
+  box.innerHTML = '<button type="button" class="role-chip manage" id="roleListManage">' +
+    "<i></i>专家库 · " + esc(parts.join(" · ")) + " ›</button>";
+  const btn = $("#roleListManage");
+  if (btn) btn.onclick = () => openExpertLibrary();
+}
+/* —— 本次会议：任务级名单，显示在需求输入上方 —— */
+// 不放在侧栏「专家」里，是因为那块现在只回答「库里有哪些人」。
+// 「这次请了谁」是任务属性，跟任务名一样，应该出现在任务内容里。
+function renderRosterBar() {
+  const box = $("#rosterBar");
+  if (!box) return;
+  if (!state.project) { box.innerHTML = ""; return; }
+  const explicit = state.roles.length > 0;
+  const keys = explicit ? state.roles : (state.rolesImplicit ? state.defaultRoles : []);
   if (!keys.length) {
-    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会专家</button>';
-    $("#roleListPick").onclick = () => openRolePicker();
-    return;
+    box.innerHTML = '<span class="roster-warn">还没定参会专家</span>' +
+      '<span class="roster-hint">不选人就没法开会——谁来看这件事，决定了会讨论出什么</span>' +
+      '<button type="button" class="roster-act primary" id="rosterPick">选专家</button>';
+  } else {
+    const chips = keys.map(k => {
+      const role = findRole(k);
+      return '<span class="role-chip" title="' + esc(roleDuty(k)) + '"><i></i>' + esc(roleName(k)) +
+        modelBadge(role ? role.model : "") + "</span>";
+    }).join("");
+    box.innerHTML = '<span class="roster-label">本次会议' + (explicit ? "" : "（默认）") + "</span>" + chips +
+      '<button type="button" class="roster-act" id="rosterPick">调整</button>';
   }
-  const chips = keys.map(k => {
-    // 自定义专家的职责写在 title 上：侧栏放不下整句，但鼠标停一下能看见「这个人盯什么」。
-    const custom = state.customRoles.some(r => r.key === k);
-    const duty = custom ? roleDuty(k) : "";
-    return '<span class="role-chip' + (state.roles.length ? "" : " def") + (custom ? " custom" : "") + '"' +
-      (duty ? ' title="' + esc(duty) + '"' : "") + '><i></i>' + esc(roleName(k)) + "</span>";
-  }).join("");
-  // 老存档没有 roles 字段，显示的是系统默认四角色——得标出来，
-  // 否则用户会以为"我从来没选过，怎么就有了四个人"。
-  const tag = state.roles.length ? "" : '<span class="role-chip def" style="border:0;background:transparent;padding-left:2px">默认</span>';
-  box.innerHTML = chips + tag;
+  const btn = $("#rosterPick");
+  if (btn) btn.onclick = () => openRolePicker("select");
 }
 let roleDraft = [];
 let roleEditKey = "";
+let roleModalMode = "select";     // select＝给这次任务选人；manage＝管专家库
+let rolePickerTransient = false;  // 一次性选择（新建任务流程）：结果交给调用方，不写当前任务
+let roleModalResolve = null;      // 新建任务流程里等用户选完人（Promise 的出口）
 let roleModalBound = false;
 function bindRoleModal() {
   if (roleModalBound) return;
   roleModalBound = true;
-  $("#roleCancelBtn").onclick = () => { $("#roleModal").hidden = true; closeRoleEditor(); };
+  $("#roleCancelBtn").onclick = () => cancelRoleModal();
   $("#roleSaveBtn").onclick = () => saveRoles();
   $("#roleAddBtn").onclick = () => openRoleEditor("");
   $("#roleEditCancelBtn").onclick = () => closeRoleEditor();
   $("#roleEditSaveBtn").onclick = () => commitRole();
-  $("#roleModal").onclick = event => { if (event.target === $("#roleModal")) { $("#roleModal").hidden = true; closeRoleEditor(); } };
+  $("#roleModal").onclick = event => { if (event.target === $("#roleModal")) cancelRoleModal(); };
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !$("#roleModal").hidden) {
       // 先关编辑器再关弹层：Esc 一下把整个会都关掉，用户就白填了职责。
       if (!$("#roleEditor").hidden) closeRoleEditor();
-      else $("#roleModal").hidden = true;
+      else cancelRoleModal();
     }
   });
 }
-function openRolePicker() {
-  if (!state.project) { alert("先选择或新建一个任务，再设置参会专家。"); return; }
+function openExpertLibrary() {
+  openRolePicker("manage");
+}
+function openRolePicker(mode, preselect, transient) {
   bindRoleModal();
   closeRoleEditor();
-  // 新建任务 roles 为空：不预选任何人，逼用户看一眼「请谁」再决定。
-  // 老存档没有 roles 字段：预填默认四角色，用户改起来省事。
-  roleDraft = state.roles.length ? state.roles.slice() : (state.rolesImplicit ? state.defaultRoles.slice() : []);
+  roleModalMode = mode === "manage" ? "manage" : "select";
+  // 新建任务时用「一次性」选择：这次结果由调用方带进 /api/projects，
+  // 不能顺手写进当前正打开的那个任务——用户是在建新任务，不是改旧的。
+  rolePickerTransient = transient === true;
+  // 选人模式的初值：
+  //   新建任务（还没有项目）或显式传了名单 → 就用传进来的（通常为空，逼用户先看一眼）；
+  //   已有任务 → 带上当前名单；
+  //   老存档没有 roles 字段 → 预填默认四专家，改起来省事。
+  if (Array.isArray(preselect)) roleDraft = preselect.slice();
+  else if (!state.project) roleDraft = [];
+  else roleDraft = state.roles.length ? state.roles.slice() : (state.rolesImplicit ? state.defaultRoles.slice() : []);
   renderRoleGrid();
+  renderModalChrome();
   $("#roleModal").hidden = false;
 }
+// 新建任务流程：弹窗选人，选完 resolve(keys)，取消 resolve(null)。
+function askRoster() {
+  return new Promise(resolve => {
+    roleModalResolve = resolve;
+    openRolePicker("select", [], true);
+  });
+}
+// 两种模式的标题、说明、按钮都不同：管库时不存在「用这几位开会」，
+// 留着那颗按钮会让用户以为在给某个任务选人——而管理入口跟任务无关。
+function renderModalChrome() {
+  const manage = roleModalMode === "manage";
+  $("#roleDialogTitle").textContent = manage ? "专家库" : "这次请哪些专家";
+  $("#roleDialogDesc").innerHTML = manage
+    ? "这里只管「库里有哪些人」：叫什么、盯什么、用哪个大模型。内置八位的职责写在系统里改不了，但每位都能单独配模型——" +
+      "挑刺那位用推理模型、其余用快模型，是最省钱的分工。<br>选谁开会不在这里，在新建任务时（或任务里的「本次会议」）选。"
+    : "参会专家决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。" +
+      "库里没有的视角（食堂档口阿姨、实验室管理员）点「新增专家」自己加，写清它上班时盯什么——那句话会直接变成它的发言立场。";
+  $("#roleSaveBtn").textContent = manage ? "完成" : "用这几位开会";
+  $("#roleCancelBtn").hidden = manage;
+}
 function renderRoleGrid() {
+  const manage = roleModalMode === "manage";
   const {min, max} = state.roleBounds;
   const card = r => {
-    const on = roleDraft.includes(r.key);
-    // 已满员只挡「加人」，不挡「改这个人的职责」——否则想改一句职责还得先踢一个人出去。
-    const off = !on && roleDraft.length >= max;
+    const on = !manage && roleDraft.includes(r.key);
+    // 已满员只挡「加人」，不挡「配模型 / 改职责」——否则想调一位的模型还得先踢一个人出去。
+    const off = !manage && !on && roleDraft.length >= max;
+    const acts = manage
+      ? (r.custom
+          ? '<span class="role-acts"><i data-act="edit">改职责</i><i data-act="del">删除</i></span>'
+          : '<span class="role-acts"><i data-act="model">配模型</i></span>')
+      : "";
     return '<div class="role-card' + (on ? " on" : "") + (off ? " off" : "") + (r.custom ? " custom" : "") +
       (roleEditKey && roleEditKey === r.key ? " editing" : "") +
       '" role="button" tabindex="0" data-role-key="' + esc(r.key) + '"' + (off ? ' aria-disabled="true"' : "") + ">" +
       (on ? "<em>已选</em>" : "") +
-      "<b>" + esc(r.name) + "</b><span>" +
+      "<b>" + esc(r.name) + modelBadge(r.model) + "</b><span>" +
       esc(r.custom ? (r.desc || "还没写职责") : (r.group + " · " + r.desc)) + "</span>" +
-      (r.custom ? '<span class="role-acts"><i data-act="edit">改职责</i><i data-act="del">删除</i></span>' : "") +
+      acts +
       "</div>";
   };
-  $("#roleGrid").innerHTML = state.roleCatalog.map(card).join("") + state.customRoles.map(r => card({...r, desc: r.duty, custom: true})).join("");
+  // 管理模式只画库内的（内置 + 自定义）：老存档带来的那几位不在库里，
+  // 摆在这里会跟「库里共 8 位内置」的计数打架。选人模式才需要它们。
+  const rows = manage ? allRoles().filter(r => !r.legacy) : allRoles();
+  $("#roleGrid").innerHTML = rows.map(card).join("");
   $("#roleGrid").querySelectorAll(".role-card").forEach(el => {
     const key = el.dataset.roleKey;
     el.onclick = event => {
       const act = event.target.closest("[data-act]");
       if (act) {
-        // 编辑/删除按钮在卡片内部：不拦住冒泡，点「删除」会顺手把这个人选上。
+        // 操作按钮在卡片内部：不拦住冒泡，点「删除」会顺手把这个人选上。
         event.stopPropagation();
         if (act.dataset.act === "del") deleteCustomRole(key);
-        else openRoleEditor(key);
+        else openRoleEditor(key);   // 「改职责」与「配模型」共用同一个编辑器
         return;
       }
-      toggleRole(key);
+      if (manage) openRoleEditor(key);   // 管理模式下点卡片＝编辑这一位
+      else toggleRole(key);
     };
     el.onkeydown = event => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); el.click(); }
     };
   });
+  if (manage) {
+    // 管理模式不显示「已选几位」：库里的数量不是会议规模，
+    // 把 8 当成「选了 8 位」会让人以为要开一个八人会议。
+    $("#roleCount").innerHTML = "库里共 <b>" + state.roleCatalog.length + "</b> 位内置" +
+      (state.customRoles.length ? " + <b>" + state.customRoles.length + "</b> 位自定义" : "") +
+      " · 模型改了立即生效，下一次讨论就用新的";
+    $("#roleSaveBtn").disabled = false;
+    return;
+  }
   const n = roleDraft.length;
   const customCount = state.customRoles.length;
   $("#roleCount").innerHTML = n < min
@@ -4781,66 +4888,148 @@ function newCustomKey() {
 }
 function openRoleEditor(key) {
   roleEditKey = key || "";
-  const existing = key ? state.customRoles.find(r => r.key === key) : null;
+  const existing = key ? findRole(key) : null;
+  const builtin = !!(existing && !existing.custom);
   $("#roleEditorName").value = existing ? existing.name : "";
-  $("#roleEditorDuty").value = existing ? (existing.duty || "") : "";
+  $("#roleEditorName").disabled = builtin;
+  $("#roleEditorDuty").value = existing ? (existing.duty || existing.desc || "") : "";
+  $("#roleEditorDuty").disabled = builtin;
+  renderModelOptions(existing ? (existing.model || "") : "");
+  // 内置专家的职责写在代码目录里（它就是这位的立场），改不了；能改的只有模型。
+  // 不写清这一点，用户会以为自己改了「测试工程师」的职责，其实什么都没发生。
+  $("#roleEditorNote").textContent = builtin
+    ? "「" + existing.name + "」是内置专家：职责写死在系统里（那句话就是它的发言立场），只能改模型。"
+    : "职责会被拼成这位专家的发言立场——它决定这个人往哪儿看，不提供事实。";
   $("#roleEditorTip").textContent = "";
   $("#roleEditor").hidden = false;
   renderRoleGrid();
-  $("#roleEditorName").focus();
+  if (!builtin) $("#roleEditorName").focus();
+}
+function renderModelOptions(selected) {
+  const current = state.defaultModel || "全局默认";
+  const items = [{key: "", label: "跟随默认（" + current + "）"}].concat(
+    state.modelChoices.map(m => ({key: m.key, label: m.key + (m.desc ? " · " + m.desc : "")}))
+  );
+  // 存了但已不在清单里的模型（改过 .env、或从旧存档读出来）：列出来但标明「不在清单」，
+  // 直接吞掉会让人以为配置丢了，实际是后端本来就会丢弃它。
+  if (selected && !state.modelChoices.some(m => m.key === selected)) {
+    items.push({key: selected, label: selected + " · 不在当前清单，保存后会被清空"});
+  }
+  $("#roleEditorModel").innerHTML = items.map(
+    m => '<option value="' + esc(m.key) + '">' + esc(m.label) + "</option>"
+  ).join("");
+  $("#roleEditorModel").value = selected || "";
 }
 function closeRoleEditor() {
   roleEditKey = "";
   const box = $("#roleEditor");
   if (box) box.hidden = true;
+  for (const id of ["#roleEditorName", "#roleEditorDuty"]) {
+    const el = $(id);
+    if (el) { el.disabled = false; el.value = ""; }
+  }
 }
 function commitRole() {
+  const tip = $("#roleEditorTip");
+  const model = $("#roleEditorModel").value || "";
+  const existing = roleEditKey ? findRole(roleEditKey) : null;
+  // 内置专家：只改模型。名称与职责是代码里的定义，改了也不会进提示词。
+  if (existing && !existing.custom) {
+    if (model) state.expertModels[roleEditKey] = model;
+    else delete state.expertModels[roleEditKey];
+    closeRoleEditor();
+    renderRoleGrid();
+    renderRosterBar();
+    persistExperts();
+    return;
+  }
   const name = $("#roleEditorName").value.trim().replace(/\s+/g, " ").slice(0, 20);
   const duty = $("#roleEditorDuty").value.trim().replace(/\s+/g, " ").slice(0, 120);
-  const tip = $("#roleEditorTip");
   if (!name) { tip.textContent = "给它起个名字——讨论记录里要用这个名字称呼发言人。"; return; }
   if (!duty) { tip.textContent = "写一句它上班时盯什么，比如「只关心早高峰人手够不够、排队多长」。"; return; }
   const clash = allRoles().find(r => r.key !== roleEditKey && r.name === name);
   if (clash) { tip.textContent = "已经有叫「" + name + "」的专家了，换个名字，或者直接选它。"; return; }
   if (roleEditKey) {
     const item = state.customRoles.find(r => r.key === roleEditKey);
-    if (item) { item.name = name; item.duty = duty; }
+    if (item) { item.name = name; item.duty = duty; item.model = model; }
   } else {
     if (state.customRoles.length >= state.maxCustom) {
       tip.textContent = "最多 " + state.maxCustom + " 位自定义专家，先删掉一个不用的。";
       return;
     }
     const key = newCustomKey();
-    state.customRoles.push({key, name, duty});
-    // 新建即选中：加一个角色就是为了让它开会发言，还得再点一下纯属多余。
-    if (roleDraft.length < state.roleBounds.max) roleDraft.push(key);
+    state.customRoles.push({key, name, duty, model});
+    // 新建即选中：加一位专家就是为了让它开会发言，还得再点一下纯属多余。
+    if (roleModalMode !== "manage" && roleDraft.length < state.roleBounds.max) roleDraft.push(key);
   }
   closeRoleEditor();
   renderRoleGrid();
+  persistExperts();
+}
+async function persistExperts() {
+  // 专家库是全局的，改一下就该落盘一次——不设「保存」按钮，
+  // 否则用户关掉弹层就以为存了，下次开会用的还是旧职责。
+  try {
+    const data = await api("/api/experts", {
+      models: state.expertModels,
+      custom: state.customRoles.map(r => ({key: r.key, name: r.name, duty: r.duty, model: r.model || ""})),
+    });
+    if (Array.isArray(data.custom)) {
+      state.customRoles = data.custom
+        .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
+        .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                    model: typeof r.model === "string" ? r.model : ""}));
+    }
+    if (data.models && typeof data.models === "object") state.expertModels = data.models;
+    renderRoleGrid();
+    renderRoleList();
+    renderRosterBar();
+  } catch (e) {
+    const tip = $("#roleEditorTip");
+    if (tip) tip.textContent = "专家库没保存成功：" + e.message + "（本地改动会在刷新后丢失）";
+  }
 }
 function deleteCustomRole(key) {
   const item = state.customRoles.find(r => r.key === key);
   if (!item) return;
-  if (!window.confirm("删除自定义专家「" + item.name + "」？已选的也会一并移除。")) return;
+  if (!window.confirm("从专家库里删除「" + item.name + "」？已经请了它的任务里，那一位会显示不出来。")) return;
   state.customRoles = state.customRoles.filter(r => r.key !== key);
   roleDraft = roleDraft.filter(k => k !== key);
   if (roleEditKey === key) closeRoleEditor();
   renderRoleGrid();
+  persistExperts();
 }
-async function saveRoles() {
-  if (roleDraft.length < state.roleBounds.min) return;
-  state.roles = roleDraft.slice();
-  state.rolesImplicit = false;
-  if (state.project) state.project.entry = {
-    ...(state.project.entry || {}),
-    roles: state.roles.slice(),
-    custom_roles: state.customRoles.map(r => ({key: r.key, name: r.name, duty: r.duty})),
-  };
-  renderRoleList();
+function cancelRoleModal() {
   $("#roleModal").hidden = true;
   closeRoleEditor();
-  $("#ideaDraftStatus").textContent = "参会专家：" + state.roles.map(roleName).join("、") + "。写一句想法，这几位会各自独立发言。";
-  await flushEntrySave();
+  rolePickerTransient = false;
+  // 新建任务流程在等这个结果：返回 null 表示「不选了」，调用方据此放弃创建。
+  const resolve = roleModalResolve;
+  roleModalResolve = null;
+  if (resolve) resolve(null);
+}
+async function saveRoles() {
+  if (roleModalMode === "manage") { cancelRoleModal(); return; }
+  if (roleDraft.length < state.roleBounds.min) return;
+  const picks = roleDraft.slice();
+  const resolve = roleModalResolve;
+  const transient = rolePickerTransient;
+  roleModalResolve = null;
+  rolePickerTransient = false;
+  $("#roleModal").hidden = true;
+  closeRoleEditor();
+  if (state.project && !transient) {
+    state.roles = picks;
+    state.rolesImplicit = false;
+    state.project.entry = {...(state.project.entry || {}), roles: picks.slice()};
+    renderRoleList();
+    renderRosterBar();
+    $("#ideaDraftStatus").textContent = "本次会议：" + picks.map(roleName).join("、") +
+      "。写一句想法，这几位会各自独立发言。";
+    await flushEntrySave();
+  }
+  // 没有项目（新建任务流程）：结果交给调用方，由它带进 /api/projects。
+  if (resolve) resolve(picks);
 }
 async function deleteProject(button) {
   const id = button.dataset.id;
@@ -4898,10 +5087,18 @@ async function createProject(bindExisting = false) {
   const btn = $("#createProjectBtn"); btn.disabled = true;
   $("#bindWorkspaceBtn").disabled = true;
   try {
+    // 新建任务先定「请谁」：这是任务的第一个决定，不是建完之后补的一项设置。
+    // 放在这里还有一个实际原因——讨论的参会名单是要随任务存下来的，
+    // 建完之后再补选，中间这段时间任务处于「点了就说没选人」的半坏状态。
+    let roster = null;
+    if (!bindExisting) {
+      roster = await askRoster();
+      if (roster === null) return;   // 取消了选人：不建任务
+    }
     const options = {workspace_path:workspacePath, create_workspace:$("#createWorkspace").checked};
     const data = bindExisting
       ? await api("/api/project/workspace", {project_id:state.project.id, ...options})
-      : await api("/api/projects", {name, ...options});
+      : await api("/api/projects", {name, roles: roster, ...options});
     input.value = ""; path.value = ""; $("#createWorkspace").checked = false;
     $("#sidebarProjectCreate").classList.remove("on");
     await loadProjects();
@@ -4925,23 +5122,28 @@ async function openProject(id, {showWorkflow = false} = {}) {
     state.project = data; state.selectedContext = new Set();
     const entryRoles = data.entry && Array.isArray(data.entry.roles) ? data.entry.roles.filter(k => typeof k === "string") : [];
     state.roles = entryRoles;
-    // 自定义专家定义跟着项目走：换个项目就不该看见上一个项目加的人。
-    state.customRoles = (data.entry && Array.isArray(data.entry.custom_roles) ? data.entry.custom_roles : [])
+    // 自定义专家现在住在全局库里，换任务不该换人。老存档的 entry.custom_roles 是历史定义，
+    // 只用来「认得出这几位是谁」——并进库里显示，但不写回库，也不参与保存。
+    state.legacyRoles = (data.entry && Array.isArray(data.entry.custom_roles) ? data.entry.custom_roles : [])
       .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
-      .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : ""}));
-    // 有 roles 键 = 用户选过的项目（哪怕是空）；没有 = 老存档，按默认四角色显示。
+      .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                  desc: typeof r.duty === "string" ? r.duty : "",
+                  model: "", custom: true, legacy: true}))
+      .filter(r => !state.customRoles.some(c => c.key === r.key));
+    // 有 roles 键 = 用户选过的任务（哪怕是空）；没有 = 老存档，按默认四专家显示。
     state.rolesImplicit = !(data.entry && Object.prototype.hasOwnProperty.call(data.entry, "roles"));
     renderRoleList();
+    renderRosterBar();
     $('.tab[data-pane="workspace"]').disabled = false;
     renderProjectList(); renderProject(); renderEntryScope();
     restoreWorkflow(data.workflow);
     restoreEntry(data.entry);
     if (showWorkflow) switchTab(state.plan ? "plan" : "spec");
     loadRuns();
-    // 新项目第一步就是选参会专家：不选就没法开会，别让用户先写一堆再被告知不行。
+    // 兜底：任务还没有参会专家（老流程建的空任务）时，进来的第一件事就是选人。
     if (!state.roles.length && !state.rolesImplicit) {
-      openRolePicker();
       $("#ideaDraftStatus").textContent = "这个任务还没定参会专家：先选 2–6 位，再写想法。";
+      openRolePicker("select");
     }
   } catch (e) {
     $("#chatStatus").textContent = e.message;
@@ -5078,13 +5280,12 @@ async function sendProjectMessage() {
 <div class="role-modal" id="roleModal" hidden>
   <div class="role-dialog" role="dialog" aria-modal="true" aria-labelledby="roleDialogTitle">
     <div class="role-dialog-head">
-      <h3 id="roleDialogTitle">先定请哪些专家</h3>
-      <p>参会专家决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。
-        目录里没有的视角（食堂档口阿姨、实验室管理员）点「新增专家」自己加一个，写清它上班时盯什么——
-        那句话会直接变成它的发言立场。至少 2 位，最多 6 位；每多一位，每轮多一次独立模型调用。</p>
+      <h3 id="roleDialogTitle">这次请哪些专家</h3>
+      <p id="roleDialogDesc">参会专家决定这场讨论从哪些角度看问题。</p>
     </div>
     <div class="role-grid" id="roleGrid"></div>
     <div class="role-editor" id="roleEditor" hidden>
+      <div class="role-editor-note" id="roleEditorNote"></div>
       <div class="role-editor-fields">
         <label>专家名称
           <input type="text" id="roleEditorName" maxlength="20" placeholder="例如：食堂档口阿姨" autocomplete="off">
@@ -5092,6 +5293,9 @@ async function sendProjectMessage() {
         <label>它负责盯什么（必填，会写进讨论提示词）
           <textarea id="roleEditorDuty" maxlength="120" rows="2"
             placeholder="例如：只关心学生几点下课、出餐排队多久、菜不够时怎么补、剩菜怎么算钱"></textarea>
+        </label>
+        <label class="role-editor-model">用哪个大模型
+          <select id="roleEditorModel"></select>
         </label>
       </div>
       <div class="role-editor-foot">

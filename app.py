@@ -59,6 +59,7 @@ from spec_parser import parse_spec
 import metrics
 import export
 import roles as role_catalog
+import experts as expert_library
 import traceability
 import discussion as decision_ledger
 import design_spec
@@ -536,10 +537,18 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/templates":
                 return self._json({"ok": True, "templates": list_templates()})
-            if path == "/api/roles":
+            if path in ("/api/roles", "/api/experts"):
+                # 专家库是全局的：它要在「新建任务」之前就能选人，所以不能挂在任务存档里。
+                # /api/roles 保留旧路径（前端与测试都在用），两者返回同一份数据。
+                lib = expert_library.load(ROOT)
                 return self._json({
                     "ok": True,
-                    "roles": role_catalog.catalog(),
+                    "roles": role_catalog.catalog(lib["custom"], lib["models"]),
+                    # 自定义条目的原始定义（含 duty/model），编辑弹层要用它回填
+                    "custom": lib["custom"],
+                    "models": lib["models"],
+                    "model_choices": role_catalog.model_choices(_LLM_CFG.model),
+                    "default_model": _LLM_CFG.model,
                     "min": role_catalog.MIN_ROLES,
                     "max": role_catalog.MAX_ROLES,
                     "max_custom": role_catalog.MAX_CUSTOM_ROLES,
@@ -657,6 +666,24 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if (path.startswith("/api/project") or path == "/api/workflow-session") and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/experts":
+                # 写盘接口只接受本机来源：专家库是全局的，一个跨站请求就能把
+                # 所有人的模型配置改成别的，而下次讨论会静默按新配置跑。
+                if not self._local_request():
+                    return self._json({"ok": False, "error": "请从本机页面管理专家库"}, 403)
+                # 整库覆盖写，不做逐条增删：专家库是一个共享池，逐条接口更容易出现
+                # 「两个页面各存一半」的不一致。前端每次提交完整清单 + 内置专家模型表。
+                payload = {
+                    "models": body.get("models") if isinstance(body.get("models"), dict) else {},
+                    "custom": body.get("custom") if isinstance(body.get("custom"), list) else [],
+                }
+                saved = expert_library.save(ROOT, payload)
+                return self._json({
+                    "ok": True,
+                    "custom": saved["custom"],
+                    "models": saved["models"],
+                    "experts": role_catalog.catalog(saved["custom"], saved["models"]),
+                })
             if path == "/api/project/pick-directory":
                 if not _DIRECTORY_PICKER_LOCK.acquire(blocking=False):
                     return self._json({"ok": False, "error": "文件夹选择器已打开"}, 409)
@@ -684,11 +711,10 @@ class Handler(BaseHTTPRequestHandler):
                     os.makedirs(os.path.join(_project_dir(pid), "files"), exist_ok=False)
                     now = _now()
                     project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": [],
-                               # roles 空 = 还没选参会角色。新建项目必须先把这一步走完，
-                               # 缺键会被当成老存档回退默认四角色，所以这里要显式给空列表。
-                               # custom_roles 是项目自定义角色的定义池（名字 + 职责），
-                               # 与 roles（选中了谁）分开：删一个人不该顺手删掉他的定义。
-                               "entry": {"roles": [], "custom_roles": []}}
+                               # roles 空 = 还没定参会专家。新建任务可以顺带把「请了谁」带进来
+                               # （前端先选人再建任务），没带就是空列表，等用户在页面上补选。
+                               # 缺 roles 键会被当成老存档回退默认四专家，所以空也要显式写。
+                               "entry": {"roles": _clean_roster(body.get("roles"))}}
                     if root:
                         project["workspace_path"] = str(root)
                     _save_project(project)
@@ -893,7 +919,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self._json({
                                 "ok": False,
                                 "need_roles": True,
-                                "error": "这个任务还没选专家。先在左侧「专家」里选 2–6 位，再开始讨论。",
+                                "error": "这个任务还没定参会专家。先在「本次会议」里选 2–6 位，再开始讨论。",
                             }, 400)
                 try:
                     draft = build_draft(idea, details, proposal=proposal, project_id=pid, template=get_template(body.get("template")), roles=draft_roles)
@@ -1050,6 +1076,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": "输入草稿过大"}, 413)
                 with _WORKSPACE_LOCK:
                     project = _read_project(pid)
+                    # 老存档的 custom_roles 是那批自定义专家的唯一存世定义（新界面不再提交它）。
+                    # 这里是整块覆盖，不显式保留就会把它抹掉——抹掉之后，历史任务里那几位
+                    # 在会上说过话的人变成「查无此人」，讨论记录还在、投票人却对不上目录。
+                    previous = project.get("entry") or {}
+                    if "custom_roles" not in entry and previous.get("custom_roles"):
+                        entry = {**entry, "custom_roles": previous["custom_roles"]}
                     project["entry"] = entry
                     project["updated_at"] = _now()
                     _save_project(project)
@@ -1499,24 +1531,41 @@ def _save_project(project: dict) -> None:
     _write_json(os.path.join(_project_dir(project["id"]), "project.json"), project)
 
 
+def _clean_roster(raw) -> list:
+    """请求里的参会名单 → 专家库里真实存在的 key（去重、保序、截到上限）。
+
+    只认库里有的 key。放任未知 key 进 `entry.roles`，那位会在讨论时被静默丢掉：
+    页面上显示请了 4 位，实际只有 3 位发言，而账本不会报错。
+    """
+    known = [e["key"] for e in expert_library.catalog(ROOT)]
+    picked, seen = [], set()
+    for item in raw or []:
+        key = str(item or "").strip()
+        if key in known and key not in seen:
+            seen.add(key)
+            picked.append(key)
+    return picked[:role_catalog.MAX_ROLES]
+
+
 def _project_roles(project: dict) -> tuple:
-    """项目选定的讨论角色 → (角色规格列表, 是否「还没选」)。
+    """任务选定的讨论专家 → (专家规格列表, 是否「还没选」)。
 
-    两件事必须分开，否则老项目一律被打死：
-    - `entry` 里没有 `roles` 键：老存档，回退默认四角色，**不算没选**；
-    - 有 `roles` 但是空列表：新建项目就是这个状态，说明用户还没定参会者，要拦。
+    两件事必须分开，否则老任务一律被打死：
+    - `entry` 里没有 `roles` 键：老存档，回退默认四专家，**不算没选**；
+    - 有 `roles` 但是空列表：新建任务就是这个状态，说明用户还没定参会者，要拦。
 
-    返回的是规格（含 key/name/duty）而不是光秃秃的名字：自定义角色的立场就是
-    用户填在 `duty` 里的那句话，中途把它换成名字列表，职责就丢了。
+    定义现在住在全局专家库（`data/experts.json`），任务只存「请了谁」。
+    但老存档里还有 `entry.custom_roles` 那批定义，不迁移、也不丢：作为兜底
+    传下去，库里没有的 key 用旧定义补上——历史任务照常能开会。
     """
     entry = (project or {}).get("entry") or {}
-    custom = role_catalog.clean_custom(entry.get("custom_roles"))
+    fallback = entry.get("custom_roles")
     if "roles" not in entry:
-        return role_catalog.specs(None, custom), False
+        return expert_library.default_specs(ROOT, fallback), False
     raw = entry.get("roles") or []
     if not raw:
         return [], True
-    return role_catalog.specs(raw, custom), False
+    return expert_library.specs(raw, ROOT, fallback), False
 
 
 def _read_project(pid: str) -> dict:
