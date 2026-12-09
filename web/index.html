@@ -907,6 +907,15 @@
   .sidebar-link{width:100%;height:38px;padding:0 12px;text-align:left;border:0;background:transparent;color:#596273;border-radius:9px;font-size:12.5px}
   .sidebar-link:hover,.sidebar-link.on{background:#e4e6eb;color:#293247}
   .sidebar-section{display:flex;align-items:center;justify-content:space-between;margin:15px 7px 2px;color:#858c99;font-size:11px;font-weight:700;letter-spacing:.3px}
+  /* 角色区：参会角色是开项目时最先要定的事，排在项目列表上面 */
+  .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
+  .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
+  .sidebar-role-act:hover{background:#e4e6eb}
+  .role-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 9px;border:1px solid #dde1ea;border-radius:999px;background:#fff;color:#3c465c;font-size:11px;line-height:1.3}
+  .role-chip i{width:6px;height:6px;border-radius:50%;background:#6b7ce0;flex:none}
+  .role-chip.def{border-style:dashed;color:#7d8698;background:#f7f8fa}
+  .role-chip.pick{border-style:dashed;border-color:#eedcbe;background:#fdf7ec;color:#9a6b2f;cursor:pointer;font-weight:600}
+  .role-chip.pick:hover{background:#fbf0dd}
   .project-list{max-height:none;gap:3px}
   .project-item{position:relative;height:auto;min-height:38px;padding:8px 10px;border:0;background:transparent;border-radius:8px;color:#515a6a}
   .project-item b{font-size:12.5px;font-weight:550}.project-item small{display:none}
@@ -917,6 +926,26 @@
   .project-delete:hover,.project-delete:focus-visible{background:#f8e4e4;color:#962f2f}
   .sidebar-empty{padding:7px 10px;color:#999fac;font-size:11px;line-height:1.5}
   .sidebar-footer{margin-top:auto;padding:12px 8px 2px;border-top:1px solid #dfe2e8;color:#9399a5;font-size:10.5px}
+  /* 角色选择弹层：开项目前的第一件事，不进项目就谈不上讨论 */
+  .role-modal{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:#1d243480}
+  /* display:grid 会盖掉 [hidden] 的 display:none（UA 样式优先级更低），必须显式写回来，
+     否则弹层永远挂在页面上，只是里面是空的。 */
+  .role-modal[hidden]{display:none}
+  .role-dialog{width:min(760px,100%);max-height:min(84vh,720px);display:flex;flex-direction:column;background:#fff;border-radius:16px;box-shadow:0 24px 60px #1d243440;overflow:hidden}
+  .role-dialog-head{padding:18px 22px 12px;border-bottom:1px solid #eceef4}
+  .role-dialog-head h3{margin:0 0 5px;font-size:16px;color:#252d3d}
+  .role-dialog-head p{margin:0;color:#7b8496;font-size:12px;line-height:1.65}
+  .role-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px;padding:16px 22px;overflow:auto;flex:1 1 auto;min-height:0;align-content:start;grid-auto-rows:min-content}
+  .role-card{position:relative;display:flex;flex-direction:column;gap:4px;height:auto;min-height:62px;padding:11px 13px;border:1px solid #e2e6ee;border-radius:11px;background:#fbfcfe;text-align:left;cursor:pointer}
+  .role-card:hover{border-color:#c9d4ee;background:#f6f9ff}
+  .role-card.on{border-color:#8ea5ee;background:#eef3ff;box-shadow:inset 0 0 0 1px #8ea5ee}
+  .role-card b{font-size:13px;color:#2c3547}
+  .role-card span{font-size:11.5px;color:#77808f;line-height:1.55}
+  .role-card em{position:absolute;top:9px;right:10px;font-style:normal;font-size:10px;color:#526bd8}
+  .role-card.off{opacity:.42;cursor:not-allowed}
+  .role-dialog-foot{display:flex;align-items:center;gap:9px;padding:12px 22px;border-top:1px solid #eceef4;background:#fbfbfd}
+  .role-dialog-foot .role-count{flex:1;font-size:11.5px;color:#6d7688;line-height:1.5}
+  .role-dialog-foot .role-count b{color:#2c3547}
   .workflow-main:has(#pane-workspace.on)>.workflow-config{display:none}
   .content:has(#pane-workspace.on) .panes{padding:18px 22px}
   .content:has(#pane-workspace.on) #pane-workspace{min-height:100%}
@@ -933,10 +962,14 @@
   @media(max-width:1050px){main{grid-template-columns:230px minmax(0,1fr)}}
   @media(max-width:760px){
     main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-    .app-sidebar{max-height:150px;padding:9px 11px;overflow:auto;display:grid;grid-template-columns:auto auto minmax(120px,1fr);grid-template-rows:auto auto;align-items:center;gap:5px 8px;border-right:0;border-bottom:1px solid #e1e3e8}
+    /* 窄屏改回纵向排列：多一个「角色」分区之后，横向三列塞不下，
+       强行 grid 会让项目名被压成一个字。竖排 + 项目横向滚动更好读。 */
+    .app-sidebar{max-height:none;padding:9px 11px;display:flex;flex-direction:column;gap:6px;overflow:visible;border-right:0;border-bottom:1px solid #e1e3e8}
     .sidebar-new{height:36px;padding:0 8px;font-size:11px}.sidebar-link{height:34px;padding:0 8px;font-size:11px}
-    .sidebar-section{grid-column:1;grid-row:2;margin:0 4px}.app-sidebar>.project-list{grid-column:2 / 4;grid-row:2;flex-direction:row;max-height:42px;overflow-x:auto;overflow-y:hidden}
-    .project-item{flex:none;max-width:170px;min-height:32px}.sidebar-footer{display:none}.sidebar-project-create{grid-column:1 / 4}
+    .sidebar-section{margin:6px 4px 0}
+    .sidebar-roles{flex-wrap:wrap;max-height:none}
+    .app-sidebar>.project-list{flex-direction:row;max-height:44px;overflow-x:auto;overflow-y:hidden}
+    .project-row{flex:none;width:170px}.project-item{flex:none;min-height:32px}.sidebar-footer{display:none}
     .content:has(#pane-workspace.on) .panes{padding:10px}
     .workspace-main{min-height:calc(100vh - 280px)}
     .workspace-files{padding:10px}.workspace-project-head{padding:12px 14px}
@@ -1165,7 +1198,9 @@
       <button id="bindWorkspaceBtn" type="button" hidden>绑定当前项目</button></div>
     </div>
     <button class="sidebar-link on" id="workflowNav">▦　SE Workflow 工作流</button>
-    <div class="sidebar-section"><span>项目</span></div>
+    <div class="sidebar-section sec-roles"><span>角色</span><button class="sidebar-role-act" id="editRolesBtn" type="button">选择</button></div>
+    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">先选择项目</div></div>
+    <div class="sidebar-section sec-projects"><span>项目</span></div>
     <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取项目…</div></div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
   </aside>
@@ -1214,7 +1249,7 @@
           <div class="idea-panel" id="ideaPanel">
             <label for="ideaText">你想做什么？</label>
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
-            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「四角色辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="商业分析 / 用户体验 / 技术挑刺 / 架构与方案 四个角色各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">四角色辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
+            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「多角色辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="当前参会角色各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">多角色辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
             <section id="requirementsSession" aria-live="polite" hidden></section>
             <button id="resumeRequirements" type="button">继续已有需求会话</button>
             <div class="idea-draft" id="ideaDraftPanel" hidden>
@@ -1312,6 +1347,9 @@ const state = {
   events: [], planDiff: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
+  // 参会角色：roles 是项目显式选定的 key；rolesImplicit 表示这项目根本没有 roles 字段
+  // （老存档），此时按目录里的默认四角色显示，但不算「用户选过」。
+  roles: [], rolesImplicit: false, roleCatalog: [], defaultRoles: [], roleBounds: {min: 2, max: 6},
   heatMode: "off", runEventsCache: null,
   templateKey: "", templates: [],
   edgeMode: "all", viewMode: "kind", dagDir: "s", expandedGroups: {},
@@ -2028,17 +2066,25 @@ async function makeIdeaDraft(proposal, standalone) {
   standalone = standalone === true;
   const status = $("#ideaDraftStatus");
   if (!idea) { status.textContent = "先写一句你想做什么。"; $("#ideaText").focus(); return; }
+  // 参会角色没定就直接开会，等于让系统替用户决定「该由谁来看这件事」。
+  // 先让他选，别等 20 秒后拿回一份四个陌生人开的会。
+  if (state.project && !state.roles.length && !state.rolesImplicit) {
+    status.textContent = "这个项目还没定参会角色：先选 2–6 位，再开始讨论。";
+    openRolePicker();
+    return;
+  }
   if (state.busy || ideaDrafting) return;
   ideaDrafting = true;
   $("#makeDraftBtn").disabled = true;
   $("#debateDraftBtn").disabled = true;
+  const who = (state.roles.length ? state.roles : state.defaultRoles).map(roleName).join("、") || "参会角色";
   status.textContent = proposal
     ? "已选定方案，正在按该方案重新生成规格…（约 10 秒）"
     : standalone
-      ? "四个角色正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
+      ? who + " 正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
       : "正在组织多角色讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
   try {
-    const data = await api("/api/draft-spec", {idea, proposal, template: state.templateKey || undefined});
+    const data = await api("/api/draft-spec", {idea, proposal, project_id: state.project?.id || undefined, template: state.templateKey || undefined});
     ideaDraftBase = data.draft_markdown || "";
     ideaDraftCurrent = ideaDraftBase;
     ideaDraftPreviewData = data.preview || null;
@@ -2069,7 +2115,7 @@ async function makeIdeaDraft(proposal, standalone) {
     $("#ideaConfirmCheck").disabled = false;
     $("#ideaRunBtn").disabled = true;
     status.textContent = standalone
-      ? "已生成：下方可依次查看四位角色的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
+      ? "已生成：下方可依次查看各角色的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
       : "规格已生成。核对下方模块与需求，勾选确认后进入任务分解。";
     scheduleEntrySave();
   } catch (e) {
@@ -2404,9 +2450,9 @@ function renderDiscussion(d, selected) {
     : "";
   // 过程类（发言 / 互评 / 评价 / 回应）默认收起：它们篇幅最长、但结论已经体现在决策点和方案里。
   // 默认展开的只有"要你判断的"：待你决定、决策点、方案、收敛、你的取舍、未决问题。
-  addStage("views", "独立发言 · 四角色各说各的", "",
+  addStage("views", "独立发言 · 各角色各说各的", "",
     (d.discussion || []).length + " 角色 · " + pointN + " 条观点",
-    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">四角色固定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">参会角色由本项目决定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
   if (ledgerSec) addStage("ledger", "决策点与逐点表决", ledgerSec.badge, ledgerSec.meta, ledgerSec.body, true);
   // 交锋卡紧跟在决策点后面：先看"哪些点定了"，再看"没定的那些是怎么吵的"。
   roundStages.forEach(r => addStage(r.slug, r.title, r.badge, r.meta, r.body, r.open));
@@ -4363,6 +4409,7 @@ $("#refreshRunsBtn").onclick = loadRuns;
 $("#runSelect").onchange = () => openRunReview();
 $("#showCreateProjectBtn").onclick = () => { const box = $("#sidebarProjectCreate"); box.classList.toggle("on"); if (box.classList.contains("on")) $("#projectName").focus(); };
 $("#workflowNav").onclick = () => { switchTab("spec"); $("#workflowNav").classList.add("on"); };
+$("#editRolesBtn").onclick = () => openRolePicker();
 $("#createProjectBtn").onclick = createProject;
 $("#bindWorkspaceBtn").onclick = () => createProject(true);
 $("#pickWorkspaceBtn").onclick = async () => {
@@ -4433,6 +4480,7 @@ document.addEventListener("keydown", e => {
   }
 });
 boot();
+loadRoleCatalog();
 loadProjects();
 
 /* ---------------- 输入区归属：每个项目存自己的草稿 ---------------- */
@@ -4452,7 +4500,7 @@ function renderEntryScope() {
 }
 
 function collectEntry() {
-  return {
+  const entry = {
     mode: $("#ideaPanel").hidden ? "spec" : "idea",
     idea_text: $("#ideaText").value,
     spec_text: $("#specText").value,
@@ -4465,6 +4513,10 @@ function collectEntry() {
     last_run_trace: lastRunTrace || null,
     saved_at: new Date().toISOString(),
   };
+  // roles 只在「用户真的选过」时写盘。老存档没有这个字段，一旦被自动保存顺手补成
+  // 空数组，后端就会把它当成「新建未选」并拦下讨论——一个改标题的动作不该锁死项目。
+  if (!state.rolesImplicit) entry.roles = state.roles.slice();
+  return entry;
 }
 
 function scheduleEntrySave() {
@@ -4546,6 +4598,107 @@ function renderProjectList() {
   box.querySelectorAll(".project-item").forEach(b => b.onclick = () => openProject(b.dataset.id, {showWorkflow: true}));
   box.querySelectorAll(".project-delete").forEach(b => b.onclick = () => deleteProject(b));
   renderEntryScope();
+  renderRoleList();
+}
+/* ---------------- 参会角色（多体讨论的与会者） ---------------- */
+// 角色是项目级的：同一套系统给「校园二手交易」和「医院随访」开会，该请的人不一样。
+// 所以它既不是全局配置，也不该藏进设置页——放在侧栏项目列表上面，
+// 让「这个项目由谁来看」和「这个项目叫什么」一样显眼。
+async function loadRoleCatalog() {
+  try {
+    const data = await api("/api/roles");
+    state.roleCatalog = Array.isArray(data.roles) ? data.roles : [];
+    state.defaultRoles = Array.isArray(data.default) ? data.default : [];
+    state.roleBounds = {min: Number(data.min) || 2, max: Number(data.max) || 6};
+  } catch (_) {
+    state.roleCatalog = [];
+    state.defaultRoles = [];
+  }
+  renderRoleList();
+}
+function roleName(key) {
+  const found = state.roleCatalog.find(r => r.key === key);
+  return found ? found.name : String(key || "");
+}
+function renderRoleList() {
+  const box = $("#roleList");
+  if (!box) return;
+  if (!state.project) { box.innerHTML = '<div class="sidebar-empty">先选择项目</div>'; return; }
+  // 显式空（新项目还没选）和「老存档没有这个字段」是两件事：
+  // 前者要显示「还没选」并引导去选，后者把系统默认四角色摆出来并标「默认」。
+  if (!state.roles.length && !state.rolesImplicit) {
+    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会角色</button>';
+    $("#roleListPick").onclick = () => openRolePicker();
+    return;
+  }
+  const keys = state.roles.length ? state.roles : state.defaultRoles;
+  if (!keys.length) {
+    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会角色</button>';
+    $("#roleListPick").onclick = () => openRolePicker();
+    return;
+  }
+  const chips = keys.map(k => '<span class="role-chip' + (state.roles.length ? "" : " def") + '"><i></i>' +
+    esc(roleName(k)) + "</span>").join("");
+  // 老存档没有 roles 字段，显示的是系统默认四角色——得标出来，
+  // 否则用户会以为"我从来没选过，怎么就有了四个人"。
+  const tag = state.roles.length ? "" : '<span class="role-chip def" style="border:0;background:transparent;padding-left:2px">默认</span>';
+  box.innerHTML = chips + tag;
+}
+let roleDraft = [];
+let roleModalBound = false;
+function bindRoleModal() {
+  if (roleModalBound) return;
+  roleModalBound = true;
+  $("#roleCancelBtn").onclick = () => { $("#roleModal").hidden = true; };
+  $("#roleSaveBtn").onclick = () => saveRoles();
+  $("#roleModal").onclick = event => { if (event.target === $("#roleModal")) $("#roleModal").hidden = true; };
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("#roleModal").hidden) $("#roleModal").hidden = true;
+  });
+}
+function openRolePicker() {
+  if (!state.project) { alert("先选择或新建一个项目，再设置参会角色。"); return; }
+  bindRoleModal();
+  // 新建项目 roles 为空：不预选任何人，逼用户看一眼「请谁」再决定。
+  // 老存档没有 roles 字段：预填默认四角色，用户改起来省事。
+  roleDraft = state.roles.length ? state.roles.slice() : (state.rolesImplicit ? state.defaultRoles.slice() : []);
+  renderRoleGrid();
+  $("#roleModal").hidden = false;
+}
+function renderRoleGrid() {
+  const {min, max} = state.roleBounds;
+  $("#roleGrid").innerHTML = state.roleCatalog.map(r => {
+    const on = roleDraft.includes(r.key);
+    const off = !on && roleDraft.length >= max;
+    return '<button type="button" class="role-card' + (on ? " on" : "") + (off ? " off" : "") +
+      '" data-role-key="' + esc(r.key) + '"' + (off ? ' aria-disabled="true"' : "") + ">" +
+      (on ? "<em>已选</em>" : "") +
+      "<b>" + esc(r.name) + "</b><span>" + esc(r.group) + " · " + esc(r.desc) + "</span></button>";
+  }).join("");
+  $("#roleGrid").querySelectorAll(".role-card").forEach(card => {
+    card.onclick = () => toggleRole(card.dataset.roleKey);
+  });
+  const n = roleDraft.length;
+  $("#roleCount").innerHTML = n < min
+    ? "已选 <b>" + n + "</b> 位，至少还要再选 <b>" + (min - n) + "</b> 位"
+    : "已选 <b>" + n + "</b> 位 · 每位角色每轮各 1 次独立调用，共 " + n * 3 + " 次左右";
+  $("#roleSaveBtn").disabled = n < min;
+}
+function toggleRole(key) {
+  const at = roleDraft.indexOf(key);
+  if (at >= 0) roleDraft.splice(at, 1);
+  else if (roleDraft.length < state.roleBounds.max) roleDraft.push(key);
+  renderRoleGrid();
+}
+async function saveRoles() {
+  if (roleDraft.length < state.roleBounds.min) return;
+  state.roles = roleDraft.slice();
+  state.rolesImplicit = false;
+  if (state.project) state.project.entry = {...(state.project.entry || {}), roles: state.roles.slice()};
+  renderRoleList();
+  $("#roleModal").hidden = true;
+  $("#ideaDraftStatus").textContent = "参会角色：" + state.roles.map(roleName).join("、") + "。写一句想法，这几位会各自独立发言。";
+  await flushEntrySave();
 }
 async function deleteProject(button) {
   const id = button.dataset.id;
@@ -4628,12 +4781,22 @@ async function openProject(id, {showWorkflow = false} = {}) {
       state.plannedSpecText = "";
     }
     state.project = data; state.selectedContext = new Set();
+    const entryRoles = data.entry && Array.isArray(data.entry.roles) ? data.entry.roles.filter(k => typeof k === "string") : [];
+    state.roles = entryRoles;
+    // 有 roles 键 = 用户选过的项目（哪怕是空）；没有 = 老存档，按默认四角色显示。
+    state.rolesImplicit = !(data.entry && Object.prototype.hasOwnProperty.call(data.entry, "roles"));
+    renderRoleList();
     $('.tab[data-pane="workspace"]').disabled = false;
     renderProjectList(); renderProject(); renderEntryScope();
     restoreWorkflow(data.workflow);
     restoreEntry(data.entry);
     if (showWorkflow) switchTab(state.plan ? "plan" : "spec");
     loadRuns();
+    // 新项目第一步就是选参会角色：不选就没法开会，别让用户先写一堆再被告知不行。
+    if (!state.roles.length && !state.rolesImplicit) {
+      openRolePicker();
+      $("#ideaDraftStatus").textContent = "这个项目还没定参会角色：先选 2–6 位，再写想法。";
+    }
   } catch (e) {
     $("#chatStatus").textContent = e.message;
     if (showWorkflow) {
@@ -4766,5 +4929,20 @@ async function sendProjectMessage() {
   } finally { state.chatBusy = false; updateChatButton(); }
 }
 </script>
+<div class="role-modal" id="roleModal" hidden>
+  <div class="role-dialog" role="dialog" aria-modal="true" aria-labelledby="roleDialogTitle">
+    <div class="role-dialog-head">
+      <h3 id="roleDialogTitle">先定谁来吵</h3>
+      <p>参会角色决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。
+        至少 2 位，最多 6 位；每多一位，每轮多一次独立模型调用。</p>
+    </div>
+    <div class="role-grid" id="roleGrid"></div>
+    <div class="role-dialog-foot">
+      <span class="role-count" id="roleCount"></span>
+      <button type="button" id="roleCancelBtn">取消</button>
+      <button type="button" class="primary" id="roleSaveBtn">用这几位开会</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
