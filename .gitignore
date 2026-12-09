@@ -15,6 +15,14 @@ demo_server.log
 # 汇报 PPT 的构建脚本与素材（含 node_modules、截图，体积上百 MB）
 _ppt/
 
+# 实测/演示跑出来的项目工作区与导出包（运行产物，不入库）
+# 必须逐个锚定：写成 example*/ 会把 examples/ 里的样例规格一起忽略掉，
+# 而 examples/ 是测试要读的输入（spec_case_a/b/c.md），少了它们测试直接红。
+/example/
+/example3/
+/example4/
+/exapmle2/
+
 # 设计审阅用的临时截图脚本与产物
 _shot*
 _crop*
