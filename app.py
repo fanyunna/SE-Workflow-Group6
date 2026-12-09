@@ -488,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         try:
             if (path.startswith("/api/project") or path.startswith("/api/workflow-")) and not self._local_request():
-                return self._json({"ok": False, "error": "请从本机项目页面操作"}, 403)
+                return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -566,12 +566,12 @@ class Handler(BaseHTTPRequestHandler):
                 build_id = (query.get("build_id") or [""])[0].strip()
                 if raw_pid:
                     if _project_deleted(raw_pid):
-                        raise FileNotFoundError("项目已删除")
+                        raise FileNotFoundError("任务已删除")
                     build_dir = os.path.join(_project_dir(_project_id(raw_pid)), "build")
                 elif re.fullmatch(r"[0-9a-f]{10}", build_id):
                     build_dir = os.path.join(PROJECTS, "_exec", build_id)
                 else:
-                    return self._json({"ok": False, "error": "缺少有效的项目或构建编号"}, 400)
+                    return self._json({"ok": False, "error": "缺少有效的任务或构建编号"}, 400)
                 rel = (query.get("name") or [""])[0].strip()
                 base = os.path.realpath(build_dir)
                 fp = os.path.realpath(os.path.join(base, rel))
@@ -640,7 +640,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(204, b"", "image/x-icon")
             return self._json({"ok": False, "error": f"未知路径 {path}"}, 404)
         except FileNotFoundError:
-            return self._json({"ok": False, "error": "项目或文件不存在"}, 404)
+            return self._json({"ok": False, "error": "任务或文件不存在"}, 404)
         except ValueError as e:
             return self._json({"ok": False, "error": str(e)}, 400)
         except Exception as e:  # noqa: BLE001
@@ -656,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if (path.startswith("/api/project") or path == "/api/workflow-session") and not self._local_request():
-                return self._json({"ok": False, "error": "请从本机项目页面操作"}, 403)
+                return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
             if path == "/api/project/pick-directory":
                 if not _DIRECTORY_PICKER_LOCK.acquire(blocking=False):
                     return self._json({"ok": False, "error": "文件夹选择器已打开"}, 409)
@@ -677,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/projects":
                 name = str(body.get("name") or "").strip()[:80]
                 if not name:
-                    return self._json({"ok": False, "error": "项目名称不能为空"}, 400)
+                    return self._json({"ok": False, "error": "任务名称不能为空"}, 400)
                 with _WORKSPACE_LOCK:
                     pid = uuid.uuid4().hex
                     root = _register_workspace(body, pid) if "workspace_path" in body else None
@@ -698,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _WORKSPACE_LOCK:
                     project = _read_project(body.get("project_id"))
                     if project.get("workspace_path"):
-                        raise ValueError("项目已经绑定工作区")
+                        raise ValueError("任务已经绑定工作区")
                     root = _register_workspace(body, project["id"])
                     previous = Path(_project_dir(project["id"])) / "files"
                     files = [file.name for file in previous.iterdir() if file.is_file()] if previous.is_dir() else []
@@ -713,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                     with _WORKSPACE_LOCK:
                         _delete_project(pid)
                 except FileNotFoundError:
-                    return self._json({"ok": False, "error": "项目不存在"}, 404)
+                    return self._json({"ok": False, "error": "任务不存在"}, 404)
                 return self._json({"ok": True})
 
             if path == "/api/project/files":
@@ -752,9 +752,9 @@ class Handler(BaseHTTPRequestHandler):
                     with _project_file(project, name).open(encoding="utf-8") as f:
                         context.append(f"--- {name} ---\n{f.read()[:30000]}")
                 if not _LLM_CFG.available:
-                    return self._json({"ok": False, "error": "项目聊天需要配置 DeepSeek API Key；项目文件和历史仍保存在本地。"}, 503)
+                    return self._json({"ok": False, "error": "任务聊天需要配置 DeepSeek API Key；任务文件和历史仍保存在本地。"}, 503)
                 from llm import DeepSeekClient
-                system = "你是项目工作区中的开发助手。优先依据用户明确选中的项目文件回答；没有提供文件时，不要声称看过项目资料。用中文清晰回答。"
+                system = "你是任务工作区中的开发助手。优先依据用户明确选中的任务文件回答；没有提供文件时，不要声称看过任务资料。用中文清晰回答。"
                 history = project.get("messages", [])[-12:]
                 messages = [{"role": "system", "content": system}]
                 if context:
@@ -764,7 +764,7 @@ class Handler(BaseHTTPRequestHandler):
                 chat_trace = _new_trace("project_chat")
                 t_chat = time.time()
                 answer = DeepSeekClient(_LLM_CFG).chat(messages)
-                _record_llm_call(chat_trace, "项目问答", _LLM_CFG.model, t_chat, True)
+                _record_llm_call(chat_trace, "任务问答", _LLM_CFG.model, t_chat, True)
                 _finish_trace(chat_trace, t_chat)
                 _persist_trace(pid, chat_trace, {"chars": len(answer)})
                 now = _now()
@@ -893,7 +893,7 @@ class Handler(BaseHTTPRequestHandler):
                             return self._json({
                                 "ok": False,
                                 "need_roles": True,
-                                "error": "这个项目还没选讨论角色。先在左侧「角色」里选 2–6 位参会者，再开始讨论。",
+                                "error": "这个任务还没选专家。先在左侧「专家」里选 2–6 位，再开始讨论。",
                             }, 400)
                 try:
                     draft = build_draft(idea, details, proposal=proposal, project_id=pid, template=get_template(body.get("template")), roles=draft_roles)
@@ -957,10 +957,10 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         pid = _project_id(raw_pid)
                     except ValueError:
-                        return self._json({"ok": False, "error": "项目编号无效"}, 400)
+                        return self._json({"ok": False, "error": "任务编号无效"}, 400)
                 if pid:
                     if _project_deleted(pid):
-                        return self._json({"ok": False, "error": "项目已删除"}, 404)
+                        return self._json({"ok": False, "error": "任务已删除"}, 404)
                     out_dir = os.path.join(_project_dir(pid), "build")
                 else:
                     out_dir = os.path.join(PROJECTS, "_exec", uuid.uuid4().hex[:10])
@@ -1323,7 +1323,7 @@ def _workflow_session(body):
             if kind == "requirements":
                 state["template"] = body.get("template") or ""
             if _project_deleted(pid):
-                raise FileNotFoundError("项目已删除")
+                raise FileNotFoundError("任务已删除")
             rec = _start_run(pid, str(body.get("template") or kind), {}, kind)
             session = {"id": sid, "project_id": pid, "kind": kind, "revision": 0, "state": state,
                        "run_id": rec.run_id if rec else "", "requirements_id": requirements_id,
@@ -1355,7 +1355,7 @@ def _workflow_session(body):
             try:
                 with _WORKSPACE_LOCK:
                     if _project_deleted(session.get("project_id")):
-                        raise FileNotFoundError("项目已删除")
+                        raise FileNotFoundError("任务已删除")
                     root = _bound_root(session)
                     if phase == "approved":
                         staged = path / "workspace"
@@ -1389,7 +1389,7 @@ def _now() -> str:
 def _project_id(value) -> str:
     pid = str(value or "")
     if not re.fullmatch(r"[0-9a-f]{32}", pid):
-        raise ValueError("项目编号无效")
+        raise ValueError("任务编号无效")
     return pid
 
 
@@ -1410,7 +1410,7 @@ def _delete_project(pid):
     project = root / pid
     archive = root / "_deleted"
     if project.resolve() != project or archive.resolve() != archive:
-        raise ValueError("平台项目数据目录路径无效")
+        raise ValueError("平台任务数据目录路径无效")
     _read_project(pid)
     archive.mkdir(exist_ok=True)
     project.rename(archive / pid)
@@ -1421,13 +1421,13 @@ def _register_workspace(body, pid):
     candidate = root or Path(str(body.get("workspace_path") or "")).resolve()
     internal = Path(PROJECTS).resolve()
     if candidate.is_relative_to(internal) or internal.is_relative_to(candidate):
-        raise ValueError("请选择独立于平台数据目录的项目文件夹")
+        raise ValueError("请选择独立于平台数据目录的任务文件夹")
     for project in _list_projects():
         if project["id"] == pid or not project.get("workspace_path"):
             continue
         other = Path(project["workspace_path"])
         if candidate.is_relative_to(other) or other.is_relative_to(candidate):
-            raise ValueError("该目录与另一个项目的工作区重叠")
+            raise ValueError("该目录与另一个任务的工作区重叠")
     return root or local_workspace.directory(body.get("workspace_path"), create=True)
 
 
@@ -1522,7 +1522,7 @@ def _project_roles(project: dict) -> tuple:
 def _read_project(pid: str) -> dict:
     path = os.path.join(_project_dir(pid), "project.json")
     if _project_deleted(pid) or not os.path.isfile(path):
-        raise FileNotFoundError("项目不存在")
+        raise FileNotFoundError("任务不存在")
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 

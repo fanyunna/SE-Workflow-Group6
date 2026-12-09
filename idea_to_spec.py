@@ -704,7 +704,7 @@ def _template_points_for(role: str, idea: str, features: List[str], label: str) 
     first = features[0] if features else "核心流程"
     second = features[1] if len(features) > 1 else first
     return [
-        {"content": f"从{role}的角度看，这类项目最该先确认的是{focus}；当前想法只说了要做什么，没说做到什么程度算完成。",
+        {"content": f"从{role}的角度看，这类任务最该先确认的是{focus}；当前想法只说了要做什么，没说做到什么程度算完成。",
          "basis": "想法原文 + 该角色关注点",
          "risk": {"content": f"{focus}尚未定义，验收时容易各说各话", "severity": "中",
                   "trigger": f"「{first}」进入设计评审", "need_human": True}},
@@ -1199,7 +1199,7 @@ def apply_choice_selections(
 
     markdown = base_markdown.strip() or _to_markdown(_guess_product(idea), idea, [], [], [], [])
     if users:
-        markdown = _append_to_section(markdown, "项目目标", f"目标用户：{users}")
+        markdown = _append_to_section(markdown, ("任务目标", "项目目标"), f"目标用户：{users}")
     constraints = ([f"首期平台：{platform}"] if platform and platform != "暂不确定" else [])
     constraints.extend(f"范围选择：{item}" for item in scope if item != "暂不确定")
     for constraint in constraints:
@@ -1224,13 +1224,24 @@ def _selected_list(value: Any, options: set) -> List[str]:
     return list(dict.fromkeys(item for item in value if isinstance(item, str) and item in options))
 
 
-def _append_to_section(markdown: str, title: str, content: str) -> str:
+def _append_to_section(markdown: str, title, content: str) -> str:
+    """往指定章节末尾追加内容；章节不存在就在文末新建。
+
+    title 允许传候选列表：章节名改过一个字（「项目目标」→「任务目标」），
+    只认新名字会让老存档的规格被追加出第二个目标章节——同一份文档两个目标，
+    比没有目标更难解释。
+    """
+    titles = (title,) if isinstance(title, str) else tuple(title)
     lines = markdown.splitlines()
-    heading = "## " + title
-    try:
-        start = lines.index(heading)
-    except ValueError:
-        lines.extend(["", heading])
+    start = -1
+    for name in titles:
+        try:
+            start = lines.index("## " + name)
+            break
+        except ValueError:
+            continue
+    if start < 0:
+        lines.extend(["", "## " + titles[0]])
         start = len(lines) - 1
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     lines[end:end] = [content]
@@ -1325,7 +1336,7 @@ def _req_line(req: Dict[str, Any]) -> str:
 
 
 def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str], constraints: List[str], acceptance: List[str]) -> str:
-    lines = [f"# 产品：{_oneline(product, 60)}", "", "## 项目目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
+    lines = [f"# 产品：{_oneline(product, 60)}", "", "## 任务目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
     if modules:
         for module in modules:
             lines.extend(["", f"### {_oneline(module['name'], 80)}"])

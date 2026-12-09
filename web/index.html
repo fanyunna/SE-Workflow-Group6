@@ -907,7 +907,7 @@
   .sidebar-link{width:100%;height:38px;padding:0 12px;text-align:left;border:0;background:transparent;color:#596273;border-radius:9px;font-size:12.5px}
   .sidebar-link:hover,.sidebar-link.on{background:#e4e6eb;color:#293247}
   .sidebar-section{display:flex;align-items:center;justify-content:space-between;margin:15px 7px 2px;color:#858c99;font-size:11px;font-weight:700;letter-spacing:.3px}
-  /* 角色区：参会角色是开项目时最先要定的事，排在项目列表上面 */
+  /* 角色区：参会专家是开项目时最先要定的事，排在项目列表上面 */
   .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
   .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
   .sidebar-role-act:hover{background:#e4e6eb}
@@ -943,7 +943,7 @@
   .role-card span{font-size:11.5px;color:#77808f;line-height:1.55}
   .role-card em{position:absolute;top:9px;right:10px;font-style:normal;font-size:10px;color:#526bd8}
   .role-card.off{opacity:.42;cursor:not-allowed}
-  /* 自定义角色：虚线边框和内置卡分开——内置那八个改不了，别让人以为能点进去编辑职责 */
+  /* 自定义专家：虚线边框和内置卡分开——内置那八个改不了，别让人以为能点进去编辑职责 */
   .role-card.custom{border-style:dashed;background:#fffdf7;padding-bottom:26px}
   .role-card.custom.on{border-style:solid;background:#fffaef;box-shadow:inset 0 0 0 1px #d8c489}
   .role-card.editing{outline:2px solid #526bd8;outline-offset:1px}
@@ -1210,20 +1210,20 @@
 
 <main>
   <aside class="app-sidebar">
-    <button class="sidebar-new" id="showCreateProjectBtn"><span class="sidebar-new-icon">＋</span><span>新建项目</span></button>
+    <button class="sidebar-new" id="showCreateProjectBtn"><span class="sidebar-new-icon">＋</span><span>新建任务</span></button>
     <div class="sidebar-project-create" id="sidebarProjectCreate">
-      <input id="projectName" type="text" placeholder="项目名称" aria-label="项目名称">
+      <input id="projectName" type="text" placeholder="任务名称" aria-label="任务名称">
       <input id="workspacePath" type="text" placeholder="本地文件夹绝对路径" aria-label="本地文件夹绝对路径">
       <button id="pickWorkspaceBtn" type="button">选择本地文件夹…</button>
       <label><input type="checkbox" id="createWorkspace"> 路径不存在时新建文件夹</label>
-      <div class="idea-actions"><button class="primary" id="createProjectBtn" type="button">打开项目</button>
-      <button id="bindWorkspaceBtn" type="button" hidden>绑定当前项目</button></div>
+      <div class="idea-actions"><button class="primary" id="createProjectBtn" type="button">打开任务</button>
+      <button id="bindWorkspaceBtn" type="button" hidden>绑定当前任务</button></div>
     </div>
     <button class="sidebar-link on" id="workflowNav">▦　SE Workflow 工作流</button>
-    <div class="sidebar-section sec-roles"><span>角色</span><button class="sidebar-role-act" id="editRolesBtn" type="button">设置</button></div>
-    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">先选择项目</div></div>
-    <div class="sidebar-section sec-projects"><span>项目</span></div>
-    <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取项目…</div></div>
+    <div class="sidebar-section sec-roles"><span>专家</span><button class="sidebar-role-act" id="editRolesBtn" type="button">设置</button></div>
+    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">先选择任务</div></div>
+    <div class="sidebar-section sec-projects"><span>任务</span></div>
+    <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取任务…</div></div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
   </aside>
   <div class="content">
@@ -1251,7 +1251,7 @@
       <button type="button" class="tab" data-pane="tasks">任务分解 <span class="n" id="nTask"></span></button>
       <button type="button" class="tab" data-pane="plan">编排与可视化 <span class="n" id="nPlan"></span></button>
       <button type="button" class="tab" data-pane="runs">运行与复盘</button>
-      <button type="button" class="tab" data-pane="workspace" disabled>项目文件与对话</button>
+      <button type="button" class="tab" data-pane="workspace" disabled>任务文件与对话</button>
     </div>
 
     <div class="panes">
@@ -1261,8 +1261,8 @@
             <div class="spec-entry-title"><b>需求输入</b><span>可以先说想法，也可以直接提交已有规格</span></div>
             <div class="chips" id="exampleChips"></div>
           </div>
-          <div class="tpl-bar"><span class="tpl-label">项目类型模板</span><div class="chips" id="templateChips"></div></div>
-          <div class="hint" id="tplHint" style="margin-top:4px">选一个项目类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。</div>
+          <div class="tpl-bar"><span class="tpl-label">任务类型模板</span><div class="chips" id="templateChips"></div></div>
+          <div class="hint" id="tplHint" style="margin-top:4px">选一个任务类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。</div>
           <div class="entry-scope" id="entryScope"></div>
           <div class="entry-modes">
             <button class="entry-mode on" id="ideaModeBtn" type="button">先说产品想法</button>
@@ -1271,7 +1271,7 @@
           <div class="idea-panel" id="ideaPanel">
             <label for="ideaText">你想做什么？</label>
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
-            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「多角色辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="当前参会角色各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">多角色辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
+            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「多专家辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="当前参会专家各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">多专家辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
             <section id="requirementsSession" aria-live="polite" hidden></section>
             <button id="resumeRequirements" type="button">继续已有需求会话</button>
             <div class="idea-draft" id="ideaDraftPanel" hidden>
@@ -1284,7 +1284,7 @@
             </div>
           </div>
           <div id="specPanel" hidden>
-            <textarea id="specText" placeholder="# 产品：示例产品&#10;## 项目目标&#10;描述目标用户和要解决的问题&#10;## 功能模块&#10;### 模块名称&#10;- 可独立验收的产品需求"></textarea>
+            <textarea id="specText" placeholder="# 产品：示例产品&#10;## 任务目标&#10;描述目标用户和要解决的问题&#10;## 功能模块&#10;### 模块名称&#10;- 可独立验收的产品需求"></textarea>
             <button type="button" id="readWorkspaceSpec" hidden>读取工作区设计规格</button>
             <div class="spec-entry-foot">
               <span class="hint">更换产品只需更换规格文本，无需修改工作流代码。</span>
@@ -1323,15 +1323,15 @@
       <div class="pane" id="pane-workspace">
         <div class="workspace">
           <section class="workspace-main">
-            <div class="workspace-project-head"><div><h2 id="workspaceProjectName">选择一个项目</h2><p id="workspaceProjectMeta">创建项目后，可在项目内持续对话并管理资料</p></div><span class="context-count" id="contextCount">0 个上下文文件</span></div>
+            <div class="workspace-project-head"><div><h2 id="workspaceProjectName">选择一个任务</h2><p id="workspaceProjectMeta">创建任务后，可在任务内持续对话并管理资料</p></div><span class="context-count" id="contextCount">0 个上下文文件</span></div>
             <div class="workspace-files">
-            <div class="file-head"><span>项目文件</span><span id="fileCount">0</span></div>
+            <div class="file-head"><span>任务文件</span><span id="fileCount">0</span></div>
             <div class="file-add"><input id="fileName" type="text" placeholder="文件名，如 notes.md"><button id="addTextFileBtn">新建文本</button><button id="uploadFileBtn">上传文件</button><input id="filePicker" type="file" hidden multiple></div>
-            <div class="file-list" id="fileList"><div class="hint">先创建或选择一个项目</div></div>
-            <div class="workspace-note">勾选文件后，发送消息时只会把这些文件内容附加给已配置的模型。本地保存的项目不会自动上传。</div>
+            <div class="file-list" id="fileList"><div class="hint">先创建或选择一个任务</div></div>
+            <div class="workspace-note">勾选文件后，发送消息时只会把这些文件内容附加给已配置的模型。本地保存的任务不会自动上传。</div>
             </div>
-            <div class="workspace-chat" id="workspaceChat"><div class="chat-welcome"><b>项目对话</b><span>在这里讨论需求、代码或开发计划。你可以从上方勾选文件，作为本次对话的参考资料。</span></div></div>
-            <div class="chat-compose"><textarea id="chatInput" placeholder="向项目助手提问…（Ctrl / ⌘ + Enter 发送）"></textarea><div class="chat-compose-foot"><span class="hint" id="chatStatus">选择项目后开始对话</span><button class="primary" id="sendChatBtn" disabled>发送</button></div></div>
+            <div class="workspace-chat" id="workspaceChat"><div class="chat-welcome"><b>任务对话</b><span>在这里讨论需求、代码或开发计划。你可以从上方勾选文件，作为本次对话的参考资料。</span></div></div>
+            <div class="chat-compose"><textarea id="chatInput" placeholder="向任务助手提问…（Ctrl / ⌘ + Enter 发送）"></textarea><div class="chat-compose-foot"><span class="hint" id="chatStatus">选择任务后开始对话</span><button class="primary" id="sendChatBtn" disabled>发送</button></div></div>
           </section>
         </div>
       </div>
@@ -1369,7 +1369,7 @@ const state = {
   events: [], planDiff: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
-  // 参会角色：roles 是项目显式选定的 key；rolesImplicit 表示这项目根本没有 roles 字段
+  // 参会专家：roles 是项目显式选定的 key；rolesImplicit 表示这项目根本没有 roles 字段
   // （老存档），此时按目录里的默认四角色显示，但不算「用户选过」。
   // customRoles 是项目自己的角色定义（名字 + 职责）：目录里没有的视角，得让用户自己写。
   roles: [], rolesImplicit: false, roleCatalog: [], defaultRoles: [], customRoles: [],
@@ -1743,7 +1743,7 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
   const key = workflowKey(kind);
   let answer = container.querySelector("[data-workflow-answer]")?.value || "";
   const allowTests = container.querySelector("[data-workflow-tests]")?.checked || false;
-  if (allowTests && session?.state.waiting_for_tests && !answer.trim()) answer = "允许执行项目命令和测试";
+  if (allowTests && session?.state.waiting_for_tests && !answer.trim()) answer = "允许执行任务命令和测试";
   const progress = container.querySelector("[data-workflow-error]");
   let retryPublish = Boolean(session?.publish_error);
   let retryStage = session ? Boolean(canRetryWorkflowStage(session.state)) : false;
@@ -1754,7 +1754,7 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       localStorage.setItem(key, session.id);
     } else if (!session) {
       const id = localStorage.getItem(key);
-      if (!id) throw new Error("当前项目没有已保存的会话。");
+      if (!id) throw new Error("当前任务没有已保存的会话。");
       session = await api("/api/workflow-session?id=" + encodeURIComponent(id));
       if (key === workflowKey(kind) && container.isConnected) showWorkflowSession(container, session);
       return;
@@ -1817,7 +1817,7 @@ function requireWorkspace() {
   if (state.project?.workspace_path) return true;
   $("#sidebarProjectCreate").classList.add("on");
   $("#workspacePath").focus();
-  logEvent("warn", "project", "工作区", "请选择或新建本地项目目录后继续。");
+  logEvent("warn", "project", "工作区", "请选择或新建本地目录后继续。");
   setLogExpanded(true);
   return false;
 }
@@ -1832,14 +1832,14 @@ function showDeliveryStart() {
   }
   container.hidden = false;
   container.innerHTML = '<div class="card"><h4>执行与独立审查</h4>' +
-    '<p>项目命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任项目代码。</p>' +
+    '<p>任务命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任要执行的代码。</p>' +
     '<label><input type="checkbox" data-workflow-tests> 允许运行构建、启动和测试命令</label>' +
     '<div class="idea-actions"><button type="button" class="primary" data-start-delivery>开始新的执行</button>' +
     '<button type="button" data-resume-delivery>查看已有执行</button></div><p data-workflow-error role="status"></p></div>';
   container.onclick = event => {
     if (event.target.closest("[data-resume-delivery]")) {
       if (!localStorage.getItem(workflowKey("delivery"))) {
-        container.querySelector("[data-workflow-error]").textContent = "当前项目没有已保存的执行。";
+        container.querySelector("[data-workflow-error]").textContent = "当前任务没有已保存的执行。";
         return;
       }
       driveWorkflow("delivery", container);
@@ -1926,7 +1926,7 @@ $("#wfToggle").onclick = () => {
 };
 ["granularity", "strategy", "maxParallel", "wipLimit", "autoReview"].forEach(id => $("#" + id).addEventListener("change", updateWfSummary));
 
-/* ---------------- M4 项目类型模板 ---------------- */
+/* ---------------- M4 任务类型模板 ---------------- */
 let strategyList = [];
 
 async function loadTemplates(strategies) {
@@ -1959,14 +1959,14 @@ function selectTemplate(key) {
   document.querySelectorAll("#templateChips [data-tpl]").forEach(c => c.classList.toggle("on", c.dataset.tpl === key));
   renderTplHint();
   updateWfSummary();
-  logEvent("info", "template", "切换", `已应用项目模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
+  logEvent("info", "template", "切换", `已应用任务模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
 }
 
 function renderTplHint() {
   const el = $("#tplHint");
   if (!el) return;
   const t = (state.templates || []).find(x => x.key === state.templateKey);
-  if (!t) { el.textContent = "选一个项目类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。"; return; }
+  if (!t) { el.textContent = "选一个任务类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。"; return; }
   const st = t.stages || {};
   el.textContent = `${t.description || ""}（收敛：${st.converge === false ? "跳过" : "开启"}｜闸门：${(t.gates || []).join("/") || "—"}）`;
 }
@@ -2090,10 +2090,10 @@ async function makeIdeaDraft(proposal, standalone) {
   standalone = standalone === true;
   const status = $("#ideaDraftStatus");
   if (!idea) { status.textContent = "先写一句你想做什么。"; $("#ideaText").focus(); return; }
-  // 参会角色没定就直接开会，等于让系统替用户决定「该由谁来看这件事」。
+  // 参会专家没定就直接开会，等于让系统替用户决定「该由谁来看这件事」。
   // 先让他选，别等 20 秒后拿回一份四个陌生人开的会。
   if (state.project && !state.roles.length && !state.rolesImplicit) {
-    status.textContent = "这个项目还没定参会角色：先选 2–6 位，再开始讨论。";
+    status.textContent = "这个任务还没定参会专家：先选 2–6 位，再开始讨论。";
     openRolePicker();
     return;
   }
@@ -2101,12 +2101,12 @@ async function makeIdeaDraft(proposal, standalone) {
   ideaDrafting = true;
   $("#makeDraftBtn").disabled = true;
   $("#debateDraftBtn").disabled = true;
-  const who = (state.roles.length ? state.roles : state.defaultRoles).map(roleName).join("、") || "参会角色";
+  const who = (state.roles.length ? state.roles : state.defaultRoles).map(roleName).join("、") || "参会专家";
   status.textContent = proposal
     ? "已选定方案，正在按该方案重新生成规格…（约 10 秒）"
     : standalone
       ? who + " 正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
-      : "正在组织多角色讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
+      : "正在组织多位专家讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
   try {
     const data = await api("/api/draft-spec", {idea, proposal, project_id: state.project?.id || undefined, template: state.templateKey || undefined});
     ideaDraftBase = data.draft_markdown || "";
@@ -2139,7 +2139,7 @@ async function makeIdeaDraft(proposal, standalone) {
     $("#ideaConfirmCheck").disabled = false;
     $("#ideaRunBtn").disabled = true;
     status.textContent = standalone
-      ? "已生成：下方可依次查看各角色的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
+      ? "已生成：下方可依次查看各专家的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
       : "规格已生成。核对下方模块与需求，勾选确认后进入任务分解。";
     scheduleEntrySave();
   } catch (e) {
@@ -2160,7 +2160,7 @@ function renderTraceBar() {
   const calls = Array.isArray(t.llm_calls) ? t.llm_calls : [];
   const total = calls.reduce((s, c) => s + (c.duration_ms || 0), 0);
   const failed = calls.filter(c => c.ok === false).length;
-  const stageName = {idea_to_spec: "想法→讨论→规格", decompose_orchestrate: "分解·编排", project_chat: "项目问答"}[t.stage] || t.stage || "";
+  const stageName = {idea_to_spec: "想法→讨论→规格", decompose_orchestrate: "分解·编排", project_chat: "任务问答"}[t.stage] || t.stage || "";
   const parts = ["<b>链路追踪</b>", "<span class=\"tt\">#" + esc(t.trace_id || "") + "</span>"];
   if (stageName) parts.push("<span class=\"tt\">" + esc(stageName) + "</span>");
   if (calls.length) parts.push("<span class=\"tt\">模型调用 " + calls.length + " 次 · 合计 " + fmt(total) + (failed ? " · 失败 " + failed : "") + "</span>");
@@ -2458,7 +2458,7 @@ function renderDiscussion(d, selected) {
   const sumItem = (n, label, cls) => n
     ? "<span class=\"dp-sum-item" + (cls ? " " + cls : "") + "\"><b>" + n + "</b><span>" + label + "</span></span>" : "";
   const overview = "<div class=\"dp-sum\">" +
-    sumItem((d.discussion || []).length, "角色") + sumItem(pointN, "独立观点") +
+    sumItem((d.discussion || []).length, "专家") + sumItem(pointN, "独立观点") +
     sumItem(stAll.points || 0, "决策点") + sumItem(stAll.agreed || 0, "已了结", "ok") +
     sumItem(stAll.deferred || 0, "待定", "warn") + sumItem(stAll.dissent || 0, "带分歧", "warn") +
     sumItem(stAll.ruled || 0, "已裁决", "warn") + sumItem(stAll.open || 0, "未了结", "bad") +
@@ -2474,9 +2474,9 @@ function renderDiscussion(d, selected) {
     : "";
   // 过程类（发言 / 互评 / 评价 / 回应）默认收起：它们篇幅最长、但结论已经体现在决策点和方案里。
   // 默认展开的只有"要你判断的"：待你决定、决策点、方案、收敛、你的取舍、未决问题。
-  addStage("views", "独立发言 · 各角色各说各的", "",
-    (d.discussion || []).length + " 角色 · " + pointN + " 条观点",
-    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">参会角色由本项目决定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
+  addStage("views", "独立发言 · 各专家各说各的", "",
+    (d.discussion || []).length + " 专家 · " + pointN + " 条观点",
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">参会专家由本任务决定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
   if (ledgerSec) addStage("ledger", "决策点与逐点表决", ledgerSec.badge, ledgerSec.meta, ledgerSec.body, true);
   // 交锋卡紧跟在决策点后面：先看"哪些点定了"，再看"没定的那些是怎么吵的"。
   roundStages.forEach(r => addStage(r.slug, r.title, r.badge, r.meta, r.body, r.open));
@@ -3724,14 +3724,14 @@ async function loadWorkflowHistory() {
   try {
     const {sessions} = await api("/api/workflow-history?id=" + encodeURIComponent(pid));
     if (pid !== state.project?.id) return;
-    box.innerHTML = '<h4>项目交付过程</h4><p>这里记录真实的需求和交付会话。演练记录可在下方运行复盘查看。</p>' +
+    box.innerHTML = '<h4>任务交付过程</h4><p>这里记录真实的需求和交付会话。演练记录可在下方运行复盘查看。</p>' +
       (sessions.length ? '<label>工作流会话 <select data-session-id>' + sessions.map(item =>
         '<option value="' + esc(item.id) + '">' + esc([
           item.kind === "requirements" ? "需求分析" : "执行与交付",
           workflowLabels[item.status] || (item.status === "publish" ? "等待写回" : item.status),
           item.spec_version?.slice(0, 12), formatLocalTime(item.updated_at)
         ].filter(Boolean).join(" · ")) + '</option>').join("") + '</select></label> ' +
-        '<button type="button" data-show-session>查看会话</button><div data-session-detail></div>' : '<p>当前项目还没有工作流会话。</p>');
+        '<button type="button" data-show-session>查看会话</button><div data-session-detail></div>' : '<p>当前任务还没有工作流会话。</p>');
     const button = box.querySelector("[data-show-session]");
     if (!button) return;
     button.onclick = async () => {
@@ -3810,7 +3810,7 @@ function renderRunMetrics(review) {
 
 /* ---------------- M3 可视化：Span 瀑布 / 甘特双条 / DAG 热力 ---------------- */
 const STAGE_COLOR = {idea:"#7c5cff", converge:"#5b8def", discussion:"#5b8def", parse:"#0f9d8f", decompose:"#2f6fed", quality:"#8a6d3b", orchestrate:"#c2761b", execute:"#3a7d44", replan:"#d64541", chat:"#0f9d8f"};
-const STAGE_ZH = {idea:"想法生成", converge:"二轮收敛", discussion:"多体讨论", parse:"规格解析", decompose:"任务分解", quality:"质量校验", orchestrate:"任务编排", execute:"执行推进", replan:"动态重排", chat:"项目问答"};
+const STAGE_ZH = {idea:"想法生成", converge:"二轮收敛", discussion:"多体讨论", parse:"规格解析", decompose:"任务分解", quality:"质量校验", orchestrate:"任务编排", execute:"执行推进", replan:"动态重排", chat:"任务问答"};
 const ACTOR_ZH = {system:"系统", human:"人工", "spec-parser":"解析器", "pm-agent":"PM", orchestrator:"编排器", executor:"执行器", quality:"质检"};
 
 function fmtDur(ms) {
@@ -4515,11 +4515,11 @@ function renderEntryScope() {
   $("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path);
   if (state.project) {
     box.className = "entry-scope";
-    box.innerHTML = "<b>当前项目：" + esc(state.project.name) + "</b><span class=\"scope-tip\">" +
-      esc(state.project.workspace_path || "此项目尚未绑定本地目录。可通过左侧「新建项目」打开绑定表单。") + "</span>";
+    box.innerHTML = "<b>当前任务：" + esc(state.project.name) + "</b><span class=\"scope-tip\">" +
+      esc(state.project.workspace_path || "此任务尚未绑定本地目录。可通过左侧「新建任务」打开绑定表单。") + "</span>";
   } else {
     box.className = "entry-scope warn";
-    box.innerHTML = "<b>未选择项目</b><span class=\"scope-tip\">打开或新建本地工作区后可以进行需求分析和产品交付。</span>";
+    box.innerHTML = "<b>未选择任务</b><span class=\"scope-tip\">打开或新建本地工作区后可以进行需求分析和产品交付。</span>";
   }
 }
 
@@ -4588,14 +4588,14 @@ function restoreEntry(entry) {
     $("#ideaDraftPreview").innerHTML = renderIdeaPreview(ideaDraftPreviewData);
     $("#ideaDraftPanel").hidden = false;
     $("#ideaQuestions").hidden = false;
-    $("#ideaQuestions").innerHTML = "<b>已恢复这个项目上次的规格草稿</b><div>核对模块与需求，确认后直接进入任务分解。</div>";
+    $("#ideaQuestions").innerHTML = "<b>已恢复这个任务上次的规格草稿</b><div>核对模块与需求，确认后直接进入任务分解。</div>";
     $("#ideaConfirmCheck").disabled = false;
     if (e.discussion && typeof e.discussion === "object") {
       ideaDiscussionData = e.discussion;
       ideaSelectedProposal = typeof e.selected_proposal === "string" ? e.selected_proposal : "";
       renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
     }
-    $("#ideaDraftStatus").textContent = "已恢复「" + (state.project ? state.project.name : "当前项目") + "」的草稿。";
+    $("#ideaDraftStatus").textContent = "已恢复「" + (state.project ? state.project.name : "当前任务") + "」的草稿。";
     lastTrace = e.last_trace || null;
     lastRunTrace = e.last_run_trace || null;
     renderTraceBar();
@@ -4622,14 +4622,14 @@ async function loadProjects() {
 }
 function renderProjectList() {
   const box = $("#projectList");
-  if (!state.projects.length) { box.innerHTML = '<div class="sidebar-empty">还没有项目。点击上方“新建项目”开始。</div>'; return; }
-  box.innerHTML = state.projects.map(p => `<div class="project-row"><button type="button" class="project-item ${state.project?.id === p.id ? "on" : ""}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>更新于 ${esc(formatLocalTime(p.updated_at))}</small></button><button type="button" class="project-delete" data-id="${esc(p.id)}" aria-label="${esc("删除项目 " + p.name)}">删除</button></div>`).join("");
+  if (!state.projects.length) { box.innerHTML = '<div class="sidebar-empty">还没有任务。点击上方“新建任务”开始。</div>'; return; }
+  box.innerHTML = state.projects.map(p => `<div class="project-row"><button type="button" class="project-item ${state.project?.id === p.id ? "on" : ""}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>更新于 ${esc(formatLocalTime(p.updated_at))}</small></button><button type="button" class="project-delete" data-id="${esc(p.id)}" aria-label="${esc("删除任务 " + p.name)}">删除</button></div>`).join("");
   box.querySelectorAll(".project-item").forEach(b => b.onclick = () => openProject(b.dataset.id, {showWorkflow: true}));
   box.querySelectorAll(".project-delete").forEach(b => b.onclick = () => deleteProject(b));
   renderEntryScope();
   renderRoleList();
 }
-/* ---------------- 参会角色（多体讨论的与会者） ---------------- */
+/* ---------------- 参会专家（多体讨论的与会者） ---------------- */
 // 角色是项目级的：同一套系统给「校园二手交易」和「医院随访」开会，该请的人不一样。
 // 所以它既不是全局配置，也不该藏进设置页——放在侧栏项目列表上面，
 // 让「这个项目由谁来看」和「这个项目叫什么」一样显眼。
@@ -4666,22 +4666,22 @@ function roleDuty(key) {
 function renderRoleList() {
   const box = $("#roleList");
   if (!box) return;
-  if (!state.project) { box.innerHTML = '<div class="sidebar-empty">先选择项目</div>'; return; }
+  if (!state.project) { box.innerHTML = '<div class="sidebar-empty">先选择任务</div>'; return; }
   // 显式空（新项目还没选）和「老存档没有这个字段」是两件事：
   // 前者要显示「还没选」并引导去选，后者把系统默认四角色摆出来并标「默认」。
   if (!state.roles.length && !state.rolesImplicit) {
-    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会角色</button>';
+    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会专家</button>';
     $("#roleListPick").onclick = () => openRolePicker();
     return;
   }
   const keys = state.roles.length ? state.roles : state.defaultRoles;
   if (!keys.length) {
-    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会角色</button>';
+    box.innerHTML = '<button type="button" class="role-chip pick" id="roleListPick">＋ 还没选参会专家</button>';
     $("#roleListPick").onclick = () => openRolePicker();
     return;
   }
   const chips = keys.map(k => {
-    // 自定义角色的职责写在 title 上：侧栏放不下整句，但鼠标停一下能看见「这个人盯什么」。
+    // 自定义专家的职责写在 title 上：侧栏放不下整句，但鼠标停一下能看见「这个人盯什么」。
     const custom = state.customRoles.some(r => r.key === k);
     const duty = custom ? roleDuty(k) : "";
     return '<span class="role-chip' + (state.roles.length ? "" : " def") + (custom ? " custom" : "") + '"' +
@@ -4713,10 +4713,10 @@ function bindRoleModal() {
   });
 }
 function openRolePicker() {
-  if (!state.project) { alert("先选择或新建一个项目，再设置参会角色。"); return; }
+  if (!state.project) { alert("先选择或新建一个任务，再设置参会专家。"); return; }
   bindRoleModal();
   closeRoleEditor();
-  // 新建项目 roles 为空：不预选任何人，逼用户看一眼「请谁」再决定。
+  // 新建任务 roles 为空：不预选任何人，逼用户看一眼「请谁」再决定。
   // 老存档没有 roles 字段：预填默认四角色，用户改起来省事。
   roleDraft = state.roles.length ? state.roles.slice() : (state.rolesImplicit ? state.defaultRoles.slice() : []);
   renderRoleGrid();
@@ -4760,7 +4760,7 @@ function renderRoleGrid() {
   $("#roleCount").innerHTML = n < min
     ? "已选 <b>" + n + "</b> 位，至少还要再选 <b>" + (min - n) + "</b> 位"
     : "已选 <b>" + n + "</b> 位" + (customCount ? "（含自定义 " + customCount + " 位）" : "") +
-      " · 每位角色每轮各 1 次独立调用，共 " + n * 3 + " 次左右";
+      " · 每位专家每轮各 1 次独立调用，共 " + n * 3 + " 次左右";
   $("#roleSaveBtn").disabled = n < min;
 }
 function toggleRole(key) {
@@ -4769,7 +4769,7 @@ function toggleRole(key) {
   else if (roleDraft.length < state.roleBounds.max) roleDraft.push(key);
   renderRoleGrid();
 }
-/* —— 自定义角色：名字 + 职责 —— */
+/* —— 自定义专家：名字 + 职责 —— */
 // 职责必填不是形式主义：它会被拼成这位角色的发言立场（roles.stance_for）。
 // 留空的话，模型只知道「有个叫店长的人在场」，说的话跟默认角色没区别——
 // 界面上看不出来，用户只会觉得「加了个角色，一点用都没有」。
@@ -4801,13 +4801,13 @@ function commitRole() {
   if (!name) { tip.textContent = "给它起个名字——讨论记录里要用这个名字称呼发言人。"; return; }
   if (!duty) { tip.textContent = "写一句它上班时盯什么，比如「只关心早高峰人手够不够、排队多长」。"; return; }
   const clash = allRoles().find(r => r.key !== roleEditKey && r.name === name);
-  if (clash) { tip.textContent = "已经有叫「" + name + "」的角色了，换个名字，或者直接选它。"; return; }
+  if (clash) { tip.textContent = "已经有叫「" + name + "」的专家了，换个名字，或者直接选它。"; return; }
   if (roleEditKey) {
     const item = state.customRoles.find(r => r.key === roleEditKey);
     if (item) { item.name = name; item.duty = duty; }
   } else {
     if (state.customRoles.length >= state.maxCustom) {
-      tip.textContent = "最多 " + state.maxCustom + " 个自定义角色，先删掉一个不用的。";
+      tip.textContent = "最多 " + state.maxCustom + " 位自定义专家，先删掉一个不用的。";
       return;
     }
     const key = newCustomKey();
@@ -4821,7 +4821,7 @@ function commitRole() {
 function deleteCustomRole(key) {
   const item = state.customRoles.find(r => r.key === key);
   if (!item) return;
-  if (!window.confirm("删除自定义角色「" + item.name + "」？已选的也会一并移除。")) return;
+  if (!window.confirm("删除自定义专家「" + item.name + "」？已选的也会一并移除。")) return;
   state.customRoles = state.customRoles.filter(r => r.key !== key);
   roleDraft = roleDraft.filter(k => k !== key);
   if (roleEditKey === key) closeRoleEditor();
@@ -4839,14 +4839,14 @@ async function saveRoles() {
   renderRoleList();
   $("#roleModal").hidden = true;
   closeRoleEditor();
-  $("#ideaDraftStatus").textContent = "参会角色：" + state.roles.map(roleName).join("、") + "。写一句想法，这几位会各自独立发言。";
+  $("#ideaDraftStatus").textContent = "参会专家：" + state.roles.map(roleName).join("、") + "。写一句想法，这几位会各自独立发言。";
   await flushEntrySave();
 }
 async function deleteProject(button) {
   const id = button.dataset.id;
   const project = state.projects.find(p => p.id === id);
   if (!project) return;
-  if (!window.confirm(`删除项目「${project.name}」？项目将从列表移除，平台记录会归档，本地工作区及其文件会保留。`)) return;
+  if (!window.confirm(`删除任务「${project.name}」？任务将从列表移除，平台记录会归档，本地工作区及其文件会保留。`)) return;
   button.disabled = true;
   try {
     await api("/api/project/delete", {project_id: id});
@@ -4925,7 +4925,7 @@ async function openProject(id, {showWorkflow = false} = {}) {
     state.project = data; state.selectedContext = new Set();
     const entryRoles = data.entry && Array.isArray(data.entry.roles) ? data.entry.roles.filter(k => typeof k === "string") : [];
     state.roles = entryRoles;
-    // 自定义角色定义跟着项目走：换个项目就不该看见上一个项目加的人。
+    // 自定义专家定义跟着项目走：换个项目就不该看见上一个项目加的人。
     state.customRoles = (data.entry && Array.isArray(data.entry.custom_roles) ? data.entry.custom_roles : [])
       .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
       .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : ""}));
@@ -4938,10 +4938,10 @@ async function openProject(id, {showWorkflow = false} = {}) {
     restoreEntry(data.entry);
     if (showWorkflow) switchTab(state.plan ? "plan" : "spec");
     loadRuns();
-    // 新项目第一步就是选参会角色：不选就没法开会，别让用户先写一堆再被告知不行。
+    // 新项目第一步就是选参会专家：不选就没法开会，别让用户先写一堆再被告知不行。
     if (!state.roles.length && !state.rolesImplicit) {
       openRolePicker();
-      $("#ideaDraftStatus").textContent = "这个项目还没定参会角色：先选 2–6 位，再写想法。";
+      $("#ideaDraftStatus").textContent = "这个任务还没定参会专家：先选 2–6 位，再写想法。";
     }
   } catch (e) {
     $("#chatStatus").textContent = e.message;
@@ -4968,7 +4968,7 @@ async function saveWorkflow() {
   };
   try {
     await api("/api/project/workflow", {project_id: state.project.id, workflow: wf});
-    logEvent("info", "project", "保存", `工作流状态已存入项目「${state.project.name}」`);
+    logEvent("info", "project", "保存", `工作流状态已存入任务「${state.project.name}」`);
   } catch (e) { logEvent("warn", "project", "保存", "未能保存工作流状态：" + e.message); }
 }
 
@@ -5022,8 +5022,8 @@ function renderProject() {
 function updateContextCount() { const n = state.selectedContext.size; $("#contextCount").textContent = `${n} 个上下文文件`; }
 function renderChat(messages) {
   const box = $("#workspaceChat");
-  if (!messages.length) { box.innerHTML = '<div class="chat-welcome"><b>开始这个项目的第一次对话</b><span>历史会跟随项目保存在本机。只有勾选的文件会作为本轮上下文发送给模型。</span></div>'; }
-  else { box.innerHTML = messages.map(m => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}"><small>${m.role === "user" ? "你" : "项目助手"}${m.context_files && m.context_files.length ? " · 参考：" + esc(m.context_files.join("、")) : ""}</small>${esc(m.content)}</div>`).join(""); }
+  if (!messages.length) { box.innerHTML = '<div class="chat-welcome"><b>开始这个任务的第一次对话</b><span>历史会跟随任务保存在本机。只有勾选的文件会作为本轮上下文发送给模型。</span></div>'; }
+  else { box.innerHTML = messages.map(m => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}"><small>${m.role === "user" ? "你" : "任务助手"}${m.context_files && m.context_files.length ? " · 参考：" + esc(m.context_files.join("、")) : ""}</small>${esc(m.content)}</div>`).join(""); }
   box.scrollTop = box.scrollHeight;
 }
 async function previewFile(name) {
@@ -5031,7 +5031,7 @@ async function previewFile(name) {
   catch (e) { alert(e.message); }
 }
 async function saveProjectFile(name, content) {
-  if (!state.project) { alert("请先创建或选择一个项目"); return; }
+  if (!state.project) { alert("请先创建或选择一个任务"); return; }
   const projectId = state.project.id;
   const data = await api("/api/project/files", {project_id:projectId, name, content});
   if (state.project?.id === projectId) { state.project = data.project; renderProject(); }
@@ -5044,7 +5044,7 @@ async function createTextFile() {
 }
 async function uploadFiles() {
   const picker = $("#filePicker"), files = [...(picker.files || [])];
-  if (!state.project) { alert("请先创建或选择一个项目"); picker.value = ""; return; }
+  if (!state.project) { alert("请先创建或选择一个任务"); picker.value = ""; return; }
   const supported = /\.(md|txt|json|py|html|css|js|ts|tsx|jsx|yml|yaml|xml|csv|log|toml|ini|java|c|cpp|h|sql|sh|bat)$/i;
   for (const file of files) {
     if (file.size > 1_000_000) { alert(`${file.name} 超过 1 MB，已跳过`); continue; }
@@ -5055,7 +5055,7 @@ async function uploadFiles() {
 }
 function updateChatButton() {
   $("#sendChatBtn").disabled = !state.project || state.chatBusy || !$("#chatInput").value.trim();
-  $("#chatStatus").textContent = state.project ? (state.chatBusy ? "正在生成回复…" : "仅发送消息和已勾选文件内容") : "选择项目后开始对话";
+  $("#chatStatus").textContent = state.project ? (state.chatBusy ? "正在生成回复…" : "仅发送消息和已勾选文件内容") : "选择任务后开始对话";
 }
 async function sendProjectMessage() {
   if (!state.project || state.chatBusy) return;
@@ -5078,15 +5078,15 @@ async function sendProjectMessage() {
 <div class="role-modal" id="roleModal" hidden>
   <div class="role-dialog" role="dialog" aria-modal="true" aria-labelledby="roleDialogTitle">
     <div class="role-dialog-head">
-      <h3 id="roleDialogTitle">先定谁来吵</h3>
-      <p>参会角色决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。
-        目录里没有的视角（食堂档口阿姨、实验室管理员）点「新增角色」自己加一个，写清它上班时盯什么——
+      <h3 id="roleDialogTitle">先定请哪些专家</h3>
+      <p>参会专家决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。
+        目录里没有的视角（食堂档口阿姨、实验室管理员）点「新增专家」自己加一个，写清它上班时盯什么——
         那句话会直接变成它的发言立场。至少 2 位，最多 6 位；每多一位，每轮多一次独立模型调用。</p>
     </div>
     <div class="role-grid" id="roleGrid"></div>
     <div class="role-editor" id="roleEditor" hidden>
       <div class="role-editor-fields">
-        <label>角色名称
+        <label>专家名称
           <input type="text" id="roleEditorName" maxlength="20" placeholder="例如：食堂档口阿姨" autocomplete="off">
         </label>
         <label>它负责盯什么（必填，会写进讨论提示词）
@@ -5097,11 +5097,11 @@ async function sendProjectMessage() {
       <div class="role-editor-foot">
         <span class="role-editor-tip" id="roleEditorTip"></span>
         <button type="button" id="roleEditCancelBtn">取消</button>
-        <button type="button" class="primary" id="roleEditSaveBtn">保存这个角色</button>
+        <button type="button" class="primary" id="roleEditSaveBtn">保存这位专家</button>
       </div>
     </div>
     <div class="role-dialog-foot">
-      <button type="button" class="role-add" id="roleAddBtn">＋ 新增角色</button>
+      <button type="button" class="role-add" id="roleAddBtn">＋ 新增专家</button>
       <span class="role-count" id="roleCount"></span>
       <button type="button" id="roleCancelBtn">取消</button>
       <button type="button" class="primary" id="roleSaveBtn">用这几位开会</button>

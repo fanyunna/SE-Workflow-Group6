@@ -183,7 +183,14 @@ class QuestionRulesTest(unittest.TestCase):
     def test_missing_goal_is_blocking(self):
         spec = parse_spec("# 产品：示例\n\n## 功能模块\n\n### A\n- 做一件事\n")
         targets = [q.target for q in spec.questions if q.severity == "blocking"]
-        self.assertIn("项目目标", targets)
+        self.assertIn("任务目标", targets)
+
+    def test_goal_section_accepts_both_titles(self):
+        # 术语从「项目目标」改成「任务目标」，历史规格里的旧标题必须继续认——
+        # 只认新名字，老存档的目标章节会整块读不出来（目标缺失 → 优先级没有依据）。
+        for title in ("任务目标", "项目目标"):
+            spec = parse_spec(f"# 产品：示例\n\n## {title}\n能预约\n\n## 功能模块\n\n### A\n- 做一件事\n")
+            self.assertEqual(spec.goal, "能预约", title)
 
     def test_vague_wording_is_flagged(self):
         spec = parse_spec("# 产品：示例\n\n## 项目目标\n做个东西。\n\n## 功能模块\n\n### A\n- 支持导出等\n")

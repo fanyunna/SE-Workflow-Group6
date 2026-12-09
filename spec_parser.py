@@ -24,7 +24,9 @@ SECTION_KEYS = {
     "non_functional": ("非功能要求", "非功能需求", "非功能", "性能与安全", "质量要求", "non-functional"),
     "constraints": ("约束", "技术约束", "限制", "constraints"),
     "acceptance": ("验收条件", "验收标准", "acceptance"),
-    "goal": ("项目目标", "目标", "背景", "goal", "背景与目标"),
+    # 「任务目标」是现在的叫法，「项目目标」是历史规格里的章节名：两个都得认，
+    # 否则改个称呼，老存档的目标章节就整块读不出来（目标缺失 → 优先级没有依据）。
+    "goal": ("任务目标", "项目目标", "目标", "背景", "goal", "背景与目标"),
     "modules": ("功能模块", "功能需求", "模块", "功能", "需求", "modules", "features"),
 }
 
@@ -537,7 +539,7 @@ def _build_questions(spec: DesignSpec, notes: Optional[Dict[str, Any]] = None) -
         qs.append(Question(q_id=f"Q-{n:02d}", target=target, question=question, severity=severity))
 
     if not spec.goal:
-        add("项目目标", "规格里没有写项目目标，任务分解缺少优先级依据，请补充一句话目标。", "blocking")
+        add("任务目标", "规格里没有写任务目标，任务分解缺少优先级依据，请补充一句话目标。", "blocking")
     if not spec.requirements:
         add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 功能模块 / ### 模块名 / - 需求」结构。", "blocking")
     unknown = [s for s in ((notes or {}).get("unknown_sections") or []) if s]
@@ -545,7 +547,7 @@ def _build_questions(spec: DesignSpec, notes: Optional[Dict[str, Any]] = None) -
         add(
             "章节结构",
             "以下章节不在模板章节内，内容未纳入解析：" + "、".join(unknown)
-            + "。若其中含需求，请改挂到「项目目标 / 功能模块 / 非功能要求 / 约束 / 验收条件」下。",
+            + "。若其中含需求，请改挂到「任务目标 / 功能模块 / 非功能要求 / 约束 / 验收条件」下。",
         )
     for m in spec.modules:
         if not m.requirement_ids:
