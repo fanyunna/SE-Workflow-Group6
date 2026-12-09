@@ -355,6 +355,18 @@
   .idea-panel textarea{min-height:78px;height:78px;font-family:inherit}
   .idea-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
   .idea-action-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  /* 想法细化：勾选项。默认收起，只有点了才展开——想法已经写清楚的人不该被一堆选项挡路。 */
+  .idea-refine{margin-top:6px}
+  .idea-refine>button{background:none;border:none;padding:0;font-size:12px;color:var(--accent);cursor:pointer}
+  .idea-refine>button:hover{text-decoration:underline}
+  .choice-list{margin-top:8px;padding:12px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .choice-grp+.choice-grp{margin-top:10px}
+  .choice-grp>h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:#5b6779}
+  .choice-opts{display:flex;flex-wrap:wrap;gap:6px}
+  .choice-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:9px;border-top:1px dashed #e2e7f0}
+  .choice-foot .hint{flex:1 1 auto;min-width:0}
+  .choice-foot button{background:none;border:none;padding:0;font-size:11.5px;color:#7c8799;cursor:pointer}
+  .choice-foot button:hover{color:var(--accent)}
   .task-table-wrap{overflow-x:auto}
   .task-table-wrap table{min-width:940px}
   .idea-draft{margin-top:16px;padding-top:14px;border-top:1px solid #e7ebf2}
@@ -1294,6 +1306,10 @@
           <div class="idea-panel" id="ideaPanel">
             <label for="ideaText">你想做什么？</label>
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
+            <div class="idea-refine" id="ideaRefine">
+              <button type="button" id="ideaRefineBtn">想法还比较粗？列几组选项让我勾</button>
+              <div class="choice-list" id="ideaChoices" hidden></div>
+            </div>
             <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「多专家辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="当前参会专家各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">多专家辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
             <section id="requirementsSession" aria-live="polite" hidden></section>
             <button id="resumeRequirements" type="button">继续已有需求会话</button>
@@ -1397,6 +1413,11 @@ const state = {
 let ideaDraftBase = "";
 let ideaDraftCurrent = "";
 let ideaDraftPreviewData = null;
+// 想法细化：选项来自 /api/idea-choices，只存用户亲手勾的那些。
+// 键与 questions 的 key 对齐（users/features/platform/scope），拼进 details 时按这个顺序。
+let ideaChoices = [];
+let ideaSelections = {};
+let ideaChoicesFor = "";
 let ideaDiscussionData = null;
 let ideaSelectedProposal = "";
 let ideaDrafting = false;
@@ -1849,11 +1870,121 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
   }
 }
 
+// ── 想法细化：一句话 → 勾几组选项，把想法说具体 ──────────────────────
+// 选项只按想法里的行业关键词给候选，一项都不勾也能直接开始。
+// 关键在顺序：勾选发生在讨论之前，所以走独立的轻接口，
+// 不能挂在 /api/draft-spec 上——那个要等讨论跑完（20–60 秒）才返回选项，
+// 用户就成了"先看一群人讨论完，再回头补需求"。
+async function loadIdeaChoices() {
+  const box = $("#ideaChoices");
+  if (!box.hidden) { box.hidden = true; return; }
+  const idea = $("#ideaText").value.trim();
+  if (idea.length < 3) {
+    $("#ideaDraftStatus").textContent = "先写一句你想做什么，再列选项。";
+    $("#ideaText").focus();
+    return;
+  }
+  if (!ideaChoices.length || ideaChoicesFor !== idea) {
+    const btn = $("#ideaRefineBtn");
+    btn.disabled = true;
+    btn.textContent = "正在列选项…";
+    try {
+      const data = await api("/api/idea-choices", {idea});
+      ideaChoices = data.choices || [];
+      ideaSelections = {};
+      ideaChoicesFor = idea;
+    } catch (e) {
+      $("#ideaDraftStatus").textContent = e.message;
+      return;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = box.hidden ? "想法还比较粗？列几组选项让我勾" : "收起选项";
+    }
+  }
+  box.hidden = !ideaChoices.length;
+  renderIdeaChoices();
+}
+
+function renderIdeaChoices() {
+  const box = $("#ideaChoices");
+  box.innerHTML = ideaChoices.map(q => {
+    const cur = ideaSelections[q.key];
+    const isOn = v => q.type === "multiple"
+      ? (Array.isArray(cur) && cur.indexOf(v) >= 0)
+      : cur === v;
+    const opts = (q.options || []).map(v =>
+      '<button type="button" class="chip' + (isOn(v) ? " on" : "") + '" data-ck="' + esc(q.key) +
+      '" data-cv="' + esc(v) + '">' + esc(v) + "</button>").join("");
+    return '<div class="choice-grp"><h4>' + esc(q.title || q.key) +
+      '</h4><div class="choice-opts">' + opts + "</div></div>";
+  }).join("") +
+    '<div class="choice-foot"><span class="hint">' + (choiceCount()
+      ? "已勾 " + choiceCount() + " 项，会按「目标 / 功能 / 约束」附在想法后面，讨论时专家都看得到"
+      : "一项不勾也能直接开始；勾了就等于替自己把想法补具体") +
+    '</span><button type="button" data-clear="1">清空</button></div>';
+  box.hidden = false;
+  box.querySelectorAll("[data-ck]").forEach(btn => {
+    btn.onclick = () => { toggleChoice(btn.dataset.ck, btn.dataset.cv); };
+  });
+  const clear = box.querySelector("[data-clear]");
+  if (clear) clear.onclick = () => { ideaSelections = {}; renderIdeaChoices(); };
+}
+
+function toggleChoice(key, value) {
+  const q = ideaChoices.find(x => x.key === key);
+  if (!q) return;
+  if (q.type === "multiple") {
+    const cur = Array.isArray(ideaSelections[key]) ? ideaSelections[key].slice() : [];
+    const at = cur.indexOf(value);
+    if (at >= 0) cur.splice(at, 1); else cur.push(value);
+    ideaSelections[key] = cur;
+  } else {
+    // 单选也要能取消：选错了只能清空全部的话，用户会干脆不去碰它。
+    ideaSelections[key] = ideaSelections[key] === value ? "" : value;
+  }
+  renderIdeaChoices();
+}
+
+function choiceValues(key) {
+  const v = ideaSelections[key];
+  const raw = Array.isArray(v) ? v : (v ? [v] : []);
+  // 「暂不确定」是给用户留的出口，不是需求内容，不能写进规格。
+  return raw.filter(x => x && x !== "暂不确定");
+}
+
+function choiceCount() {
+  return ideaChoices.reduce((n, q) => n + choiceValues(q.key).length, 0);
+}
+
+function ideaChoiceDetails(idea) {
+  // 想法改过就作废旧勾选：把 A 想法的勾选安到 B 上，比不勾更糟。
+  if (!ideaChoices.length || ideaChoicesFor !== idea) return "";
+  const lines = [];
+  const users = choiceValues("users");
+  const features = choiceValues("features");
+  if (users.length) lines.push("目标：主要给 " + users.join("、") + " 使用");
+  if (features.length) lines.push("功能：" + features.join("；"));
+  const constraints = [];
+  const platform = choiceValues("platform");
+  const scope = choiceValues("scope");
+  if (platform.length) constraints.push("首期平台 " + platform.join("、"));
+  if (scope.length) constraints.push("范围 " + scope.join("、"));
+  if (constraints.length) lines.push("约束：" + constraints.join("；"));
+  return lines.join("\n");
+}
+
+// 需求工作流只吃一段文本，勾选结果就按它能认的「目标/功能/约束：」前缀接上去。
+// 这样离线澄清不会再问一遍已经答过的（_offline_missing 认的就是这几个前缀）。
+function ideaWithChoices(idea) {
+  const details = ideaChoiceDetails(idea);
+  return details ? idea + "\n" + details : idea;
+}
+
 function startRequirements() {
   if (!requireWorkspace()) return;
   $("#ideaDraftPanel").hidden = true;
   return driveWorkflow("requirements", $("#requirementsSession"), null, {
-    idea:$("#ideaText").value.trim(), project_id:state.project?.id, template:state.templateKey,
+    idea: ideaWithChoices($("#ideaText").value.trim()), project_id:state.project?.id, template:state.templateKey,
     max_rounds:Number($("#issueRoundLimit").value),
   });
 }
@@ -2153,7 +2284,9 @@ async function makeIdeaDraft(proposal, standalone) {
       ? who + " 正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
       : "正在组织多位专家讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
   try {
-    const data = await api("/api/draft-spec", {idea, proposal, project_id: state.project?.id || undefined, template: state.templateKey || undefined});
+    // details 是用户在选项里亲手勾的那些，作为「用户补充」进主持人上下文；
+    // 没勾就是空串，行为和以前完全一致。
+    const data = await api("/api/draft-spec", {idea, details: ideaChoiceDetails(idea), proposal, project_id: state.project?.id || undefined, template: state.templateKey || undefined});
     ideaDraftBase = data.draft_markdown || "";
     ideaDraftCurrent = ideaDraftBase;
     ideaDraftPreviewData = data.preview || null;
@@ -4617,11 +4750,18 @@ $("#filePreview").onclick = e => { if (e.target.id === "filePreview") $("#filePr
 $("#ideaModeBtn").onclick = () => setEntryMode("idea");
 $("#specModeBtn").onclick = () => setEntryMode("spec");
 $("#makeDraftBtn").onclick = startRequirements;
+$("#ideaRefineBtn").onclick = loadIdeaChoices;
 $("#debateDraftBtn").onclick = () => makeIdeaDraft("", true);
 $("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
   ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
+  // 想法一改，针对旧想法列的选项就作废：留着它，勾选会被安到新想法上。
+  if (ideaChoices.length && ideaChoicesFor !== $("#ideaText").value.trim()) {
+    ideaChoices = []; ideaSelections = {}; ideaChoicesFor = "";
+    $("#ideaChoices").hidden = true; $("#ideaChoices").innerHTML = "";
+    $("#ideaRefineBtn").textContent = "想法还比较粗？列几组选项让我勾";
+  }
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaDraftPanel").hidden = true;
   $("#ideaConfirmCheck").checked = false;
@@ -4723,6 +4863,10 @@ function restoreEntry(entry) {
   $("#ideaDraftPreview").innerHTML = "";
   setEntryMode(e && e.mode === "spec" ? "spec" : "idea");
   $("#ideaText").value = e && typeof e.idea_text === "string" ? e.idea_text : "";
+  // 换项目时选项一律重来：勾选属于"这一次的想法"，不能跟着项目漂。
+  ideaChoices = []; ideaSelections = {}; ideaChoicesFor = "";
+  $("#ideaChoices").hidden = true; $("#ideaChoices").innerHTML = "";
+  if ($("#ideaRefineBtn")) $("#ideaRefineBtn").textContent = "想法还比较粗？列几组选项让我勾";
   if (e && typeof e.spec_text === "string") $("#specText").value = e.spec_text;
   if (e && e.draft_markdown) {
     ideaDraftBase = e.draft_markdown;

@@ -49,6 +49,8 @@ import local_workspace
 import requirements_workflow
 from idea_to_spec import (
     apply_choice_selections,
+    choice_questions,
+    classify_idea,
     converge_discussion_llm,
     convergence_template,
     draft_from_idea,
@@ -898,6 +900,26 @@ class Handler(BaseHTTPRequestHandler):
                     **outcome,
                     "report": updated,
                     "markdown": decision_ledger.render_markdown(updated),
+                })
+
+            if path == "/api/idea-choices":
+                """想法 → 可勾选的细化选项。不调模型、不等讨论，立即返回。
+
+                单独做成一个接口，是因为选项必须出现在讨论**之前**：
+                /api/draft-spec 要等讨论跑完（20–60 秒）才返回，选项挂在那里，
+                用户就成了"先看一群人讨论完，再回头补需求"，顺序是反的。
+                这里只按想法里的行业关键词给候选，一个都不选也能继续。
+                """
+                idea = str(body.get("idea") or "").strip()
+                if len(idea) < 3:
+                    return self._json({"ok": False, "error": "请至少用几个字描述你想做什么"}, 400)
+                if len(idea) > 4000:
+                    return self._json({"ok": False, "error": "想法太长，请缩短后再试"}, 400)
+                profile = classify_idea(idea)
+                return self._json({
+                    "ok": True,
+                    "choices": choice_questions(idea),
+                    "context": profile["label"],
                 })
 
             if path == "/api/draft-spec":
