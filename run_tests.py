@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 # 分层不是按目录，是按"这一步在流水线里干什么"，报错时能直接定位到阶段。
 LAYERS: dict[str, list[str]] = {
     "解析层": ["test_spec_parser", "test_idea_to_spec", "test_generalization"],
-    "讨论层": ["test_discussion", "test_requirements_ledger"],
+    "讨论层": ["test_discussion", "test_requirements_ledger", "test_roles"],
     "设计层": ["test_design_spec"],
     "规划层": ["test_pm_agent", "test_traceability", "test_dynamic_flow", "test_templates"],
     "执行层": ["test_executor", "test_export_gate", "test_versioning"],

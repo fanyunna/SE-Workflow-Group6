@@ -58,6 +58,7 @@ from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
 import metrics
 import export
+import roles as role_catalog
 import traceability
 import discussion as decision_ledger
 import design_spec
@@ -265,7 +266,8 @@ def _template_merged_cfgs(body: dict):
     return tpl, _decompose_cfg(d_src), _orchestrate_cfg(o_src)
 
 
-def build_draft(idea: str, details: str = "", proposal: str = "", project_id=None, template: dict = None) -> dict:
+def build_draft(idea: str, details: str = "", proposal: str = "", project_id=None, template: dict = None,
+                roles=None) -> dict:
     """想法 → 多体讨论 + 建设方案 + 多方评价 + 规格草稿。
 
     proposal 非空表示用户已选定方案，规格对齐该方案重新生成。
@@ -284,7 +286,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         quick = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=45, enabled=cfg.enabled)
         t0 = time.time()
         try:
-            draft = draft_from_idea_llm(idea, details, quick, proposal=proposal)
+            draft = draft_from_idea_llm(idea, details, quick, proposal=proposal, roles=roles)
             draft["elapsed"] = round(time.time() - t0, 1)
             calls = (draft.get("debate_meta") or {}).get("independent_calls") or 1
             _record_llm_call(trace, f"多体讨论+规格（{calls} 次独立调用）", cfg.model, t0, True)
@@ -295,13 +297,13 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         except Exception as exc:  # 模型层任何异常都不该让入口 500：一律退回模板
             _record_llm_call(trace, "讨论与规格生成", cfg.model, t0, False, exc)
             t1 = time.time()
-            draft = draft_from_idea(idea, details)
+            draft = draft_from_idea(idea, details, roles=roles)
             draft["mode"] = "快速模板（模型降级）"
             draft["warning"] = f"模型生成失败，已退回快速模板：{exc}"
             _record_llm_call(trace, "模板兜底", "rule-template", t1, True)
     else:
         t0 = time.time()
-        draft = draft_from_idea(idea, details)
+        draft = draft_from_idea(idea, details, roles=roles)
         if not draft.get("warning"):
             draft["warning"] = "未配置模型，当前为快速模板：只做结构引导，不替你编造功能。"
         _record_llm_call(trace, "模板兜底", "rule-template", t0, True)
@@ -344,6 +346,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
                     draft.get("evaluations") or [],
                     draft.get("open_questions") or [],
                     quick_conv,
+                    roles=roles,
                 )
                 _record_llm_call(trace, "第二轮收敛", cfg.model, t_conv, True)
             except ValueError:
@@ -533,6 +536,14 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/templates":
                 return self._json({"ok": True, "templates": list_templates()})
+            if path == "/api/roles":
+                return self._json({
+                    "ok": True,
+                    "roles": role_catalog.catalog(),
+                    "min": role_catalog.MIN_ROLES,
+                    "max": role_catalog.MAX_ROLES,
+                    "default": role_catalog.default_keys(),
+                })
             if path == "/api/examples":
                 return self._json({"examples": list_samples()})
             if path == "/api/projects":
@@ -671,7 +682,10 @@ class Handler(BaseHTTPRequestHandler):
                     root = _register_workspace(body, pid) if "workspace_path" in body else None
                     os.makedirs(os.path.join(_project_dir(pid), "files"), exist_ok=False)
                     now = _now()
-                    project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": []}
+                    project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": [],
+                               # roles 空 = 还没选参会角色。新建项目必须先把这一步走完，
+                               # 缺键会被当成老存档回退默认四角色，所以这里要显式给空列表。
+                               "entry": {"roles": []}}
                     if root:
                         project["workspace_path"] = str(root)
                     _save_project(project)
@@ -861,9 +875,27 @@ class Handler(BaseHTTPRequestHandler):
                 idea = str(body.get("idea") or "")
                 details = str(body.get("details") or "")
                 proposal = str(body.get("proposal") or "")
+                # 参会角色是这个项目先要定的事：没定就开会，等于让默认四角色
+                # 替用户决定了「该由谁来看这件事」。先拦，并明确告诉他去哪儿选。
+                draft_roles = None
+                pid = body.get("project_id")
+                if pid:
+                    try:
+                        project_for_roles = _read_project(_project_id(pid))
+                    except FileNotFoundError:
+                        project_for_roles = None
+                    if project_for_roles:
+                        draft_roles, unset = _project_roles(project_for_roles)
+                        if unset:
+                            return self._json({
+                                "ok": False,
+                                "need_roles": True,
+                                "error": "这个项目还没选讨论角色。先在左侧「角色」里选 2–6 位参会者，再开始讨论。",
+                            }, 400)
                 try:
-                    draft = build_draft(idea, details, proposal=proposal, project_id=body.get("project_id"), template=get_template(body.get("template")))
+                    draft = build_draft(idea, details, proposal=proposal, project_id=pid, template=get_template(body.get("template")), roles=draft_roles)
                     draft["preview"] = parse_spec(draft["draft_markdown"]).to_dict()
+                    draft["roles"] = role_catalog.resolve(draft_roles)
                     return self._json(draft)
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
@@ -1462,6 +1494,22 @@ def _write_json(path: str, data: dict) -> None:
 
 def _save_project(project: dict) -> None:
     _write_json(os.path.join(_project_dir(project["id"]), "project.json"), project)
+
+
+def _project_roles(project: dict) -> tuple:
+    """项目选定的讨论角色 → (角色名列表, 是否「还没选」)。
+
+    两件事必须分开，否则老项目一律被打死：
+    - `entry` 里没有 `roles` 键：老存档，回退默认四角色，**不算没选**；
+    - 有 `roles` 但是空列表：新建项目就是这个状态，说明用户还没定参会者，要拦。
+    """
+    entry = (project or {}).get("entry") or {}
+    if "roles" not in entry:
+        return role_catalog.resolve(None), False
+    raw = entry.get("roles") or []
+    if not raw:
+        return [], True
+    return role_catalog.resolve(raw), False
 
 
 def _read_project(pid: str) -> dict:

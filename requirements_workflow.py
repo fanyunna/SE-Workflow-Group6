@@ -21,8 +21,10 @@ import re
 import discussion as ledger
 from spec_parser import parse_spec
 
-# 需求讨论最多四个角色：再多，每轮表态的调用数就线性上涨，收益却递减。
-MAX_VOTERS = 4
+# 需求讨论最多几个投票人：与 roles.MAX_ROLES 对齐。
+# 原来写死 4（默认四角色），项目能选 6 个角色之后，写死 4 会静默砍掉两个人——
+# 表决里少两票和「这两个人没意见」在账本上长得一模一样，这种截断不能留。
+MAX_VOTERS = 6
 # 一次讨论最多表决几个点。点一多，每个点只能被草草表态。
 MAX_AGENDA_POINTS = 8
 
@@ -385,7 +387,7 @@ def _agenda(state, client, phase):
 
 
 def _voters(points):
-    """投票人 = 所有议题角色的并集（上限四个）。
+    """投票人 = 所有议题角色的并集（上限 MAX_VOTERS）。
 
     为什么不按议题各自的角色算：`settle` 需要一个全局投票人名单才能判定
     「谁还没表态」。缺票不算通过，前提是知道票该有几个人投。
