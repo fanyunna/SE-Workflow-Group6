@@ -542,6 +542,7 @@ class Handler(BaseHTTPRequestHandler):
                     "roles": role_catalog.catalog(),
                     "min": role_catalog.MIN_ROLES,
                     "max": role_catalog.MAX_ROLES,
+                    "max_custom": role_catalog.MAX_CUSTOM_ROLES,
                     "default": role_catalog.default_keys(),
                 })
             if path == "/api/examples":
@@ -685,7 +686,9 @@ class Handler(BaseHTTPRequestHandler):
                     project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": [],
                                # roles 空 = 还没选参会角色。新建项目必须先把这一步走完，
                                # 缺键会被当成老存档回退默认四角色，所以这里要显式给空列表。
-                               "entry": {"roles": []}}
+                               # custom_roles 是项目自定义角色的定义池（名字 + 职责），
+                               # 与 roles（选中了谁）分开：删一个人不该顺手删掉他的定义。
+                               "entry": {"roles": [], "custom_roles": []}}
                     if root:
                         project["workspace_path"] = str(root)
                     _save_project(project)
@@ -1497,19 +1500,23 @@ def _save_project(project: dict) -> None:
 
 
 def _project_roles(project: dict) -> tuple:
-    """项目选定的讨论角色 → (角色名列表, 是否「还没选」)。
+    """项目选定的讨论角色 → (角色规格列表, 是否「还没选」)。
 
     两件事必须分开，否则老项目一律被打死：
     - `entry` 里没有 `roles` 键：老存档，回退默认四角色，**不算没选**；
     - 有 `roles` 但是空列表：新建项目就是这个状态，说明用户还没定参会者，要拦。
+
+    返回的是规格（含 key/name/duty）而不是光秃秃的名字：自定义角色的立场就是
+    用户填在 `duty` 里的那句话，中途把它换成名字列表，职责就丢了。
     """
     entry = (project or {}).get("entry") or {}
+    custom = role_catalog.clean_custom(entry.get("custom_roles"))
     if "roles" not in entry:
-        return role_catalog.resolve(None), False
+        return role_catalog.specs(None, custom), False
     raw = entry.get("roles") or []
     if not raw:
         return [], True
-    return role_catalog.resolve(raw), False
+    return role_catalog.specs(raw, custom), False
 
 
 def _read_project(pid: str) -> dict:

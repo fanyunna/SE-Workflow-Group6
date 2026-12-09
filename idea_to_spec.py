@@ -197,6 +197,8 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     # 名单在这里定死一次，后面所有阶段都只看这一份——中途再各自 resolve，
     # 一旦两处取到不同结果，就会出现「A 发言了但没被记票」这种自相矛盾的记录。
     role_names = role_catalog.resolve(roles)
+    # 立场表：内置查目录，自定义角色的立场由用户写的那句职责现拼（见 _stance_map）。
+    stances = _stance_map(roles)
     if len(idea) < 3:
         raise ValueError("请至少用几个字描述你想做什么")
     if len(idea) > 4000 or len(details) > 6000:
@@ -213,7 +215,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     for role in role_names:
         t0 = _time.time()
         data = client.chat_json(
-            ROLE_VIEW_SYSTEM + "\n\n" + ROLE_STANCES.get(role, ""),
+            ROLE_VIEW_SYSTEM + "\n\n" + stances.get(role, ""),
             idea_payload,
         )
         call_log.append({"stage": "propose", "role": role, "ms": int((_time.time() - t0) * 1000)})
@@ -253,7 +255,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
             for role in role_names:
                 t0 = _time.time()
                 data = client.chat_json(
-                    STANCE_SYSTEM + f"\n\n你的角色是「{role}」：{ROLE_STANCES.get(role, '')}",
+                    STANCE_SYSTEM + f"\n\n你的角色是「{role}」：{stances.get(role, '')}",
                     json.dumps({"idea": idea, "points": point_view, "positions": positions},
                                ensure_ascii=False),
                 )
@@ -311,7 +313,7 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
                 for role in role_names:
                     t0 = _time.time()
                     data = client.chat_json(
-                        RESTANCE_SYSTEM + f"\n\n你的角色是「{role}」：{ROLE_STANCES.get(role, '')}",
+                        RESTANCE_SYSTEM + f"\n\n你的角色是「{role}」：{stances.get(role, '')}",
                         json.dumps({
                             "idea": idea,
                             "round": round_no,
@@ -513,6 +515,22 @@ def _ledger_notice(report: Dict[str, Any], error: str, calls: int, proposals: in
         # 把"需要你做什么"写进同一句话里，否则这句提示会被读成"已结束"。
         notice += "未了结的点请你三选一：带着分歧整合 / 追加一轮讨论 / 授权主持人裁决。"
     return notice
+
+
+def _stance_map(roles: Optional[Sequence[str]] = None) -> Dict[str, str]:
+    """参会角色的立场表：内置查目录，自定义角色的立场由职责现拼。
+
+    自定义角色不在 ROLE_STANCES 里。若这里直接 `.get(role, "")` 兜底，
+    用户写的那句职责就永远进不了提示词——会上多了一个只有名字的哑巴，
+    页面上还看不出来（他照样发言，只是说的话跟没设置角色一个样）。
+    """
+    mapping = dict(ROLE_STANCES)
+    for item in roles or []:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            if name and name not in mapping:
+                mapping[name] = role_catalog.stance_for(name, str(item.get("duty") or ""))
+    return mapping
 
 
 def _role_names(roles: Optional[Sequence[str]]) -> List[str]:
