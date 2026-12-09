@@ -58,6 +58,9 @@ from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
 import metrics
 import export
+import traceability
+import discussion as decision_ledger
+import design_spec
 from observability import RunRecorder, list_all_runs, list_runs, load_run, open_span, read_events
 from templates import get_template, list_templates, template_snapshot
 
@@ -217,6 +220,12 @@ def _run_artifacts(run_id: str) -> dict:
         tasks_path = os.path.join(art_dir, "tasks.json")
         if os.path.isfile(tasks_path):
             out["tasks_detail"] = _read_json_file(tasks_path)
+        spec_path = os.path.join(art_dir, "spec.json")
+        if os.path.isfile(spec_path) and out.get("tasks_detail"):
+            spec_detail = _read_json_file(spec_path) or {}
+            report = traceability.build(spec_detail, out["tasks_detail"] or [])
+            out["traceability"] = report
+            out["traceability_md"] = traceability.render_markdown(report, spec_detail.get("product") or "")
     return out
 
 
@@ -312,7 +321,11 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
     conv_stage = open_span(rec, "converge", "pm-agent").begin()
     stages_cfg = (template or {}).get("stages") or {}
     if not stages_cfg.get("converge", True):
-        conv = {"rebuttals": [], "consensus": {"agreed": [], "diverged": [], "suggestion": []}, "converge_mode": "模板跳过收敛"}
+        conv = {"rebuttals": [], "consensus": {
+                    "agreed": [], "diverged": [], "suggestion": {},
+                    "converged": False, "unresolved": 0, "need_human": 0,
+                    "agreed_count": 0, "diverged_count": 0,
+                }, "converge_mode": "模板跳过收敛"}
         _record_llm_call(trace, "模板跳过收敛", "rule-template", time.time(), True)
         draft["rebuttals"] = []
         draft["consensus"] = conv["consensus"]
@@ -351,6 +364,9 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         rebuttals=len(draft.get("rebuttals") or []),
         agreed=len(cons.get("agreed") or []),
         diverged=len(cons.get("diverged") or []),
+        converged=bool(cons.get("converged")),
+        need_human=int(cons.get("need_human") or 0),
+        unresolved=int(cons.get("unresolved") or 0),
         mode=draft.get("converge_mode") or "",
     )
     _emit_run(
@@ -358,7 +374,13 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         "artifact.produced",
         stage="converge",
         actor="pm-agent",
-        data={"kind": "consensus", "count": len(cons.get("agreed") or []), "quality": {"rebuttals": len(draft.get("rebuttals") or []), "diverged": len(cons.get("diverged") or [])}},
+        data={"kind": "consensus", "count": len(cons.get("agreed") or []), "quality": {
+            "rebuttals": len(draft.get("rebuttals") or []),
+            "diverged": len(cons.get("diverged") or []),
+            "converged": bool(cons.get("converged")),
+            "need_human": int(cons.get("need_human") or 0),
+            "unresolved": int(cons.get("unresolved") or 0),
+        }},
     )
     _emit_trace_calls(rec, trace, emitted, "converge")
 
@@ -584,6 +606,14 @@ class Handler(BaseHTTPRequestHandler):
                 review["events"] = events[-300:]
                 review.update(_run_artifacts(run_id))
                 return self._json(review)
+            if path == "/api/design-spec":
+                sid = (query.get("id") or [""])[0].strip()
+                record = _read_design(sid) if sid else None
+                if not record:
+                    return self._json({"ok": True, "design": None})
+                return self._json({"ok": True, "design": {
+                    key: record.get(key) for key in
+                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at")}})
             if path == "/api/review":
                 run_id = (query.get("id") or [""])[0].strip()
                 if not run_id:
@@ -736,9 +766,12 @@ class Handler(BaseHTTPRequestHandler):
                 text = (body.get("spec_text") or "").strip()
                 if not text:
                     return self._json({"ok": False, "error": "规格内容为空"}, 400)
+                design = None
                 if body.get("requirements_id"):
                     try:
                         text = _approved_spec(body["requirements_id"], text, body.get("project_id") or "")
+                        # 第二道门：施工图评审通过，才允许把需求规格交给编排器。
+                        design = _approved_design(body["requirements_id"], text)
                     except ValueError as exc:
                         return self._json({"ok": False, "error": str(exc)}, 400)
                 if body.get("require_complete_spec"):
@@ -764,7 +797,7 @@ class Handler(BaseHTTPRequestHandler):
                     "",
                 )
                 with _LOCK:
-                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec)
+                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design)
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -775,6 +808,53 @@ class Handler(BaseHTTPRequestHandler):
                     _finish_run(rec, "ok" if result.get("ok") else "failed")
                     result["run_id"] = rec.run_id
                 return self._json(result)
+
+            if path == "/api/design-spec":
+                try:
+                    return self._json(_design_generate(body))
+                except FileNotFoundError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 404)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/design-approve":
+                try:
+                    return self._json(_design_approve(body))
+                except FileNotFoundError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 404)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/escalate":
+                # 讨论吵不出结果时的三选一。账本状态在前端手里，服务端只做纯函数变换：
+                # 收回报表 → 改状态 → 重算汇总 → 回新的表和 Markdown。
+                report = body.get("report")
+                if not isinstance(report, dict) or not report.get("points"):
+                    return self._json({"ok": False, "error": "缺少决策点账本"}, 400)
+                outcome = decision_ledger.apply_escalation(
+                    str(body.get("choice") or ""),
+                    report.get("points") or [],
+                    note=str(body.get("note") or ""),
+                    decider=str(body.get("decider") or "用户"),
+                )
+                if not outcome.get("ok"):
+                    return self._json(outcome, 400)
+                if outcome.get("continue"):
+                    # 这个接口是纯函数：收一份报表、改状态、回新表。没有轮次游标，
+                    # 「放宽预算再吵一轮」在这里无处落地——回一句"请重新发起讨论"
+                    # 等于让用户去点一个不存在的东西，不如直接说清该去哪儿。
+                    return self._json({
+                        "ok": False,
+                        "choice": outcome.get("choice"),
+                        "error": "这里的讨论已收尾，没有可放宽的轮次；"
+                                 "要再吵一轮请回到需求工作流的决策面板",
+                    }, 400)
+                updated = decision_ledger.refresh(report)
+                return self._json({
+                    **outcome,
+                    "report": updated,
+                    "markdown": decision_ledger.render_markdown(updated),
+                })
 
             if path == "/api/draft-spec":
                 idea = str(body.get("idea") or "")
@@ -963,6 +1043,100 @@ def _session_lock(sid):
     return _SESSION_LOCKS[int(sid[:8], 16) % len(_SESSION_LOCKS)]
 
 
+def _design_path(sid):
+    return _session_path(sid) / "design.json"
+
+
+def _read_design(sid):
+    """读施工图状态。文件不存在返回 None，不抛异常——「还没生成」是正常状态。"""
+    path = _design_path(sid)
+    if not path.is_file():
+        return None
+    return _read_json_file(str(path))
+
+
+def _save_design(sid, data):
+    _write_json(str(_design_path(sid)), data)
+
+
+def _approved_design(sid, requirements_text):
+    """第二道门：施工图必须评审通过，且对应的需求规格没被改过。
+
+    只查「有没有通过」不够：需求规格改一个字，旧施工图就画的是另一栋楼。
+    所以连内容指纹一起比——这和 `_approved_spec` 查「草稿有没有被改」是同一个道理。
+    """
+    design = _read_design(sid)
+    if not design or not str(design.get("markdown") or "").strip():
+        raise ValueError("还没有设计规格（施工图）。请先生成并通过可施工性评审，再进入编排")
+    if design.get("phase") != "approved":
+        raise ValueError("设计规格（施工图）尚未评审通过，不能进入编排")
+    if design.get("requirements_digest") != design_spec.digest(requirements_text):
+        raise ValueError("需求规格在施工图评审之后被修改过，请重新生成并评审设计规格")
+    parsed = design_spec.parse(str(design["markdown"]))
+    return {"markdown": str(design["markdown"]), "design": parsed,
+            "audit": design.get("audit") or {}, "note": design.get("note") or ""}
+
+
+def _design_generate(body):
+    """需求规格（效果图）→ 设计规格（施工图）。模型可用走模型，否则退回骨架。"""
+    sid = str(body.get("requirements_id") or "")
+    if not sid:
+        raise ValueError("缺少需求规格会话编号")
+    session = _read_json_file(str(_session_path(sid) / "state.json"))
+    if not session or session.get("kind") != "requirements":
+        raise FileNotFoundError("需求规格会话不存在")
+    if session["state"].get("phase") != "approved":
+        raise ValueError("需求规格尚未审查通过，先过第一道门")
+    requirements_text = str(session["state"].get("draft") or "")
+    product = parse_spec(requirements_text).product
+    mode = str(body.get("mode") or "auto")
+    fallback = ""
+    generated = {"ok": False, "error": "", "markdown": ""}
+    if mode != "template" and _LLM_CFG.available:
+        generated = design_spec.generate(
+            DeepSeekClient(_LLM_CFG), requirements_text, product=product,
+            source=f"需求规格 {sid[:8]}")
+        if not generated.get("ok"):
+            # 模型失败不阻断：退回骨架，并在返回里说清降级原因，别让人以为这是模型画的。
+            fallback = generated.get("error") or "模型生成失败"
+    if not generated.get("ok"):
+        generated = {"ok": True, "error": "", "markdown": design_spec.template(requirements_text, product=product),
+                     "mode": "template"}
+    report = design_spec.review(requirements_text, generated["markdown"])
+    record = {
+        "requirements_id": sid,
+        "project_id": session.get("project_id") or "",
+        "requirements_digest": design_spec.digest(requirements_text),
+        "markdown": generated["markdown"],
+        "audit": report,
+        "phase": "review" if report["ok"] else "draft",
+        "mode": "template" if generated.get("mode") == "template" else "llm",
+        "fallback": fallback,
+        "note": "",
+        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    _save_design(sid, record)
+    return {"ok": True, **{key: record[key] for key in
+                           ("phase", "markdown", "audit", "mode", "fallback", "requirements_id")}}
+
+
+def _design_approve(body):
+    """第二道门：机器给判据，人拍板。阻断项没清就不许通过，通过与否都留记录。"""
+    sid = str(body.get("requirements_id") or "")
+    record = _read_design(sid) if sid else None
+    if not record:
+        raise FileNotFoundError("还没有生成设计规格")
+    audit = record.get("audit") or {}
+    if not audit.get("ok"):
+        blocking = [item.get("detail") for item in audit.get("blocking") or []]
+        raise ValueError("可施工性评审未通过，不能批准：" + "；".join(blocking[:3]))
+    record["phase"] = "approved"
+    record["note"] = str(body.get("note") or "")[:400]
+    record["approved_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    _save_design(sid, record)
+    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit}
+
+
 def _session_view(session):
     state = session["state"]
     if session["kind"] == "delivery":
@@ -1056,8 +1230,12 @@ def _workflow_session(body):
                 spec_text = str(body.get("spec_text") or "").strip()
                 if not spec_text or len(spec_text) > 100_000:
                     raise ValueError("请提交有效的设计规格")
+                design = None
                 if requirements_id:
                     spec_text = _approved_spec(requirements_id, spec_text, pid, workspace)
+                    # 走作业1→作业2 的衔接就必须过第二道门；直接贴规格的路径不受影响
+                    # （那是用户自带施工图的情形，本原型允许独立使用作业2）。
+                    design = _approved_design(requirements_id, spec_text)
                 tpl, dcfg, ocfg = _template_merged_cfgs(body)
                 web_product = (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
@@ -1065,7 +1243,7 @@ def _workflow_session(body):
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
                                                         "tasks": body["tasks"], "plan": body.get("plan")}, ocfg)
                     else:
-                        result = _PIPELINE.run(spec_text, dcfg, ocfg)
+                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design)
                     if workspace and result.get("ok"):
                         result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
                 if not result.get("ok"):

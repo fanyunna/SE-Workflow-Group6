@@ -19,12 +19,14 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 
+import traceability  # noqa: E402
 from config import DecomposeConfig, OrchestrateConfig  # noqa: E402
 from contracts import Task, check_coverage, validate_tasks  # noqa: E402
 from graph import TaskGraph  # noqa: E402
@@ -291,6 +293,89 @@ def _rebuild(payload_tasks):
             )
         )
     return out
+
+
+class TestTraceabilityGate(unittest.TestCase):
+    """门禁接线：漏做的需求必须在编排前拦住，而不是等计划冻结完再在报告里提一句。
+
+    这里用替换 `traceability.build` 的方式构造断链，而不是去找一份恰好漏做的规格：
+    要验的是"拦住之后返回什么"，规格内容本身与它无关。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Pipeline()
+
+    def _blocked_run(self):
+        report = traceability.build(
+            {"spec_id": "spec-1", "requirements": [{"req_id": "R1", "text": "卖家可上传教材封面"}],
+             "acceptance": []},
+            [],
+        )
+        self.assertTrue(traceability.gate(report)["blocked"], "构造的断链本身要能判成阻断")
+        with mock.patch.object(traceability, "build", return_value=report):
+            return self.p.run(read("spec_case_a.md"), DecomposeConfig(), OrchestrateConfig())
+
+    def test_uncovered_requirement_stops_before_plan(self):
+        out = self._blocked_run()
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["blocked"], "traceability")
+        self.assertIsNone(out["plan"], "被拦住就不该冻结计划")
+        self.assertTrue(out["trace_gate"]["blocked"])
+        self.assertIn("trace.uncovered", out["trace_gate"]["codes"])
+
+    def test_blocked_run_still_reports_what_to_fix(self):
+        """拦住不等于什么都不给，否则用户只知道"失败了"，不知道该补哪条需求。"""
+        out = self._blocked_run()
+        self.assertTrue(out["tasks"], "已拆好的任务仍要回传")
+        self.assertTrue(out["spec"]["requirements"])
+        self.assertIn("R1", out["message"])
+        self.assertTrue(any(ev.get("event_type") == "error" for ev in out["events"]))
+
+    def test_clean_spec_still_produces_plan(self):
+        out = self.p.run(read("spec_case_a.md"), DecomposeConfig(), OrchestrateConfig())
+        self.assertTrue(out["ok"])
+        self.assertIsNotNone(out["plan"])
+        self.assertFalse(out["trace_gate"]["blocked"])
+
+
+class TestReorchestrateGate(unittest.TestCase):
+    """人工删任务才是真正会删断覆盖的入口，门禁必须盯住这里。
+
+    run() 有规则补洞，需求基本不会漏；而「人工审核后重排」如果放行，
+    等于把「删掉承接任务」变成一条合法的漏做通道。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Pipeline()
+        cls.base = cls.p.run(read("spec_case_a.md"), DecomposeConfig(), OrchestrateConfig())
+
+    def test_deleting_the_only_owner_blocks_the_new_version(self):
+        self.assertTrue(self.base["ok"], "基线必须是一份能出计划的规格")
+        counts = {}
+        for task in self.base["tasks"]:
+            for ref in task.get("source_refs") or []:
+                counts[ref["req_id"]] = counts.get(ref["req_id"], 0) + 1
+        # 挑承接任务最少的那条需求，把它名下的任务全删掉——这才是"删断了覆盖"。
+        rid = min(counts, key=counts.get)
+        rest = [t for t in self.base["tasks"]
+                if not any(r["req_id"] == rid for r in (t.get("source_refs") or []))]
+        self.assertLess(len(rest), len(self.base["tasks"]), "得真删掉点什么")
+
+        out = self.p.reorchestrate({"spec": self.base["spec"], "tasks": rest, "plan": self.base["plan"]},
+                                   OrchestrateConfig())
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["blocked"], "traceability")
+        self.assertIsNone(out["plan"], "被拦住就不该产出新版本")
+        self.assertIn(rid, out["message"])
+
+    def test_untouched_tasks_still_reorchestrate(self):
+        out = self.p.reorchestrate({"spec": self.base["spec"], "tasks": self.base["tasks"],
+                                    "plan": self.base["plan"]}, OrchestrateConfig())
+        self.assertTrue(out["ok"])
+        self.assertFalse(out["trace_gate"]["blocked"])
+        self.assertGreaterEqual(out["plan"]["version"], 2)
 
 
 if __name__ == "__main__":

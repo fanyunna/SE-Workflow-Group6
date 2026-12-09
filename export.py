@@ -8,6 +8,8 @@
 import re
 from typing import Any, Dict, List
 
+import traceability
+
 KIND_ZH = {
     "backend": "后端",
     "frontend": "前端",
@@ -207,7 +209,9 @@ def mermaid_flow(tasks: List[Dict[str, Any]], plan: Dict[str, Any]) -> str:
 
 
 def export_all(spec: Dict[str, Any], tasks: List[Dict[str, Any]], plan: Dict[str, Any]) -> Dict[str, str]:
+    report = traceability.build(spec or {}, tasks or [])
     return {
         "wbs_md": wbs_markdown(spec or {}, tasks or [], plan or {}),
         "mermaid": mermaid_flow(tasks or [], plan or {}),
+        "traceability_md": traceability.render_markdown(report, (spec or {}).get("product") or ""),
     }

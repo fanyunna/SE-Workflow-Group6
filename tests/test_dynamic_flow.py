@@ -18,6 +18,7 @@ os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 from config import DecomposeConfig, LLMConfig, OrchestrateConfig  # noqa: E402
 from idea_to_spec import (  # noqa: E402
     _consensus,
+    _convergence_state,
     _rebuttals,
     convergence_template,
     converge_discussion_llm,
@@ -167,6 +168,70 @@ class TestConvergence(unittest.TestCase):
     def test_llm_path_requires_key(self):
         with self.assertRaises(LLMError):
             converge_discussion_llm("校园教材漂流", [], [], [], [], LLMConfig(api_key=""))
+
+
+class TestConvergenceState(unittest.TestCase):
+    """收敛不能只靠一句 "模型收敛"：要能判定到底收没收敛。"""
+
+    def test_no_suggestion_means_not_converged(self):
+        st = _convergence_state(["a"], [], {})
+        self.assertFalse(st["converged"], "没有推荐方案就不算收敛")
+
+    def test_conflict_without_resolution_blocks_convergence(self):
+        diverged = [{"topic": "x", "sides": [], "resolution": ""}]
+        st = _convergence_state(["a"], diverged, {"proposal": "A", "reason": ""})
+        self.assertFalse(st["converged"])
+        self.assertEqual(st["unresolved"], 1)
+
+    def test_conflict_with_resolution_converges(self):
+        diverged = [{"topic": "x", "sides": [], "resolution": "按方案 A 执行"}]
+        st = _convergence_state(["a"], diverged, {"proposal": "A", "reason": ""})
+        self.assertTrue(st["converged"])
+        self.assertEqual(st["unresolved"], 0)
+        self.assertEqual(st["need_human"], 0)
+
+    def test_human_decision_is_counted_separately(self):
+        diverged = [{"topic": "x", "sides": [], "resolution": "建议用户在确认规格时拍板"}]
+        st = _convergence_state(["a"], diverged, {"proposal": "A", "reason": ""})
+        self.assertTrue(st["converged"], "给了处理方式就算程序上收敛")
+        self.assertEqual(st["need_human"], 1, "但要单独标出有多少项等人决定")
+
+    def test_consensus_validator_attaches_state(self):
+        out = _consensus(
+            {"agreed": ["x"], "diverged": [{"topic": "t", "sides": [], "resolution": ""}],
+             "suggestion": {"proposal": "方案A", "reason": "多数"}},
+            {"方案A"},
+        )
+        self.assertFalse(out["converged"])
+        self.assertEqual(out["unresolved"], 1)
+
+
+class TestTemplateConvergenceGrounding(unittest.TestCase):
+    """规则收敛的「共识」必须由票数算出，不能是写死的常量。"""
+
+    def setUp(self):
+        self.draft = draft_from_idea("做一个校园二手教材漂流小程序")
+        self.conv = convergence_template(self.draft)["consensus"]
+
+    def test_agreed_is_not_hardcoded(self):
+        for line in self.conv["agreed"]:
+            self.assertNotIn("四角色一致认为首版必须跑通主流程", line)
+            self.assertRegex(line, r"获得 \d+/\d+ 票支持")
+
+    def test_vote_denominator_is_all_evaluations(self):
+        total = sum(1 for e in self.draft["evaluations"] if e.get("proposal"))
+        for line in self.conv["agreed"]:
+            self.assertIn(f"/{total} 票", line, "分母应为有效评价总数，不是支持票之和")
+
+    def test_relative_majority_is_flagged(self):
+        # 2/4 票没过半，必须写明是相对多数而不是宣称共识
+        sug = self.conv["suggestion"]
+        if sug and not self.conv["agreed"]:
+            self.assertIn("相对多数", sug["reason"])
+
+    def test_template_state_is_present(self):
+        self.assertIn("converged", self.conv)
+        self.assertIn("need_human", self.conv)
 
 
 if __name__ == "__main__":

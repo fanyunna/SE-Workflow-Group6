@@ -91,12 +91,15 @@ class PMAgent:
 
     # ------------------------------------------------------------ 入口
 
-    def decompose(self, spec: DesignSpec) -> Tuple[List[Task], Dict[str, Any]]:
-        meta: Dict[str, Any] = {"mode": "rule", "llm_error": "", "llm_tasks": 0, "rule_tasks": 0}
+    def decompose(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> Tuple[List[Task], Dict[str, Any]]:
+        # design 是已评审的施工图。有它就让模型照着模块接口和验收映射拆任务，
+        # 没有就只能从需求文档自己猜边界——两条路的产物质量不一样，所以要在 meta 里留痕。
+        meta: Dict[str, Any] = {"mode": "rule", "llm_error": "", "llm_tasks": 0, "rule_tasks": 0,
+                                "design_spec": bool(design)}
         llm_tasks: List[Task] = []
         if self.llm is not None:
             try:
-                llm_tasks = self._llm_tasks(spec)
+                llm_tasks = self._llm_tasks(spec, design=design)
                 meta["llm_tasks"] = len(llm_tasks)
                 meta["mode"] = "llm"
                 self.emit("decompose", "info", f"LLM 返回 {len(llm_tasks)} 条可用任务（已通过结构校验）")
@@ -311,11 +314,38 @@ class PMAgent:
         self.emit("decompose", "info", f"评审闭环：追加 {len(tests)} 条实现评审任务（依赖同模块联调测试）")
         return out
 
-    def _llm_tasks(self, spec: DesignSpec) -> List[Task]:
+    def _design_payload(self, design: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """施工图里只挑拆任务用得上的字段：模块接口、数据模型、验收映射。
+
+        整篇 Markdown 塞进提示词没有意义——模型需要的是「这个模块对外给什么接口、
+        怎么算做完」，不是排版。
+        """
+        if not isinstance(design, dict):
+            return {}
+        modules = []
+        for module in design.get("modules") or []:
+            if not isinstance(module, dict):
+                continue
+            modules.append({
+                "name": module.get("name") or "",
+                "duty": module.get("duty") or "",
+                "interfaces": [str(item) for item in module.get("interfaces") or []][:8],
+                "data": [str(item) for item in module.get("data") or []][:8],
+                "deps": [str(item) for item in module.get("deps") or []][:8],
+            })
+        return {
+            "runtime": design.get("runtime") or {},
+            "modules": modules,
+            "models": design.get("models") or [],
+            "acceptance_map": design.get("acceptance_map") or [],
+        }
+
+    def _llm_tasks(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> List[Task]:
         payload = self._spec_payload(spec)
         user = json.dumps(
             {
                 "spec": payload,
+                "design_spec": self._design_payload(design),
                 "config": {
                     "granularity": self.cfg.granularity,
                     "role_pool": self.cfg.role_pool,

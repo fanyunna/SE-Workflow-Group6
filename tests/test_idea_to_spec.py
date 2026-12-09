@@ -12,6 +12,7 @@ from idea_to_spec import (
     _critiques,
     _discussion,
     _evaluations,
+    _flow_text,
     _proposals,
     _risk,
     _view,
@@ -160,6 +161,28 @@ class TestIdeaToSpec(unittest.TestCase):
                 self.assertTrue(risk["trigger"], "触发条件不能为空")
         self.assertTrue(any(p["risk"].get("need_human") for r in data["discussion"] for p in r["points"]),
                         "至少要有一条需要人裁决的风险")
+
+
+class FlowTextTest(unittest.TestCase):
+    """流程描述必须来自调用记录。写死字符串的话，跑没跑交锋都长一样，等于装饰。"""
+
+    def test_counts_actual_calls(self):
+        log = (
+            [{"stage": "propose"}] * 4 + [{"stage": "agenda"}] + [{"stage": "stance"}] * 4
+            + [{"stage": "exchange1"}] + [{"stage": "restance1"}] * 4
+            + [{"stage": "critique"}] * 4 + [{"stage": "moderate"}]
+        )
+        text = _flow_text(log)
+        self.assertIn("R1a 独立发言×4", text)
+        self.assertIn("逐点表决×4", text)
+        self.assertIn("交锋×1", text)
+        self.assertIn("重新表态×4", text)
+        self.assertIn("R1b 互评×4", text)
+
+    def test_omits_exchange_when_not_run(self):
+        text = _flow_text([{"stage": "propose"}] * 4)
+        self.assertNotIn("交锋", text, "没跑交锋就不能在流程里写交锋")
+        self.assertNotIn("重新表态", text)
 
 
 if __name__ == "__main__":

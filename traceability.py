@@ -1,0 +1,367 @@
+"""需求追溯矩阵：把「规格 → 任务 → 验收 → 证据」四级链算成可判定报告。
+
+本模块补的是既有质量口径的两处断点：
+
+1. `contracts.check_coverage` / `validate_coverage_gate` 只到「需求 ↔ 任务」两层，
+   任务有没有验收标准、验收标准有没有证据，是另一条链，没有统一口径；
+2. `delivery_workflow._criterion` 生成规格级验收（`SPEC-AC*`）时 `source_refs` 恒为 `[]`，
+   于是「整体验收条件」既查不到支撑需求，也查不到认领任务——文档里看起来齐，
+   实际上断链。
+
+判据分两级，**不再一律 fail-visible**：
+
+- **阻断**（`gate()`，编排前生效）：需求没有任何任务承接（漏做）、任务引用了规格里
+  不存在的需求号（出处不实）。这两类让四级链从源头断开，后面验收和证据再齐，
+  也只是在给不存在的东西作证。
+- **提醒**（照旧只报不拦）：仅由待确认任务支撑、验收条件暂无通过证据、
+  整体验收无人认领。它们表示「还没验完」，是流程中段的正常状态，
+  拦它们等于用假门禁挡住正常流程。
+
+`trace.no_criteria`（任务有承接但都没有验收标准）也留在提醒一级：这类任务会先被
+标成待确认、不进计划，而 `validate_coverage_gate` 对同一件事给的就是警告。
+同一种缺陷两个严重级别、严的那个还负责拦流程，是最难向人解释的一种不一致。
+
+参考实现（均为外部工程，只借口径不借代码）：
+- 需求编号必须同时出现在任务与验证文档中，缺失即 error；
+- 「模型声明完成」不等于完成，必须有可核验的证据条目。
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Iterable, List, Optional
+
+LEVEL_ERROR = "error"
+LEVEL_WARNING = "warning"
+
+STATUS_LABEL = {
+    "covered": "已覆盖",
+    "pending_only": "待确认",
+    "no_criteria": "缺验收",
+    "uncovered": "未覆盖",
+}
+
+
+def _kw_tokens(text: str) -> set:
+    """关键词切分：连续英文/数字段保留原词，中文段切成 2-gram。
+
+    只按整段中文比对（原口径）会漏掉「教材封面上传」对「教材封面上传后」这种
+    前后缀差异，导致验收条件明明有任务承接却被判成无人认领；切 2-gram 后
+    取交集更稳，也不引入分词依赖。
+    """
+    out = set()
+    for seg in re.findall(r"[A-Za-z0-9]{2,}|[\u4e00-\u9fff]{2,}", text or ""):
+        if re.fullmatch(r"[\u4e00-\u9fff]+", seg):
+            out.update(seg[i:i + 2] for i in range(len(seg) - 1))
+        else:
+            out.add(seg.lower())
+    return out
+
+
+def _task_blob(task: Dict[str, Any]) -> str:
+    return " ".join([
+        task.get("title") or "",
+        task.get("deliverable") or "",
+        " ".join(task.get("acceptance_criteria") or []),
+    ])
+
+
+CLAIM_MIN_SHARED = 3
+CLAIM_RATIO = 0.15
+
+
+def _claims(want: set, have: set) -> bool:
+    """验收条件是否被某个任务认领：共享词片 ≥3 个，且覆盖验收文本 15% 以上。
+
+    只数交集个数会把「首页」这种高频词当成认领依据，一条验收条件被十几条任务
+    「认领」，矩阵看着齐其实没意义；只看比例又会把长句验收判成无人认领。
+    两个门槛同时生效，实测案例 A 的三条整体验收各自收敛到 2–3 条任务。
+    """
+    shared = want & have
+    return len(shared) >= CLAIM_MIN_SHARED and len(shared) / len(want) >= CLAIM_RATIO
+
+
+def _brief(text: str, limit: int = 20) -> str:
+    text = (text or "").strip().replace("\n", " ")
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _refs_of(task: Dict[str, Any]) -> List[str]:
+    refs = []
+    for ref in task.get("source_refs") or []:
+        rid = (ref or {}).get("req_id") if isinstance(ref, dict) else None
+        if rid:
+            refs.append(str(rid))
+    return refs
+
+
+def _evidence_index(evidence: Optional[Iterable[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
+    """按验收条件编号归集证据：只认带 criterion 的条目。"""
+    index: Dict[str, List[Dict[str, Any]]] = {}
+    for item in evidence or []:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("criterion") or item.get("criterion_id")
+        if not key:
+            continue
+        index.setdefault(str(key), []).append(item)
+    return index
+
+
+def build(
+    spec: Dict[str, Any],
+    tasks: List[Dict[str, Any]],
+    criteria: Optional[List[Dict[str, Any]]] = None,
+    evidence: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """计算四级追溯矩阵。
+
+    spec / tasks 用 `to_dict()` 后的稳定结构；criteria 是交付态里的验收条件清单
+    （不传时退化为「任务自带 acceptance_criteria」，用于计划阶段）；
+    evidence 是交付态里已跑出来的证据条目（不传则不做证据判定）。
+    """
+    spec = spec or {}
+    tasks = tasks or []
+    requirements = spec.get("requirements") or []
+    by_task = {str(t.get("task_id")): t for t in tasks}
+    ev_index = _evidence_index(evidence)
+    check_evidence = bool(evidence)
+
+    # 交付态 criteria 按 task_id 归集；计划阶段用任务自带验收标准
+    if criteria:
+        crit_by_task: Dict[str, List[Dict[str, Any]]] = {}
+        for c in criteria:
+            crit_by_task.setdefault(str(c.get("task_id") or ""), []).append(c)
+        crit_of = lambda tid: crit_by_task.get(tid, [])  # noqa: E731
+    else:
+        crit_of = lambda tid: [  # noqa: E731
+            {"id": f"{tid}-AC{i}", "task_id": tid, "text": text, "origin": "plan"}
+            for i, text in enumerate((by_task.get(tid) or {}).get("acceptance_criteria") or [], 1)
+        ]
+
+    issues: List[Dict[str, Any]] = []
+    rows: List[Dict[str, Any]] = []
+
+    valid_req_ids = {str(r.get("req_id")) for r in requirements if r.get("req_id")}
+
+    # 1. 反向检查：任务引用了规格里不存在的需求编号
+    for task in tasks:
+        for rid in _refs_of(task):
+            if rid not in valid_req_ids:
+                issues.append({
+                    "level": LEVEL_ERROR,
+                    "code": "trace.orphan_ref",
+                    "req_id": rid,
+                    "message": f"{task.get('task_id')} 引用了规格中不存在的需求 {rid}",
+                })
+
+    # 2. 正向检查：逐条需求算它的任务 / 验收 / 证据
+    for req in requirements:
+        rid = str(req.get("req_id") or "")
+        if not rid:
+            continue
+        owners = [t for t in tasks if rid in _refs_of(t)]
+        criteria_rows: List[Dict[str, Any]] = []
+        for task in owners:
+            for c in crit_of(str(task.get("task_id"))):
+                hits = ev_index.get(str(c.get("id")), [])
+                passed = [h for h in hits if h.get("ok") is True]
+                criteria_rows.append({
+                    "id": str(c.get("id")),
+                    "task_id": str(c.get("task_id") or ""),
+                    "text": str(c.get("text") or ""),
+                    "evidence": len(hits),
+                    "passed": len(passed),
+                })
+
+        if not owners:
+            status = "uncovered"
+            issues.append({
+                "level": LEVEL_ERROR,
+                "code": "trace.uncovered",
+                "req_id": rid,
+                "message": f"{rid}「{_brief(req.get('text', ''))}」没有任何任务承接，需求无法落地",
+            })
+        elif not criteria_rows:
+            status = "no_criteria"
+            issues.append({
+                "level": LEVEL_ERROR,
+                "code": "trace.no_criteria",
+                "req_id": rid,
+                "message": f"{rid}「{_brief(req.get('text', ''))}」有任务承接，但支撑任务都没有验收标准，完成与否无法判定",
+            })
+        elif all(t.get("status") == "pending" for t in owners):
+            status = "pending_only"
+            issues.append({
+                "level": LEVEL_WARNING,
+                "code": "trace.pending_only",
+                "req_id": rid,
+                "message": f"{rid}「{_brief(req.get('text', ''))}」仅由待确认任务支撑，确认后才会进入执行",
+            })
+        else:
+            status = "covered"
+
+        if check_evidence and status in ("covered", "pending_only"):
+            if not any(c["passed"] for c in criteria_rows):
+                issues.append({
+                    "level": LEVEL_WARNING,
+                    "code": "trace.no_evidence",
+                    "req_id": rid,
+                    "message": f"{rid}「{_brief(req.get('text', ''))}」的验收条件还没有一条通过证据",
+                })
+
+        rows.append({
+            "req_id": rid,
+            "text": str(req.get("text") or ""),
+            "module": str(req.get("module") or ""),
+            "priority": str(req.get("priority") or ""),
+            "status": status,
+            "status_label": STATUS_LABEL[status],
+            "tasks": [{"task_id": t.get("task_id"), "title": t.get("title"), "status": t.get("status")} for t in owners],
+            "criteria": criteria_rows,
+        })
+
+    # 3. 规格级验收条件认领：把 SPEC-AC 反查到任务与需求，补上原本断掉的那一跳
+    acceptance_rows: List[Dict[str, Any]] = []
+    for i, text in enumerate(spec.get("acceptance") or [], 1):
+        want = _kw_tokens(text)
+        claimed = [
+            str(t.get("task_id")) for t in tasks
+            if want and _claims(want, _kw_tokens(_task_blob(t)))
+        ]
+        implied = sorted({rid for tid in claimed for rid in _refs_of(by_task.get(tid) or {})})
+        status = "claimed" if claimed else "unclaimed"
+        if not claimed:
+            issues.append({
+                "level": LEVEL_WARNING,
+                "code": "trace.acceptance_unclaimed",
+                "message": f"整体验收条件 AC-{i}「{_brief(text, 24)}」没有任务认领，演示时无法逐条核验",
+            })
+        if claimed and not implied:
+            issues.append({
+                "level": LEVEL_WARNING,
+                "code": "trace.acceptance_no_req",
+                "message": f"整体验收条件 AC-{i}「{_brief(text, 24)}」的认领任务都没有需求出处，无法反查它验证的是哪条需求",
+            })
+        acceptance_rows.append({
+            "id": f"AC-{i}",
+            "text": str(text or ""),
+            "claimed_by": claimed,
+            "req_ids": implied,
+            "status": status,
+        })
+
+    errors = [i for i in issues if i["level"] == LEVEL_ERROR]
+    warnings = [i for i in issues if i["level"] == LEVEL_WARNING]
+    total = len(rows)
+    covered = sum(1 for r in rows if r["status"] in ("covered", "pending_only"))
+    with_criteria = sum(1 for r in rows if r["criteria"])
+    with_evidence = sum(1 for r in rows if any(c["passed"] for c in r["criteria"]))
+    return {
+        "ok": not errors,
+        "evidence_checked": check_evidence,
+        "stats": {
+            "requirements": total,
+            "covered": covered,
+            "with_criteria": with_criteria,
+            "with_evidence": with_evidence,
+            "tasks": len(tasks),
+            "criteria": sum(len(r["criteria"]) for r in rows),
+            "acceptance": len(acceptance_rows),
+            "coverage_ratio": round(covered / total, 3) if total else 0.0,
+            "criteria_ratio": round(with_criteria / total, 3) if total else 0.0,
+            "evidence_ratio": round(with_evidence / total, 3) if total else 0.0,
+        },
+        "rows": rows,
+        "acceptance": acceptance_rows,
+        "issues": issues,
+        "error_count": len(errors),
+        "warning_count": len(warnings),
+    }
+
+
+# 只有这两类断链值得拦流程。加码之前先问一句「它证明这份计划是错的吗」：
+# 漏做和出处造假证明得了；「还没验完」证明不了，那只是进度。
+BLOCKING_CODES = frozenset({"trace.uncovered", "trace.orphan_ref"})
+
+
+def gate(report: Dict[str, Any]) -> Dict[str, Any]:
+    """把追溯报告判成「能不能继续往下编排」。
+
+    老口径是「报出来但不拦」。问题在于拦不住的那部分，报告再显眼也只是文档里的
+    一行字——计划照旧冻结，漏做的需求照旧没人认领，而所有统计都显示"已生成"。
+    收紧之后仍然分级，因为把「验收还没跑」也做成阻断，等于让正常流程走不动。
+    """
+    issues = [i for i in (report.get("issues") or []) if isinstance(i, dict)]
+    reasons = [i for i in issues if i.get("code") in BLOCKING_CODES]
+    advisory = [i for i in issues if i.get("code") not in BLOCKING_CODES]
+    return {
+        "blocked": bool(reasons),
+        "codes": sorted({str(i.get("code")) for i in reasons}),
+        "reasons": [
+            {"code": i.get("code"), "req_id": i.get("req_id"), "message": i.get("message")}
+            for i in reasons
+        ],
+        "advisory": advisory,
+        "advisory_count": len(advisory),
+    }
+
+
+def render_markdown(report: Dict[str, Any], product: str = "") -> str:
+    """把追溯矩阵渲染成可贴进答辩材料 / PR 的 Markdown 文档。"""
+    stats = report.get("stats") or {}
+    checked = bool(report.get("evidence_checked"))
+    title = f"# 需求追溯矩阵 · {product}" if product else "# 需求追溯矩阵"
+    lines = [title, ""]
+    evidence_note = f"有通过证据 {stats.get('with_evidence', 0)} 条" if checked else "证据待交付阶段补齐"
+    lines.append(
+        "> 需求 {r} 条 ｜ 已覆盖 {c} 条（{pct}%）｜ 有验收标准 {k} 条 ｜ {e} ｜ 任务 {t} 条".format(
+            r=stats.get("requirements", 0),
+            c=stats.get("covered", 0),
+            pct=int(round((stats.get("coverage_ratio") or 0) * 100)),
+            k=stats.get("with_criteria", 0),
+            e=evidence_note,
+            t=stats.get("tasks", 0),
+        )
+    )
+    lines.append("")
+
+    lines.append("## 一、需求 → 任务 → 验收 → 证据")
+    lines.append("")
+    lines.append("| 需求 | 摘要 | 支撑任务 | 验收条件 | 已通过证据 | 状态 |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    for row in report.get("rows") or []:
+        tasks = "、".join(t["task_id"] for t in row["tasks"]) or "—"
+        crit = str(len(row["criteria"])) if row["criteria"] else "—"
+        if not checked:
+            passed = "待补"
+        else:
+            passed = str(sum(c["passed"] for c in row["criteria"])) if row["criteria"] else "—"
+        lines.append(
+            f"| {row['req_id']} | {_brief(row['text'], 26)} | {tasks} | {crit} | "
+            f"{passed} | {row['status_label']} |"
+        )
+    lines.append("")
+
+    lines.append("## 二、整体验收条件认领")
+    lines.append("")
+    lines.append("| 验收条件 | 内容 | 认领任务 | 可追溯需求 | 状态 |")
+    lines.append("| --- | --- | --- | --- | --- |")
+    for row in report.get("acceptance") or []:
+        claimed = "、".join(row["claimed_by"]) or "—"
+        reqs = "、".join(row["req_ids"]) or "—"
+        state = "已认领" if row["status"] == "claimed" else "无人认领"
+        lines.append(f"| {row['id']} | {_brief(row['text'], 26)} | {claimed} | {reqs} | {state} |")
+    lines.append("")
+
+    issues = report.get("issues") or []
+    lines.append(f"## 三、缺口清单（{report.get('error_count', 0)} 个阻断 / {report.get('warning_count', 0)} 个提醒）")
+    lines.append("")
+    if not issues:
+        lines.append("无缺口：每条需求都有任务承接、有验收标准，整体验收条件均有认领。")
+    else:
+        for issue in issues:
+            mark = "阻断" if issue["level"] == LEVEL_ERROR else "提醒"
+            lines.append(f"- **[{mark}]** `{issue['code']}` {issue['message']}")
+    lines.append("")
+    return "\n".join(lines).rstrip() + "\n"

@@ -1,11 +1,62 @@
-"""Resumable, issue-by-issue discussion and independent specification review."""
+"""可中断续跑的需求讨论与规格审查：讨论对象是决策点，不是整篇文档。
+
+改造前的讨论是「整篇规格行不行」——主持人点名、每人说一段、最后总结一个
+`agreed / open / changes`。这条路的问题不在轮次少，而在**表决粒度**：
+「这份需求行不行」永远有人既同意一部分又反对另一部分，最后只能输出平均意见；
+而 `open` 一旦出现，除了交给人拍板，程序没有别的出路。
+
+现在改成决策点账本（`discussion.py`）：议程产出 D1…Dn，每人对每点五级表态，
+未了结的点开一轮交锋再重新表态，结算由确定性代码算。分歧走到最后仍闭不了，
+就显式三选一（带着分歧整合 / 追加一轮 / 授权裁决），不允许静默收尾。
+
+审查阶段复用同一套账本，但闭合规则换成 `unanimous`，且**不提供三选一**：
+审查是门禁，结果只有「通过」和「退回改」，没有「带着异议通过」这个选项。
+"""
 from __future__ import annotations
 
 import hashlib
 import json
 import re
 
+import discussion as ledger
 from spec_parser import parse_spec
+
+# 需求讨论最多四个角色：再多，每轮表态的调用数就线性上涨，收益却递减。
+MAX_VOTERS = 4
+# 一次讨论最多表决几个点。点一多，每个点只能被草草表态。
+MAX_AGENDA_POINTS = 8
+
+# 讨论用「没人反对即通过」：弃权不影响推进，因为它表示「这不归我管」。
+# 审查用「全员支持或有保留支持」：弃权意味着这一点没被审过，不能算通过。
+RULE_DISCUSSION = "no_objection"
+RULE_REVIEW = "unanimous"
+
+DISCUSSION_AGENDA_SYSTEM = """你是需求讨论的主持人，负责把一次需求讨论变成可逐点表决的决策点清单。只输出 JSON。
+
+字段：
+points：数组，3–6 个决策点，每项 {"title": 短标题（不超过 14 字）, "question": 要决定什么, "options": ["候选一", "候选二"], "roles": ["参与角色1", "参与角色2"]}。
+
+硬性要求：
+1. 只列**影响实现、必须被了结**的需求决策：范围取舍、关键流程、约束、验收口径。
+2. 各方已经一致、无需选择的内容不要列——列了也只会全票通过，白占一轮。
+3. 每个决策点必须有明确的问题和至少两个候选项；只有唯一做法的不是决策点，是结论。
+4. 每个决策点至少两个角色、最多四个，角色名要体现视角（如「产品分析」「技术可行性」「验收审查」「成本与运营」）。
+5. 决策点必须来自这次需求的具体内容，严禁「是否需要移动端」这类放之四海皆准的问题。"""
+
+REVIEW_AGENDA_SYSTEM = """你是需求规格的审查主持人，负责把这次审查变成可逐点表决的审查点清单。只输出 JSON。
+
+字段：
+points：数组，2–5 个审查点，每项 {"title": 短标题（不超过 14 字）, "question": 这一点要判定什么, "options": ["判定通过", "退回修改"], "roles": ["审查角色1", "审查角色2"]}。
+
+硬性要求：
+1. 只列**会让规格不可施工或不可验收**的问题：缺模块、口径前后矛盾、验收不可判定、约束互相冲突。
+2. question 必须写清「规格现在是怎么写的」与「为什么这样不行」，不要只写一个抽象维度名。
+3. 判定标准是**需求层可判定**：功能边界清不清楚、验收能不能据此写出用例、约束有没有互相冲突。
+   数据表设计、映射表、状态机细节、环境变量、缓存策略都属于设计规格（施工图），不在本次审查范围，
+   不能因为「实现细节没写」而退回——需求规格是效果图，不是施工图。
+4. 不要评价文风、排版、命名这类不影响的细节。
+5. 每个审查点至少两个角色、最多四个（如「规格审查员」「验收审查员」「技术审查员」）。
+6. 规格本身已经写清的部分不要列为审查点——审查点是要判定「能不能过」的，不是清单复述。"""
 
 
 def ask(client, role, instruction, context):
@@ -22,39 +73,55 @@ def ask(client, role, instruction, context):
 def start(idea, max_rounds=2):
     if not idea.strip() or len(idea) > 100_000:
         raise ValueError("请输入有效的产品想法")
-    return {"idea": idea.strip(), "phase": "intake", "max_rounds": max(1, min(5, max_rounds)),
-            "answers": [], "issues": [], "history": [], "cycle": 1, "feedback": [],
-            "question": "", "draft": "", "spec_version": ""}
+    return {
+        "idea": idea.strip(), "phase": "intake",
+        # 起始轮次也不能超过放宽的硬上限，否则「说好最多 4 轮」和实际能跑到 5 轮对不上。
+        "max_rounds": max(1, min(ledger.MAX_DEBATE_ROUNDS_CAP, max_rounds)),
+        "answers": [], "feedback": [], "question": "", "draft": "", "spec_version": "",
+        "cycle": 1, "returned_after": -1,
+        # 账本是唯一事实来源；issues 是它给界面看的派生视图（见 _sync_point）。
+        "ledger": [], "issues": [], "voters": [], "history": [],
+        "stage": {"name": "idle", "round": 0, "cursor": 0},
+        "debate_rounds": [], "ledger_report": None, "escalation": None,
+        "extra_rounds": 0, "user_decisions": [], "ledger_error": "",
+    }
 
 
 def advance(state, client=None, answer=""):
+    """推进一步。每次调用只做一件有界的事，这样中途断开也能接着跑。"""
     phase = state["phase"]
     if phase == "approved":
         return
-    if phase in ("clarification", "decision"):
+    if phase == "clarification":
         if not answer.strip():
             raise ValueError("请先填写答复")
         state["answers"].append({"question": state["question"], "answer": answer.strip()})
         state["question"] = ""
-        if phase == "clarification":
-            state["phase"] = "intake"
-        else:
-            issue = _current(state)
-            issue["messages"].append({"role": "用户", "text": answer.strip()})
-            issue["decision"] = answer.strip()
-            _summarize(state, issue, client)
+        state["phase"] = "intake"
+        return
+    if phase == "decision":
+        _resolve_escalation(state, client, answer)
         return
     if phase == "intake":
         context = _context(state)
         if client:
             result = ask(client, "需求主持人", "判断是否具备目标用户、目标与可验收功能。"
-                         "信息足够返回 {\"question\":\"\"}，否则给出一个最重要的具体问题。", context)
+                         "信息足够返回 {\"question\":\"\"}，否则给出一个最重要的具体问题。"
+                         "answers 里已经问过的不要再问：重复提问只会让用户重复回答。"
+                         "答复不完整时，把缺口写进规格的待确认项，交给审查阶段判定。", context)
             if not isinstance(result.get("question"), str):
                 raise ValueError("主持人没有返回澄清判断")
             question = result["question"].strip()
         else:
             missing = _offline_missing(_input(state))
             question = missing[0] if missing else ""
+        if question and _norm_question(question) in {
+            _norm_question(entry["question"]) for entry in state["answers"]
+        }:
+            # 同一个问题问第二遍：用户已经答过了，再问一次只会耗掉他的耐心。
+            # 提示词里已经写了"不要重复提问"，但那是请求，不是保证——
+            # 这里用确定性判据兜住，把"答复不完整"留给审查阶段去判。
+            question = ""
         if not question and state["feedback"] and len(state["answers"]) == state.get("returned_after", -1):
             question = "请根据审查意见补充需求：" + "；".join(state["feedback"])
         if question:
@@ -63,25 +130,464 @@ def advance(state, client=None, answer=""):
             _agenda(state, client, "discussion")
         return
     if phase in ("discussion", "review"):
-        issue = _current(state)
-        if issue is not None:
-            _round(state, issue, client)
-        elif phase == "discussion":
-            _draft(state, client)
-            _agenda(state, client, "review")
-        else:
-            rejected = list(dict.fromkeys(
-                [i["summary"] for i in state["issues"] if i["outcome"] == "changes"] + _review_issues(state["draft"])
-            ))
-            if rejected:
-                state["feedback"] = rejected
-                state["returned_after"] = len(state["answers"])
-                state["cycle"] += 1
-                state["issues"] = []
-                state["phase"] = "intake"
+        _step(state, client)
+        state["issues"] = [_sync_point(point, state.get("voters") or []) for point in state["ledger"]]
+        return
+
+
+# ── 讨论步进 ────────────────────────────────────────────────────────────────
+# 一次 advance 只推进一格游标：一个角色表态、一轮交锋、或一次收尾。
+# 把「整场讨论」塞进一次调用会让请求超时，也让中途失败只能从头再来。
+
+def _step(state, client):
+    stage = state["stage"]
+    name = stage.get("name")
+    voters = state["voters"]
+
+    if name in ("stance", "restance"):
+        if stage["cursor"] >= len(voters):
+            _settle(state)
+            if name == "stance":
+                # 审查不开交锋：被审的文档是冻结的，吵赢了也改不了它，
+                # 只会把「反对」吵成「支持」——那等于让门禁被说服通过。
+                # 审查有异议只有一个出口：退回改规格。
+                stage.update(name="verdict" if state["phase"] == "review" else "exchange",
+                             round=1, cursor=0)
             else:
-                state["spec_version"] = hashlib.sha256(state["draft"].encode()).hexdigest()
-                state["phase"] = "approved"
+                stage.update(name="exchange", round=stage["round"] + 1, cursor=0)
+            return
+        role = voters[stage["cursor"]]
+        # 首次表态 round=1；交锋后的重新表态算下一轮，好让「立场变化」能归到某一轮。
+        round_no = stage["round"] if name == "stance" else stage["round"] + 1
+        _take_stance(state, role, client, round_no)
+        stage["cursor"] += 1
+        return
+
+    if name == "exchange":
+        plan = ledger.round_plan(
+            state["ledger"], voters, round_no=stage["round"],
+            max_rounds=_max_rounds(state), exchanges_per_point=_exchange_budget(state),
+        )
+        if plan["stop"]:
+            state["debate_rounds"].append({"round": stage["round"], "stop": plan["reason"]})
+            stage.update(name="verdict", cursor=0)
+            return
+        contested = [point for point in state["ledger"] if str(point.get("index")) in plan["points"]]
+        added = _run_exchange(state, client, contested, stage["round"])
+        if not added:
+            state["debate_rounds"].append({"round": stage["round"], "stop": "交锋没有产出新论据，不再空转"})
+            stage.update(name="verdict", cursor=0)
+            return
+        stage.update(name="restance", cursor=0)
+        return
+
+    if name == "verdict":
+        _verdict(state, client)
+        return
+
+    raise ValueError(f"未知的讨论阶段：{name}")
+
+
+def _take_stance(state, role, client, round_no):
+    """让一个角色对账本表态。首轮对全部点，之后只对还没了结的点。"""
+    points = state["ledger"]
+    if round_no > 1:
+        points = [point for point in points if point.get("status") == ledger.STATUS_OPEN]
+    if not points:
+        return
+    if client:
+        view = [ledger.point_for_debate(point, state["voters"]) for point in points]
+        system = ledger.STANCE_SYSTEM if round_no == 1 else ledger.RESTANCE_SYSTEM
+        if state["phase"] == "review":
+            system += ("\n\n本次是**需求规格审查**，只判定需求层能否施工与验收："
+                       "功能边界、验收可判定性、约束一致性。数据表、映射表、状态机、"
+                       "环境变量这些实现细节属于设计规格（施工图），不在本次范围，"
+                       "不能因此判反对。")
+        data = ask(client, role, system + f"\n\n你的角色是「{role}」。", {
+            **_context(state), "round": round_no, "your_role": role, "points": view,
+        })
+        rows = ledger.stances(data) if round_no == 1 else ledger.restances(data)
+    else:
+        rows = _offline_stances(state, points)
+    ledger.apply_stances(state["ledger"], voter=role, stances=rows, round_no=round_no)
+
+
+def _run_exchange(state, client, contested, round_no):
+    """开一轮交锋。返回新增条数：0 表示没吵出新东西，继续就是复述。"""
+    if not client:
+        # 离线模式没有可交锋的对象。把「没人吵」如实说出来，不假装跑过一轮。
+        return 0
+    data = ask(client, "需求讨论主持人", ledger.EXCHANGE_SYSTEM, {
+        **_context(state), "round": round_no,
+        "points": [ledger.point_for_debate(point, state["voters"]) for point in contested],
+    })
+    added = 0
+    for row in ledger.exchanges(data, state["voters"]):
+        if ledger.add_exchange(
+            state["ledger"], point_index=row["index"], speaker=row["speaker"],
+            kind=row["kind"], content=row["content"], target=row["target"],
+            round_no=round_no,
+        ):
+            added += 1
+    state["debate_rounds"].append({"round": round_no, "exchanges": added})
+    return added
+
+
+def _settle(state):
+    result = ledger.settle(
+        state["ledger"], rule=_rule(state), voters=state["voters"],
+        exchanges=ledger.exchange_counts(state["ledger"]),
+    )
+    for index in result["agreed"]:
+        point = ledger.find_point(state["ledger"], index)
+        if point is not None:
+            point["round"] = state["stage"].get("round", 0)
+    return result
+
+
+def _verdict(state, client):
+    """讨论/审查跑完所有轮次之后的收尾。两者的出路不一样。"""
+    _settle(state)
+    report = ledger.build_ledger(state["ledger"], rule=_rule(state), voters=state["voters"])
+    report["rounds"] = list(state["debate_rounds"])
+    state["ledger_report"] = report
+    state["issues"] = [_sync_point(point, state.get("voters") or []) for point in state["ledger"]]
+
+    if state["phase"] == "review":
+        # 审查是门禁：不提供「带着异议通过」。有异议就是退回改，没有第二种解释。
+        _finish_review(state)
+        return
+
+    plan = ledger.escalation(report, rounds_used=_rounds_used(state), max_rounds=_max_rounds(state))
+    state["escalation"] = plan
+    if plan["needed"]:
+        # 停下来问人，但不改任何状态：账本上的点仍是未了结。
+        state.update(phase="decision", question=plan["question"])
+        state["stage"] = {"name": "await", "round": 0, "cursor": 0}
+        return
+    _close_discussion(state, client)
+
+
+def _resolve_escalation(state, client, answer):
+    """处理人工三选一。选「放宽预算再吵一轮」就放宽预算继续吵，其余落盘后进入写规格。"""
+    if not answer.strip():
+        raise ValueError("请先填写答复")
+    choice, note = _parse_choice(answer, state.get("escalation") or {})
+    result = ledger.apply_escalation(
+        choice, state["ledger"], note=note, decider="用户",
+        max_rounds=_max_rounds(state),
+    )
+    if not result["ok"]:
+        raise ValueError(result["error"])
+    state["user_decisions"].append({
+        "cycle": state["cycle"], "question": state["question"],
+        "answer": answer.strip(), "choice": choice, "note": note,
+    })
+    # 这条答复也要进 answers：写规格时它是「用户为什么这样定」的唯一凭据。
+    state["answers"].append({"question": state["question"], "answer": answer.strip()})
+    state["question"] = ""
+    state["escalation"] = None
+
+    if result.get("continue"):
+        state["extra_rounds"] = state.get("extra_rounds", 0) + 1
+        state.update(phase="discussion")
+        state["stage"] = {"name": "exchange", "round": _rounds_used(state) + 1, "cursor": 0}
+        return
+    state.update(phase="discussion")
+    state["issues"] = [_sync_point(point, state.get("voters") or []) for point in state["ledger"]]
+    _close_discussion(state, client)
+
+
+def _close_discussion(state, client):
+    """讨论收尾：归档、写规格、开审查议程。"""
+    _archive(state, "discussion")
+    _draft(state, client)
+    _agenda(state, client, "review")
+
+
+def _finish_review(state):
+    """审查收尾：任何一点没通过就退回补充需求，全过才算 approved。"""
+    _archive(state, "review")
+    unresolved = [point for point in state["ledger"] if point.get("status") != ledger.STATUS_AGREED]
+    rejected = list(dict.fromkeys(
+        [_point_summary(point, state.get("voters") or []) for point in unresolved
+         if _point_summary(point, state.get("voters") or [])]
+        # 确定性判据独立于模型投票：审查员全票通过也不能让缺验收条件的规格过关。
+        + _review_issues(state["draft"])
+    ))
+    if rejected:
+        state["feedback"] = rejected
+        state["returned_after"] = len(state["answers"])
+        state["cycle"] += 1
+        state["ledger"] = []
+        state["issues"] = []
+        state["ledger_report"] = None
+        state["debate_rounds"] = []
+        state["extra_rounds"] = 0
+        state["stage"] = {"name": "idle", "round": 0, "cursor": 0}
+        state["phase"] = "intake"
+    else:
+        state["spec_version"] = hashlib.sha256(state["draft"].encode()).hexdigest()
+        state["phase"] = "approved"
+
+
+def _archive(state, phase):
+    for point in state["ledger"]:
+        state["history"].append({**point, "phase": phase})
+
+
+# ── 议程 ────────────────────────────────────────────────────────────────────
+
+def _agenda(state, client, phase):
+    review = phase == "review"
+    if client:
+        system = REVIEW_AGENDA_SYSTEM if review else DISCUSSION_AGENDA_SYSTEM
+        result = ask(client, "规格审查主持人" if review else "需求主持人", system, _context(state))
+        raw = result.get("points")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("主持人没有返回有效议题")
+    else:
+        raw = _offline_agenda(state, phase)
+
+    points = []
+    for item in raw[:MAX_AGENDA_POINTS]:
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
+            raise ValueError("议题缺少标题")
+        roles = item.get("roles")
+        roles = list(dict.fromkeys(r.strip()[:40] for r in roles if isinstance(r, str) and r.strip())) \
+            if isinstance(roles, list) else []
+        if len(roles) < 2:
+            raise ValueError("每个议题至少需要两个不同角色")
+        options = item.get("options")
+        options = [o.strip()[:60] for o in options if isinstance(o, str) and o.strip()][:4] \
+            if isinstance(options, list) else []
+        points.append({
+            "index": f"{'R' if review else 'D'}{len(points) + 1}",
+            "id": f"{phase}-{state['cycle']}-{len(points) + 1}",
+            "title": item["title"].strip()[:140],
+            "question": str(item.get("question") or item["title"]).strip()[:200],
+            "options": options,
+            "roles": roles[:MAX_VOTERS],
+            "raised_by": "",
+            "status": ledger.STATUS_OPEN,
+            "stances": {}, "exchanges": [], "changes": [], "escalation": None,
+            "round": 0, "messages": [], "outcome": "", "summary": "",
+        })
+    if not points:
+        raise ValueError("主持人没有返回有效议题")
+
+    state.update(phase=phase, ledger=points, voters=_voters(points))
+    state["issues"] = [_sync_point(point, state.get("voters") or []) for point in points]
+    state["debate_rounds"] = []
+    state["ledger_report"] = None
+    state["escalation"] = None
+    state["stage"] = {"name": "stance", "round": 1, "cursor": 0}
+
+
+def _voters(points):
+    """投票人 = 所有议题角色的并集（上限四个）。
+
+    为什么不按议题各自的角色算：`settle` 需要一个全局投票人名单才能判定
+    「谁还没表态」。缺票不算通过，前提是知道票该有几个人投。
+    """
+    names = []
+    for point in points:
+        for role in point.get("roles") or []:
+            if role not in names:
+                names.append(role)
+    return names[:MAX_VOTERS]
+
+
+def _offline_agenda(state, phase):
+    if phase == "review":
+        return [
+            {"title": "覆盖范围与一致性", "question": "规格里的模块与验收条件是否互相对应、没有前后矛盾",
+             "options": ["判定通过", "退回修改"], "roles": ["规格审查员", "验收审查员"]},
+            {"title": "验收条件", "question": "每条验收条件是否可判定，能否据此判断功能完成",
+             "options": ["判定通过", "退回修改"], "roles": ["验收审查员", "测试审查员"]},
+        ]
+    return [
+        {"title": "用户目标与功能边界", "question": "首版做什么、不做什么，边界是否清晰",
+         "options": ["按现有范围推进", "缩小首版范围"], "roles": ["产品分析", "用户体验"]},
+        {"title": "验收条件与约束", "question": "验收口径与已知约束是否够用",
+         "options": ["按现有口径推进", "补充验收条件"], "roles": ["架构设计", "质量保障"]},
+    ]
+
+
+# ── 视图与工具 ──────────────────────────────────────────────────────────────
+
+def _sync_point(point, voters=()):
+    """账本点 → 界面视图。前端按 id/title/roles/messages/outcome 渲染。
+
+    两个视角必须由同一处派生：分开维护迟早出现「账本已了结、界面还挂着」。
+    """
+    point["messages"] = [
+        {
+            "role": item.get("speaker", ""),
+            "round": point.get("round", 0),
+            "text": f"〔{item.get('kind_label') or item.get('kind') or '发言'}〕{item.get('content', '')}"
+                    + (f" → {item['target']}" if item.get("target") else ""),
+        }
+        for item in point.get("exchanges") or []
+    ]
+    point["outcome"] = "" if point.get("status") == ledger.STATUS_OPEN else point.get("status")
+    # 表态按投票人顺序摊平成数组：前端不该为了显示票数去猜字典的键序，
+    # 也不该自己维护一份「1=支持」的映射——两份映射迟早对不上。
+    point["stance_rows"] = [
+        {
+            "voter": voter,
+            "level": stance.get("level"),
+            "label": ledger.STANCE_LEVELS.get(stance.get("level") or 0, "未表态"),
+            "reason": stance.get("reason") or "",
+            "choice": stance.get("choice") or "",
+            "because": stance.get("because") or "",
+        }
+        for voter, stance in (point.get("stances") or {}).items()
+    ]
+    point["summary"] = _point_summary(point, voters)
+    return point
+
+
+def _point_summary(point, voters=()):
+    """一个点的一句话结论。
+
+    未了结的点，结论就是「谁反对、为什么」。这里曾经写成「采纳多数意见」，
+    结果退回意见里出现的是「采纳：判定通过」——分歧被摘要抹平了，而这句摘要
+    正是退回意见和人工裁决唯一的输入。摘要先按状态分叉，再谈内容。
+
+    未了结还要再分三种：有人反对、有人没表态（缺票）、有人弃权。
+    早先一律写成「有人未表态」，可弃权的人明明表了态——照这句话去追问，
+    问的是一个已经答过的人。
+    """
+    info = point.get("escalation") or {}
+    if info:
+        return f"{info.get('label') or '人工处理'}：{info.get('note') or '未填写分歧记录'}"[:300]
+    status = point.get("status")
+    stances = point.get("stances") or {}
+    reasons = {}
+    for voter, stance in stances.items():
+        if stance.get("level") in (ledger.LEVEL_OPPOSE, ledger.LEVEL_NEED_INFO) and stance.get("reason"):
+            reasons.setdefault(stance["reason"], []).append(voter)
+    blockers = [f"{'/'.join(voters)}：{reason}" for reason, voters in reasons.items()]
+    if status == ledger.STATUS_DEFERRED:
+        return ("缺信息：" + "；".join(blockers))[:300] if blockers else "缺信息：全员需更多信息"
+    if status == ledger.STATUS_OPEN:
+        if blockers:
+            return ("未了结｜" + "；".join(blockers))[:300]
+        missing = [voter for voter in voters if voter not in stances]
+        abstained = [voter for voter, stance in stances.items()
+                     if stance.get("level") == ledger.LEVEL_ABSTAIN]
+        parts = []
+        if missing:
+            parts.append("缺票：" + "、".join(missing))
+        if abstained:
+            parts.append("弃权：" + "、".join(abstained))
+        if parts:
+            return ("未了结｜" + "｜".join(parts))[:300]
+        # 全员都投了支持/保留却没闭合，只可能是还没结算，不是缺票。
+        return "未了结：尚未结算"
+    choices = [stance.get("choice") for stance in stances.values()
+               if stance.get("level") in (ledger.LEVEL_SUPPORT, ledger.LEVEL_RESERVED) and stance.get("choice")]
+    return ("采纳：" + max(dict.fromkeys(choices), key=choices.count)) if choices else ""
+
+
+def _decision_row(point, voters=()):
+    """给提示词用的决策点摘要：只要结论，不要几十条交锋原文。"""
+    tally = {}
+    for stance in (point.get("stances") or {}).values():
+        label = ledger.STANCE_LEVELS.get(stance.get("level") or 0, "未表态")
+        tally[label] = tally.get(label, 0) + 1
+    return {
+        "index": point.get("index"), "title": point.get("title"),
+        "question": point.get("question"), "status": point.get("status"),
+        "tally": tally, "summary": _point_summary(point, voters),
+    }
+
+
+def _rule(state):
+    return RULE_REVIEW if state["phase"] == "review" else RULE_DISCUSSION
+
+
+def _max_rounds(state):
+    """人工选「放宽预算」就放宽上限——否则 round_plan 立刻以「轮次用尽」再停一次。
+
+    封顶在 ledger.MAX_DEBATE_ROUNDS_CAP：不封顶的话，选「再吵一轮」在到顶之后
+    会变成一个空转按钮（游标继续往前、round_plan 立刻停、又回到同一个提问）。
+    """
+    return min(state["max_rounds"] + state.get("extra_rounds", 0), ledger.MAX_DEBATE_ROUNDS_CAP)
+
+
+def _exchange_budget(state):
+    """追加轮次同时放宽交锋预算：预算不变的话，点会因为「都问过了」直接停。"""
+    return ledger.EXCHANGES_PER_POINT * (1 + state.get("extra_rounds", 0))
+
+
+def _rounds_used(state):
+    return sum(1 for item in state["debate_rounds"] if "exchanges" in item)
+
+
+def _parse_choice(answer, escalation):
+    """把用户答复解析成三选一 + 分歧记录。
+
+    前端给的是文本框，两种写法都要认：`merge_with_dissent：理由`（按钮 + 补充说明）
+    和纯自由文本（旧界面或直接调用接口）。纯文本一律按默认的「带着分歧整合」处理——
+    它是默认选项，也是唯一一个「没明确选也能继续」的语义。
+    把它当裁决处理，等于把「用户没授权」记成「用户授权了」。
+
+    认词的范围比当前选项更宽：某个选项可能因为「轮次到顶」不再提供，
+    但用户照旧记录写下的那个词仍是明确意图。认不出来就会被当成自由文本、
+    悄悄落成默认的「整合」——把「我还想吵」记成「同意带分歧往下走」，
+    比明确拒绝他更糟。所以这里认全，到顶的拒绝交给 apply_escalation 说清楚。
+    """
+    text = answer.strip()
+    tokens: Dict[str, str] = {}
+
+    def _add(token, key):
+        token = str(token or "").strip()
+        if token:
+            tokens.setdefault(token, key)
+
+    plan_options = {item.get("key"): item for item in (escalation or {}).get("options") or []}
+    for key, option in plan_options.items():
+        _add(key, key)
+        _add(option.get("label"), key)
+    for option in ledger.ESCALATION_OPTIONS:
+        _add(option["key"], option["key"])
+        _add(option["label"], option["key"])
+    for label, key in ledger.ESCALATION_LABEL_ALIASES.items():
+        _add(label, key)
+
+    for token, key in tokens.items():
+        if text == token:
+            return key, ""
+        if text.startswith(token + "：") or text.startswith(token + ":"):
+            return key, text[len(token) + 1:].strip()
+    for token, key in tokens.items():
+        if token in text:
+            return key, text.replace(token, "").strip(" ：:")
+    return ledger.ESCALATION_DEFAULT, text
+
+
+def _offline_stances(state, points):
+    """离线表态：审查阶段由确定性判据决定，讨论阶段一律「支持」。
+
+    离线模式下没有角色可扮演，硬造分歧只会让流程跑不下去。审查不同——
+    它有 `_review_issues` 这个确定性判据，该反对就必须反对。
+    """
+    if state["phase"] == "review":
+        problems = _review_issues(state["draft"])
+        level = ledger.LEVEL_OPPOSE if problems else ledger.LEVEL_SUPPORT
+        reason = "；".join(problems)[:300] if problems else "离线模式：按已提供内容核对通过"
+        return [{"index": point["index"], "level": level, "reason": reason, "choice": ""}
+                for point in points]
+    return [{"index": point["index"], "level": ledger.LEVEL_SUPPORT,
+             "reason": "离线模式：按已提供内容核对通过",
+             "choice": (point.get("options") or [""])[0]} for point in points]
+
+
+def _norm_question(text):
+    """问题归一：忽略空白与标点，用来识别「换了个说法问同一件事」。"""
+    return re.sub(r"[\s　，。、；：！？（）()【】「」『』“”‘’\"'`,.;:!?]+", "", str(text or "")).casefold()
 
 
 def _offline_missing(value):
@@ -103,105 +609,48 @@ def _input(state):
 
 
 def _context(state):
-    return {key: state[key] for key in ("idea", "answers", "feedback", "draft", "history", "phase", "cycle")}
+    return {
+        "idea": state["idea"],
+        "answers": state["answers"],
+        "feedback": state["feedback"],
+        "draft": state["draft"],
+        "phase": state["phase"],
+        "cycle": state["cycle"],
+        # 只给结论摘要，不给完整交锋：把几十条消息塞进提示词，主持人会复述而不判断。
+        "decisions": [_decision_row(point, state.get("voters") or []) for point in state.get("ledger") or []],
+    }
 
 
-def _current(state):
-    return next((issue for issue in state["issues"] if not issue["outcome"]), None)
+def _draft_context(state):
+    """写规格用的上下文：比讨论时多给「交锋里谈定的具体口径」。
 
-
-def _agenda(state, client, phase):
-    review = phase == "review"
-    host = "规格审查主持人" if review else "需求主持人"
-    if client:
-        result = ask(client, host, '列出逐个讨论的议题 JSON {"issues":[{"title":"议题","roles":["角色1","角色2"]}]}。'
-                     "按需要选择至少两个不同角色。审查应覆盖需求完整性、可验收性和约束一致性。"
-                     "规格退回后仅重开受反馈影响的需求议题，保留其他已定结论。", _context(state))
-        agenda = result.get("issues")
-        if not isinstance(agenda, list) or not agenda:
-            raise ValueError(f"{host}没有返回有效议题")
-    else:
-        agenda = [{"title": title, "roles": roles} for title, roles in (
-            [("覆盖范围与一致性", ["规格审查员", "验收审查员"]), ("验收条件", ["测试审查员", "产品审查员"])]
-            if review else [("用户目标与功能边界", ["产品分析", "用户体验"]), ("验收条件与约束", ["架构设计", "质量保障"])]
-        )]
-    issues = []
-    for item in agenda[:8]:
-        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
-            raise ValueError("议题缺少标题")
-        roles = item.get("roles")
-        roles = list(dict.fromkeys(r.strip()[:40] for r in roles if isinstance(r, str) and r.strip())) if isinstance(roles, list) else []
-        if len(roles) < 2:
-            raise ValueError("每个议题至少需要两个不同角色")
-        issues.append({"id": f"{phase}-{state['cycle']}-{len(issues) + 1}", "title": item["title"][:140],
-                       "roles": roles[:4], "messages": [], "round": 0, "outcome": "", "summary": ""})
-    state.update(phase=phase, issues=issues)
-
-
-def _round(state, issue, client):
-    if client:
-        host = "规格审查主持人" if state["phase"] == "review" else "需求主持人"
-        spoken = {m["role"] for m in issue["messages"] if m.get("round") == issue["round"] + 1}
-        remaining = {f"R{index}": role for index, role in enumerate(issue["roles"], 1) if role not in spoken}
-        while remaining:
-            role_id = _next_speaker(client, host, state, issue, remaining)
-            role = remaining.pop(role_id)
-            view = ask(client, role, '结合本议题全部群聊记录发言，指出具体依据、异议或可验收的修改。返回 {"text":"发言"}。',
-                       {**_context(state), "issue": issue})
-            if not isinstance(view.get("text"), str) or not view["text"].strip():
-                raise ValueError("发言缺少内容")
-            issue["messages"].append({"role": role, "text": view["text"], "round": issue["round"] + 1})
-    else:
-        fields = _fields(_input(state))
-        evidence = fields.get("验收") if "验收" in issue["title"] else fields.get("功能")
-        issue["messages"].extend({"role": role, "text": f"核对已提供的内容：{evidence}", "round": issue["round"] + 1}
-                                 for role in issue["roles"])
-    issue["round"] += 1
-    _summarize(state, issue, client)
-
-
-def _next_speaker(client, host, state, issue, remaining):
-    if len(remaining) == 1:
-        return next(iter(remaining))
-    context = {**_context(state), "issue": issue, "available": list(remaining.values()),
-               "candidate_roles": remaining.copy()}
-    for attempt in range(2):
-        choice = ask(client, host, '从 candidate_roles 中点名下一位，只返回候选编号，如 {"role_id":"R2"}。'
-                     '已发言的角色不能再次点名。'
-                     + ("上次选择无效，请照抄候选编号。" if attempt else ""), context)
-        role_id = choice.get("role_id")
-        if isinstance(role_id, str) and role_id.strip().upper() in remaining:
-            return role_id.strip().upper()
-        name = choice.get("role")
-        if isinstance(name, str):
-            for candidate, role in remaining.items():
-                if name.strip() == role:
-                    return candidate
-    return next(iter(remaining))
-
-
-def _summarize(state, issue, client):
-    review = issue["id"].startswith("review-")
-    phase = "review" if review else "discussion"
-    if client:
-        host = "规格审查主持人" if review else "需求主持人"
-        allowed = ["agreed", "open", "changes"] if review else ["agreed", "open"]
-        result = ask(client, host, f'总结本议题，用户裁决优先。返回 {{"outcome":"{" / ".join(allowed)}","summary":"总结","question":"分歧需用户决定的问题"}}。',
-                     {**_context(state), "issue": issue})
-        if result.get("outcome") not in allowed or not str(result.get("summary") or "").strip():
-            raise ValueError("主持人未给出有效议题结论")
-    else:
-        questions = _review_issues(state["draft"]) if review else []
-        result = {"outcome": "changes" if questions else "agreed",
-                  "summary": "；".join(questions) if questions else issue.get("decision") or issue["messages"][-1]["text"]}
-    if result["outcome"] == "open" and not issue.get("decision"):
-        if issue["round"] >= state["max_rounds"]:
-            state.update(phase="decision", question=result.get("question") or result["summary"])
-        return
-    issue["outcome"] = "agreed" if result["outcome"] == "open" else result["outcome"]
-    issue["summary"] = issue.get("decision") or result["summary"]
-    state["history"].append({**issue, "phase": phase})
-    state["phase"] = phase
+    讨论时只给结论摘要是对的（主持人要判断，不是复述）；写规格恰好相反——
+    规格要能施工，靠的正是交锋里谈出来的数据源、阈值、降级路径、状态流转。
+    只给「采纳：限制」这种摘要，写出来的规格必然停在抽象要求上，
+    审查就会一直因为「没写清」退回，形成「讨论—写规格—被退回」的死循环。
+    实测踩过：规格写「依据 ISBN 自动带出书名」，审查员要求补数据源与降级路径，
+    而那些方案在交锋记录里已经谈定了，只是没传下去。
+    """
+    context = _context(state)
+    context["decisions"] = [
+        {
+            **_decision_row(point, state.get("voters") or []),
+            "stances": [
+                {"voter": voter, "label": ledger.STANCE_LEVELS.get(stance.get("level") or 0, "未表态"),
+                 "choice": stance.get("choice") or "", "reason": str(stance.get("reason") or "")[:160]}
+                for voter, stance in (point.get("stances") or {}).items()
+            ],
+            # 每个点只取最近几条：交锋的价值在"最后被接受的那个方案"，
+            # 前面被否掉的论证再全也只会让规格写得更长。
+            "exchanges": [
+                {"seq": item.get("seq"), "speaker": item.get("speaker"),
+                 "kind": item.get("kind_label"), "content": str(item.get("content") or "")[:260]}
+                for item in (point.get("exchanges") or [])[-4:]
+            ],
+        }
+        for point in state.get("ledger") or []
+    ]
+    return context
 
 
 def _review_issues(text):
@@ -214,9 +663,14 @@ def _review_issues(text):
 
 def _draft(state, client):
     if client:
-        result = ask(client, "需求主持人", '依据所有需求议题结论和用户答复写规格，返回 {"markdown":"完整 Markdown"}。'
+        result = ask(client, "需求主持人", '依据需求议题结论、交锋里谈定的具体口径和用户答复写规格，'
+                     '返回 {"markdown":"完整 Markdown"}。'
                      "章节为产品、项目目标、功能模块、非功能要求、约束、验收条件。"
-                     "功能模块须用三级标题组织项目符号。", _context(state))
+                     "功能模块须用三级标题组织项目符号。"
+                     "硬性要求：每个决策点的结论都要落进对应章节，并写清可施工的细节"
+                     "（数据来源、阈值与判定口径、状态流转、失败降级路径）。"
+                     "只写「自动带出书名」这类抽象要求等于没写，审查会因此退回。",
+                     _draft_context(state))
         draft = result.get("markdown")
         if not isinstance(draft, str) or not draft.strip():
             raise ValueError("主持人未产出规格")

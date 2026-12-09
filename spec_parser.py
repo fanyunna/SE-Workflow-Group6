@@ -31,9 +31,29 @@ SECTION_KEYS = {
 # 「非功能要求」里含「功能」二字，必须先于 modules 判定，否则会被当成模块标题
 SECTION_ORDER = ("non_functional", "constraints", "acceptance", "goal", "modules")
 
+# 文档里「变更记录 / 修订历史」这类章节虽是二级标题，但不是需求来源
+SECTION_EXCLUDE = (
+    "变更记录",
+    "变更历史",
+    "修订记录",
+    "修订历史",
+    "更新日志",
+    "版本记录",
+    "changelog",
+    "change log",
+)
+
 PRIORITY_RE = re.compile(r"^\s*[\[（(]\s*(P[0-2])\s*[\]）)]\s*|^\s*(P[0-2])\s*[:：]\s*")
 BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)、])\s+(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+# 不用 # 的中文章节标题：「一、项目目标」「二．功能模块」
+CN_HEADING_RE = re.compile(r"^\s*([一二三四五六七八九十]+)\s*[、.．]\s*(.+)$")
+# Markdown 表格行与分隔行（| --- | --- |）
+TABLE_ROW_RE = re.compile(r"^\s*\|(.+)\|\s*$")
+TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$")
+# 表格列名归类：哪一列是需求正文，哪一列是优先级
+TABLE_TEXT_KEYS = ("需求", "描述", "功能", "说明", "内容", "requirement", "description", "feature")
+TABLE_PRIORITY_KEYS = ("优先", "priority", "级别")
 VAGUE_RE = re.compile(
     r"(等等|等$|之类|等相关|TBD|tbd|TODO|todo|待定|待确认|待补充|视情况|后续再议|另行说明)"
 )
@@ -43,11 +63,19 @@ PRODUCT_TITLE_RE = re.compile(r"^(?:产品|项目|系统)\s*[:：]\s*(.+)$")
 PRODUCT_SUFFIX_RE = re.compile(r"\s*(?:设计)?\s*(?:规格说明书|规格|需求文档|设计说明|说明书|PRD|prd)\s*$")
 
 
-def _section_of(title: str) -> str:
+def _section_of(title: str, exact: bool = False) -> str:
     t = title.strip().lower()
+    # 「需求变更记录」含「需求」二字，会命中 modules，必须先在排除表里拦掉
+    if any(w in t for w in SECTION_EXCLUDE):
+        return ""
     for key in SECTION_ORDER:
         for w in SECTION_KEYS[key]:
-            if w.lower() in t:
+            if exact:
+                # 精确匹配用于「这个标题到底是不是章节」的判断：
+                # 模块名「信用约束」含「约束」，子串匹配会把它当成章节，整块需求就丢了
+                if t == w.lower():
+                    return key
+            elif w.lower() in t:
                 return key
     return ""
 
@@ -69,6 +97,10 @@ def _product_from_title(title: str) -> str:
     t = _clean(title)
     m = PRODUCT_TITLE_RE.match(t)
     name = m.group(1).strip() if m else t
+    # 「需求规格 · 校园二手教材」这种写法：前缀是文档类型，产品名在分隔符后面
+    prefix = re.match(r"^(?:需求|设计)?\s*(?:规格|说明书|文档|PRD)\s*[·:：\-—]\s*(.+)$", name, re.I)
+    if prefix:
+        name = prefix.group(1).strip()
     name = PRODUCT_SUFFIX_RE.sub("", name).strip()
     return name or t
 
@@ -85,6 +117,42 @@ def _split_inline(text: str) -> List[str]:
     """按句读切句；只丢空白与纯标点，"登录"这类短需求也要保留，避免静默丢条。"""
     parts = re.split(r"[；;。]\s*", text)
     return [p.strip() for p in parts if _has_word(p)]
+
+
+def _table_cells(line: str) -> List[str]:
+    """把 `| a | b | c |` 切成 ['a','b','c']。"""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return [c.strip() for c in body.split("|")]
+
+
+def _is_sep_row(cells: List[str]) -> bool:
+    """识别 `| --- | :---: |` 这种表头分隔行：每个非空单元都只有冒号和短横。"""
+    hits = 0
+    for cell in cells:
+        compact = cell.replace(" ", "")
+        if not compact:
+            continue
+        if re.fullmatch(r":?-{1,}:?", compact):
+            hits += 1
+        else:
+            return False
+    return hits > 0
+
+
+def _table_columns(header: List[str]) -> Tuple[int, int]:
+    """从表头里定位「需求正文列」和「优先级列」的下标，找不到返回 -1。"""
+    text_idx, pri_idx = -1, -1
+    for i, name in enumerate(header):
+        low = name.lower()
+        if pri_idx < 0 and any(k in low for k in TABLE_PRIORITY_KEYS):
+            pri_idx = i
+        elif text_idx < 0 and any(k in low for k in TABLE_TEXT_KEYS):
+            text_idx = i
+    return text_idx, pri_idx
 
 
 class _LineIndex:
@@ -115,10 +183,43 @@ def parse_spec(text: str) -> DesignSpec:
         spec, notes = _parse_json(stripped, raw)
     else:
         spec, notes = _parse_markdown(raw)
-    spec.spec_id = "SPEC-" + hashlib.md5((spec.product + "|" + raw[:400]).encode("utf-8")).hexdigest()[:8].upper()
+    # 全量指纹：只取前 400 字时，后半段改动（新增模块）不会改变 spec_id，
+    # 靠它判断「规格是否变了」会漏判。规格文本最长几千字，全量 hash 无成本。
+    spec.spec_id = "SPEC-" + hashlib.md5((spec.product + "|" + raw).encode("utf-8")).hexdigest()[:8].upper()
     spec.raw_chars = len(raw)
     spec.questions = _build_questions(spec, notes)
     return spec
+
+
+def verify_roundtrip(markdown: str, expect_modules: int = 0, expect_requirements: int = 0) -> Dict[str, Any]:
+    """生成端与解析端对账。
+
+    生成（`idea_to_spec._to_markdown`）和解析（`parse_spec`）各自都算正常，
+    但中间的 Markdown 序列化长期没人校验：文本里一个换行、一个句内分号，
+    都会让"模型生成的 N 条需求"变成"下游读到的 M 条"，且优先级会被静默降级。
+    这里把差值显式算出来，供生成方决定是否提示。
+    """
+    spec = parse_spec(markdown or "")
+    functional = [r for r in spec.requirements if r.kind == "functional"]
+    got_modules, got_reqs = len(spec.modules), len(functional)
+    gaps: List[str] = []
+    if expect_modules and got_modules != expect_modules:
+        gaps.append(f"模块解析出 {got_modules} 个，生成 {expect_modules} 个")
+    if expect_requirements and got_reqs != expect_requirements:
+        if got_reqs < expect_requirements:
+            gaps.append(f"需求少了 {expect_requirements - got_reqs} 条（生成 {expect_requirements}，解析 {got_reqs}）")
+        else:
+            gaps.append(f"需求多了 {got_reqs - expect_requirements} 条（生成 {expect_requirements}，解析 {got_reqs}），多为句内分号被切开")
+    blocking = [q.question for q in spec.questions if q.severity == "blocking"]
+    return {
+        "ok": not gaps and not blocking,
+        "modules": got_modules,
+        "requirements": got_reqs,
+        "expected_modules": expect_modules,
+        "expected_requirements": expect_requirements,
+        "gaps": gaps,
+        "blocking": blocking,
+    }
 
 
 # ---------------------------------------------------------------- Markdown
@@ -173,10 +274,35 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
             add_module(module).requirement_ids.append(rid)
 
     heading_path: List[str] = []
+    table_header: Optional[List[str]] = None
     for idx, raw_line in enumerate(lines, start=1):
         line = raw_line.rstrip()
         if not line.strip():
             continue
+
+        # 表格：表头与 | --- | 分隔行都不入需求，数据行按列取值后当成普通需求文本
+        if TABLE_ROW_RE.match(line):
+            cells = _table_cells(line)
+            if table_header is None:
+                table_header = cells
+                continue
+            if _is_sep_row(cells):
+                continue
+            text_idx, pri_idx = _table_columns(table_header)
+            cell_text = cells[text_idx] if 0 <= text_idx < len(cells) else ""
+            if not cell_text.strip():
+                # 表头没写「需求 / 描述」这类列名时取最长单元兜底，避免整行丢失
+                cell_text = max(cells, key=len) if cells else ""
+            pri = ""
+            if 0 <= pri_idx < len(cells):
+                pm = re.search(r"P[0-2]", cells[pri_idx], re.I)
+                if pm:
+                    pri = pm.group(0).upper()
+            line = (f"[{pri}] " + cell_text) if pri else cell_text
+            table_row = True
+        else:
+            table_header = None
+            table_row = False
 
         hm = HEADING_RE.match(line)
         if hm:
@@ -186,16 +312,23 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 continue
             heading_path = heading_path[: level - 1] + [title]
             sec = _section_of(title)
+            exact = _section_of(title, exact=True)
             # 一级标题里带"产品：xxx"时直接取产品名
             if level == 1 and not product:
                 product = _product_from_title(title)
-            if sec:
-                section, section_level = sec, level
-                if sec == "modules":
+            # 一级标题几乎都是文档标题（「需求规格 · 校园二手教材」）。里面的「需求」
+            # 二字若按子串命中 modules，整篇就会以 modules 开头，后面每个二级标题
+            # 都被当成模块——「## 产品」会变成模块 M01，这种错会一路传到任务分解。
+            if level == 1 and not exact:
+                continue
+            if exact:
+                section, section_level = exact, level
+                if exact == "modules":
                     modules_level = level
                     current_module = "通用"
                 continue
-            # 「功能模块」下更深一级的标题 = 一个模块
+            # 「功能模块」下更深一级的标题 = 一个模块。这条必须排在模糊章节匹配之前：
+            # 模块叫「信用约束」「验收看板」都很常见，不能因为名字里带章节词就被当成章节。
             if section == "modules" and level > modules_level:
                 current_module = title
                 add_module(title)
@@ -207,6 +340,12 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 current_module = title
                 add_module(title)
                 continue
+            if sec:
+                section, section_level = sec, level
+                if sec == "modules":
+                    modules_level = level
+                    current_module = "通用"
+                continue
             # 其它未知标题：同级或更浅说明是"新章节"，关掉当前章节，
             # 否则「附录 / 风险 / 术语表」的正文会被并进上一节当成需求
             if level <= section_level:
@@ -214,8 +353,28 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 unknown_sections.append(title)
             continue
 
-        bm = BULLET_RE.match(line)
-        body = bm.group(1) if bm else None
+        # 不用 # 的中文章节标题：「一、项目目标」「二．功能模块」
+        cm = CN_HEADING_RE.match(line)
+        if cm:
+            title = _clean(cm.group(2))
+            # 只认短且不含标点的标题，避免把正文里「一、……」开头的段落当章节
+            if title and len(title) <= 24 and not re.search(r"[，。；：,;]", title):
+                sec = _section_of(title)
+                if sec:
+                    section, section_level = sec, 2
+                    if sec == "modules":
+                        modules_level, current_module = 2, "通用"
+                    continue
+                if section:
+                    section, section_level = "", 0
+                    unknown_sections.append(title)
+                    continue
+
+        if table_row:
+            body = None
+        else:
+            bm = BULLET_RE.match(line)
+            body = bm.group(1) if bm else None
 
         if section == "goal":
             if body is not None:

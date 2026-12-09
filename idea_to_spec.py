@@ -14,6 +14,9 @@ from typing import Any, Dict, List, Optional
 
 from config import LLMConfig
 from llm import DeepSeekClient, LLMError
+from spec_parser import verify_roundtrip
+import discussion as decision_ledger
+from discussion import EXCHANGE_SYSTEM, RESTANCE_SYSTEM, STANCE_SYSTEM  # 讨论协议与账本同源
 
 
 def draft_from_idea(idea: str, details: str = "") -> Dict[str, Any]:
@@ -152,6 +155,18 @@ critiques：数组，1–3 条，每项 {"target_role": 被评角色, "stance": 
 RISK_LEVELS = ("高", "中", "低")
 STANCES = ("支持", "反驳", "补充")
 
+AGENDA_SYSTEM = """你是多智能体讨论的主持人，负责把各方立场合并成一份决策点清单。只输出 JSON。
+
+字段：
+points：数组，3–6 个决策点，每项 {"title": 短标题（不超过 12 字）, "question": 要决定什么, "options": ["候选一", "候选二"], "raised_by": 提出者角色}。
+
+硬性要求：
+1. 只保留**影响实现、必须由会议了结**的问题。界面配色、命名风格这类实现细节不要列为决策点。
+2. 各方立场一致、无需选择的内容不要列——列了也只会被全票通过，白占一轮。
+3. 每个决策点必须有明确的问题和至少两个候选项；只有唯一做法的不是决策点，是结论。
+4. raised_by 必须是下面给出的四个角色之一。
+5. 决策点要来自想法里的具体业务对象，严禁「是否要做移动端」这类放之四海皆准的问题。"""
+
 # 作业一规定的四个讨论角色，顺序固定
 DISCUSSION_ROLES = ("商业分析", "用户体验", "技术挑刺", "架构与方案")
 EVAL_VERDICTS = ("支持", "质疑")
@@ -202,6 +217,155 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
             raise LLMError(f"{role}角色没有给出有效观点")
         views[role] = v
 
+    # —— R1a2 议程 + R1a3 逐点表决：把「各说各的」变成「哪一条还没定」 ——
+    # 这一步是收敛的前提。整篇文档没法被表决：「这份规格行不行」永远有人既同意一部分
+    # 又反对另一部分，最后只能输出平均意见。合并成 3–6 个决策点，才谈得上逐点结算。
+    positions = [
+        {"role": role, "points": views[role]["points"], "direction": views[role]["direction"]}
+        for role in DISCUSSION_ROLES
+    ]
+    ledger: List[Dict[str, Any]] = []
+    ledger_error = ""
+    ledger_warning = ""
+    try:
+        t0 = _time.time()
+        agenda = client.chat_json(
+            AGENDA_SYSTEM,
+            json.dumps({"idea": idea, "details": details, "positions": positions}, ensure_ascii=False),
+        )
+        call_log.append({"stage": "agenda", "role": "Moderator", "ms": int((_time.time() - t0) * 1000)})
+        ledger = decision_ledger.merge_points(_agenda_points(agenda), round_no=1)
+        if not ledger:
+            ledger_error = "主持人没有给出可表决的决策点（标题为空或候选项不足两个）"
+        elif len(ledger) < 3:
+            # 点太少说明分歧被合并掉了：两个点里塞十个争议，表决等于没做。
+            ledger_warning = f"只合出 {len(ledger)} 个决策点，低于 3 个，可能有分歧被合并掩盖"
+        if ledger:
+            point_view = [
+                {"index": p["index"], "title": p["title"], "question": p["question"], "options": p["options"]}
+                for p in ledger
+            ]
+            for role in DISCUSSION_ROLES:
+                t0 = _time.time()
+                data = client.chat_json(
+                    STANCE_SYSTEM + f"\n\n你的角色是「{role}」：{ROLE_STANCES[role]}",
+                    json.dumps({"idea": idea, "points": point_view, "positions": positions},
+                               ensure_ascii=False),
+                )
+                call_log.append({"stage": "stance", "role": role, "ms": int((_time.time() - t0) * 1000)})
+                decision_ledger.apply_stances(ledger, voter=role, stances=_stances(data), round_no=1)
+    except (LLMError, ValueError) as exc:
+        # 表决环节失败不拖垮整场讨论：账本留空，其余阶段照常走完。
+        # 让整个流程因为"多了一步"而更容易失败，是改造最容易犯的错。
+        ledger_error = _string(exc, 200)
+        ledger = []
+
+    # 结算由确定性代码做，不看模型怎么说自己收敛了——propose 与 decide 分离。
+    voters = list(DISCUSSION_ROLES)
+    if ledger:
+        settle_result = decision_ledger.settle(ledger, rule=decision_ledger.DEFAULT_RULE, voters=voters)
+    else:
+        settle_result = {"agreed": [], "deferred": [], "open": [], "rule": decision_ledger.DEFAULT_RULE}
+
+    # —— R1a4 多轮交锋：只吵还没定的点，改立场必须指明被哪条论据说服 ——
+    # 一轮表态只能暴露分歧，不能消解分歧：没人知道别人为什么反对。
+    # 交锋补上"为什么"，重新表态检验"论据是否真的改变了主意"。
+    debate_rounds: List[Dict[str, Any]] = []
+    if ledger:
+        for round_no in range(1, decision_ledger.MAX_DEBATE_ROUNDS + 1):
+            plan = decision_ledger.round_plan(ledger, voters, round_no=round_no)
+            if plan["stop"]:
+                debate_rounds.append({"round": round_no, "skipped": plan["reason"]})
+                break
+            contested = [p for p in ledger if str(p.get("index")) in plan["points"]]
+            try:
+                t0 = _time.time()
+                data = client.chat_json(
+                    EXCHANGE_SYSTEM,
+                    json.dumps({
+                        "idea": idea,
+                        "round": round_no,
+                        "points": [_point_for_debate(p, voters) for p in contested],
+                    }, ensure_ascii=False),
+                )
+                call_log.append({"stage": f"exchange{round_no}", "role": "Moderator",
+                                 "ms": int((_time.time() - t0) * 1000)})
+                added = 0
+                for row in _exchanges(data):
+                    if decision_ledger.add_exchange(
+                        ledger, point_index=row["index"], speaker=row["speaker"],
+                        kind=row["kind"], content=row["content"], target=row["target"],
+                        round_no=round_no,
+                    ):
+                        added += 1
+                if added == 0:
+                    # 交锋没产出新论据：再来一轮只是复述，直接停。
+                    debate_rounds.append({"round": round_no, "skipped": "交锋没有产出新论据，不再空转"})
+                    break
+
+                for role in DISCUSSION_ROLES:
+                    t0 = _time.time()
+                    data = client.chat_json(
+                        RESTANCE_SYSTEM + f"\n\n你的角色是「{role}」：{ROLE_STANCES[role]}",
+                        json.dumps({
+                            "idea": idea,
+                            "round": round_no,
+                            "your_role": role,
+                            "points": [_point_for_debate(p, voters) for p in contested],
+                        }, ensure_ascii=False),
+                    )
+                    call_log.append({"stage": f"restance{round_no}", "role": role,
+                                     "ms": int((_time.time() - t0) * 1000)})
+                    decision_ledger.apply_stances(
+                        ledger, voter=role, stances=_restances(data), round_no=round_no + 1)
+
+                settle_result = decision_ledger.settle(
+                    ledger, rule=decision_ledger.DEFAULT_RULE, voters=voters,
+                    exchanges=decision_ledger.exchange_counts(ledger),
+                )
+                debate_rounds.append({
+                    "round": round_no,
+                    "exchanges": added,
+                    "agreed": list(settle_result["agreed"]),
+                    "deferred": list(settle_result["deferred"]),
+                    "open": list(settle_result["open"]),
+                    "changed": [
+                        {"voter": c["voter"], "index": c["index"], "because": c.get("because", "")}
+                        for c in decision_ledger.stance_changes(ledger)
+                        if c.get("round") == round_no + 1
+                    ],
+                })
+            except (LLMError, ValueError) as exc:
+                # 同表决环节：多一步不该让整场讨论更容易失败。
+                ledger_error = ledger_error or _string(exc, 200)
+                debate_rounds.append({"round": round_no, "error": _string(exc, 160)})
+                break
+
+    # 收敛结论按账本的最终状态重算：多轮之后 settle 的增量结果已经不完整了。
+    # 先做一次终局结算，把"问过了仍是全员缺信息"的点转成待定——否则它们会永远
+    # 停在未了结，报告里看着像"还有分歧"，其实是"还缺资料"。
+    if ledger:
+        decision_ledger.settle(
+            ledger, rule=decision_ledger.DEFAULT_RULE, voters=voters,
+            exchanges=decision_ledger.exchange_counts(ledger),
+        )
+        settle_result = {
+            "agreed": [str(p.get("index")) for p in ledger if p.get("status") == decision_ledger.STATUS_AGREED],
+            "deferred": [str(p.get("index")) for p in ledger if p.get("status") == decision_ledger.STATUS_DEFERRED],
+            "open": [str(p.get("index")) for p in ledger if p.get("status") == decision_ledger.STATUS_OPEN],
+            "rule": decision_ledger.DEFAULT_RULE,
+        }
+    ledger_report = decision_ledger.build_ledger(ledger, rule=decision_ledger.DEFAULT_RULE, voters=voters)
+    ledger_report["rounds"] = debate_rounds
+    # 吵完之后还挂着未了结的点：不许静默收尾，交给人工三选一。
+    # 这一步只是"提问"，不改状态——真正的落盘要等外部选定并调用 apply_escalation。
+    # allow_continue=False：这条路径一次跑完，没有轮次游标可放宽，
+    # 摆一个「再吵一轮」的按钮只会变成点了没反应。
+    rounds_used = sum(1 for item in debate_rounds if "exchanges" in item)
+    escalation = decision_ledger.escalation(
+        ledger_report, rounds_used=rounds_used, allow_continue=False,
+    )
+
     # —— R1b 互评：每角色看到别人的观点后独立表态 ——
     critiques: List[Dict[str, Any]] = []
     for role in DISCUSSION_ROLES:
@@ -227,6 +391,21 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         "details": details,
         "debate": {"views": discussion, "critiques": critiques},
     }
+    # 把账本交给主持人：已了结的点按结论写，待定的点如实写分歧，不要替用户决定。
+    # 不塞全量表态（那是给前端看的证据），只给状态和结论，避免提示词膨胀。
+    if ledger_report.get("points"):
+        user_payload["decision_points"] = [
+            {
+                "index": row["index"],
+                "title": row["title"],
+                "status": row["status_label"],
+                "表态": "、".join(f"{k}{v}" for k, v in (row["tally"] or {}).items()) or "无人表态",
+                "异议": next((s["reason"] for s in row["stances"]
+                              if s["level"] in (decision_ledger.LEVEL_OPPOSE, decision_ledger.LEVEL_NEED_INFO)
+                              and s["reason"]), ""),
+            }
+            for row in ledger_report["points"]
+        ]
     if proposal:
         user_payload["selected_proposal"] = proposal
     t0 = _time.time()
@@ -269,29 +448,66 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     open_questions = _strings(data.get("open_questions"), 4, 200)
 
     markdown = _to_markdown(product, goal, modules, non_functional, constraints, acceptance)
+    # 生成端与解析端对账：下游按 markdown 重新切需求，条数和优先级必须对得上
+    audit = verify_roundtrip(markdown, len(modules), total)
+    warning = ""
+    if audit["gaps"]:
+        warning = "草稿自检未完全对齐：" + "；".join(audit["gaps"])
     return {
         "ok": True,
         "mode": "模型生成（多体讨论）",
         "source": "llm",
-        "warning": "",
+        "warning": warning,
         "draft_markdown": markdown,
         "questions": questions,
         "choice_questions": _llm_choice_questions(users, platforms),
         "has_requirements": True,
         "stats": {"modules": len(modules), "requirements": total},
+        "parse_audit": audit,
         "discussion": discussion,
         "critiques": critiques,
         "debate_meta": {
-            "flow": "R1a 独立发言×4 → R1b 互评×4 → R2 主持人收敛",
+            "flow": _flow_text(call_log),
             "independent_calls": len(call_log),
             "calls": call_log,
         },
+        "decision_points": ledger_report,
+        "decision_points_md": decision_ledger.render_markdown(
+            ledger_report, product, options=escalation.get("options") or None,
+        ),
+        "decision_settle": settle_result,
+        "debate_rounds": debate_rounds,
+        "escalation": escalation,
+        "ledger_error": ledger_error,
+        "ledger_warning": ledger_warning,
         "proposals": proposals,
         "evaluations": evaluations,
         "open_questions": open_questions,
         "selected_proposal": proposal or (proposals[0]["name"] if proposals else ""),
-        "notice": f"已完成三阶段多体讨论（4 角色独立发言 + {len(critiques)} 条互评，共 {len(call_log)} 次独立调用），生成 {len(proposals)} 个可比较方案。请选择方案、确认规格后再进入任务分解。",
+        "notice": _ledger_notice(ledger_report, ledger_error, len(call_log), len(proposals)),
     }
+
+
+def _ledger_notice(report: Dict[str, Any], error: str, calls: int, proposals: int) -> str:
+    """把"讨论完没完"写成一句人话，而不是只报调用次数。
+
+    统计分开报：已了结写进规格，待定进"待确认问题"，未了结要人来定。
+    只报一个百分比会把这三件处理方式完全不同的事糊成一个数字。
+    """
+    stats = report.get("stats") or {}
+    if error:
+        return f"已完成多体讨论（{calls} 次独立调用，{proposals} 个方案），但决策点表决未完成：{error}"
+    if not stats.get("points"):
+        return f"已完成多体讨论（{calls} 次独立调用，{proposals} 个方案），本轮没有产生可表决的决策点。"
+    notice = (
+        f"已完成多体讨论（{calls} 次独立调用，{proposals} 个方案）。"
+        f"共 {stats['points']} 个决策点：已了结 {stats['agreed']} 个、"
+        f"待定 {stats['deferred']} 个（信息缺口，进待确认问题）、未了结 {stats['open']} 个（需你拍板）。"
+    )
+    if stats.get("open"):
+        # 把"需要你做什么"写进同一句话里，否则这句提示会被读成"已结束"。
+        notice += "未了结的点请你三选一：带着分歧整合 / 追加一轮讨论 / 授权主持人裁决。"
+    return notice
 
 
 def _discussion(value: Any) -> List[Dict[str, Any]]:
@@ -528,6 +744,15 @@ def discussion_template(idea: str) -> Dict[str, Any]:
         "proposals": proposals,
         "evaluations": evaluations,
         "open_questions": [f"首版选方案 A 还是方案 B？（模板建议，请用户拍板）", "数据安全与隐私边界需要补充确认。"],
+        # 离线模板不做表决：字段给空账本而不是不给，前端两条路径才不用分叉判断。
+        "decision_points": decision_ledger.build_ledger([], voters=list(DISCUSSION_ROLES)),
+        "decision_points_md": "",
+        "decision_settle": {"agreed": [], "deferred": [], "open": [], "rule": decision_ledger.DEFAULT_RULE},
+        "debate_rounds": [],
+        "escalation": {"needed": False, "question": "", "points": [], "options": [],
+                       "default": "", "rounds_used": 0, "reason": "离线模板不做决策点表决"},
+        "ledger_error": "离线模板不做决策点表决（未调用模型）",
+        "ledger_warning": "",
     }
 
 
@@ -542,6 +767,78 @@ consensus：对象，{"agreed": [达成共识的结论 2–4 条], "diverged": [
 2. 反驳必须给理由和替代建议，不是单纯否定。
 3. agreed 的每条共识必须能追溯到第一轮观点或评价；diverged 不能为空数组时硬凑——确实全体一致就给 0 条。
 4. suggestion.proposal 必须严格使用 proposals 里出现的方案名；推荐理由要引用评价记录里的支持/质疑事实。"""
+
+
+def _agenda_points(value: Any) -> List[Dict[str, Any]]:
+    """校验主持人给出的决策点清单：标题非空、提出者在册、候选项至少两个。
+
+    候选项不足两个的点直接丢掉——只有一个做法的不是决策点，是结论，
+    留在账本里会让"全票通过"变成刷分。
+    """
+    raw = value.get("points") if isinstance(value, dict) else value
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw[:8]:
+        if not isinstance(item, dict):
+            continue
+        title = _string(item.get("title") or item.get("question"), 60)
+        if not title:
+            continue
+        options = [s for s in (_string(o, 40) for o in (item.get("options") or []) if isinstance(item.get("options"), list)) if s]
+        if len(options) < 2:
+            continue
+        raised_by = _string(item.get("raised_by"), 20)
+        out.append({
+            "title": title,
+            "question": _string(item.get("question") or title, 200),
+            "options": options[:4],
+            "raised_by": raised_by if raised_by in DISCUSSION_ROLES else "",
+        })
+    return out
+
+
+def _stances(value: Any) -> List[Dict[str, Any]]:
+    """逐点表态校验（实现见 discussion.stances，两条讨论路径共用一份）。"""
+    return decision_ledger.stances(value)
+
+
+def _flow_text(call_log: List[Dict[str, Any]]) -> str:
+    """按实际调用记录拼流程描述。
+
+    写死字符串的问题是：跑没跑交锋都长一样，前端那条"流程"就成了装饰。
+    这里按 stage 前缀数出来，几轮交锋、几次重新表态都如实反映。
+    """
+    stages = [str(row.get("stage") or "") for row in call_log]
+    parts = [
+        f"R1a 独立发言×{sum(1 for s in stages if s == 'propose')}",
+        f"议程×{sum(1 for s in stages if s == 'agenda')}",
+        f"逐点表决×{sum(1 for s in stages if s == 'stance')}",
+    ]
+    exchanges = sum(1 for s in stages if s.startswith("exchange"))
+    restances = sum(1 for s in stages if s.startswith("restance"))
+    if exchanges:
+        parts.append(f"交锋×{exchanges}")
+    if restances:
+        parts.append(f"重新表态×{restances}")
+    parts.append(f"R1b 互评×{sum(1 for s in stages if s == 'critique')}")
+    parts.append("R2 主持人收敛")
+    return " → ".join(parts)
+
+
+def _point_for_debate(point: Dict[str, Any], voters: List[str]) -> Dict[str, Any]:
+    """交锋用的决策点视图（实现见 discussion.point_for_debate）。"""
+    return decision_ledger.point_for_debate(point, voters)
+
+
+def _exchanges(value: Any) -> List[Dict[str, Any]]:
+    """交锋校验：发言者限定为本项目的四个讨论角色。"""
+    return decision_ledger.exchanges(value, DISCUSSION_ROLES)
+
+
+def _restances(value: Any) -> List[Dict[str, Any]]:
+    """重新表态校验：多取一个 because（让他改主意的那条交锋编号）。"""
+    return decision_ledger.restances(value)
 
 
 def _rebuttals(value: Any) -> List[Dict[str, Any]]:
@@ -605,7 +902,31 @@ def _consensus(value: Any, proposal_names: set) -> Dict[str, Any]:
         proposal = _string(suggestion_raw.get("proposal"), 60)
         if proposal in proposal_names:
             suggestion = {"proposal": proposal, "reason": _string(suggestion_raw.get("reason"), 300)}
-    return {"agreed": agreed, "diverged": diverged, "suggestion": suggestion}
+    return {**{"agreed": agreed, "diverged": diverged, "suggestion": suggestion},
+            **_convergence_state(agreed, diverged, suggestion)}
+
+
+def _convergence_state(agreed: List[str], diverged: List[Dict[str, Any]], suggestion: Dict[str, Any]) -> Dict[str, Any]:
+    """把「收敛」从一句结论变成一个可判定的状态。
+
+    原先只有 `converge_mode: "模型收敛"`，无论有几条分歧都算收敛完成，
+    分歧被记录下来却不影响任何流程。这里给出三条确定性判据：
+      - converged：必须有推荐方案，且每条分歧都写了处理方式（resolution）；
+      - unresolved：抛出了分歧但一个字都没说怎么处理的条数——这些是真悬空的；
+      - need_human：处理方式是「用户拍板」的条数——收敛了，但需要人决定。
+    """
+    unresolved = [d for d in diverged if not (d.get("resolution") or "").strip()]
+    need_human = [
+        d for d in diverged
+        if (d.get("resolution") or "").strip() and ("用户" in d["resolution"] or "人工" in d["resolution"])
+    ]
+    return {
+        "converged": bool(suggestion) and not unresolved,
+        "unresolved": len(unresolved),
+        "need_human": len(need_human),
+        "agreed_count": len(agreed),
+        "diverged_count": len(diverged),
+    }
 
 
 def converge_discussion_llm(
@@ -687,21 +1008,36 @@ def convergence_template(draft: Dict[str, Any]) -> Dict[str, Any]:
         else:
             tally[name] = tally.get(name, 0)
             objection[name] = ev.get("comment", "")
+    # 共识必须由票数算出来，不能写死：原先这两句是常量，与讨论内容无关，
+    # 无论实际吵成什么样都输出「四角色一致认为…」，属于假共识。
+    # 分母用有效评价总数，而不是「支持票之和」——否则质疑票越多分母越小，
+    # 过半越容易成立，等于把反对票算成了利好。
+    total_votes = sum(1 for ev in evaluations if ev.get("proposal"))
+    majority = total_votes / 2 if total_votes else 0
+    agreed = [f"方案「{name}」获得 {votes}/{total_votes} 票支持，过半"
+              for name, votes in sorted(tally.items(), key=lambda kv: -kv[1])
+              if votes > majority]
     best = max(proposals, key=lambda p: tally.get(p["name"], 0)) if proposals else None
-    consensus = {
-        "agreed": [
-            "四角色一致认为首版必须跑通主流程后再扩范围（来自第一轮评价的多数支持票）",
-            "风险必须在规格里写明触发条件与是否需人裁决（全部评价记录均带风险结构）",
-        ],
-        "diverged": [],
-        "suggestion": {"proposal": best["name"], "reason": f"第一轮评价中获得 {tally.get(best['name'], 0)} 票支持，为各方案中最多"} if best else {},
-    }
+    top = tally.get(best["name"], 0) if best else 0
+    tied = [n for n, v in tally.items() if best and v == top and n != best["name"]]
+    if best:
+        reason = f"第一轮评价中获得 {top} 票支持，为各方案中最多"
+        if tied:
+            reason += f"；与「{tied[0]}」并列，规则收敛无法进一步区分，需用户拍板"
+        if top * 2 <= total_votes:
+            reason += f"；{top} 票未过 {total_votes} 票的半数，仅为相对多数"
+        suggestion = {"proposal": best["name"], "reason": reason}
+    else:
+        suggestion = {}
+    diverged: List[Dict[str, Any]] = []
     for name, comment in objection.items():
-        consensus["diverged"].append({
+        diverged.append({
             "topic": f"「{name}」的价值与时序",
             "sides": [{"role": "技术挑刺", "view": comment[:120]}],
             "resolution": "建议用户在确认规格时拍板（模板收敛，非模型表决）",
         })
+    consensus = {"agreed": agreed, "diverged": diverged, "suggestion": suggestion,
+                 **_convergence_state(agreed, diverged, suggestion)}
     return {"rebuttals": rebuttals, "consensus": consensus, "converge_mode": "规则收敛"}
 
 
@@ -868,15 +1204,27 @@ def _dedupe(items: List[str]) -> List[str]:
     return out
 
 
+def _oneline(value: Any, limit: int = 300) -> str:
+    """把文本压成单行。
+
+    Markdown 里一个换行就是一个新条目或新标题：需求文本中的 `\n` 会让
+    后续半句变成独立需求，且丢掉 `[P0]` 前缀被降级为 P1；模块名里的
+    `\n` 会额外造出一个垃圾模块。序列化前必须先压平。
+    """
+    text = re.sub(r"[ \t]*[\r\n]+[ \t]*", " ", str(value or ""))
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    return text[:limit]
+
+
 def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str], constraints: List[str], acceptance: List[str]) -> str:
-    lines = [f"# 产品：{product}", "", "## 项目目标", goal or "（请补充项目目标）", "", "## 功能模块"]
+    lines = [f"# 产品：{_oneline(product, 60)}", "", "## 项目目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
     if modules:
         for module in modules:
-            lines.extend(["", f"### {module['name']}"])
-            lines.extend(f"- [{r['priority']}] {r['text']}" for r in module["requirements"])
+            lines.extend(["", f"### {_oneline(module['name'], 80)}"])
+            lines.extend(f"- [{r['priority']}] {_oneline(r['text'], 300)}" for r in module["requirements"])
     else:
         lines.extend(["", "### 待补充功能", "", "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
     for title, items in (("非功能要求", non_functional), ("约束", constraints), ("验收条件", acceptance)):
         lines.extend(["", f"## {title}"])
-        lines.extend(f"- {item}" for item in items)
+        lines.extend(f"- {_oneline(item, 200)}" for item in items)
     return "\n".join(lines).strip() + "\n"
