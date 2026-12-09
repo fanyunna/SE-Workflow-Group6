@@ -1,7 +1,11 @@
-"""需求追溯矩阵：把「规格 → 任务 → 验收 → 证据」四级链算成可判定报告。
+"""需求追溯矩阵：把「用户原话 → 规格 → 任务 → 验收 → 证据」算成可判定报告。
 
-本模块补的是既有质量口径的两处断点：
+本模块补的是既有质量口径的几处断点：
 
+0. 只有「需求 → 任务 → 验收 → 证据」是向下的，缺了「用户 → 需求」这一环。
+   少了它，AI 自己发明的需求只要自己安排了任务，覆盖率就是 100%：数据完美、
+   产品一半没人要。所以每条功能需求都要带 `quote`（用户原话），并且必须能在
+   用户原话里逐字找到——找不到就是编的出处。
 1. `contracts.check_coverage` / `validate_coverage_gate` 只到「需求 ↔ 任务」两层，
    任务有没有验收标准、验收标准有没有证据，是另一条链，没有统一口径；
 2. `delivery_workflow._criterion` 生成规格级验收（`SPEC-AC*`）时 `source_refs` 恒为 `[]`，
@@ -11,11 +15,12 @@
 判据分两级，**不再一律 fail-visible**：
 
 - **阻断**（`gate()`，编排前生效）：需求没有任何任务承接（漏做）、任务引用了规格里
-  不存在的需求号（出处不实）。这两类让四级链从源头断开，后面验收和证据再齐，
-  也只是在给不存在的东西作证。
+  不存在的需求号（出处不实）、需求没有任何用户原话支撑（凭空加的功能）、
+  需求声称的原话在用户原话里找不到（引文造假）。这四类让追溯链从源头断开，
+  后面验收和证据再齐，也只是在给不存在的东西作证。
 - **提醒**（照旧只报不拦）：仅由待确认任务支撑、验收条件暂无通过证据、
-  整体验收无人认领。它们表示「还没验完」，是流程中段的正常状态，
-  拦它们等于用假门禁挡住正常流程。
+  整体验收无人认领、未提供用户原话（无法校验出处）。它们表示「还没验完」，
+  是流程中段的正常状态，拦它们等于用假门禁挡住正常流程。
 
 `trace.no_criteria`（任务有承接但都没有验收标准）也留在提醒一级：这类任务会先被
 标成待确认、不进计划，而 `validate_coverage_gate` 对同一件事给的就是警告。
@@ -39,6 +44,16 @@ STATUS_LABEL = {
     "pending_only": "待确认",
     "no_criteria": "缺验收",
     "uncovered": "未覆盖",
+}
+
+# 需求的「向上出处」：从用户原话到需求的这一环。
+# 四级链（需求→任务→验收→证据）再严，也只能证明「说到的都做到了」，
+# 证明不了「说的是他想要的」。这一维补的就是那一环。
+SOURCE_LABEL = {
+    "sourced": "有原话",
+    "none": "无出处",
+    "invented": "引文不实",
+    "unverified": "未校验",
 }
 
 
@@ -95,6 +110,22 @@ def _refs_of(task: Dict[str, Any]) -> List[str]:
     return refs
 
 
+def _squash(text: Any) -> str:
+    """归一化到「只比值」：去空白与标点，忽略大小写。
+
+    核对的是「这句话是不是用户说的」，不是「标点是否一致」。模型抄原话时把
+    句号写成逗号、多打一个空格，不该被判定成造假；反过来，换个说法（改词、
+    概括）必须判不过——所以只能做去标点，不能做同义词替换。
+    """
+    return re.sub(r"[\s\W_]+", "", str(text or "")).casefold()
+
+
+def _quote_ok(quote: str, corpus: str) -> bool:
+    """原话必须是用户原话里一段连续的文字（去掉标点后仍连续）。"""
+    q = _squash(quote)
+    return bool(q) and bool(corpus) and q in corpus
+
+
 def _evidence_index(evidence: Optional[Iterable[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
     """按验收条件编号归集证据：只认带 criterion 的条目。"""
     index: Dict[str, List[Dict[str, Any]]] = {}
@@ -113,12 +144,15 @@ def build(
     tasks: List[Dict[str, Any]],
     criteria: Optional[List[Dict[str, Any]]] = None,
     evidence: Optional[List[Dict[str, Any]]] = None,
+    user_source: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """计算四级追溯矩阵。
+    """计算追溯矩阵。
 
     spec / tasks 用 `to_dict()` 后的稳定结构；criteria 是交付态里的验收条件清单
     （不传时退化为「任务自带 acceptance_criteria」，用于计划阶段）；
-    evidence 是交付态里已跑出来的证据条目（不传则不做证据判定）。
+    evidence 是交付态里已跑出来的证据条目（不传则不做证据判定）；
+    user_source 是用户自己说过/选过的原话（想法、补充、勾选的选项、决策理由），
+    传了才校验「需求是不是来自用户」，不传只留一条提醒。
     """
     spec = spec or {}
     tasks = tasks or []
@@ -126,6 +160,13 @@ def build(
     by_task = {str(t.get("task_id")): t for t in tasks}
     ev_index = _evidence_index(evidence)
     check_evidence = bool(evidence)
+
+    sources = [str(s) for s in (user_source or []) if str(s or "").strip()]
+    corpus = _squash("".join(sources))
+    # None 表示调用方根本没提供语料（单测、离线脚本）：不校验，也不提醒。
+    # 空列表表示「有项目但用户一个字都没说过」：句句话都得当提醒摆出来。
+    check_source = user_source is not None
+    has_corpus = bool(corpus)
 
     # 交付态 criteria 按 task_id 归集；计划阶段用任务自带验收标准
     if criteria:
@@ -144,6 +185,17 @@ def build(
 
     valid_req_ids = {str(r.get("req_id")) for r in requirements if r.get("req_id")}
 
+    # 0. 向上检查：需求有没有用户原话撑着。
+    # 只查功能需求——非功能、约束、验收条件本来就是工程侧补的（做到什么程度），
+    # 门禁管的是「做不做这个功能」，不是「做到什么标准」。
+    if check_source and not has_corpus:
+        issues.append({
+            "level": LEVEL_WARNING,
+            "code": "trace.source_unknown",
+            "req_id": "",
+            "message": "没有拿到用户原话，无法核对需求是否来自用户；本报告只验了「需求→任务→验收→证据」这三级",
+        })
+
     # 1. 反向检查：任务引用了规格里不存在的需求编号
     for task in tasks:
         for rid in _refs_of(task):
@@ -160,6 +212,33 @@ def build(
         rid = str(req.get("req_id") or "")
         if not rid:
             continue
+
+        quote = str(req.get("quote") or "").strip()
+        functional = str(req.get("kind") or "functional") == "functional"
+        if not functional:
+            source = "n/a"
+        elif not has_corpus:
+            source = "unverified"
+        elif not quote:
+            source = "none"
+            issues.append({
+                "level": LEVEL_ERROR,
+                "code": "trace.no_source",
+                "req_id": rid,
+                "message": f"{rid}「{_brief(req.get('text', ''))}」没有用户原话支撑，这条是模型自己加的；"
+                           f"在规格里给它补一句「｜原话：你当时的说法」，或者删掉它",
+            })
+        elif not _quote_ok(quote, corpus):
+            source = "invented"
+            issues.append({
+                "level": LEVEL_ERROR,
+                "code": "trace.invented_source",
+                "req_id": rid,
+                "message": f"{rid} 声称出自「{_brief(quote, 18)}」，但用户从没这样说过（引文不实）",
+            })
+        else:
+            source = "sourced"
+
         owners = [t for t in tasks if rid in _refs_of(t)]
         criteria_rows: List[Dict[str, Any]] = []
         for task in owners:
@@ -215,6 +294,10 @@ def build(
             "text": str(req.get("text") or ""),
             "module": str(req.get("module") or ""),
             "priority": str(req.get("priority") or ""),
+            "kind": str(req.get("kind") or "functional"),
+            "quote": quote,
+            "source": source,
+            "source_label": SOURCE_LABEL.get(source, ""),
             "status": status,
             "status_label": STATUS_LABEL[status],
             "tasks": [{"task_id": t.get("task_id"), "title": t.get("title"), "status": t.get("status")} for t in owners],
@@ -257,9 +340,12 @@ def build(
     covered = sum(1 for r in rows if r["status"] in ("covered", "pending_only"))
     with_criteria = sum(1 for r in rows if r["criteria"])
     with_evidence = sum(1 for r in rows if any(c["passed"] for c in r["criteria"]))
+    func_rows = [r for r in rows if r["source"] != "n/a"]
+    sourced = sum(1 for r in func_rows if r["source"] == "sourced")
     return {
         "ok": not errors,
         "evidence_checked": check_evidence,
+        "source_checked": has_corpus,
         "stats": {
             "requirements": total,
             "covered": covered,
@@ -268,6 +354,9 @@ def build(
             "tasks": len(tasks),
             "criteria": sum(len(r["criteria"]) for r in rows),
             "acceptance": len(acceptance_rows),
+            "sourced": sourced,
+            "source_checked_count": len(func_rows),
+            "source_ratio": round(sourced / len(func_rows), 3) if func_rows else 0.0,
             "coverage_ratio": round(covered / total, 3) if total else 0.0,
             "criteria_ratio": round(with_criteria / total, 3) if total else 0.0,
             "evidence_ratio": round(with_evidence / total, 3) if total else 0.0,
@@ -280,9 +369,12 @@ def build(
     }
 
 
-# 只有这两类断链值得拦流程。加码之前先问一句「它证明这份计划是错的吗」：
-# 漏做和出处造假证明得了；「还没验完」证明不了，那只是进度。
-BLOCKING_CODES = frozenset({"trace.uncovered", "trace.orphan_ref"})
+# 只有这四类断链值得拦流程。加码之前先问一句「它证明这份计划是错的吗」：
+# 漏做、出处造假（任务引用了不存在的需求号、需求引用了用户没说过的原话）证明得了；
+# 「还没验完」证明不了，那只是进度。
+# 向上那一环（无原话 / 引文不实）必须和漏做同级：一份计划把用户没要的功能全做完了，
+# 下游全部自洽，它依然是错的——只是错在源头，下游的门禁一个都查不出来。
+BLOCKING_CODES = frozenset({"trace.uncovered", "trace.orphan_ref", "trace.no_source", "trace.invented_source"})
 
 
 def gate(report: Dict[str, Any]) -> Dict[str, Any]:
@@ -315,11 +407,15 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
     lines = [title, ""]
     evidence_note = f"有通过证据 {stats.get('with_evidence', 0)} 条" if checked else "证据待交付阶段补齐"
     lines.append(
-        "> 需求 {r} 条 ｜ 已覆盖 {c} 条（{pct}%）｜ 有验收标准 {k} 条 ｜ {e} ｜ 任务 {t} 条".format(
+        "> 需求 {r} 条 ｜ 已覆盖 {c} 条（{pct}%）｜ 有验收标准 {k} 条 ｜ {s} ｜ {e} ｜ 任务 {t} 条".format(
             r=stats.get("requirements", 0),
             c=stats.get("covered", 0),
             pct=int(round((stats.get("coverage_ratio") or 0) * 100)),
             k=stats.get("with_criteria", 0),
+            s=(
+                f"有用户原话 {stats.get('sourced', 0)}/{stats.get('source_checked_count', 0)} 条"
+                if report.get("source_checked") else "未校验用户原话"
+            ),
             e=evidence_note,
             t=stats.get("tasks", 0),
         )
@@ -328,8 +424,8 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
 
     lines.append("## 一、需求 → 任务 → 验收 → 证据")
     lines.append("")
-    lines.append("| 需求 | 摘要 | 支撑任务 | 验收条件 | 已通过证据 | 状态 |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
+    lines.append("| 需求 | 摘要 | 用户原话 | 支撑任务 | 验收条件 | 已通过证据 | 状态 |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
     for row in report.get("rows") or []:
         tasks = "、".join(t["task_id"] for t in row["tasks"]) or "—"
         crit = str(len(row["criteria"])) if row["criteria"] else "—"
@@ -337,8 +433,9 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
             passed = "待补"
         else:
             passed = str(sum(c["passed"] for c in row["criteria"])) if row["criteria"] else "—"
+        quote = _brief(row.get("quote") or "", 18) if row.get("quote") else f"（{row.get('source_label') or '无出处'}）"
         lines.append(
-            f"| {row['req_id']} | {_brief(row['text'], 26)} | {tasks} | {crit} | "
+            f"| {row['req_id']} | {_brief(row['text'], 26)} | {quote} | {tasks} | {crit} | "
             f"{passed} | {row['status_label']} |"
         )
     lines.append("")

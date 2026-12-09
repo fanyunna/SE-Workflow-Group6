@@ -797,7 +797,8 @@ class Handler(BaseHTTPRequestHandler):
                     "",
                 )
                 with _LOCK:
-                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design)
+                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
+                                           user_source=_user_words(str(body.get("project_id") or "")))
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -886,7 +887,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 with _LOCK:
-                    result = _PIPELINE.reorchestrate(body, ocfg)
+                    result = _PIPELINE.reorchestrate(body, ocfg,
+                                                     user_source=_user_words(str(body.get("project_id") or "")))
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1239,11 +1241,13 @@ def _workflow_session(body):
                 tpl, dcfg, ocfg = _template_merged_cfgs(body)
                 web_product = (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
+                    words = _user_words(pid)
                     if isinstance(body.get("tasks"), list) and body["tasks"]:
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
-                                                        "tasks": body["tasks"], "plan": body.get("plan")}, ocfg)
+                                                        "tasks": body["tasks"], "plan": body.get("plan")}, ocfg,
+                                                       user_source=words)
                     else:
-                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design)
+                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words)
                     if workspace and result.get("ok"):
                         result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
                 if not result.get("ok"):
@@ -1466,6 +1470,40 @@ def _read_project(pid: str) -> dict:
         raise FileNotFoundError("项目不存在")
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _user_words(pid: str) -> list:
+    """拼出用户自己说过的话：想法原文、补充、勾选过的选项、决策理由。
+
+    只用用户亲手输入或亲手勾选的内容。规格文本不进语料——那是 AI 起草、用户点了
+    「已确认」的稿子，把它的内容当成用户原话，门禁就退化成「AI 给自己发合格证」，
+    而这正是需要被拦住的那种情况。
+    """
+    if not pid:
+        return []
+    try:
+        project = _read_project(pid)
+    except (FileNotFoundError, ValueError, OSError, json.JSONDecodeError):
+        return []
+    entry = project.get("entry") or {}
+    words = []
+    for key in ("idea_text", "details"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            words.append(value)
+    selections = entry.get("choice_selections")
+    if isinstance(selections, dict):
+        for value in selections.values():
+            if isinstance(value, str):
+                words.append(value)
+            elif isinstance(value, list):
+                words.extend(str(item) for item in value if isinstance(item, str))
+    decisions = entry.get("decisions")
+    if isinstance(decisions, list):
+        for item in decisions:
+            if isinstance(item, dict) and isinstance(item.get("reason"), str):
+                words.append(item["reason"])
+    return [word.strip() for word in words if word and word.strip()]
 
 
 def _list_projects() -> list:

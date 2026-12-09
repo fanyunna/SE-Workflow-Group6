@@ -79,6 +79,9 @@ class Requirement:
     priority: str = "P1"
     section: str = ""
     line: int = 0
+    # 用户原话：这条需求是从用户说的哪句话来的。空字符串表示没有出处，
+    # 也就是「模型自己加的」。追溯门禁会拿它去原文里核对，核不上就是引文造假。
+    quote: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

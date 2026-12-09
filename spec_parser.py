@@ -44,6 +44,9 @@ SECTION_EXCLUDE = (
 )
 
 PRIORITY_RE = re.compile(r"^\s*[\[（(]\s*(P[0-2])\s*[\]）)]\s*|^\s*(P[0-2])\s*[:：]\s*")
+# 需求行尾的出处标注：`- [P0] 手机号登录｜原话：能用手机号登录就行`。
+# 用全角竖线而不是半角 `|`，否则会和表格分隔符打架。
+QUOTE_RE = re.compile(r"\s*[｜|]{1}\s*原话\s*[:：]\s*(.+?)\s*$")
 BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)、])\s+(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 # 不用 # 的中文章节标题：「一、项目目标」「二．功能模块」
@@ -103,6 +106,19 @@ def _product_from_title(title: str) -> str:
         name = prefix.group(1).strip()
     name = PRODUCT_SUFFIX_RE.sub("", name).strip()
     return name or t
+
+
+def _split_quote(text: str) -> Tuple[str, str]:
+    """把行尾的「｜原话：…」拆出来，返回 (需求正文, 原话)。
+
+    原话是给追溯门禁核对的凭据，不能混进需求正文——否则正文和用户原话
+    永远「看起来一样」，门禁就永远通过。
+    """
+    m = QUOTE_RE.search(text or "")
+    if not m:
+        return text, ""
+    quote = m.group(1).strip().strip("「」\"'“”‘’ ")
+    return text[: m.start()].rstrip(), quote
 
 
 def _take_priority(text: str) -> Tuple[str, str]:
@@ -254,6 +270,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
     def add_req(body: str, module: str, kind: str, sec_label: str, lineno: int) -> None:
         nonlocal req_seq
         pri, body_clean = _take_priority(body)
+        body_clean, quote = _split_quote(body_clean)
         body_clean = _clean(body_clean)
         if not body_clean:
             return
@@ -268,6 +285,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 priority=pri,
                 section=sec_label,
                 line=lineno,
+                quote=_clean(quote),
             )
         )
         if kind == "functional":
@@ -440,9 +458,10 @@ def _parse_json(text: str, raw: str) -> Tuple[DesignSpec, Dict[str, Any]]:
     index = _LineIndex(raw)  # JSON 没有天然行号，按原文回填出处
     seq = 0
 
-    def push(text: str, module: str, kind: str, section: str, priority: str = "") -> None:
+    def push(text: str, module: str, kind: str, section: str, priority: str = "", quote: str = "") -> None:
         nonlocal seq
-        body = _clean(str(text))
+        body, inline_quote = _split_quote(str(text))
+        body = _clean(body)
         if not body:
             return
         seq += 1
@@ -456,6 +475,7 @@ def _parse_json(text: str, raw: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 priority=priority or "P1",
                 section=section,
                 line=index.find(body),
+                quote=_clean(quote or inline_quote),
             )
         )
         if kind == "functional":
@@ -472,7 +492,8 @@ def _parse_json(text: str, raw: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         modules.append(mod)
         for j, r in enumerate(m.get("requirements") or [], start=1):
             if isinstance(r, dict):
-                push(r.get("text") or r.get("title") or "", name, "functional", f"功能模块/{name}", str(r.get("priority") or ""))
+                push(r.get("text") or r.get("title") or "", name, "functional", f"功能模块/{name}",
+                     str(r.get("priority") or ""), str(r.get("quote") or ""))
             else:
                 push(r, name, "functional", f"功能模块/{name}")
 

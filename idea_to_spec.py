@@ -103,7 +103,7 @@ DRAFT_SYSTEM = """你是多智能体讨论的主持人（Moderator）。第一�
 字段：
 product：产品名，20 字内，不要带书名号。
 goal：一句话目标，含目标用户与核心价值。
-modules：数组，6–8 个，每项 {"name": 模块名, "summary": 一句话说明, "requirements": [{"text": 需求, "priority": "P0|P1|P2"}]}。
+modules：数组，6–8 个，每项 {"name": 模块名, "summary": 一句话说明, "requirements": [{"text": 需求, "priority": "P0|P1|P2", "quote": 用户原话片段}]}。
 constraints：数组，技术或范围约束，2–4 条。
 acceptance：数组，整体验收条件，3–5 条。
 questions：数组，只列真正需要用户拍板的点，0–3 条；不要问能自己判断的事。
@@ -118,6 +118,7 @@ open_questions：数组，讨论后仍未决、需要用户拍板的问题，2�
 2. 严禁通用空话：不许出现「浏览核心内容」「提交核心操作」「查看处理进度」「管理个人信息」「注册或登录」这类不针对本产品的表述。
 3. 模块名必须来自这段想法里的业务对象（例如"宠物档案""疫苗记录""寄养预约"），不能是"用户模块""核心模块""业务模块"。
 4. 想法里没提到的功能不要凭空加；确实需要但没提的，写进 questions 让用户确认。
+4.1 每条需求都必须带 quote：逐字抄用户原话或用户勾选过的选项，一个字都不许改写、概括或拼接。找不到可引用的原话，就不要写这条需求——宁可少写一条，也不要编一句出处。
 5. 优先级只用 P0/P1/P2：P0 是本产品不做就不能用的，P1 是首版应有，P2 是可延后。
 6. proposals 之间要有真实差异（范围、能力或实现方式不同，不能只是换个名字）；方案取舍必须尊重 debate 里的互评结论——被反驳的思路不要原样进方案；evaluations 必须针对 proposals 里的方案名评价。
 7. 默认生成的规格草稿对应 proposals 的第一个方案；如果用户消息里指定了已选方案，则规格必须对齐该方案的能力与边界。
@@ -1053,7 +1054,7 @@ def _clean_modules(modules: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if not text or text in seen:
                 continue
             seen.add(text)
-            reqs.append({"text": text, "priority": r["priority"]})
+            reqs.append({"text": text, "priority": r["priority"], "quote": r.get("quote") or ""})
         if reqs:
             out.append({"name": module["name"], "requirements": reqs})
     return out
@@ -1116,7 +1117,10 @@ def apply_choice_selections(
         markdown = _append_to_section(markdown, "约束", f"- {constraint}")
     if features:
         markdown = re.sub(r"### 待补充功能\s*\n\s*（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）\s*", "", markdown)
-        module = "\n### 用户选择的第一版功能\n" + "\n".join(f"- [P1] {feature}" for feature in features)
+        # 勾选的选项就是用户的原话：这句话是他亲手选的，逐字可核。
+        module = "\n### 用户选择的第一版功能\n" + "\n".join(
+            f"- [P1] {feature}｜原话：{feature}" for feature in features
+        )
         markdown = _append_to_section(markdown, "功能模块", module)
     return markdown.strip() + "\n"
 
@@ -1180,15 +1184,17 @@ def _modules(value: Any) -> List[Dict[str, Any]]:
         raw_reqs = item.get("requirements")
         if isinstance(raw_reqs, list):
             for req in raw_reqs[:30]:
+                quote = ""
                 if isinstance(req, str):
                     text, priority = _string(req, 300), "P1"
                 elif isinstance(req, dict):
                     text = _string(req.get("text"), 300)
                     priority = req.get("priority") if req.get("priority") in ("P0", "P1", "P2") else "P1"
+                    quote = _string(req.get("quote"), 200)
                 else:
                     continue
                 if text:
-                    requirements.append({"text": text, "priority": priority})
+                    requirements.append({"text": text, "priority": priority, "quote": quote})
         if requirements:
             result.append({"name": name, "requirements": requirements})
     return result
@@ -1216,12 +1222,25 @@ def _oneline(value: Any, limit: int = 300) -> str:
     return text[:limit]
 
 
+def _req_line(req: Dict[str, Any]) -> str:
+    """一条需求的单行写法：正文 +（可选）用户原话。
+
+    原话不是装饰：追溯门禁会拿它去用户原话里逐字核对，核不上就判定引文造假。
+    所以这里只负责如实写出模型给的那句话，不做任何补写。
+    """
+    line = f"- [{req.get('priority') or 'P1'}] {_oneline(req['text'], 300)}"
+    quote = str(req.get("quote") or "").strip()
+    if quote:
+        line += f"｜原话：{_oneline(quote, 200)}"
+    return line
+
+
 def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str], constraints: List[str], acceptance: List[str]) -> str:
     lines = [f"# 产品：{_oneline(product, 60)}", "", "## 项目目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
     if modules:
         for module in modules:
             lines.extend(["", f"### {_oneline(module['name'], 80)}"])
-            lines.extend(f"- [{r['priority']}] {_oneline(r['text'], 300)}" for r in module["requirements"])
+            lines.extend(_req_line(r) for r in module["requirements"])
     else:
         lines.extend(["", "### 待补充功能", "", "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
     for title, items in (("非功能要求", non_functional), ("约束", constraints), ("验收条件", acceptance)):

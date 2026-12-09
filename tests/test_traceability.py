@@ -145,7 +145,7 @@ class TraceabilityMarkdownTest(unittest.TestCase):
         report = traceability.build(spec, tasks)
         md = traceability.render_markdown(report, "校园二手教材流转")
         self.assertIn("# 需求追溯矩阵 · 校园二手教材流转", md)
-        self.assertIn("| 需求 | 摘要 | 支撑任务 | 验收条件 | 已通过证据 | 状态 |", md)
+        self.assertIn("| 需求 | 摘要 | 用户原话 | 支撑任务 | 验收条件 | 已通过证据 | 状态 |", md)
         self.assertIn("R2", md)
         self.assertIn("未覆盖", md)
         self.assertIn("`trace.uncovered`", md)
@@ -217,6 +217,78 @@ class TraceabilityGateTest(unittest.TestCase):
         gate = traceability.gate(report)
         self.assertFalse(gate["blocked"])
         self.assertEqual(gate["reasons"], [])
+
+
+class RequirementSourceTest(unittest.TestCase):
+    """向上那一环：需求是不是用户要的。
+
+    「需求→任务→验收→证据」全绿只能证明「说到的都做到了」。AI 自己发明一条需求、
+    自己给它安排任务，这条链的每一格都填得满，覆盖率 100%——而用户根本没提过。
+    所以每条功能需求都要能指回一句用户原话，指不回去就不许编排。
+    """
+
+    WORDS = ["我想做一个单店点餐小程序，顾客扫桌上的码就能点，能用手机号登录就行"]
+
+    def _spec(self, requirements):
+        return {"spec_id": "s", "product": "点餐", "requirements": requirements}
+
+    def _tasks(self, rids):
+        return [_task(f"T-{rid}", [rid]) for rid in rids]
+
+    def test_requirement_without_quote_blocks(self):
+        spec = self._spec([{"req_id": "R-001", "text": "人脸识别进店", "kind": "functional"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        codes = [i["code"] for i in report["issues"]]
+        self.assertIn("trace.no_source", codes)
+        self.assertTrue(traceability.gate(report)["blocked"])
+
+    def test_fabricated_quote_blocks(self):
+        """原话写了，但用户从没说过——这是引文造假，比没写更严重。"""
+        spec = self._spec([{"req_id": "R-001", "text": "人脸识别进店", "kind": "functional",
+                            "quote": "我一进店就要刷脸"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        codes = [i["code"] for i in report["issues"]]
+        self.assertIn("trace.invented_source", codes)
+        self.assertTrue(traceability.gate(report)["blocked"])
+
+    def test_quote_matches_ignoring_punctuation_and_space(self):
+        """核的是「这句话是不是他说的」，不是标点是否一致。"""
+        spec = self._spec([{"req_id": "R-001", "text": "手机号登录", "kind": "functional",
+                            "quote": "能用手机号登录就行。"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["rows"][0]["source"], "sourced")
+
+    def test_non_functional_requirement_is_not_checked(self):
+        """非功能/约束/验收条件本来就是工程侧补的，门禁管「做不做」，不管「做到什么程度」。"""
+        spec = self._spec([{"req_id": "R-001", "text": "单次加载不超过 2 秒", "kind": "non_functional"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["rows"][0]["source"], "n/a")
+
+    def test_missing_corpus_warns_but_does_not_block(self):
+        """没拿到原话是「没法判断」，不是「判断为错」——只提醒。"""
+        spec = self._spec([{"req_id": "R-001", "text": "手机号登录", "kind": "functional"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=[])
+        self.assertIn("trace.source_unknown", [i["code"] for i in report["issues"]])
+        self.assertFalse(traceability.gate(report)["blocked"])
+
+    def test_omitting_corpus_entirely_skips_the_check(self):
+        """不传 user_source = 调用方没有语料（单测/脚本），不该冒出一条提醒。"""
+        spec = self._spec([{"req_id": "R-001", "text": "手机号登录", "kind": "functional"}])
+        report = traceability.build(spec, self._tasks(["R-001"]))
+        self.assertEqual(report["issues"], [])
+        self.assertFalse(report["source_checked"])
+
+    def test_stats_report_source_ratio(self):
+        spec = self._spec([
+            {"req_id": "R-001", "text": "手机号登录", "kind": "functional", "quote": "能用手机号登录就行"},
+            {"req_id": "R-002", "text": "人脸识别进店", "kind": "functional"},
+        ])
+        report = traceability.build(spec, self._tasks(["R-001", "R-002"]), user_source=self.WORDS)
+        self.assertEqual(report["stats"]["sourced"], 1)
+        self.assertEqual(report["stats"]["source_checked_count"], 2)
+        self.assertEqual(report["stats"]["source_ratio"], 0.5)
 
 
 if __name__ == "__main__":

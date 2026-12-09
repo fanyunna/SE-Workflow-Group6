@@ -290,5 +290,41 @@ class RoundtripTest(unittest.TestCase):
         self.assertTrue(any("多了" in g for g in audit["gaps"]))
 
 
+class QuoteAnnotationTest(unittest.TestCase):
+    """需求行尾的「｜原话：…」是给追溯门禁核对的凭据，不是给人看的装饰。
+
+    它必须能被解析成独立字段：一旦混进需求正文，正文和原话就永远「看起来一样」，
+    门禁永远通过——那正是这套东西要防的事。
+    """
+
+    def test_quote_suffix_is_split_off(self):
+        md = "# 产品：点餐\n\n## 功能模块\n\n### 登录\n- [P0] 手机号登录｜原话：能用手机号登录就行\n"
+        spec = parse_spec(md)
+        self.assertEqual(spec.requirements[0].text, "手机号登录")
+        self.assertEqual(spec.requirements[0].quote, "能用手机号登录就行")
+
+    def test_roundtrip_keeps_quote(self):
+        md = _to_markdown(
+            "点餐", "目标",
+            [{"name": "登录", "requirements": [{"text": "手机号登录", "priority": "P0", "quote": "能用手机号登录"}]}],
+            [], [], [],
+        )
+        spec = parse_spec(md)
+        self.assertEqual(spec.requirements[0].text, "手机号登录")
+        self.assertEqual(spec.requirements[0].quote, "能用手机号登录")
+
+    def test_json_spec_accepts_quote_field(self):
+        spec = parse_spec(
+            '{"product": "示例", "modules": [{"name": "A", "requirements": '
+            '[{"text": "做一件事", "priority": "P0", "quote": "帮我做一件事"}]}]}'
+        )
+        self.assertEqual(spec.requirements[0].quote, "帮我做一件事")
+
+    def test_requirement_without_quote_stays_empty(self):
+        """没写原话就是没有出处，解析器不许自己补。"""
+        spec = parse_spec("# 产品：点餐\n\n## 功能模块\n\n### 登录\n- [P0] 手机号登录\n")
+        self.assertEqual(spec.requirements[0].quote, "")
+
+
 if __name__ == "__main__":
     unittest.main()
