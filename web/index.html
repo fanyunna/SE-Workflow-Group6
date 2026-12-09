@@ -325,22 +325,15 @@
   .empty:not(.welcome):before{content:none}
   .welcome{
     position:relative; display:block; width:min(100%,1020px); margin:18px auto;
-    min-height:0; padding:34px 42px 30px; overflow:hidden; text-align:left; color:var(--ink);
+    min-height:0; padding:24px 34px 26px; overflow:hidden; text-align:left; color:var(--ink);
     border:1px solid #e4e9f3; border-radius:18px;
     background:linear-gradient(112deg,#fff 0%,#fff 46%,#f6f8ff 100%);
     box-shadow:0 12px 30px rgba(34,51,90,.055)
   }
   .welcome:before{content:none}
   .welcome:after{content:"";position:absolute;right:-110px;top:-170px;width:330px;height:330px;border-radius:50%;background:radial-gradient(circle,rgba(111,132,232,.09),rgba(111,132,232,0) 68%);pointer-events:none}
-  .welcome-copy,.welcome-flow{position:relative;z-index:1}
-  .welcome-copy{max-width:780px}
-  .welcome-kicker{display:flex;align-items:center;gap:8px;color:#7c88a3;font-size:9.5px;font-weight:750;letter-spacing:1.2px}
-  .welcome-kicker i,.welcome-foot i{width:7px;height:7px;border-radius:50%;background:#6e82e7;box-shadow:0 0 0 4px #edf0ff}
-  .welcome-copy h2{margin:17px 0 11px;color:#1b2740;font-size:27px;line-height:1.3;letter-spacing:-.6px;font-weight:750}
-  .welcome-copy p{max-width:510px;margin:0;color:#778398;font-size:12px;line-height:1.85}
-  .welcome-pills{display:flex;flex-wrap:wrap;gap:7px;margin-top:21px}
-  .welcome-pills span{padding:5px 9px;border:1px solid #e7eaf2;border-radius:7px;background:rgba(255,255,255,.8);color:#727e94;font-size:9.5px}
-  .welcome-flow{max-width:760px;margin-top:25px;padding-top:17px;border-top:1px solid #e9edf5;background:transparent}
+  .welcome-flow{position:relative;z-index:1;max-width:760px;margin:0 auto;padding-top:0;border-top:0;background:transparent}
+  .welcome-foot i{width:7px;height:7px;border-radius:50%;background:#6e82e7;box-shadow:0 0 0 4px #edf0ff}
   .welcome-flow-title{display:flex;align-items:center;gap:9px;margin:0 0 10px;color:#34425e;font-size:10px}
   .welcome-flow-title:before{content:"";width:3px;height:12px;border-radius:3px;background:#657be0}
   .welcome-flow-title span{margin-left:auto;color:#929caf;font-size:9px;font-weight:500}
@@ -383,6 +376,9 @@
   .idea-panel label{display:block;margin:9px 0 4px;color:#55627a;font-size:10.5px;font-weight:700}
   .idea-panel textarea{min-height:78px;height:78px;font-family:inherit}
   .idea-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+  .idea-action-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .task-table-wrap{overflow-x:auto}
+  .task-table-wrap table{min-width:940px}
   .idea-draft{margin-top:16px;padding-top:14px;border-top:1px solid #e7ebf2}
   .disc-sec{margin:10px 0;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
   .eval-verdict.supp2{background:#eef7ff;color:#1d6fb8}
@@ -437,6 +433,10 @@
   .disc-sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
   .disc-sec-title{color:#34415b;font-size:11px;font-weight:700}
   .disc-sec-note{color:#8d93a0;font-size:10px}
+  .conv-badge{margin-left:8px;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:700;vertical-align:1px}
+  .conv-badge.ok{background:#eaf3ec;color:#2f7d4f}
+  .conv-badge.warn{background:#fdf3e3;color:#9a6a13}
+  .conv-badge.bad{background:#fdeaea;color:#a33a3a}
   .disc-role{margin:0 0 8px;padding:8px 10px;border:1px solid #e7ebf2;border-radius:8px;background:#fff}
   .disc-role-tag{display:inline-block;margin-bottom:5px;padding:1px 8px;border-radius:8px;background:#eef1ff;color:#4c63d0;font-size:10px;font-weight:700}
   .disc-point{margin:4px 0;color:#34415b;font-size:11px;line-height:1.65}
@@ -476,17 +476,121 @@
   .eval-verdict{flex:none;margin-top:1px;padding:0 7px;border-radius:8px;font-size:10px;font-weight:700}
   .eval-verdict.support{background:#e5f5ec;color:#1d7a45}
   .eval-verdict.doubt{background:#fdeaea;color:#b03a2e}
+  .dp-row{padding:7px 0;border-bottom:1px dashed #edf0f5}
+  .dp-row:last-child{border-bottom:0}
+  .dp-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .dp-idx{flex:none;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;font-weight:700;color:#4c63d0;background:#eef1fb;border-radius:5px;padding:0 6px}
+  .dp-title{flex:1 1 180px;color:#25334d;font-size:11.5px;font-weight:600;line-height:1.55}
+  .dp-state{flex:none;padding:0 7px;border-radius:8px;font-size:10px;font-weight:700}
+  .dp-state.agreed{background:#e5f5ec;color:#1d7a45}
+  .dp-state.deferred{background:#fdf3e3;color:#9a6a13}
+  .dp-state.open{background:#fdeaea;color:#b03a2e}
+  .dp-tally{margin:4px 0 0;display:flex;flex-wrap:wrap;gap:5px}
+  .dp-chip{padding:0 6px;border-radius:7px;font-size:10px;background:#f1f3f8;color:#4a566b}
+  .dp-chip.lv1{background:#e5f5ec;color:#1d7a45}
+  .dp-chip.lv2{background:#eef4fb;color:#3f6b9a}
+  .dp-chip.lv3{background:#f1f3f8;color:#6b7688}
+  .dp-chip.lv4{background:#fdf3e3;color:#9a6a13}
+  .dp-chip.lv5{background:#fdeaea;color:#b03a2e}
+  .dp-miss{margin:3px 0 0;color:#a33a3a;font-size:10px}
+  .dp-why{margin:4px 0 0;color:#5c6a80;font-size:10.5px;line-height:1.7}
+  .dp-why b{color:#25334d}
+  .dp-exch{margin:5px 0 0;padding:5px 8px;background:#fafbfe;border-left:2px solid #d9e0f2;border-radius:0 5px 5px 0}
+  .dp-exch-item{margin:2px 0;color:#5c6a80;font-size:10px;line-height:1.65}
+  .dp-exch-seq{font-family:ui-monospace,Menlo,monospace;color:#4c63d0;font-size:9.5px;margin-right:4px}
+  .dp-exch-kind{color:#8a6d3b;background:#fdf6e7;border-radius:4px;padding:0 4px;margin:0 3px;font-size:9.5px}
+  .dp-change{margin:3px 0 0;color:#1d7a45;font-size:10px;line-height:1.6}
+  .dp-state.dissent{background:#fdf3e3;color:#9a6a13}
+  .dp-state.ruled{background:#eef1fb;color:#4c63d0}
+  .dp-dissent{margin:4px 0 0;padding:4px 8px;background:#fdf8ee;border-left:2px solid #e6c98a;border-radius:0 5px 5px 0;color:#8a6d3b;font-size:10px;line-height:1.6}
+  .dp-esc{margin:10px 0 0;padding:9px 11px;background:#fdf8ee;border:1px solid #f0dcb4;border-radius:7px}
+  .dp-esc-head{color:#8a5a10;font-size:11.5px;font-weight:700;margin-bottom:4px}
+  .dp-esc-pts{color:#6b5a3a;font-size:10.5px;line-height:1.6;margin-bottom:6px}
+  .dp-esc-note{width:100%;box-sizing:border-box;min-height:46px;height:46px;border:1px solid #e3d3ae;border-radius:5px;padding:5px 7px;font-size:11px;line-height:1.6;font-family:inherit;color:#4a4032;background:#fff;resize:vertical}
+  .dp-esc-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+  .dp-pick{border:1px solid #d8c9a4;background:#fff;color:#7a5a18;border-radius:6px;padding:3px 9px;font-size:10.5px;cursor:pointer;font-family:inherit;height:auto}
+  .dp-pick:hover{background:#fbf3df;border-color:#c9a44e}
+  .dp-pick.primary{border-color:#c9a44e;background:#fdf3e3;color:#8a5a10;font-weight:700}
+  .dp-pick:disabled{opacity:.55;cursor:default}
+  .dp-esc-err{color:#b03a2e;font-size:10px}
+  /* ---- 讨论过程卡片：每一轮一张卡，避免所有轮次糊成一堵字墙 ---- */
+  .dp-tl{display:flex;flex-direction:column;gap:9px}
+  .dp-sum{display:flex;flex-wrap:wrap;gap:6px;padding:9px 11px;border:1px solid #e2e7f0;border-radius:9px;background:#f7f9fd}
+  .dp-sum-item{display:flex;align-items:baseline;gap:4px;padding:2px 9px;border-radius:7px;background:#fff;border:1px solid #e7ebf4}
+  .dp-sum-item b{font-size:13px;color:#25334d;font-family:ui-monospace,Menlo,monospace}
+  .dp-sum-item span{font-size:10.5px;color:#7b8494}
+  .dp-sum-item.ok b{color:#1d7a45}
+  .dp-sum-item.warn b{color:#9a6a13}
+  .dp-sum-item.bad b{color:#b03a2e}
+  .dp-card{border:1px solid #e2e7f0;border-radius:10px;background:#fff;overflow:hidden}
+  .dp-card>summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;list-style:none;background:#fbfcfe;border-bottom:1px solid transparent}
+  .dp-card>summary::-webkit-details-marker{display:none}
+  .dp-card[open]>summary{border-bottom-color:#eef1f7}
+  .dp-card>summary:hover{background:#f5f8fe}
+  .dp-card-no{flex:none;width:19px;height:19px;border-radius:50%;background:#eef1fb;color:#4c63d0;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Menlo,monospace}
+  .dp-card-t{flex:1;font-size:12px;font-weight:700;color:#25334d;min-width:0}
+  .dp-card-meta{flex:none;font-size:10.5px;color:#8d93a0}
+  .dp-card-chev{flex:none;color:#a8b0be;font-size:9px;transition:transform .15s}
+  .dp-card[open] .dp-card-chev{transform:rotate(90deg)}
+  .dp-card-body{padding:10px 12px 12px}
+  .dp-role{margin:0 0 8px;padding:9px 11px;border:1px solid #e9edf5;border-left:3px solid #b9c6ee;border-radius:8px;background:#fff}
+  .dp-role:last-child{margin-bottom:0}
+  .dp-role-head{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+  .dp-role-tag{padding:1px 8px;border-radius:7px;background:#eef1ff;color:#4c63d0;font-size:10.5px;font-weight:700}
+  .dp-role-meta{color:#a0a7b4;font-size:10px}
+  .dp-pt-list{display:flex;flex-direction:column;gap:8px}
+  .dp-pt{border:1px solid #e6eaf2;border-radius:9px;background:#fff;padding:9px 11px;border-left-width:3px;border-left-style:solid;border-left-color:#dfe4ee}
+  .dp-pt.open{border-left-color:#d98b7e;background:#fffdfd}
+  .dp-pt.deferred{border-left-color:#e0b062}
+  .dp-pt.agreed{border-left-color:#7fb495}
+  .dp-pt.dissent{border-left-color:#e0b062}
+  .dp-pt.ruled{border-left-color:#a9b6e8}
+  .dp-pt-head{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+  .dp-pt-meta{margin-left:auto;color:#a0a7b4;font-size:10px;white-space:nowrap}
+  .dp-round{margin:7px 0 0;padding:0 0 0 9px;border-left:2px solid #e8ecf6}
+  .dp-round:first-child{margin-top:6px}
+  .dp-round-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+  .dp-round-tag{padding:1px 7px;border-radius:6px;background:#eef1fb;color:#4c63d0;font-size:10px;font-weight:700}
+  .dp-round-meta{color:#a0a7b4;font-size:10px}
+  .dp-ex{margin:0 0 5px;padding:5px 8px;border:1px solid #eef1f7;border-radius:7px;background:#fcfdff}
+  .dp-ex:last-child{margin-bottom:0}
+  .dp-ex-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10px;color:#6b7688}
+  .dp-ex-head b{color:#25334d;font-size:10.5px}
+  .dp-ex-seq{font-family:ui-monospace,Menlo,monospace;color:#8f9ec9;font-size:9.5px}
+  .dp-ex-kind{padding:0 5px;border-radius:4px;background:#fdf6e7;color:#8a6d3b;font-size:9.5px}
+  .dp-ex-body{margin-top:2px;color:#4a566b;font-size:11px;line-height:1.7}
+  .dp-ev{display:flex;gap:8px;align-items:flex-start;margin:0 0 6px;padding:7px 9px;border:1px solid #eef1f7;border-left:3px solid #dfe4ee;border-radius:8px;background:#fff}
+  .dp-ev:last-child{margin-bottom:0}
+  .dp-ev.support{border-left-color:#7fb495}
+  .dp-ev.doubt{border-left-color:#d98b7e}
+  .dp-ev.supp2{border-left-color:#9db1ef}
+  .dp-ev-main{flex:1;min-width:0}
+  .dp-ev-to{color:#8d93a0;font-size:10.5px}
+  .dp-ev-text{margin-top:2px;color:#4a566b;font-size:11px;line-height:1.7}
+  .dp-more{margin-top:7px}
+  .dp-more>summary{display:inline-flex;align-items:center;gap:4px;cursor:pointer;list-style:none;color:#4c63d0;font-size:10.5px}
+  .dp-more>summary::-webkit-details-marker{display:none}
+  .dp-more>summary:hover{text-decoration:underline}
+  .dp-more[open]>summary{margin-bottom:5px}
+  /* 展开/收起两段文案互斥：一直是"展开"的话，点开后不知道还能收回去 */
+  .dp-more>summary .m-close{display:none}
+  .dp-more[open]>summary .m-open{display:none}
+  .dp-more[open]>summary .m-close{display:inline}
+  /* 会话面板里的退回意见与规格正文：跟着卡片一起滚，不再撑破外层 */
+  .wf-list{margin:0;padding-left:18px;color:#8a3a2e;font-size:11px;line-height:1.75}
+  .wf-pre{margin:0;max-height:380px;overflow:auto;padding:10px 12px;background:#fbfcfe;border:1px solid #eef1f7;border-radius:8px;color:#34415b;font-size:11px;line-height:1.75;white-space:pre-wrap}
+  .esc-panel{display:block;margin-top:10px;padding:10px 12px;background:#fdf8ee;border:1px solid #ecdcb8;border-radius:9px}
+  .esc-panel .esc-head{margin:0 0 4px;font-size:11.5px;font-weight:700;color:#8a6d3b}
+  .esc-panel ul{margin:0 0 8px;padding-left:16px;font-size:11px;line-height:1.75;color:#6b5a3a}
+  .esc-panel label{display:block;font-size:10.5px;color:#8a6d3b}
+  .esc-panel textarea{display:block;width:100%;box-sizing:border-box;min-height:0;margin-top:4px;resize:vertical}
+  .esc-panel .idea-actions{justify-content:flex-start;flex-wrap:wrap;margin-top:8px}
+  .design-block{margin:8px 0 0;padding:8px 10px;background:#fafbfe;border:1px solid #e6eaf3;border-radius:8px}
+  .design-issues{margin:6px 0 0;padding-left:16px;color:#8a3a2e;font-size:11px;line-height:1.7}
+  .design-issues.warn{color:#8a6d3b}
+  .design-issues b{font-weight:700;margin-right:2px}
   .openq li{margin:3px 0;color:#765b1e;font-size:11px;line-height:1.65}
   .idea-questions{padding:10px 13px;margin:8px 0;background:#fff8e8;border:1px solid #f2e2b8;border-radius:9px;color:#765b1e;font-size:11px;line-height:1.7}
-  .choice-group{padding:9px 0 11px;border-bottom:1px solid #edf0f5}
-  .choice-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}
-  .choice-title{display:block;color:#34415b;font-size:11px;font-weight:700}
-  .choice-select-all{border:0;background:transparent;color:#526bd8;font:inherit;font-size:10px;cursor:pointer;padding:3px 5px}
-  .choice-options{display:flex;flex-direction:column;align-items:stretch;gap:5px}
-  .choice-option{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #e0e6f0;border-radius:8px;background:#fff;color:#52617a;font-size:10.5px;cursor:pointer}
-  .choice-option{width:100%;box-sizing:border-box}
-  .choice-option:has(input:checked){border-color:#9aa9ec;background:#f0f3ff;color:#4c63d0}
-  .choice-option input{accent-color:#526bd8;margin:0}
   .idea-preview{max-height:250px;overflow:auto;margin:8px 0;padding:12px 14px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe;color:#34415b;font-size:11px;line-height:1.7}
   .idea-preview h5{margin:0 0 5px;color:#25334d;font-size:12px}
   .idea-preview p{margin:3px 0 9px;white-space:pre-wrap}
@@ -543,9 +647,7 @@
     .panes{padding:13px}
     .card{padding:15px;margin-bottom:12px}
     table{display:block;overflow-x:auto;white-space:nowrap}
-    .welcome{width:100%;margin:8px auto;padding:25px 22px}
-    .welcome-copy h2{font-size:23px}
-    .welcome-flow{margin-top:20px}
+    .welcome{width:100%;margin:8px auto;padding:20px 20px}
     .welcome-step-copy{flex-direction:column;gap:1px}
     .spec-entry{padding:14px}
     .spec-entry-head{align-items:flex-start;flex-direction:column;gap:8px}
@@ -588,13 +690,7 @@
   .hint{font-size:11.5px;line-height:1.6}
   .kv{font-size:13px;gap:8px 14px}
   .kv .k{font-size:12px}
-  .welcome{padding:38px 46px 34px}
-  .welcome-kicker{font-size:11px}
-  .welcome-copy h2{font-size:31px;line-height:1.34;margin:19px 0 13px}
-  .welcome-copy p{font-size:14px;line-height:1.85;max-width:650px}
-  .welcome-pills{gap:9px;margin-top:23px}
-  .welcome-pills span{font-size:11px;padding:6px 10px}
-  .welcome-flow{margin-top:28px;padding-top:20px}
+  .welcome{padding:28px 38px 30px}
   .welcome-flow-title{font-size:12px;margin-bottom:13px}
   .welcome-flow-title span{font-size:11px}
   .welcome-step{min-height:62px;grid-template-columns:31px minmax(0,1fr);column-gap:14px;row-gap:4px}
@@ -642,9 +738,7 @@
     .tabs{padding:8px 12px 0}.tab{font-size:12.5px;padding:9px 11px}
     .panes{padding:14px}
     .card{padding:16px;margin-bottom:13px}
-    .welcome{padding:28px 23px}
-    .welcome-copy h2{font-size:25px}
-    .welcome-copy p{font-size:13px}
+    .welcome{padding:24px 22px}
     .welcome-step{min-height:60px}
     .spec-entry{padding:15px}
     .spec-entry textarea{height:100px;min-height:100px;font-size:12px}
@@ -692,13 +786,7 @@
   ul.plain,ul.rationale{font-size:14px;line-height:1.7}
   .kv{font-size:14px;gap:9px 15px}
   .kv .k{font-size:13px}
-  .welcome{padding:40px 48px 36px}
-  .welcome-kicker{font-size:12px}
-  .welcome-copy h2{font-size:36px;line-height:1.34;margin:21px 0 15px}
-  .welcome-copy p{font-size:16px;line-height:1.8;max-width:720px}
-  .welcome-pills{gap:10px;margin-top:25px}
-  .welcome-pills span{font-size:12.5px;padding:7px 11px}
-  .welcome-flow{margin-top:30px;padding-top:22px}
+  .welcome{padding:30px 40px 32px}
   .welcome-flow-title{font-size:14px;margin-bottom:15px}
   .welcome-flow-title span{font-size:12.5px}
   .welcome-step{min-height:70px;grid-template-columns:35px minmax(0,1fr);column-gap:15px;row-gap:5px}
@@ -741,9 +829,7 @@
     .panes{padding:15px}
     .card{padding:17px;margin-bottom:14px}
     .card > h4{font-size:15.5px}
-    .welcome{padding:29px 24px}
-    .welcome-copy h2{font-size:29px}
-    .welcome-copy p{font-size:14.5px}
+    .welcome{padding:24px 22px}
     .welcome-step-copy b{font-size:14px}
     .welcome-step-copy small{font-size:12.5px}
     .welcome-arrow{font-size:11px}
@@ -1112,13 +1198,12 @@
           <div class="idea-panel" id="ideaPanel">
             <label for="ideaText">你想做什么？</label>
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
-            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></div>
+            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格；也可用「四角色辩论」一次出方案。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="ghost" id="debateDraftBtn" type="button" title="商业分析 / 用户体验 / 技术挑刺 / 架构与方案 四个角色各自独立发言、再互相评审，之后由主持人生成规格草稿与 2–3 个建设方案（不做追问，一次跑完约 20–60 秒）">四角色辩论生成</button><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></span></div>
             <section id="requirementsSession" aria-live="polite" hidden></section>
             <button id="resumeRequirements" type="button">继续已有需求会话</button>
             <div class="idea-draft" id="ideaDraftPanel" hidden>
               <b>讨论记录与待确认的规格草稿</b>
               <div class="idea-discussion" id="ideaDiscussion" hidden></div>
-              <div id="ideaChoices"></div>
               <div class="idea-questions" id="ideaQuestions" hidden></div>
               <div class="idea-actions"><span class="idea-status">选项变化后，规格摘要会自动更新。</span></div>
               <div class="idea-preview" id="ideaDraftPreview"></div>
@@ -1135,12 +1220,6 @@
           </div>
         </div>
         <div class="empty welcome" id="specEmpty">
-          <div class="welcome-copy">
-            <div class="welcome-kicker"><i></i> SE WORKFLOW STUDIO</div>
-            <h2>从产品想法<br>生成开发任务计划</h2>
-            <p>先用自然语言描述想法，检查并确认规格草稿，再生成可追溯的开发任务、依赖关系和执行批次；也可直接使用 Markdown / JSON。</p>
-            <div class="welcome-pills"><span>自然语言草稿</span><span>Markdown / JSON</span><span>确认后再分解</span></div>
-          </div>
           <div class="welcome-flow">
             <div class="welcome-flow-title"><b>工作流路径</b><span>3 个阶段</span></div>
             <div class="welcome-step"><span class="welcome-number">01</span><span class="welcome-step-copy"><b>设计规格</b><small>提取需求与约束</small></span><span class="welcome-arrow">结构化需求</span></div>
@@ -1224,10 +1303,6 @@ const state = {
 };
 let ideaDraftBase = "";
 let ideaDraftCurrent = "";
-let ideaChoiceSchema = [];
-let ideaChoicesApplied = false;
-let ideaChoiceRevision = 0;
-let ideaApplyTimer = null;
 let ideaDraftPreviewData = null;
 let ideaDiscussionData = null;
 let ideaSelectedProposal = "";
@@ -1274,6 +1349,10 @@ const workflowLabels = {intake:"澄清需求", clarification:"等待补充需求
   review:"独立审查", decision:"等待议题裁决", approved:"规格审查通过",
   execute:"执行任务", repair:"编排修复", waiting:"等待用户处理", delivered:"审查通过，交付可用"};
 const workflowBusy = {requirements:false, delivery:false};
+// 账本状态的中文说法。和讨论层同一套语义：dissent / ruled 是"能往下走但不算一致"，
+// 不能和 agreed 混成一个"通过"。
+const workflowStatusLabels = {open:"未了结", agreed:"已了结", deferred:"待定（缺信息）",
+  dissent:"已了结（带分歧）", ruled:"已裁决"};
 let approvedRequirements = null;
 
 function workflowKey(kind) {
@@ -1291,10 +1370,23 @@ function workflowMarkup(session) {
   const terminal = phase === "approved" || phase === "delivered";
   const waiting = ["clarification", "decision", "waiting"].includes(phase);
   const retryStage = canRetryWorkflowStage(s);
+  // 讨论吵不出结果时，这里给的是三选一而不是一个自由文本框：
+  // 自由文本框会被当成"用户同意了"，而选哪种处理方式决定了分歧写不写进方案。
+  const escalation = phase === "decision" && s.escalation && s.escalation.needed ? s.escalation : null;
+  // 独立成块，不能塞进 .idea-actions（那是 flex 行）：多块内容会被压成一行。
+  const escalatePanel = '<div class="esc-panel"><p class="esc-head">请选择处理方式</p><ul>' + (escalation?.points || []).map(p => '<li>' + esc(p.index + " " + p.title) +
+      '　' + esc(Object.entries(p.tally || {}).map(([label, count]) => label + " " + count).join(" · ") || "无票") +
+      '　交锋 ' + esc(p.exchange_count || 0) + ' 条</li>').join("") + '</ul>' +
+    '<label>分歧记录 / 裁决依据<textarea data-workflow-answer rows="2" placeholder="选「带着分歧整合」或「授权裁决」时必填"></textarea></label>' +
+    '<div class="idea-actions">' + (escalation?.options || []).map(o =>
+      '<button type="button" data-escalate="' + esc(o.key) + '"' + (o.key === escalation.default ? ' class="primary"' : '') +
+      ' title="' + esc(o.note || o.effect || '') + '">' +
+      esc(o.label) + (o.requires ? '（须填理由）' : '') + '</button>').join("") + '</div></div>';
   const controls = session.publish_error ? '<button type="button" data-workflow-action="advance">重试写回</button>' :
     terminal ? (phase === "approved"
-    ? '<button type="button" class="primary" data-workflow-action="handoff">将通过审查的规格送入编排</button>'
+    ? '<button type="button" class="primary" data-workflow-action="handoff">通过施工图评审后送入编排</button>'
     : '<a data-workflow-download>下载已审查的交付文件</a>')
+    : escalation ? escalatePanel
     : (waiting && !retryStage ? '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>' : '')
       + '<button type="button" class="primary" data-workflow-action="advance">' +
       (s.can_resume_acceptance_review ? "核对验收证据" :
@@ -1303,14 +1395,113 @@ function workflowMarkup(session) {
   let details;
   if (session.kind === "requirements") {
     const issues = new Map([...s.history, ...s.issues].map(item => [item.id, item]));
-    details = [...issues.values()].map(i => '<details ' + (!i.outcome ? 'open' : '') + '><summary>' +
-      esc((i.id.startsWith("review-") ? "审查 · " : "需求 · ") + i.title + " · " + i.round + " 轮") + '</summary>' +
-      '<p>' + esc(i.roles.join("、")) + '</p>' + i.messages.map(m => '<p><b>' + esc(m.role) +
-      '</b>　' + esc(m.text) + '</p>').join("") + (i.summary ? '<p><b>议题结论</b>　' + esc(i.summary) + '</p>' : '') +
-      '</details>').join("") +
-      (s.feedback.length ? '<p><b>规格退回意见</b>　' + esc(s.feedback.join("；")) + '</p>' : '') +
-      (s.draft ? '<details ' + (terminal ? 'open' : '') + '><summary>设计规格</summary><pre style="white-space:pre-wrap">' +
-        esc(s.draft) + '</pre></details>' : '');
+    const points = [...issues.values()];
+    // 讨论点（D）和评审点（R）分开成两张卡：它们是两个阶段，
+    // 混在一个列表里时只能靠标题前缀区分，扫一眼分不清哪些还没定。
+    const discuss = points.filter(i => !i.id.startsWith("review-"));
+    const reviews = points.filter(i => i.id.startsWith("review-"));
+    const isOpen = i => (i.status || i.outcome || "open") === "open";
+    const openN = points.filter(isOpen).length;
+    // 缺票要按「同一阶段的投票人并集」算，不能用 s.voters：那是当前阶段的并集，
+    // 拿它去看上一阶段归档的点，会把早就投过票的人误报成缺票。
+    const votersOf = list => [...new Set(list.flatMap(i => i.roles || []))];
+
+    // 一个决策点一张小卡：结论（状态 + 谁反对为什么）在前，吵了什么收进"展开"。
+    // 全部摊开会立刻退回原来那堵字墙，而字墙的代价是没人看。
+    const pointCard = (p, voters) => {
+      // 状态直接取账本，不从"有没有结论"反推：未了结的点也可能有交锋记录，
+      // 反推出来的状态会在"吵过但没结论"时显示成已了结。
+      const status = p.status || p.outcome || "open";
+      const rows = p.stance_rows || [];
+      const exs = p.exchanges || [];
+      const voted = new Set(rows.map(r => r.voter));
+      const missing = (voters || []).filter(v => !voted.has(v));
+      const chips = rows.map(r => '<span class="dp-chip lv' + (r.level || 0) + '">' +
+        esc(r.voter) + ' · ' + esc(r.label) + '</span>').join("");
+      // 保留意见一人一行。原来用全角空格拼成一整段，连读时分不清谁说了什么。
+      const why = rows.filter(r => r.reason && r.level !== 1)
+        .map(r => '<div class="dp-why"><b>' + esc(r.voter) + '</b>（' + esc(r.label) + '）：' + esc(r.reason) + '</div>').join("");
+      const miss = missing.length ? '<div class="dp-miss">缺票：' + esc(missing.join("、")) + '（缺票不算通过）</div>' : "";
+      // 结论只在已了结时显示：未了结时上面已经逐人列了原因，再来一句摘要是重复。
+      const concl = status !== "open" && p.summary
+        ? '<div class="dp-why"><b>结论</b>　' + esc(p.summary) + '</div>' : "";
+      // 未了结但又没列出任何人反对、也不缺票时，卡片会空着——把摘要兜在这里，
+      // 免得出现一张只有标题、看不出为什么没定的卡。
+      const fallback = status === "open" && !why && !missing.length && p.summary
+        ? '<div class="dp-why">' + esc(p.summary) + '</div>' : "";
+      const dissent = p.escalation
+        ? '<div class="dp-dissent">' + esc(p.escalation.label || "人工处理") +
+          (p.escalation.by ? " · " + esc(p.escalation.by) : "") + "：" + esc(p.escalation.note || "") + '</div>' : "";
+      // 交锋按轮分块：连着排成一段的话，第 2 轮从哪开始只能靠编号自己数。
+      const groups = new Map();
+      exs.forEach(e => { const k = e.round || 0; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+      const exHtml = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([k, list]) =>
+        '<div class="dp-round">' + (k ? '<div class="dp-round-head"><span class="dp-round-tag">第 ' + k +
+          ' 轮</span><span class="dp-round-meta">' + list.length + ' 条</span></div>' : "") +
+        list.map(e => '<div class="dp-ex"><div class="dp-ex-head"><span class="dp-ex-seq">' + esc(e.seq || "") + '</span>' +
+          '<b>' + esc(e.speaker || "") + '</b>' + (e.target ? '<span class="dp-ev-to">→ ' + esc(e.target) + '</span>' : "") +
+          '<span class="dp-ex-kind">' + esc(e.kind_label || e.kind || "") + '</span></div>' +
+          '<div class="dp-ex-body">' + esc(e.content || "") + '</div></div>').join("") + '</div>').join("");
+      const roundCount = [...groups.keys()].filter(k => k > 0).length;
+      const more = exHtml ? '<details class="dp-more"><summary><span class="m-open">展开 ' +
+        (roundCount ? roundCount + ' 轮 · ' : "") + exs.length + ' 条交锋</span><span class="m-close">收起</span></summary>' +
+        exHtml + '</details>' : "";
+      return '<div class="dp-pt ' + esc(status) + '">' +
+        '<div class="dp-pt-head"><span class="dp-idx">' + esc(p.index || "") + '</span>' +
+        '<span class="dp-title">' + esc(p.title) + '</span>' +
+        '<span class="dp-state ' + esc(status) + '">' + esc(workflowStatusLabels[status] || status) + '</span>' +
+        (exs.length ? '<span class="dp-pt-meta">' + exs.length + ' 条交锋</span>' : "") + '</div>' +
+        (chips ? '<div class="dp-tally">' + chips + '</div>' : "") + miss + why + fallback + concl + dissent + more + '</div>';
+    };
+
+    const cards = [];
+    if (discuss.length) cards.push({
+      // 只在还有没定的点时默认展开：进了审查阶段，讨论过程已经归档，
+      // 再把它摊在最上面等于让用户先滚过一整屏旧内容才看到当前要判的事。
+      slug: "ledger", open: discuss.some(isOpen),
+      title: "讨论决策点 · 逐点表决",
+      meta: discuss.length + " 点 · " + discuss.filter(isOpen).length + " 未了结",
+      body: '<div class="dp-pt-list">' + discuss.map(p => pointCard(p, votersOf(discuss))).join("") + '</div>',
+    });
+    if (reviews.length) cards.push({
+      slug: "review", open: reviews.some(isOpen),
+      title: "评审判定点 · 规格能不能过",
+      meta: reviews.length + " 点 · " + reviews.filter(isOpen).length + " 未了结",
+      body: '<div class="dp-pt-list">' + reviews.map(p => pointCard(p, votersOf(reviews))).join("") + '</div>',
+    });
+    // 退回意见是这一轮被卡住的直接原因，必须看得见，不能收进折叠。
+    if (s.feedback.length) cards.push({
+      slug: "feedback", open: true,
+      title: "规格退回意见",
+      meta: s.feedback.length + " 条",
+      body: '<ul class="wf-list">' + s.feedback.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>',
+    });
+    // 标题别写死"评审通过"：审查还没结束就挂这句话，等于替审查先下了结论。
+    if (s.draft) cards.push({
+      slug: "draft", open: terminal,
+      title: "需求规格（效果图" + (terminal ? " · 评审通过" : " · 待审查") + "）",
+      meta: s.draft.length + " 字",
+      body: '<pre class="wf-pre">' + esc(s.draft) + '</pre>',
+    });
+
+    details = '<div class="dp-sum">' +
+      '<span class="dp-sum-item"><b>' + discuss.length + '</b><span>决策点</span></span>' +
+      (reviews.length ? '<span class="dp-sum-item"><b>' + reviews.length + '</b><span>评审点</span></span>' : "") +
+      '<span class="dp-sum-item' + (openN ? " bad" : " ok") + '"><b>' + openN + '</b><span>未了结</span></span>' +
+      '<span class="dp-sum-item ok"><b>' + (points.length - openN) + '</b><span>已了结</span></span>' +
+      (s.feedback.length ? '<span class="dp-sum-item warn"><b>' + s.feedback.length + '</b><span>退回意见</span></span>' : "") +
+      '</div>' +
+      '<div class="dp-tl">' + cards.map((c, i) =>
+        '<details class="dp-card" data-stage="' + c.slug + '"' + (c.open ? " open" : "") + '>' +
+        '<summary><span class="dp-card-no">' + (i + 1) + '</span>' +
+        '<span class="dp-card-t">' + esc(c.title) + '</span>' +
+        '<span class="dp-card-meta">' + esc(c.meta) + '</span>' +
+        '<span class="dp-card-chev">▶</span></summary>' +
+        '<div class="dp-card-body">' + c.body + '</div></details>').join("") + '</div>' +
+      // 第二道门：效果图之后还要有一份施工图。这块在会话渲染后异步补上，
+      // 因为施工图状态存在会话目录里，跟着会话编号查。
+      // 只在规格通过之后才出现：审查还没过就挂一个"读取中"，等于先问用户要施工图。
+      (phase === "approved" ? '<div data-design-block class="design-block"><p class="hint">正在读取设计规格状态…</p></div>' : '');
   } else {
     details = '<p>计划 v' + esc(s.plan.version) + '　已执行 ' + s.done.length + ' / ' + s.tasks.length +
       ' 个任务　规格版本 ' + esc(s.spec_version.slice(0, 12)) + '</p>' +
@@ -1349,7 +1540,8 @@ function workflowMarkup(session) {
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
       session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') + details +
-    '<div class="idea-actions">' + controls + '</div><p data-workflow-error role="status"></p></div>';
+    (escalation ? controls : '<div class="idea-actions">' + controls + '</div>') +
+    '<p data-workflow-error role="status"></p></div>';
 }
 
 function showWorkflowSession(container, session) {
@@ -1357,16 +1549,110 @@ function showWorkflowSession(container, session) {
   container.innerHTML = workflowMarkup(session);
   const download = container.querySelector("[data-workflow-download]");
   if (download) download.href = API_BASE + "/api/workflow-artifacts?id=" + encodeURIComponent(session.id);
+  if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
   container.onclick = event => {
+    const escalateKey = event.target.closest("[data-escalate]")?.dataset.escalate;
+    if (escalateKey) {
+      // 拼成「key：理由」交给服务端解析。纯文本答复会被当成默认的"带着分歧整合"，
+      // 所以这里必须把用户点的按钮显式带过去，不能只传理由。
+      const box = container.querySelector("[data-workflow-answer]");
+      const note = (box?.value || "").trim();
+      if (box) box.value = escalateKey + "：" + note;
+      driveWorkflow("requirements", container, session);
+      return;
+    }
     const action = event.target.closest("[data-workflow-action]")?.dataset.workflowAction;
     if (action === "handoff") {
+      // 第二道门在前端也拦一次：不是不信任服务端，而是别让人点完才看到一句报错。
+      const design = designStates[session.id];
+      if (!design || design.phase !== "approved") {
+        const box = container.querySelector("[data-workflow-error]");
+        if (box) box.textContent = design
+          ? "设计规格（施工图）还没评审通过，不能送入编排。"
+          : "还没有设计规格（施工图）。先点「生成施工图」，补齐阻断项后评审通过。";
+        return;
+      }
       approvedRequirements = {id:session.id, text:session.state.draft.trim()};
       $("#specText").value = session.state.draft;
       setEntryMode("spec");
       run();
     }
+    if (action === "design-generate") generateDesign(session.id, container);
+    if (action === "design-approve") approveDesign(session.id, container);
     if (action === "advance") driveWorkflow(session.kind, container, session);
   };
+}
+
+const designStates = {};
+
+async function loadDesign(sid, container) {
+  try {
+    const data = await api("/api/design-spec?id=" + encodeURIComponent(sid));
+    designStates[sid] = data.design || null;
+  } catch (e) {
+    designStates[sid] = null;
+  }
+  const host = container.querySelector("[data-design-block]");
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
+}
+
+function designMarkup(design) {
+  const phaseLabel = { draft: "有阻断项 · 不可施工", review: "待评审", approved: "评审通过" };
+  if (!design) {
+    return '<p class="hint">还没有设计规格（施工图）。需求规格说明「做成什么样」，施工图说明「怎么搭」——' +
+      '模块接口、数据模型、任务级验收映射都要在这里定，编排器才有依据拆任务。</p>' +
+      '<div class="idea-actions"><button type="button" class="primary" data-workflow-action="design-generate">生成施工图</button></div>';
+  }
+  const audit = design.audit || {};
+  const stats = audit.coverage || {};
+  const badge = '<span class="dp-state ' + (design.phase === "approved" ? "agreed" : design.phase === "draft" ? "open" : "deferred") + '">' +
+    esc(phaseLabel[design.phase] || design.phase) + '</span>';
+  const blocking = (audit.blocking || []).length
+    ? '<ul class="design-issues">' + audit.blocking.map(i => '<li><b>阻断</b>　' + esc(i.detail) + '</li>').join("") + '</ul>' : '';
+  const warnings = (audit.warnings || []).length
+    ? '<ul class="design-issues warn">' + audit.warnings.map(i => '<li><b>提醒</b>　' + esc(i.detail) + '</li>').join("") + '</ul>' : '';
+  const cover = '承接 ' + (stats.covered || 0) + '/' + (stats.requirement_modules || 0) + ' 个需求模块 · ' +
+    (stats.design_modules || 0) + ' 个设计模块 · ' + (stats.acceptance_rows || 0) + ' 条验收映射';
+  const mode = design.mode === "template" ? "离线骨架（未调用模型）" : "模型生成";
+  const fallback = design.fallback ? '<p class="hint">模型生成失败，已退回骨架：' + esc(design.fallback) + '</p>' : '';
+  const actions = design.phase === "approved"
+    ? '<button type="button" data-workflow-action="design-generate">重新生成</button>'
+    : '<button type="button" data-workflow-action="design-generate">重新生成</button>' +
+      '<button type="button" class="primary" data-workflow-action="design-approve"' + (audit.ok ? '' : ' disabled') + '>评审通过</button>' +
+      '<input type="text" data-design-note placeholder="评审意见（可选）" style="flex:1;min-width:160px">';
+  return '<p><b>设计规格（施工图）</b>　' + badge + '　<span class="hint">' + esc(mode) + ' · ' + esc(cover) + '</span></p>' +
+    fallback + blocking + warnings +
+    (design.note ? '<p class="hint">评审意见：' + esc(design.note) + '</p>' : '') +
+    '<details><summary>查看施工图</summary><pre style="white-space:pre-wrap">' + esc(design.markdown || "") + '</pre></details>' +
+    '<div class="idea-actions">' + actions + '</div>';
+}
+
+async function generateDesign(sid, container) {
+  const host = container.querySelector("[data-design-block]");
+  if (host) host.innerHTML = '<p class="hint">正在生成施工图（模型调用需要十几秒）…</p>';
+  try {
+    const data = await api("/api/design-spec", {requirements_id: sid});
+    designStates[sid] = {phase: data.phase, markdown: data.markdown, audit: data.audit,
+      mode: data.mode, fallback: data.fallback, note: ""};
+  } catch (e) {
+    if (host) host.innerHTML = '<p class="hint">生成失败：' + esc(e.message) + '</p>';
+    return;
+  }
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
+}
+
+async function approveDesign(sid, container) {
+  const note = container.querySelector("[data-design-note]")?.value || "";
+  const host = container.querySelector("[data-design-block]");
+  try {
+    await api("/api/design-approve", {requirements_id: sid, note: note});
+    designStates[sid] = {...(designStates[sid] || {}), phase: "approved", note: note};
+  } catch (e) {
+    const box = container.querySelector("[data-workflow-error]");
+    if (box) box.textContent = e.message;
+    return;
+  }
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
 }
 
 async function driveWorkflow(kind, container, session = null, extra = null) {
@@ -1629,7 +1915,20 @@ async function run(requireCompleteSpec = false) {
     if (approvedRequirements?.text === text) payload.requirements_id = approvedRequirements.id;
     logEvent("info", "input", "提交", "规格已提交，等待解析");
     const data = await api("/api/run", payload);
-    if (!data.ok) { logEvent("error", "run", "失败", data.error || "未知错误"); setBusy(false); return; }
+    if (!data.ok) {
+      if (data.blocked) {
+        // 门禁拦住不等于"跑挂了"：规格和任务都已经拆好，缺的是需求承接。
+        // 照常渲染结果，让规格页把断链清单摆出来，比丢一句"未知错误"有用得多。
+        applyResult(data);
+        state.plannedSpecText = text;
+        state.runId = data.run_id || "";
+        logEvent("error", "run", "门禁拦截", data.message || "需求追溯未通过，计划未生成");
+        pushHistory(data);
+        saveWorkflow();
+        return;
+      }
+      logEvent("error", "run", "失败", data.error || "未知错误"); setBusy(false); return;
+    }
     applyResult(data);
     state.plannedSpecText = text;
     lastRunTrace = data.trace || null;
@@ -1643,11 +1942,10 @@ async function run(requireCompleteSpec = false) {
     logEvent("error", "run", "失败", e.message);
     if (requireCompleteSpec) {
       setEntryMode("idea");
-      ideaChoicesApplied = false;
       $("#ideaConfirmCheck").checked = false;
-      $("#ideaConfirmCheck").disabled = true;
+      $("#ideaConfirmCheck").disabled = false;
       $("#ideaRunBtn").disabled = true;
-      $("#ideaDraftStatus").textContent = e.message + " 请调整上方选项；规格摘要会自动更新。";
+      $("#ideaDraftStatus").textContent = e.message + " 请补充规格后重新生成。";
     }
     if (e.network) {
       logEvent("warn", "run", "重试", "3 秒后自动重试一次，无需刷新页面");
@@ -1668,6 +1966,7 @@ function readOrchestrate() {
 
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
+  state.traceGate = data.trace_gate || null;
   if (!keepTab) { state.impactReqId = null; state.failIds = []; state.doneIds = []; state.replanCount = 0; }
   state.coverage = data.coverage; state.validation = data.validation || null; state.meta = data.meta || state.meta;
   if (data.meta && data.meta.llm) updateLlmBadge(data.meta.llm);
@@ -1703,24 +2002,25 @@ function setEntryMode(mode) {
   scheduleEntrySave();
 }
 
-async function makeIdeaDraft(proposal) {
+async function makeIdeaDraft(proposal, standalone) {
   const idea = $("#ideaText").value.trim();
   proposal = typeof proposal === "string" ? proposal.slice(0, 120) : "";
+  standalone = standalone === true;
   const status = $("#ideaDraftStatus");
   if (!idea) { status.textContent = "先写一句你想做什么。"; $("#ideaText").focus(); return; }
   if (state.busy || ideaDrafting) return;
   ideaDrafting = true;
   $("#makeDraftBtn").disabled = true;
+  $("#debateDraftBtn").disabled = true;
   status.textContent = proposal
     ? "已选定方案，正在按该方案重新生成规格…（约 10 秒）"
-    : "正在组织多角色讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
+    : standalone
+      ? "四个角色正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
+      : "正在组织多角色讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
   try {
     const data = await api("/api/draft-spec", {idea, proposal, template: state.templateKey || undefined});
     ideaDraftBase = data.draft_markdown || "";
     ideaDraftCurrent = ideaDraftBase;
-    ideaChoiceSchema = data.choice_questions || [];
-    ideaChoicesApplied = false;
-    ideaChoiceRevision++;
     ideaDraftPreviewData = data.preview || null;
     lastTrace = data.trace || null;
     lastDraftRunId = data.run_id || "";
@@ -1732,32 +2032,32 @@ async function makeIdeaDraft(proposal) {
     const keptDecisions = ideaDiscussionData && Array.isArray(ideaDiscussionData.decisions)
       ? ideaDiscussionData.decisions.filter(x => x && newNames.has(x.proposal))
       : [];
-    ideaDiscussionData = {discussion: data.discussion, proposals: data.proposals, evaluations: data.evaluations, open_questions: data.open_questions, critiques: data.critiques || [], debate_meta: data.debate_meta || null, rebuttals: data.rebuttals || [], consensus: data.consensus || null, converge_mode: data.converge_mode || "", decisions: keptDecisions} || null;
+    ideaDiscussionData = {discussion: data.discussion, proposals: data.proposals, evaluations: data.evaluations, open_questions: data.open_questions, critiques: data.critiques || [], debate_meta: data.debate_meta || null, rebuttals: data.rebuttals || [], consensus: data.consensus || null, converge_mode: data.converge_mode || "", decisions: keptDecisions, decision_points: data.decision_points || null, decision_points_md: data.decision_points_md || "", decision_settle: data.decision_settle || null, ledger_error: data.ledger_error || "", ledger_warning: data.ledger_warning || "", debate_rounds: data.debate_rounds || [], escalation: data.escalation || null} || null;
     ideaSelectedProposal = data.selected_proposal || proposal || "";
     if (proposal) recordDecision(ideaSelectedProposal, "确认", (decisionOf(ideaDiscussionData, ideaSelectedProposal) || {}).reason || "");
     renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
-    renderIdeaChoices(ideaChoiceSchema);
     $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
     const warning = data.warning ? " · " + esc(data.warning) : "";
     const stat = data.stats ? "（" + data.stats.modules + " 个模块 / " + data.stats.requirements + " 条需求" + (data.elapsed ? "，" + data.elapsed + "s" : "") + "）" : "";
     const hint = data.source === "llm"
-      ? "下面是模型按你的描述生成的规格：核对模块是否覆盖、有没有多余，可直接改规格文本后重新生成预览。"
-      : "请通过上方选项补充信息；未选择的内容不会被当成已确认需求。";
+      ? "下面是模型按你的描述生成的规格：核对模块是否覆盖、有没有多余。"
+      : "未配置模型时只做结构引导，不会替你编造功能。";
     $("#ideaQuestions").innerHTML = "<b>" + esc(data.mode || "规则模板") + stat + warning + "</b><div>" + hint + "</div>";
     $("#ideaQuestions").hidden = false;
     $("#ideaDraftPanel").hidden = false;
     $("#ideaConfirmCheck").checked = false;
-    $("#ideaConfirmCheck").disabled = true;
+    $("#ideaConfirmCheck").disabled = false;
     $("#ideaRunBtn").disabled = true;
-    status.textContent = ideaChoiceSchema.some(group => group.key === "features")
-      ? "选择主要用户、第一版功能、平台和范围；预览会随选择自动更新。"
-      : "规格已生成。可直接确认，也可选一下使用者/平台/范围补充约束。";
+    status.textContent = standalone
+      ? "已生成：下方可依次查看四位角色的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
+      : "规格已生成。核对下方模块与需求，勾选确认后进入任务分解。";
     scheduleEntrySave();
   } catch (e) {
     status.textContent = e.message;
   } finally {
     ideaDrafting = false;
     $("#makeDraftBtn").disabled = false;
+    $("#debateDraftBtn").disabled = false;
   }
 }
 
@@ -1811,13 +2111,16 @@ function recordDecision(name, action, reason) {
 function renderDiscussion(d, selected) {
   const box = $("#ideaDiscussion");
   if (!d || !d.discussion || !d.discussion.length) { box.hidden = true; box.innerHTML = ""; return; }
-  const roles = d.discussion.map(role =>
-    "<div class=\"disc-role\"><span class=\"disc-role-tag\">" + esc(role.role) + "</span>" +
-    role.points.map(p => "<div class=\"disc-point\">" + esc(p.content) +
-      (p.basis ? "<span class=\"basis\">　依据：" + esc(p.basis) + "</span>" : "") +
-      renderRisk(p.risk) + "</div>"
-    ).join("") + "</div>"
-  ).join("");
+  const roles = d.discussion.map(role => {
+    const pts = role.points || [];
+    // 每角色一张卡、观点编号、依据单独一行：原来角色名和正文挤在一列，
+    // "谁说的第几条、依据是什么"要读到句尾才分得清。
+    return "<div class=\"dp-role\"><div class=\"dp-role-head\"><span class=\"dp-role-tag\">" + esc(role.role) + "</span>" +
+      "<span class=\"dp-role-meta\">" + pts.length + " 条观点</span></div>" +
+      pts.map((p, i) => "<div class=\"disc-point\"><b>" + (i + 1) + ".</b> " + esc(p.content) +
+        (p.basis ? "<div class=\"basis\">依据：" + esc(p.basis) + "</div>" : "") +
+        renderRisk(p.risk) + "</div>").join("") + "</div>";
+  }).join("");
   const proposals = (d.proposals || []).map(p => {
     const on = selected && p.name === selected ? " on" : "";
     const dec = decisionOf(d, p.name);
@@ -1837,18 +2140,23 @@ function renderDiscussion(d, selected) {
       (dec && dec.action !== "确认" ? "<input class=\"prop-reason\" data-reason=\"" + esc(p.name) + "\" placeholder=\"理由（可选，记入决策记录）\" value=\"" + esc(dec.reason || "") + "\">" : "");
     return html + "</div>";
   }).join("");
-  const evals = (d.evaluations || []).map(ev =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + (ev.verdict === "支持" ? "support" : "doubt") + "\">" + esc(ev.verdict) + "</span>" +
-    "<span><b>" + esc(ev.role) + "</b> → " + esc(ev.proposal) + "　" + esc(ev.comment) + renderRisk(ev.risk) + "</span></div>"
-  ).join("");
+  // 互评 / 评价 / 回应 三段原来都是同一种 `role → 目标 + 一长句` 的行，
+  // 三块挨在一起分不出是哪一轮。统一成卡片：左侧色条标立场，头一行只放
+  // 立场 + 谁 + 对谁，正文单独一行——扫一眼能看出"谁对谁、什么态度"。
   const stanceCls = s => s === "支持" ? "support" : s === "反驳" ? "doubt" : "supp2";
+  const evCard = (badge, cls, who, to, text, risk) =>
+    "<div class=\"dp-ev " + cls + "\"><span class=\"eval-verdict " + cls + "\">" + esc(badge) + "</span>" +
+    "<div class=\"dp-ev-main\"><div><b>" + esc(who) + "</b>" +
+    (to ? "<span class=\"dp-ev-to\">" + esc(to) + "</span>" : "") + "</div>" +
+    "<div class=\"dp-ev-text\">" + esc(text) + renderRisk(risk) + "</div></div></div>";
   const critiques = (d.critiques || []).map(rb =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + stanceCls(rb.stance) + "\">" + esc(rb.stance) + "</span>" +
-    "<span><b>" + esc(rb.role) + "</b> → 评 " + esc(rb.target_role) + "　" + esc(rb.content) + renderRisk(rb.risk) + "</span></div>"
+    evCard(rb.stance, stanceCls(rb.stance), rb.role, "→ 评 " + rb.target_role, rb.content, rb.risk)
   ).join("");
   const rebuttals = (d.rebuttals || []).map(rb =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + stanceCls(rb.stance) + "\">" + esc(rb.stance) + "</span>" +
-    "<span><b>" + esc(rb.role) + "</b> → 回应 " + esc(rb.target_role) + "　" + esc(rb.content) + renderRisk(rb.risk) + "</span></div>"
+    evCard(rb.stance, stanceCls(rb.stance), rb.role, "→ 回应 " + rb.target_role, rb.content, rb.risk)
+  ).join("");
+  const evals = (d.evaluations || []).map(ev =>
+    evCard(ev.verdict, ev.verdict === "支持" ? "support" : "doubt", ev.role, "→ " + ev.proposal, ev.comment, ev.risk)
   ).join("");
   const cons = d.consensus || {};
   const agreed = (cons.agreed || []).length ? "<ul class=\"openq\">" + cons.agreed.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
@@ -1862,25 +2170,193 @@ function renderDiscussion(d, selected) {
     ? "<div class=\"cons-sug\">共识建议：<b>" + esc(sug.proposal) + "</b>　" + esc(sug.reason || "") +
       (sug.proposal === selected ? "（已选定）" : " <button class=\"prop-act\" type=\"button\" id=\"adoptConsensusBtn\">采纳建议</button>") + "</div>"
     : "";
-  const convergeMode = d.converge_mode ? "<span class=\"disc-sec-note\">收敛方式：" + esc(d.converge_mode) + "</span>" : "";
-  const consensusSec = (agreed || diverged || sugHtml)
-    ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">共识决策（收敛结果）</span>" + convergeMode + "</div>" + agreed + diverged + sugHtml + "</div>"
-    : "";
+  // 收敛状态：原先只有"收敛方式"一个标签，有没有真收敛看不出来
+  const convBadge = (() => {
+    if (!cons || typeof cons.converged !== "boolean") return "";
+    const nh = Number(cons.need_human || 0), ur = Number(cons.unresolved || 0);
+    if (!sug.proposal) return "<span class=\"conv-badge bad\">未收敛：没有推荐方案</span>";
+    if (!cons.converged) return "<span class=\"conv-badge bad\">未完全收敛 · " + ur + " 项未给处理方式</span>";
+    if (nh) return "<span class=\"conv-badge warn\">已收敛 · " + nh + " 项待你拍板</span>";
+    return "<span class=\"conv-badge ok\">已收敛</span>";
+  })();
+  // 收敛结论的头部徽章由组装阶段挂在卡片头上，这里只算状态
   const decisions = (Array.isArray(d.decisions) ? d.decisions : []).map(x =>
     "<div class=\"dec-row\"><span class=\"dec-act dec-" + esc(x.action) + "\">" + esc(x.action) + "</span><span>" + esc(x.proposal) +
     (x.reason ? "　理由：" + esc(x.reason) : "") + "</span></div>"
   ).join("");
   const openq = (d.open_questions || []).length ? "<ul class=\"openq\">" + d.open_questions.map(q => "<li>" + esc(q) + "</li>").join("") + "</ul>" : "";
   const flowNote = (d.debate_meta && d.debate_meta.flow) ? " · " + esc(d.debate_meta.flow) : "";
+  // 决策点账本：讨论对象是 D1…Dn 而不是整篇规格，闭合由确定性判据算，不看模型自称"已达成共识"
+  const LV_CLS = { "支持": "lv1", "有保留支持": "lv2", "弃权": "lv3", "需更多信息": "lv4", "反对": "lv5" };
+  const ledgerSec = (() => {
+    if (d.ledger_error) {
+      return { badge: "<span class=\"conv-badge bad\">未生成账本</span>", meta: "",
+               body: "<div class=\"dp-why\">" + esc(d.ledger_error) + "</div>", esc: "" };
+    }
+    const led = d.decision_points;
+    if (!led || !(led.points || []).length) return null;
+    const st = led.stats || {};
+    const openN = Number(st.open || 0), defN = Number(st.deferred || 0);
+    const disN = Number(st.dissent || 0), rulN = Number(st.ruled || 0);
+    // 未了结 / 带分歧 / 已裁决是三件不同的事，不能都并进"已收敛"
+    const headBadge = openN
+      ? "<span class=\"conv-badge bad\">" + openN + " 点未了结</span>"
+      : (disN ? "<span class=\"conv-badge warn\">" + disN + " 点带分歧放行</span>"
+        : (rulN ? "<span class=\"conv-badge warn\">" + rulN + " 点由主持人裁决</span>"
+          : (defN ? "<span class=\"conv-badge warn\">表态已闭合 · " + defN + " 点待定</span>"
+            : "<span class=\"conv-badge ok\">全部了结</span>")));
+    // 多轮交锋的账：吵了几轮、摆了几条论据、谁因为哪条改了立场
+    const rounds = Array.isArray(d.debate_rounds) ? d.debate_rounds : [];
+    const debated = rounds.filter(r => r.exchanges);
+    const skipped = rounds.filter(r => r.skipped || r.error);
+    const roundsNote = rounds.length
+      ? " ｜ 交锋 " + debated.length + " 轮 · 论据 " + (st.exchanges || 0) + " 条 · 立场变化 " + (st.changed_stances || 0) + " 次"
+        + (skipped.length ? " · 第 " + skipped[0].round + " 轮未开：" + esc(skipped[0].skipped || skipped[0].error) : "")
+      : "";
+    const note = "共 " + (st.points || 0) + " 点 · 已了结 " + (st.agreed || 0) + " · 待定 " + defN +
+      (disN ? " · 带分歧 " + disN : "") + (rulN ? " · 已裁决 " + rulN : "") + " · 未了结 " + openN +
+      " ｜ 规则 " + esc(led.rule || "") + "（" + esc(led.rule_text || "") + "）· 参会 " + (led.voters || []).length + " 人" +
+      roundsNote + (d.ledger_warning ? " ｜ " + esc(d.ledger_warning) : "");
+    const LV_LABEL = { 1: "支持", 2: "有保留支持", 3: "弃权", 4: "需更多信息", 5: "反对" };
+    const rows = led.points.map(p => {
+      const chips = Object.keys(p.tally || {}).map(label =>
+        "<span class=\"dp-chip " + (LV_CLS[label] || "") + "\">" + esc(label) + " " + p.tally[label] + "</span>"
+      ).join("") || "<span class=\"dp-chip\">无有效表态</span>";
+      const miss = (p.missing || []).length
+        ? "<div class=\"dp-miss\">尚未表态（缺票不算通过）：" + esc(p.missing.join("、")) + "</div>" : "";
+      // 一人一行：原来用全角空格拼成一整段，三个人的理由连读，看不出谁说了什么
+      const why = (p.stances || []).filter(s => s.reason && s.level !== 1)
+        .map(s => "<div><b>" + esc(s.voter) + "</b>（" + esc(s.label) + "）：" + esc(s.reason) + "</div>").join("");
+      // 交锋记录：编号是归因凭据，改立场时"因为哪句话"要指得出来。
+      // 按轮分组——原来所有轮次首尾相接排成一整段，看不出第 2 轮从哪开始。
+      const exs = p.exchanges || [];
+      const byRound = new Map();
+      exs.forEach(e => {
+        const k = Number(e.round || 0);
+        if (!byRound.has(k)) byRound.set(k, []);
+        byRound.get(k).push(e);
+      });
+      const roundKeys = [...byRound.keys()].sort((a, b) => a - b);
+      const exHtml = roundKeys.map(k => {
+        const list = byRound.get(k);
+        const head = k > 0
+          ? "<div class=\"dp-round-head\"><span class=\"dp-round-tag\">第 " + k + " 轮</span><span class=\"dp-round-meta\">" + list.length + " 条</span></div>"
+          : (roundKeys.length > 1 ? "<div class=\"dp-round-head\"><span class=\"dp-round-meta\">未标注轮次 · " + list.length + " 条</span></div>" : "");
+        return "<div class=\"dp-round\">" + head + list.map(e =>
+          "<div class=\"dp-ex\"><div class=\"dp-ex-head\"><span class=\"dp-ex-seq\">" + esc(e.seq || "") + "</span>" +
+          "<b>" + esc(e.speaker || "") + "</b>" + (e.target ? "<span>→ " + esc(e.target) + "</span>" : "") +
+          "<span class=\"dp-ex-kind\">" + esc(e.kind_label || e.kind || "") + "</span></div>" +
+          "<div class=\"dp-ex-body\">" + esc(e.content || "") + "</div></div>").join("") + "</div>";
+      }).join("");
+      const changed = (p.changes || []).length
+        ? "<div class=\"dp-change\">立场变化：" + p.changes.map(c =>
+            esc(c.voter || "") + " " + esc(LV_LABEL[c.from] || c.from) + " → " + esc(LV_LABEL[c.to] || c.to) +
+            (c.because ? "（因 " + esc(c.because) + "）" : "（未指明依据）") +
+            (c.reason ? "：" + esc(c.reason) : "")).join("　") + "</div>"
+        : "";
+      const dissentNote = p.escalation
+        ? "<div class=\"dp-dissent\">" + esc(p.escalation.label || "人工处理") +
+          (p.escalation.by ? " · " + esc(p.escalation.by) : "") + "：" + esc(p.escalation.note || "") + "</div>"
+        : "";
+      // 过程默认收起：卡片上先给"结论 + 为什么没定"，要看吵了什么再展开。
+      // 已了结的点连"为什么没定"也收起来——它已经定了，保留意见属于过程，不该占主视线。
+      const settled = p.status === "agreed";
+      const whyHtml = why ? "<div class=\"dp-why\">" + why + "</div>" : "";
+      const parts = [];
+      const labels = [];
+      if (settled && whyHtml) { parts.push(whyHtml); labels.push("保留意见"); }
+      if (exHtml) { parts.push(exHtml); labels.push(exs.length + " 条交锋"); }
+      if (changed) { parts.push(changed); labels.push("立场变化"); }
+      const more = parts.length
+        ? "<details class=\"dp-more\"><summary><span class=\"m-open\">展开" + labels.join(" + ") +
+          "</span><span class=\"m-close\">收起</span></summary>" + parts.join("") + "</details>" : "";
+      const roundCount = roundKeys.filter(k => k > 0).length;
+      return "<div class=\"dp-pt " + esc(p.status) + "\">" +
+        "<div class=\"dp-pt-head\"><span class=\"dp-idx\">" + esc(p.index) + "</span>" +
+        "<span class=\"dp-title\">" + esc(p.title) + "</span>" +
+        "<span class=\"dp-state " + esc(p.status) + "\">" + esc(p.status_label) + "</span>" +
+        (exs.length ? "<span class=\"dp-pt-meta\">" + (roundCount ? roundCount + " 轮 · " : "") + exs.length + " 条交锋</span>" : "") +
+        "</div><div class=\"dp-tally\">" + chips + "</div>" + miss +
+        (settled ? "" : whyHtml) + dissentNote + more + "</div>";
+    }).join("");
+    // 吵不出结果时的人工三选一：允许带分歧往下走，但不允许分歧消失——
+    // 所以「整合」和「裁决」都要求写分歧记录，没填就提交不了。
+    const esc3 = d.escalation && d.escalation.needed ? (() => {
+      const pts = (d.escalation.points || []).map(p => esc(p.index) + " " + esc(p.title)).join("；");
+      const opts = (d.escalation.options || []).map(o => {
+        const need = o.requires ? " data-need=\"1\"" : "";
+        return "<button type=\"button\" class=\"dp-pick" + (o.key === d.escalation.default ? " primary" : "") +
+          "\" onclick=\"pickEscalation('" + esc(o.key) + "')\"" + need + " title=\"" + esc(o.effect) + "\">" +
+          esc(o.label) + (o.key === d.escalation.default ? " · 默认" : "") + "</button>";
+      }).join("");
+      // 标题由卡片头承担（含问题原话），这里不再重复一遍，只留"怎么选"的提示
+      return "<div class=\"dp-esc\"><div class=\"dp-esc-pts\">" +
+        "选一种处理方式；「整合」和「裁决」都会把分歧写进账本，不会让分歧消失</div>" +
+        "<div class=\"dp-esc-pts\">" + pts + "</div>" +
+        "<textarea class=\"dp-esc-note\" id=\"dpEscNote\" rows=\"2\" placeholder=\"分歧记录（选「整合」或「裁决」必填）：这些点为什么统一不了、反对方的原话\"></textarea>" +
+        "<div class=\"dp-esc-actions\">" + opts + "<span class=\"dp-esc-err\" id=\"dpEscErr\"></span></div></div>";
+    })() : "";
+    return { badge: headBadge, meta: (st.points || 0) + " 点",
+             body: "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">" + note + "</div>" +
+                   "<div class=\"dp-pt-list\">" + rows + "</div>",
+             esc: esc3 };
+  })();
+  // ---- 组装：一个阶段一张卡，编号连续、可折叠 ----
+  // 折叠状态要跨重渲染保留：改一次取舍就会整体重绘，不记的话每次都被弹回收起/展开默认值。
+  const openState = {};
+  box.querySelectorAll("details[data-stage]").forEach(el => { openState[el.dataset.stage] = el.open; });
+  const stages = [];
+  const addStage = (slug, title, badge, meta, body, open) => {
+    if (body) stages.push({ slug, title, badge: badge || "", meta: meta || "", body, open: !!open });
+  };
+  const stAll = (d.decision_points && d.decision_points.stats) || {};
+  const debatedN = (Array.isArray(d.debate_rounds) ? d.debate_rounds : []).filter(r => r.exchanges).length;
+  const pointN = (d.discussion || []).reduce((n, r) => n + (r.points || []).length, 0);
+  const sumItem = (n, label, cls) => n
+    ? "<span class=\"dp-sum-item" + (cls ? " " + cls : "") + "\"><b>" + n + "</b><span>" + label + "</span></span>" : "";
+  const overview = "<div class=\"dp-sum\">" +
+    sumItem((d.discussion || []).length, "角色") + sumItem(pointN, "独立观点") +
+    sumItem(stAll.points || 0, "决策点") + sumItem(stAll.agreed || 0, "已了结", "ok") +
+    sumItem(stAll.deferred || 0, "待定", "warn") + sumItem(stAll.dissent || 0, "带分歧", "warn") +
+    sumItem(stAll.ruled || 0, "已裁决", "warn") + sumItem(stAll.open || 0, "未了结", "bad") +
+    sumItem(debatedN, "交锋轮") + sumItem(stAll.exchanges || 0, "论据") +
+    (d.escalation && d.escalation.needed ? sumItem((d.escalation.points || []).length, "待你决定", "warn") : "") +
+    "</div>";
+  // 待你决定置顶：它是唯一卡住流程的东西，不该埋在第三屏之后
+  const escCard = (d.escalation && d.escalation.needed && ledgerSec && ledgerSec.esc)
+    ? "<details class=\"dp-card\" data-stage=\"escalation\" open><summary>" +
+      "<span class=\"dp-card-no\" style=\"background:#fdf3e3;color:#8a5a10\">!</span>" +
+      "<span class=\"dp-card-t\">待你决定 · " + esc(d.escalation.question) + "</span>" +
+      "<span class=\"dp-card-chev\">▶</span></summary><div class=\"dp-card-body\">" + ledgerSec.esc + "</div></details>"
+    : "";
+  // 过程类（发言 / 互评 / 评价 / 回应）默认收起：它们篇幅最长、但结论已经体现在决策点和方案里。
+  // 默认展开的只有"要你判断的"：待你决定、决策点、方案、收敛、你的取舍、未决问题。
+  addStage("views", "独立发言 · 四角色各说各的", "",
+    (d.discussion || []).length + " 角色 · " + pointN + " 条观点",
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">四角色固定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
+  if (ledgerSec) addStage("ledger", "决策点与逐点表决", ledgerSec.badge, ledgerSec.meta, ledgerSec.body, true);
+  addStage("critiques", "第一轮互评 · 看了别人的发言后表态", "", (d.critiques || []).length + " 条", critiques, false);
+  addStage("proposals", "建设方案 · 点击卡片选定", "", (d.proposals || []).length + " 个",
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">只有选定的方案会进入规格；不合适可暂缓或不采纳</div>" +
+    "<div class=\"prop-cards\">" + proposals + "</div>", true);
+  addStage("evals", "多方评价 · 对方案的分歧与风险", "", (d.evaluations || []).length + " 条", evals, false);
+  addStage("rebuttals", "第二轮回应 · 互相回应走向收敛", "", (d.rebuttals || []).length + " 条", rebuttals, false);
+  addStage("consensus", "收敛结论", convBadge, d.converge_mode ? esc("收敛方式：" + d.converge_mode) : "",
+    (agreed || diverged || sugHtml) ? agreed + diverged + sugHtml : "", true);
+  addStage("decisions", "你的取舍 · 决策记录", "", (d.decisions || []).length + " 条", decisions, true);
+  addStage("openq", "未决问题 · 需你拍板", "", (d.open_questions || []).length + " 条", openq, true);
+  const cardHtml = (s, i) => {
+    const open = Object.prototype.hasOwnProperty.call(openState, s.slug) ? openState[s.slug] : s.open;
+    return "<details class=\"dp-card\" data-stage=\"" + s.slug + "\"" + (open ? " open" : "") + ">" +
+      "<summary><span class=\"dp-card-no\">" + i + "</span>" +
+      "<span class=\"dp-card-t\">" + esc(s.title) + "</span>" + s.badge +
+      (s.meta ? "<span class=\"dp-card-meta\">" + s.meta + "</span>" : "") +
+      "<span class=\"dp-card-chev\">▶</span></summary>" +
+      "<div class=\"dp-card-body\">" + s.body + "</div></details>";
+  };
   box.innerHTML =
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">多体讨论（观点清单）</span><span class=\"disc-sec-note\">四角色固定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</span></div>" + roles + "</div>" +
-    (critiques ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">第一轮互评（看了别人的独立发言后表态）</span><span class=\"disc-sec-note\">每条点名对象与立场；反驳需给替代建议</span></div>" + critiques + "</div>" : "") +
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">建设方案（点击卡片选定；不合适可暂缓或不采纳）</span><span class=\"disc-sec-note\">只有选定的方案会进入规格</span></div><div class=\"prop-cards\">" + proposals + "</div></div>" +
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">多方评价（分歧与风险）</span></div>" + evals + "</div>" +
-    (rebuttals ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">第二轮回应（互相回应，走向收敛）</span><span class=\"disc-sec-note\">每条回应点名对象与立场；反驳需给替代建议</span></div>" + rebuttals + "</div>" : "") +
-    consensusSec +
-    (decisions ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">决策记录（你的取舍）</span></div>" + decisions + "</div>" : "") +
-    (openq ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">未决问题（需你拍板）</span></div>" + openq + "</div>" : "") +
+    "<div class=\"dp-tl\">" + overview + escCard +
+    stages.map((s, i) => cardHtml(s, i + 1)).join("") + "</div>" +
     "<div class=\"disc-export\"><button type=\"button\" id=\"exportDiscussionBtn\">导出讨论与评价记录（Markdown）</button></div>";
   box.hidden = false;
   box.querySelectorAll(".prop-card").forEach(card => card.onclick = (ev) => {
@@ -1900,6 +2376,46 @@ function renderDiscussion(d, selected) {
   if (exportBtn) exportBtn.onclick = exportDiscussion;
   const adoptBtn = box.querySelector("#adoptConsensusBtn");
   if (adoptBtn && sug.proposal) adoptBtn.onclick = (ev) => { ev.stopPropagation(); selectProposal(sug.proposal); };
+}
+
+// 人工三选一：把选择发回后端落成账本状态，再重渲染。
+// 前端只负责传"选了什么 + 分歧记录"，状态合法性由 discussion.apply_escalation 判定——
+// 校验放在前端就等于没有校验，脚本绕过一次分歧就没了。
+let dpEscBusy = false;
+async function pickEscalation(key) {
+  if (dpEscBusy) return;
+  const errEl = document.getElementById("dpEscErr");
+  const noteEl = document.getElementById("dpEscNote");
+  const note = noteEl ? noteEl.value.trim() : "";
+  const led = ideaDiscussionData && ideaDiscussionData.decision_points;
+  if (!led || !(led.points || []).length) return;
+  if (key === "continue_debate") {
+    // 想法草稿这条路径一次跑完，没有轮次游标可放宽，后端也不再提供这个选项；
+    // 留这条兜住旧页面缓存里的按钮，别让用户点了没反应。
+    if (errEl) errEl.textContent = "这里没有可放宽的轮次，请选择整合或裁决";
+    return;
+  }
+  if (!note) {
+    if (errEl) errEl.textContent = "「" + (key === "merge_with_dissent" ? "带着分歧整合" : "授权主持人裁决") + "」必须写明分歧记录";
+    return;
+  }
+  dpEscBusy = true;
+  document.querySelectorAll(".dp-pick").forEach(b => b.disabled = true);
+  try {
+    const data = await api("/api/escalate", {report: led, choice: key, note: note, decider: "用户"});
+    if (data.report) {
+      ideaDiscussionData.decision_points = data.report;
+      ideaDiscussionData.decision_points_md = data.markdown || ideaDiscussionData.decision_points_md;
+      ideaDiscussionData.escalation = {needed: false, points: [], options: [], question: "", default: "", reason: "已按你的选择处理"};
+      renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
+      scheduleEntrySave();
+    }
+  } catch (e) {
+    if (errEl) errEl.textContent = e.message || "处理失败";
+    document.querySelectorAll(".dp-pick").forEach(b => b.disabled = false);
+  } finally {
+    dpEscBusy = false;
+  }
 }
 
 async function selectProposal(name) {
@@ -1933,6 +2449,7 @@ function buildDiscussionMarkdown() {
         (rb.risk && typeof rb.risk === "object" && rb.risk.content ? "（风险：" + rb.risk.content + "）" : ""));
     });
   }
+  if (d.decision_points_md) { lines.push("", String(d.decision_points_md).trim()); }
   lines.push("", "## 建设方案");
   (d.proposals || []).forEach(p => {
     lines.push("", "### " + p.name, "- 目标：" + (p.goal || ""));
@@ -1988,32 +2505,6 @@ function exportDiscussion() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function renderIdeaChoices(groups) {
-  $("#ideaChoices").innerHTML = groups.map(group => {
-    const kind = group.type === "multiple" ? "checkbox" : "radio";
-    const options = (group.options || []).map(value => "<label class=\"choice-option\"><input type=\"" + kind + "\" name=\"idea-" + esc(group.key) + "\" value=\"" + esc(value) + "\"><span>" + esc(value) + "</span></label>").join("");
-    const selectAll = group.type === "multiple" ? "<button class=\"choice-select-all\" type=\"button\" data-select-all=\"" + esc(group.key) + "\">一键全选</button>" : "";
-    return "<section class=\"choice-group\"><div class=\"choice-head\"><span class=\"choice-title\">" + esc(group.title) + "</span>" + selectAll + "</div><div class=\"choice-options\">" + options + "</div></section>";
-  }).join("");
-}
-
-function updateSelectAllLabels() {
-  $("#ideaChoices").querySelectorAll("[data-select-all]").forEach(button => {
-    const inputs = Array.from(document.querySelectorAll("input[name=\"idea-" + button.dataset.selectAll + "\"]"))
-      .filter(input => input.value !== "暂不确定");
-    button.textContent = inputs.length && inputs.every(input => input.checked) ? "取消全选" : "一键全选";
-  });
-}
-
-function readIdeaChoices() {
-  const result = {};
-  ideaChoiceSchema.forEach(group => {
-    const selected = Array.from(document.querySelectorAll("input[name=\"idea-" + group.key + "\"]:checked")).map(input => input.value);
-    result[group.key] = group.type === "multiple" ? selected : (selected[0] || "");
-  });
-  return result;
-}
-
 function renderIdeaPreview(spec) {
   if (!spec) return "<div class=\"preview-empty\">正在生成规格摘要…</div>";
   const reqs = spec.requirements || [];
@@ -2022,33 +2513,11 @@ function renderIdeaPreview(spec) {
   const features = Object.entries(groups).map(([name, items]) => "<h5>" + esc(name) + "</h5><ul>" + items.map(r => "<li>" + esc(r.text) + "</li>").join("") + "</ul>").join("");
   const constraints = (spec.constraints || []).length ? "<h5>平台与范围</h5><ul>" + spec.constraints.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
   return "<h5>" + esc(spec.product || "未命名产品") + "</h5><p>目标：" + esc(spec.goal || "尚未填写") + "</p>" +
-    (features || "<div class=\"preview-empty\">还没有确定的第一版功能。请勾选上方功能选项，系统会自动写入规格。</div>") + constraints;
-}
-
-async function applyIdeaChoices() {
-  const status = $("#ideaDraftStatus");
-  const revision = ++ideaChoiceRevision;
-  try {
-    const data = await api("/api/confirm-spec-draft", {
-      idea: $("#ideaText").value.trim(), base_markdown: ideaDraftBase, selections: readIdeaChoices(), choice_questions: ideaChoiceSchema,
-    });
-    if (revision !== ideaChoiceRevision) return;
-    ideaDraftCurrent = data.draft_markdown || "";
-    ideaDraftPreviewData = data.preview || null;
-    $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
-    scheduleEntrySave();
-    ideaChoicesApplied = true;
-    $("#ideaConfirmCheck").checked = false;
-    $("#ideaConfirmCheck").disabled = !data.can_confirm;
-    $("#ideaRunBtn").disabled = true;
-    status.textContent = data.can_confirm
-      ? "规格已按选择更新。请确认后勾选，再进入任务分解。"
-      : "还没有明确的功能需求。勾选至少一项第一版功能后，规格会自动更新。";
-  } catch (e) { status.textContent = e.message; }
+    (features || "<div class=\"preview-empty\">还没有识别到功能需求，请补充描述后重新生成。</div>") + constraints;
 }
 
 function confirmIdeaDraft() {
-  if (!$("#ideaConfirmCheck").checked || !ideaChoicesApplied) return;
+  if (!$("#ideaConfirmCheck").checked) return;
   const draft = ideaDraftCurrent.trim();
   if (!draft) { $("#ideaDraftStatus").textContent = "草稿为空，请先补充规格内容。"; return; }
   // 人明确确认这一刻才写入决策记录，供导出与追溯
@@ -2090,10 +2559,19 @@ function renderSpec() {
   if (!s) return;
   const qs = s.questions || [];
   const blockQ = qs.filter(q => q.severity === "blocking");
+  // 追溯门禁把计划拦下来时，必须说清"缺哪一条"，否则用户只看到一个没生成的计划。
+  const gate = state.traceGate;
+  const gateBanner = (gate && gate.blocked)
+    ? `<div class="banner err"><b>需求追溯未通过，计划未生成</b>（${gate.reasons.length} 处断链）`
+      + `<ul style="margin:6px 0 0 16px;padding:0">${gate.reasons.slice(0, 5).map(r => `<li>${esc(r.message)}</li>`).join("")}</ul>`
+      + (gate.reasons.length > 5 ? `<div style="margin-top:4px">…另有 ${gate.reasons.length - 5} 处</div>` : "")
+      + `</div>`
+    : "";
   const coverMap = {};
   state.tasks.forEach(t => (t.source_refs || []).forEach(r => { coverMap[r.req_id] = (coverMap[r.req_id] || 0) + 1; }));
 
   $("#specBody").innerHTML = `
+    ${gateBanner}
     ${blockQ.length ? `<div class="banner err">有 ${blockQ.length} 个阻断性缺项：${blockQ.map(q => esc(q.question)).join("；")}</div>` : ""}
     <div class="card">
       <h4>产品与目标<span class="sub">${esc(s.source_format)} · ${s.raw_chars} 字符 · ${s.version}</span></h4>
@@ -2227,10 +2705,10 @@ function renderTasks() {
       改完角色/人日/依赖后，去「编排与可视化」点重新编排。
     </div>
     ${pending.length ? `<div class="banner warn">待确认任务不会进入执行计划：${pending.map(t => esc(t.task_id + " " + (t.pending_reason || ""))).join("；")}</div>` : ""}
-    <div class="card" style="padding:0">
+    <div class="card task-table-wrap" style="padding:0">
       <table>
         <thead><tr>
-          <th style="width:64px">编号</th><th>任务</th>
+          <th style="width:64px">编号</th><th style="min-width:240px">任务</th>
           <th style="width:100px">角色</th><th style="width:70px">优先级</th><th style="width:64px">人日</th>
           <th style="width:150px">依赖</th><th style="width:72px">状态</th><th style="width:104px">出处</th><th style="width:36px"></th>
         </tr></thead>
@@ -2290,7 +2768,23 @@ async function rePlan() {
     const data = await api("/api/reorchestrate", {
       spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate(),
     });
-    if (!data.ok) { logEvent("error", "orchestrate", "重排失败", data.error || ""); return; }
+    if (!data.ok) {
+      if (data.blocked) {
+        // 删任务删断了覆盖：把断链清单摆到规格页。这里刻意不走 applyResult——
+        // 它会用 data.plan（null）覆盖掉 state.plan，而这次重排是"被拒绝"，
+        // 旧计划仍然有效，不能因为一次没通过的修订就把现役计划清空。
+        state.traceGate = data.trace_gate || null;
+        state.spec = data.spec || state.spec;
+        state.tasks = data.tasks || state.tasks;
+        renderSpec(); renderTasks(); updateCounts();
+        switchTab("spec");
+        logEvent("error", "orchestrate", "门禁拦截", data.message || "需求追溯未通过，未生成新版本");
+        saveWorkflow();
+        return;
+      }
+      logEvent("error", "orchestrate", "重排失败", data.error || "");
+      return;
+    }
     applyResult(data, true);
     switchTab("plan");
     renderPlanDiff(data.plan_diff);
@@ -2301,10 +2795,11 @@ async function rePlan() {
 }
 
 function renderPlan() {
+  const p = state.plan;
+  // 门禁拦住时 plan 为 null：这时该显示空态提示，而不是留一块空白面板。
+  if (!p) { $("#planEmpty").style.display = ""; $("#planBody").style.display = "none"; return; }
   $("#planEmpty").style.display = "none";
   $("#planBody").style.display = "block";
-  const p = state.plan;
-  if (!p) return;
   const st = p.stats || {};
   const byId = Object.fromEntries(state.tasks.map(t => [t.task_id, t]));
   const critSet = new Set(p.critical_path || []);
@@ -3800,11 +4295,10 @@ $("#filePreview").onclick = e => { if (e.target.id === "filePreview") $("#filePr
 $("#ideaModeBtn").onclick = () => setEntryMode("idea");
 $("#specModeBtn").onclick = () => setEntryMode("spec");
 $("#makeDraftBtn").onclick = startRequirements;
+$("#debateDraftBtn").onclick = () => makeIdeaDraft("", true);
 $("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
-  ideaChoiceRevision++;
-  clearTimeout(ideaApplyTimer);
-  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaChoicesApplied = false; ideaDraftPreviewData = null;
+  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaDraftPanel").hidden = true;
@@ -3815,26 +4309,6 @@ $("#ideaText").addEventListener("input", () => {
 });
 $("#specText").addEventListener("input", scheduleEntrySave);
 $("#ideaConfirmCheck").onchange = () => { $("#ideaRunBtn").disabled = !$("#ideaConfirmCheck").checked || state.busy; };
-$("#ideaChoices").onchange = () => {
-  updateSelectAllLabels();
-  ideaChoiceRevision++;
-  clearTimeout(ideaApplyTimer);
-  ideaChoicesApplied = false;
-  $("#ideaConfirmCheck").checked = false;
-  $("#ideaConfirmCheck").disabled = true;
-  $("#ideaRunBtn").disabled = true;
-  $("#ideaDraftStatus").textContent = "正在根据你的选择更新规格…";
-  ideaApplyTimer = setTimeout(applyIdeaChoices, 180);
-};
-$("#ideaChoices").onclick = e => {
-  const button = e.target.closest("[data-select-all]");
-  if (!button) return;
-  const inputs = Array.from(document.querySelectorAll("input[name=\"idea-" + button.dataset.selectAll + "\"]"));
-  const selectable = inputs.filter(input => input.value !== "暂不确定");
-  const select = !(selectable.length && selectable.every(input => input.checked));
-  inputs.forEach(input => { input.checked = select && input.value !== "暂不确定"; });
-  $("#ideaChoices").dispatchEvent(new Event("change", {bubbles:true}));
-};
 $("#ideaRunBtn").onclick = confirmIdeaDraft;
 $("#runBtn").onclick = () => run(false);
 $("#rePlanBtn").onclick = rePlan;
@@ -3880,8 +4354,6 @@ function collectEntry() {
     draft_markdown: ideaDraftBase || "",
     draft_current: ideaDraftCurrent || "",
     preview: ideaDraftPreviewData || null,
-    choice_questions: ideaChoiceSchema || [],
-    choices_applied: !!ideaChoicesApplied,
     discussion: ideaDiscussionData || null,
     selected_proposal: ideaSelectedProposal || "",
     last_trace: lastTrace || null,
@@ -3911,8 +4383,7 @@ async function flushEntrySave() {
 function restoreEntry(entry) {
   const e = entry && typeof entry === "object" ? entry : null;
   restoringEntry = true;
-  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaChoiceSchema = [];
-  ideaChoicesApplied = false; ideaDraftPreviewData = null; ideaChoiceRevision++;
+  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaConfirmCheck").checked = false;
@@ -3921,7 +4392,6 @@ function restoreEntry(entry) {
   $("#ideaDraftPanel").hidden = true;
   $("#ideaQuestions").hidden = true;
   $("#ideaDraftPreview").innerHTML = "";
-  $("#ideaChoices").innerHTML = "";
   setEntryMode(e && e.mode === "spec" ? "spec" : "idea");
   $("#ideaText").value = e && typeof e.idea_text === "string" ? e.idea_text : "";
   if (e && typeof e.spec_text === "string") $("#specText").value = e.spec_text;
@@ -3929,13 +4399,10 @@ function restoreEntry(entry) {
     ideaDraftBase = e.draft_markdown;
     ideaDraftCurrent = e.draft_current || e.draft_markdown;
     ideaDraftPreviewData = e.preview || null;
-    ideaChoiceSchema = Array.isArray(e.choice_questions) ? e.choice_questions : [];
-    ideaChoicesApplied = !!e.preview;
-    renderIdeaChoices(ideaChoiceSchema);
     $("#ideaDraftPreview").innerHTML = renderIdeaPreview(ideaDraftPreviewData);
     $("#ideaDraftPanel").hidden = false;
     $("#ideaQuestions").hidden = false;
-    $("#ideaQuestions").innerHTML = "<b>已恢复这个项目上次的规格草稿</b><div>可以继续用选项补信息，确认后直接进入任务分解。</div>";
+    $("#ideaQuestions").innerHTML = "<b>已恢复这个项目上次的规格草稿</b><div>核对模块与需求，确认后直接进入任务分解。</div>";
     $("#ideaConfirmCheck").disabled = false;
     if (e.discussion && typeof e.discussion === "object") {
       ideaDiscussionData = e.discussion;
@@ -4115,6 +4582,7 @@ function restoreWorkflow(wf) {
 function resetWorkflow() {
   state.plannedSpecText = "";
   state.spec = null; state.tasks = []; state.plan = null; state.coverage = null; state.validation = null; state.meta = null;
+  state.traceGate = null;
   state.planDiff = null; state.selected = null; state.impactReqId = null; state.simIndex = -1;
   $("#specText").value = "";
   $("#specEmpty").removeAttribute("style"); $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";
