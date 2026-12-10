@@ -207,7 +207,14 @@ def drive_session(session, steps=60):
         phase = session["state"].get("phase")
         if session.get("publication") or phase in ("approved", "clarification", "decision"):
             return session
-        session = app._workflow_session({"id": session["id"], "revision": session["revision"]})
+        payload = {"id": session["id"], "revision": session["revision"]}
+        if phase == "proposal_pick":
+            # 方案必须有人选：空答复会被拒，所以这里显式挑第一个。
+            props = (session["state"].get("debate") or {}).get("proposals") or []
+            if not props:
+                return session
+            payload["answer"] = props[0].get("name") or ""
+        session = app._workflow_session(payload)
     raise AssertionError(f"会话没推进到终态，停在 {session['state'].get('phase')}")
 
 

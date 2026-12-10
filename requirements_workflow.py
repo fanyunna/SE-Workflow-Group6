@@ -72,11 +72,17 @@ def ask(client, role, instruction, context):
     return result
 
 
-def start(idea, max_rounds=2):
+def start(idea, max_rounds=2, proposals=False):
+    """proposals=True 走单条主流程：澄清 → 多体讨论/方案/评价 → 选方案 → 需求规格。
+
+    默认 False 保留旧的「逐议题表决」路径：它被大量测试当夹具用，且没有
+    辩论引擎时（离线/无模型）仍然能跑完。界面只暴露单条主流程。
+    """
     if not idea.strip() or len(idea) > 100_000:
         raise ValueError("请输入有效的产品想法")
     return {
         "idea": idea.strip(), "phase": "intake",
+        "proposals_mode": bool(proposals), "debate": None, "selected_proposal": "",
         # 起始轮次也不能超过放宽的硬上限，否则「说好最多 4 轮」和实际能跑到 5 轮对不上。
         "max_rounds": max(1, min(ledger.MAX_DEBATE_ROUNDS_CAP, max_rounds)),
         "answers": [], "feedback": [], "question": "", "draft": "", "spec_version": "",
@@ -87,6 +93,96 @@ def start(idea, max_rounds=2):
         "debate_rounds": [], "ledger_report": None, "escalation": None,
         "extra_rounds": 0, "user_decisions": [], "ledger_error": "",
     }
+
+
+def debate_idea(state):
+    """辩论的输入：想法 + 用户答过的澄清。
+
+    答过的不能丢——专家在缺信息的前提下出的方案，正是这套流程想避免的东西。
+    """
+    parts = [str(state.get("idea") or "")]
+    for entry in state.get("answers") or []:
+        answer = str((entry or {}).get("answer") or "").strip()
+        if answer:
+            parts.append(answer)
+    return "\n".join(part for part in parts if part.strip())
+
+
+def attach_debate(state, debate):
+    """把辩论产物挂进会话：讨论、方案、评价、规格草稿，然后等用户选方案。
+
+    规格在这一步就写好了（辩论收敛后写的），因为「再跑一次只为拿规格」要多花
+    20–60 秒，而选方案改变的通常是取舍，不是整份规格的骨架。
+    """
+    debate = debate if isinstance(debate, dict) else {}
+    state["debate"] = {
+        "discussion": debate.get("discussion") or [],
+        "proposals": debate.get("proposals") or [],
+        "evaluations": debate.get("evaluations") or [],
+        "critiques": debate.get("critiques") or [],
+        "decision_points": debate.get("decision_points") or {},
+        "debate_rounds": debate.get("debate_rounds") or [],
+        "consensus": debate.get("consensus") or {},
+        "mode": debate.get("mode") or "",
+        "warning": debate.get("warning") or "",
+    }
+    state["draft"] = str(debate.get("draft_markdown") or "")
+    state["debate_rounds"] = debate.get("debate_rounds") or []
+    _ensure_acceptance(state)
+    state["phase"] = "proposal_pick"
+
+
+def _ensure_acceptance(state):
+    """用户答过的验收条件必须落进规格，否则这份规格永远过不了审查。
+
+    模型路径一般会自己写「验收条件」章节；离线模板不会（它只抄用户原话），
+    而用户恰恰在澄清里答过一句「验收：…」——不搬进去，审查就会拿同一件事
+    再把用户问一遍，而且问法从「验收」变成「规格须有明确的验收条件」。
+    """
+    draft = str(state.get("draft") or "")
+    if not draft.strip():
+        return
+    # 模板草稿里本来就有一个空的「验收条件」标题：光判断"文中出现验收二字"
+    # 会误以为已经写过了，结果那一节空着，审查照样判缺验收。
+    if parse_spec(draft).acceptance:
+        return
+    lines = []
+    sources = [str(state.get("idea") or "")]
+    sources += [str((entry or {}).get("answer") or "") for entry in state.get("answers") or []]
+    for answer in sources:
+        for line in answer.strip().splitlines():
+            match = re.match(r"^\s*验收[:：]\s*(.+)$", line)
+            if match and match.group(1).strip():
+                lines.append("- " + match.group(1).strip())
+    if not lines:
+        return
+    head = re.search(r"^#{2,3}\s*验收(?:条件|标准)\s*$", draft, re.M)
+    if head:
+        state["draft"] = draft[:head.end()] + "\n" + "\n".join(lines) + "\n" + draft[head.end():].lstrip("\n")
+    else:
+        state["draft"] = draft.rstrip() + "\n\n## 验收条件\n" + "\n".join(lines) + "\n"
+
+
+def choose_proposal(state, name):
+    """选定方案 → 规格定稿。规格已经在了，这里只记选择并过确定性检查。"""
+    proposals = (state.get("debate") or {}).get("proposals") or []
+    names = [str(p.get("name") or "") for p in proposals if isinstance(p, dict)]
+    name = (name or "").strip()
+    if names and name and name not in names:
+        raise ValueError(f"没有这个方案：{name}")
+    state["selected_proposal"] = name or (names[0] if names else "")
+    if not str(state.get("draft") or "").strip():
+        raise ValueError("这次讨论没有产出规格草稿")
+    # 审查员的票可以全过，但缺验收条件的规格不能过关——这条判据不依赖模型。
+    problems = _review_issues(state["draft"])
+    if problems:
+        state["feedback"] = list(problems)
+        state["returned_after"] = len(state.get("answers") or [])
+        state["cycle"] = state.get("cycle", 1) + 1
+        state["phase"] = "intake"
+        return
+    state["spec_version"] = hashlib.sha256(state["draft"].encode()).hexdigest()
+    state["phase"] = "approved"
 
 
 def advance(state, client=None, answer=""):
@@ -103,6 +199,17 @@ def advance(state, client=None, answer=""):
         return
     if phase == "decision":
         _resolve_escalation(state, client, answer)
+        return
+    if phase == "proposals":
+        # 这一步由调用方（app）跑辩论：需求模块不持有模型编排能力，
+        # 硬塞进来就得把 build_draft 的依赖一起拖进这个文件。
+        return
+    if phase == "proposal_pick":
+        # 空答复不能默认选第一个：界面上一片空白点一下"继续"就把方案定了，
+        # 而方案决定了整份规格的取舍，这种事不能靠默认值。
+        if not answer.strip():
+            raise ValueError("请先选一个方案")
+        choose_proposal(state, answer)
         return
     if phase == "intake":
         context = _context(state)
@@ -128,6 +235,10 @@ def advance(state, client=None, answer=""):
             question = "请根据审查意见补充需求：" + "；".join(state["feedback"])
         if question:
             state.update(phase="clarification", question=question)
+        elif state.get("proposals_mode"):
+            # 单条主流程：问清楚了就交给辩论出方案，不再开逐议题表决。
+            # 退回补充后也回到这里——补充的信息只有重跑辩论才进得了方案。
+            state["phase"] = "proposals"
         else:
             _agenda(state, client, "discussion")
         return

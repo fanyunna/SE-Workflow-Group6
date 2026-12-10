@@ -1387,7 +1387,7 @@ def _workflow_session(body):
             requirements_id = body.get("requirements_id") or ""
             baseline = {}
             if kind == "requirements":
-                state = requirements_workflow.start(str(body.get("idea") or ""), _int_or_zero(body.get("max_rounds", 2)) or 2)
+                state = requirements_workflow.start(str(body.get("idea") or ""), _int_or_zero(body.get("max_rounds", 2)) or 2, proposals=True)
                 if workspace:
                     spec_file = local_workspace.file_path(workspace, local_workspace.SPEC_PATH)
                     baseline[local_workspace.SPEC_PATH] = local_workspace.digest(spec_file)
@@ -1472,6 +1472,16 @@ def _workflow_session(body):
         client = DeepSeekClient(_LLM_CFG) if available else None
         if session["kind"] == "requirements":
             requirements_workflow.advance(state, client, answer)
+            # 澄清够了就由这里跑辩论：需求模块不持有模型编排能力，硬塞进去会
+            # 把 build_draft 的一整串依赖拖进状态机文件。
+            if state.get("phase") == "proposals":
+                project = _read_project(session["project_id"]) if session.get("project_id") else {}
+                role_specs, _unset_roles = _project_roles(project) if project else (None, [])
+                debate = build_draft(
+                    requirements_workflow.debate_idea(state), "",
+                    project_id=session.get("project_id") or None,
+                    template=get_template(state.get("template")), roles=role_specs)
+                requirements_workflow.attach_debate(state, debate)
             phase = state["phase"]
             if phase == "approved" and rec:
                 rec.save_artifact("approved-spec.json", {"version": state["spec_version"], "text": state["draft"]})
