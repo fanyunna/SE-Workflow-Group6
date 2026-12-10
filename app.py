@@ -1162,6 +1162,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "decision_points": info["decision_points"],
                                    "draft_current": info["draft_current"], "preview": preview})
 
+            if path == "/api/workflow-point-answer":
+                """工作流页的待定点补一句。
+
+                和 /api/decision-answer 做的是同一件事，但账本在不同的地方：
+                那条路读项目 entry，这里读会话 state。两个页面都能看到「待定」
+                的点，若只有一个页面能补，用户会以为点坏了或者权限不同。
+                """
+                sid = str(body.get("id") or "").strip()
+                if not sid:
+                    return self._json({"ok": False, "error": "缺少会话编号"}, 400)
+                try:
+                    # 先校验编号格式再算锁：_session_lock 拿前 8 位当十六进制取模，
+                    # 顺序反了就会把 "invalid literal for int()" 抛给用户。
+                    session_file = _session_path(sid) / "state.json"
+                    with _session_lock(sid):
+                        session = _read_json_file(str(session_file))
+                        if not session or _project_deleted(session.get("project_id")):
+                            return self._json({"ok": False, "error": "工作流会话编号无效"}, 404)
+                        if session["kind"] != "requirements":
+                            return self._json({"ok": False, "error": "只有需求会话有待定点"}, 400)
+                        requirements_workflow.answer_deferred_point(
+                            session["state"], body.get("point_index"), body.get("answer"))
+                        session["revision"] = int(session.get("revision") or 0) + 1
+                        session["updated_at"] = _now()
+                        _write_json(str(session_file), session)
+                except ValueError as error:
+                    code = 404 if "没有找到" in str(error) else 400
+                    return self._json({"ok": False, "error": str(error)}, code)
+                return self._json(_session_view(session))
+
             if path == "/api/project/entry":
                 # 输入区草稿按项目存：切项目时各自恢复，互不覆盖
                 pid = _project_id(body.get("project_id"))

@@ -19,6 +19,7 @@ import json
 import re
 
 import discussion as ledger
+from idea_to_spec import append_user_answer
 from spec_parser import parse_spec
 
 # 需求讨论最多几个投票人：与 roles.MAX_ROLES 对齐。
@@ -564,6 +565,43 @@ def _sync_point(point, voters=()):
     ]
     point["summary"] = _point_summary(point, voters)
     return point
+
+
+def answer_deferred_point(state, index, answer):
+    """会话里的待定点：用户补一句，缺口闭合，答复同时进规格。
+
+    规格页那条路写的是项目 entry 里的账本（`/api/decision-answer`），工作流页的
+    账本存在会话 state 里——两份存储，同一个点。只做其中一条，用户就会遇到
+    「这个点在规格页能补、在工作流页只能看着」的怪事，而两处的状态字面上一样。
+
+    返回补完后的那个点；参数不合法一律抛 ValueError，由接口翻成 4xx。
+    """
+    index = str(index or "").strip()
+    answer = str(answer or "").strip()
+    if not index:
+        raise ValueError("缺少决策点编号")
+    if not answer:
+        raise ValueError("请写下你的答复")
+    if len(answer) > 800:
+        raise ValueError("答复请控制在 800 字内")
+    points = state.get("ledger") or []
+    target = next((p for p in points if str(p.get("index") or "") == index), None)
+    if target is None:
+        raise ValueError(f"没有找到决策点 {index}")
+    # 只接受待定的点：已了结的点再补一句，会让人以为结论被改过。
+    if str(target.get("status") or "") != ledger.STATUS_DEFERRED:
+        raise ValueError("这个点不在待定状态，不需要补答案")
+    target["user_answer"] = answer
+    target["status"] = ledger.STATUS_ANSWERED
+    if not str(target.get("summary") or "").strip():
+        target["summary"] = "用户补充：" + answer
+    draft = str(state.get("draft") or "")
+    if draft.strip():
+        # 答复必须进既有章节：只留在讨论记录里，任务分解时照样没人知道。
+        state["draft"] = append_user_answer(draft, index, str(target.get("title") or ""), answer)
+    voters = state.get("voters") or ()
+    state["issues"] = [_sync_point(point, voters) for point in points]
+    return target
 
 
 def _point_summary(point, voters=()):

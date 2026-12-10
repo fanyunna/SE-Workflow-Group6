@@ -197,6 +197,25 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(archived(state, "discussion")[0]["status"], ledger.STATUS_DISSENT)
         self.assertEqual(state["user_decisions"][0]["choice"], "merge_with_dissent")
 
+    def test_extra_round_carries_user_sentence_into_prompt(self):
+        """「再吵一轮」必须把用户那句话带进下一轮的输入。
+
+        只放宽预算、不把这句话递给专家，下一轮就会重新吵同一件旧事，
+        用户等于白说一次——而这正是「想插一句」最主要的用法。
+        """
+        state = make_state("discussion")
+        vote(state, "产品分析", ledger.LEVEL_OPPOSE, index="D1", reason="缺上限会刷分")
+        vote(state, "测试审查员", ledger.LEVEL_OPPOSE, index="D1", reason="缺上限会刷分")
+        for _ in range(ledger.EXCHANGES_PER_POINT):
+            ledger.add_exchange(state["ledger"], point_index="D1", speaker="产品分析",
+                                kind="challenge", content="缺上限会刷分", target="测试审查员")
+        run_until(state, lambda s: s["phase"] == "decision")
+        requirements.advance(state, None, "continue_debate：上限先按每天 200 元算")
+        payload = json.dumps(requirements._context(state), ensure_ascii=False)
+        self.assertIn("上限先按每天 200 元算", payload, "这句话要进下一轮的提示词")
+        # 也要能读回来：前端判定「这句话说过了」靠的是 answers。
+        self.assertIn("上限先按每天 200 元算", json.dumps(state["answers"], ensure_ascii=False))
+
     def test_choice_parser_accepts_key_label_and_free_text(self):
         plan = {"options": [{"key": "merge_with_dissent", "label": "带着分歧整合"},
                             {"key": "continue_debate", "label": "放宽预算再吵一轮"},

@@ -1524,7 +1524,10 @@ function workflowMarkup(session) {
   const escalatePanel = '<div class="esc-panel"><p class="esc-head">请选择处理方式</p><ul>' + (escalation?.points || []).map(p => '<li>' + esc(p.index + " " + p.title) +
       '　' + esc(Object.entries(p.tally || {}).map(([label, count]) => label + " " + count).join(" · ") || "无票") +
       '　交锋 ' + esc(p.exchange_count || 0) + ' 条</li>').join("") + '</ul>' +
-    '<label>分歧记录 / 裁决依据<textarea data-workflow-answer rows="2" placeholder="选「带着分歧整合」或「授权裁决」时必填"></textarea></label>' +
+    // 这个框有三种用途，必须写清楚哪一句会去哪：选「整合/裁决」时它是分歧记录，
+    // 选「再吵一轮」时它是插进下一轮的一句话。不说清，用户只会把它当备注，
+    // 然后奇怪「我明明说了，专家下一轮还是吵同一件事」。
+    '<label>分歧记录 / 裁决依据 / 想对专家说的一句<textarea data-workflow-answer rows="2" placeholder="选「带着分歧整合」或「授权裁决」时必填；选「再吵一轮」时，写在这里的话会作为下一轮的输入交给专家"></textarea></label>' +
     '<div class="idea-actions">' + (escalation?.options || []).map(o =>
       '<button type="button" data-escalate="' + esc(o.key) + '"' + (o.key === escalation.default ? ' class="primary"' : '') +
       ' title="' + esc(o.note || o.effect || '') + '">' +
@@ -1551,6 +1554,10 @@ function workflowMarkup(session) {
     const discuss = points.filter(i => !i.id.startsWith("review-"));
     const reviews = points.filter(i => i.id.startsWith("review-"));
     const isOpen = i => (i.status || i.outcome || "open") === "open";
+    // 只有还活着的点能补答复：`issues` 是当前账本，`history` 是以前轮次归档的。
+    // 归档的点早就被清出账本了，给它一个「补一句」按钮，点下去只会拿到 404——
+    // 一个按了必然失败的按钮，比没有这个按钮更伤人。
+    const liveIds = new Set((s.issues || []).map(i => String(i.id)));
     const openN = points.filter(isOpen).length;
     // 缺票要按「同一阶段的投票人并集」算，不能用 s.voters：那是当前阶段的并集，
     // 拿它去看上一阶段归档的点，会把早就投过票的人误报成缺票。
@@ -1589,13 +1596,22 @@ function workflowMarkup(session) {
       // 正文已搬到轮次卡，这里只留一个跳过去的入口。
       const roundKeys = [...new Set(exs.map(e => Number(e.round || 0)))].sort((a, b) => a - b);
       const roundCount = roundKeys.filter(k => k > 0).length;
+      // 待定点的含义是"全员都说要更多信息，问过一轮还是缺"——缺的那件事只有用户知道。
+      // 工作流页和规格页看到的是同一个点，但账本存在两处（会话 state / 项目 entry），
+      // 所以两边的入口得各自接上；只做一边，用户会以为这个页面坏了。
+      const answerBlock = p.user_answer
+        ? '<div class="dp-answer"><b>你补充</b>　' + esc(p.user_answer) + '</div>' : "";
+      const askBtn = status === "deferred" && !p.user_answer && liveIds.has(String(p.id))
+        ? '<button type="button" class="dp-ask" data-ask-point="' + esc(p.index || "") +
+          '" title="专家缺的就是这一条，你答一句这个点就闭合">补一句</button>' : "";
       return '<div class="dp-pt ' + esc(status) + '">' +
         '<div class="dp-pt-head"><span class="dp-idx">' + esc(p.index || "") + '</span>' +
         '<span class="dp-title">' + esc(p.title) + '</span>' +
         '<span class="dp-state ' + esc(status) + '">' + esc(workflowStatusLabels[status] || status) + '</span>' +
+        askBtn +
         (exs.length ? '<button type="button" class="dp-jump" data-goto-round="' + roundKeys[0] +
           '" title="跳到这一轮的交锋记录">' + (roundCount ? roundCount + ' 轮 · ' : "") + exs.length + ' 条交锋 ›</button>' : "") + '</div>' +
-        (chips ? '<div class="dp-tally">' + chips + '</div>' : "") + miss + why + fallback + concl + dissent + '</div>';
+        (chips ? '<div class="dp-tally">' + chips + '</div>' : "") + miss + why + fallback + concl + dissent + answerBlock + '</div>';
     };
 
     const cards = [];
@@ -1717,6 +1733,10 @@ function showWorkflowSession(container, session) {
     // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
     const roundCard = event.target.closest(".round-card[data-round]");
     if (roundCard) { openRoundCard(roundCard, ""); return; }
+    // 待定点「补一句」：表单就地展开。这一下不能整块重渲染——用户刚滚到这个点，
+    // 重渲染会把位置弹回顶部，等于让他再找一次。
+    const askBtn = event.target.closest("[data-ask-point]");
+    if (askBtn) { openWorkflowAnswer(askBtn, container, session); return; }
     // 决策点上的「N 轮 · M 条交锋 ›」：滚到那一轮再把弹层打开。
     const jumpRound = event.target.closest("[data-goto-round]");
     if (jumpRound) {
@@ -2929,6 +2949,46 @@ function openAnswerForm(btn) {
       }
       renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
       scheduleEntrySave();
+    } catch (e) {
+      send.disabled = false;
+      send.textContent = "提交答复";
+      hint.textContent = e.message;
+    }
+  };
+}
+
+// 工作流页的「补一句」。和规格页那条路长得一样，但提交的编号不同：
+// 那边提交 project_id（账本在项目 entry 里），这里提交会话 id（账本在会话 state 里）。
+// 接口返回的是整份会话视图，所以直接重渲染——这个阶段会话已经停下等答复，
+// 重渲染不会像讨论页那样把用户滚到一半的位置弹走（卡片会折叠回原位，靠 open 属性）。
+function openWorkflowAnswer(btn, container, session) {
+  const point = btn.dataset.askPoint || "";
+  const card = btn.closest(".dp-pt");
+  if (!card || card.querySelector(".dp-ask-form")) return;
+  if (!point) return;
+  btn.disabled = true;
+  const form = document.createElement("div");
+  form.className = "dp-ask-form";
+  form.innerHTML = '<textarea maxlength="800" placeholder="写下这一条。专家缺的就是这个事实，答完这个点就不再挂着。"></textarea>' +
+    '<div class="row"><span class="hint">答复会写进规格的「约束」，任务分解按它执行。</span>' +
+    '<button type="button" class="ghost" data-cancel="1">取消</button>' +
+    '<button type="button" class="primary" data-send="1">提交答复</button></div>';
+  card.appendChild(form);
+  const ta = form.querySelector("textarea");
+  const hint = form.querySelector(".hint");
+  ta.focus();
+  form.querySelector("[data-cancel]").onclick = () => { form.remove(); btn.disabled = false; };
+  form.querySelector("[data-send]").onclick = async () => {
+    const answer = ta.value.trim();
+    if (!answer) { ta.focus(); return; }
+    const send = form.querySelector("[data-send]");
+    send.disabled = true;
+    send.textContent = "提交中…";
+    try {
+      const data = await api("/api/workflow-point-answer", {
+        id: session.id, point_index: point, answer,
+      });
+      showWorkflowSession(container, data);
     } catch (e) {
       send.disabled = false;
       send.textContent = "提交答复";
