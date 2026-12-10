@@ -1293,6 +1293,19 @@ def _append_to_section(markdown: str, title, content: str) -> str:
     return "\n".join(lines)
 
 
+def append_user_answer(markdown: str, index: str, title: str, answer: str) -> str:
+    """把用户对待定决策点的答复写进规格的「约束」。
+
+    为什么不新开一个「用户补充说明」章节：`spec_parser` 只认既有章节名，
+    新章节等于写进一份没人读的附录——答复进了文档，却进不了需求。
+    答复本身就是用户亲口定的一条边界，归到「约束」既读得到，
+    也保住了"这是用户说的、不是模型推断的"这个区别。
+    """
+    base = markdown.strip() or _to_markdown("待命名产品", "", [], [], [], [])
+    line = f"- 用户答复（{index} {title}）：{answer}"
+    return _append_to_section(base, ("约束",), line).strip() + "\n"
+
+
 def _fallback(idea: str, details: str) -> Dict[str, Any]:
     # Offline mode preserves only what the user actually wrote; it does not invent features.
     goal = idea if not details else f"{idea}\n用户补充：{details}"

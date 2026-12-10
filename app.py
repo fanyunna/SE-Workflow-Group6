@@ -48,6 +48,7 @@ import delivery_workflow
 import local_workspace
 import requirements_workflow
 from idea_to_spec import (
+    append_user_answer,
     apply_choice_selections,
     choice_questions,
     classify_idea,
@@ -267,6 +268,51 @@ def _template_merged_cfgs(body: dict):
     d_src = {**((tpl or {}).get("decompose") or {}), **(body.get("decompose") or {})}
     o_src = {**((tpl or {}).get("orchestrate") or {}), **(body.get("orchestrate") or {})}
     return tpl, _decompose_cfg(d_src), _orchestrate_cfg(o_src)
+
+
+def apply_decision_answer(entry: dict, index: str, answer: str):
+    """把用户对待定决策点的答复写进讨论与规格（原地改 entry）。
+
+    返回 (error, info)：error 为 None 表示成功。
+    抽成独立函数而不是留在 request handler 里，是因为这几条是业务约定
+    （只有待定的点能补、答复必须同时进规格），得有单元测试盯着；
+    写在 handler 里就只能靠起服务器来验。
+    """
+    index = str(index or "").strip()
+    answer = str(answer or "").strip()
+    if not index:
+        return "缺少决策点编号", None
+    if not answer:
+        return "请写下你的答复", None
+    if len(answer) > 800:
+        return "答复请控制在 800 字内", None
+    discussion = entry.get("discussion") or {}
+    block = discussion.get("decision_points") or {}
+    points = block.get("points")
+    if not isinstance(points, list) or not points:
+        return "这次讨论还没有决策点", None
+    target = next((p for p in points if str(p.get("index") or "") == index), None)
+    if target is None:
+        return f"没有找到决策点 {index}", None
+    # 只接受待定的点：已经了结的点再补一句，会让人以为结论被改过。
+    if str(target.get("status") or "") != decision_ledger.STATUS_DEFERRED:
+        return "这个点不在待定状态，不需要补答案", None
+    target["user_answer"] = answer
+    target["status"] = decision_ledger.STATUS_ANSWERED
+    target["answered_at"] = _now()
+    if not str(target.get("summary") or "").strip():
+        target["summary"] = "用户补充：" + answer
+    block["points"] = points
+    # 统计得跟着重算：改了状态却不改"待定 3 个"，界面会自相矛盾。
+    updated = decision_ledger.refresh(block)
+    discussion["decision_points"] = updated
+    entry["discussion"] = discussion
+    md = str(entry.get("draft_current") or entry.get("draft_markdown") or "")
+    draft_current = md.strip()
+    if draft_current:
+        entry["draft_current"] = append_user_answer(md, index, str(target.get("title") or ""), answer)
+        draft_current = entry["draft_current"]
+    return None, {"decision_points": updated, "draft_current": draft_current}
 
 
 def build_draft(idea: str, details: str = "", proposal: str = "", project_id=None, template: dict = None,
@@ -1087,6 +1133,34 @@ class Handler(BaseHTTPRequestHandler):
                     project["updated_at"] = _now()
                     _save_project(project)
                 return self._json({"ok": True})
+
+            if path == "/api/decision-answer":
+                """待定决策点：用户补一句，缺口闭合，答案同时进规格。
+
+                待定的含义是"全员都说需要更多信息，问过一轮还是缺"——缺的是
+                用户口袋里的一件事，不是专家之间的分歧。所以补完不必再吵一轮，
+                但答案必须落进规格：只留在讨论记录里，任务分解时照样没人知道，
+                用户等于白答一次。
+                """
+                pid = _project_id(body.get("project_id"))
+                with _WORKSPACE_LOCK:
+                    project = _read_project(pid)
+                    entry = project.get("entry") or {}
+                    error, info = apply_decision_answer(
+                        entry, body.get("point_index"), body.get("answer"))
+                    if error:
+                        code = 404 if "没有找到" in error else 400
+                        return self._json({"ok": False, "error": error}, code)
+                    project["entry"] = entry
+                    project["updated_at"] = _now()
+                    _save_project(project)
+                    # 预览跟着返回：答复是写进规格的，界面上的模块/约束列表必须当场变，
+                    # 否则用户看不到"我这句话去哪了"，只会觉得提交没生效。
+                    preview = None
+                    if info["draft_current"]:
+                        preview = parse_spec(info["draft_current"]).to_dict()
+                return self._json({"ok": True, "decision_points": info["decision_points"],
+                                   "draft_current": info["draft_current"], "preview": preview})
 
             if path == "/api/project/entry":
                 # 输入区草稿按项目存：切项目时各自恢复，互不覆盖

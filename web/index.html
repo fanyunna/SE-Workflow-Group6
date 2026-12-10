@@ -560,6 +560,18 @@
   .dp-pt.open{border-left-color:#d98b7e;background:#fffdfd}
   .dp-pt.deferred{border-left-color:#e0b062}
   .dp-pt.agreed{border-left-color:#7fb495}
+  .dp-pt.answered{border-left-color:#7fb495}
+  .dp-state.answered{background:#e9f5f2;color:#0f766e}
+  /* 待定点上的「补一句」：信息缺口靠用户答一句闭合，不靠再吵一轮 */
+  .dp-ask{flex:none;padding:0 8px;height:20px;border-radius:6px;border:1px solid #e0b062;
+    background:#fdf3e3;color:#9a6a13;font-size:11px;cursor:pointer}
+  .dp-ask:hover{background:#fbe9cd}
+  .dp-answer{margin-top:7px;padding:7px 9px;border-radius:7px;background:#e9f5f2;color:#0f766e;
+    font-size:12px;line-height:1.6}
+  .dp-ask-form{margin-top:8px;padding:9px 10px;border:1px solid #e2e7f0;border-radius:8px;background:#fbfcfe}
+  .dp-ask-form textarea{width:100%;min-height:54px;font-size:12.5px;box-sizing:border-box}
+  .dp-ask-form .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+  .dp-ask-form .row .hint{flex:1 1 auto}
   .dp-pt.dissent{border-left-color:#e0b062}
   .dp-pt.ruled{border-left-color:#a9b6e8}
   .dp-pt-head{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
@@ -1466,7 +1478,7 @@ const workflowBusy = {requirements:false, delivery:false};
 // 账本状态的中文说法。和讨论层同一套语义：dissent / ruled 是"能往下走但不算一致"，
 // 不能和 agreed 混成一个"通过"。
 const workflowStatusLabels = {open:"未了结", agreed:"已了结", deferred:"待定（缺信息）",
-  dissent:"已了结（带分歧）", ruled:"已裁决"};
+  answered:"缺口已补", dissent:"已了结（带分歧）", ruled:"已裁决"};
 let approvedRequirements = null;
 
 function workflowKey(kind) {
@@ -2667,16 +2679,26 @@ function renderDiscussion(d, selected) {
         ? "<details class=\"dp-more\"><summary><span class=\"m-open\">展开" + labels.join(" + ") +
           "</span><span class=\"m-close\">收起</span></summary>" + parts.join("") + "</details>" : "";
       const roundCount = roundKeys.filter(k => k > 0).length;
+      // 待定点的含义是"全员都说要更多信息，问过一轮还是缺"——缺的那件事只有用户知道。
+      // 所以给一个直接答的入口；补完就闭合，不用再吵一轮。
+      // 已答过的点必须把答复原文显示出来，否则补完之后这张卡看不出发生过什么，
+      // 用户会以为自己没提交成功，然后再答一遍。
+      const answerBlock = p.user_answer
+        ? "<div class=\"dp-answer\"><b>你补充</b>　" + esc(p.user_answer) + "</div>" : "";
+      const askBtn = p.status === "deferred" && !p.user_answer
+        ? "<button type=\"button\" class=\"dp-ask\" data-ask-point=\"" + esc(p.index) +
+          "\" title=\"专家缺的就是这一条，你答一句这个点就闭合\">补一句</button>" : "";
       return "<div class=\"dp-pt " + esc(p.status) + "\">" +
         "<div class=\"dp-pt-head\"><span class=\"dp-idx\">" + esc(p.index) + "</span>" +
         "<span class=\"dp-title\">" + esc(p.title) + "</span>" +
         "<span class=\"dp-state " + esc(p.status) + "\">" + esc(p.status_label) + "</span>" +
+        askBtn +
         (exs.length
           ? "<button type=\"button\" class=\"dp-jump\" data-goto-round=\"" + roundKeys[0] + "\" title=\"跳到这一轮的交锋记录\">" +
             (roundCount ? roundCount + " 轮 · " : "") + exs.length + " 条交锋 ›</button>"
           : "") +
         "</div><div class=\"dp-tally\">" + chips + "</div>" + miss +
-        (settled ? "" : whyHtml) + dissentNote + more + "</div>";
+        (settled ? "" : whyHtml) + dissentNote + more + answerBlock + "</div>";
     }).join("");
     // 吵不出结果时的人工三选一：允许带分歧往下走，但不允许分歧消失——
     // 所以「整合」和「裁决」都要求写分歧记录，没填就提交不了。
@@ -2802,6 +2824,12 @@ function renderDiscussion(d, selected) {
     ev.stopPropagation();
     openRound("round-" + btn.dataset.round, btn.dataset.gotoEx);
   });
+  // 待定点「补一句」：表单就地展开，不整块重渲染——用户刚滚到这个点，
+  // 重渲染会把位置弹回顶部，等于让他再找一次。
+  box.querySelectorAll("[data-ask-point]").forEach(btn => btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openAnswerForm(btn);
+  });
   box.querySelectorAll(".prop-card").forEach(card => card.onclick = (ev) => {
     if (ev.target && ev.target.closest("button,input")) return;
     selectProposal(card.dataset.proposal);
@@ -2819,6 +2847,61 @@ function renderDiscussion(d, selected) {
   if (exportBtn) exportBtn.onclick = exportDiscussion;
   const adoptBtn = box.querySelector("#adoptConsensusBtn");
   if (adoptBtn && sug.proposal) adoptBtn.onclick = (ev) => { ev.stopPropagation(); selectProposal(sug.proposal); };
+}
+
+// 待定点的答复入口。待定的意思是"全员都说需要更多信息，问过一轮还是缺"，
+// 缺的那件事只有用户知道——所以补一句就闭合，不需要再吵一轮；
+// 但答案必须同时进规格，不然任务分解时照样没人知道，用户等于白答。
+function openAnswerForm(btn) {
+  const point = btn.dataset.askPoint || "";
+  const card = btn.closest(".dp-pt");
+  if (!card || card.querySelector(".dp-ask-form")) return;
+  if (!state.project || !state.project.id) {
+    $("#ideaDraftStatus").textContent = "先选一个任务，答复才能存进它的规格。";
+    return;
+  }
+  btn.disabled = true;
+  const form = document.createElement("div");
+  form.className = "dp-ask-form";
+  form.innerHTML = '<textarea maxlength="800" placeholder="写下这一条。专家缺的就是这个事实，答完这个点就不再挂着。"></textarea>' +
+    '<div class="row"><span class="hint">答复会写进规格的「约束」，任务分解按它执行。</span>' +
+    '<button type="button" class="ghost" data-cancel="1">取消</button>' +
+    '<button type="button" class="primary" data-send="1">提交答复</button></div>';
+  card.appendChild(form);
+  const ta = form.querySelector("textarea");
+  const hint = form.querySelector(".hint");
+  ta.focus();
+  form.querySelector("[data-cancel]").onclick = () => { form.remove(); btn.disabled = false; };
+  form.querySelector("[data-send]").onclick = async () => {
+    const answer = ta.value.trim();
+    if (!answer) { ta.focus(); return; }
+    const send = form.querySelector("[data-send]");
+    send.disabled = true;
+    send.textContent = "提交中…";
+    try {
+      const data = await api("/api/decision-answer", {
+        project_id: state.project.id, point_index: point, answer,
+      });
+      if (ideaDiscussionData && data.decision_points) {
+        ideaDiscussionData.decision_points = data.decision_points;
+      }
+      if (data.draft_current) {
+        ideaDraftCurrent = data.draft_current;
+        if (!ideaDraftBase) ideaDraftBase = data.draft_current;
+      }
+      if (data.preview) {
+        ideaDraftPreviewData = data.preview;
+        $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
+        $("#ideaDraftPanel").hidden = false;
+      }
+      renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
+      scheduleEntrySave();
+    } catch (e) {
+      send.disabled = false;
+      send.textContent = "提交答复";
+      hint.textContent = e.message;
+    }
+  };
 }
 
 // 人工三选一：把选择发回后端落成账本状态，再重渲染。

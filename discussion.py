@@ -73,12 +73,16 @@ STATUS_DEFERRED = "deferred"
 # 但都不算"达成一致"——所以必须单独成状态，不能并进 agreed。
 STATUS_DISSENT = "dissent"   # 带着分歧整合
 STATUS_RULED = "ruled"       # 主持人裁决
+# 信息缺口被用户补上了。它既不能算 open（否则永远挂在"未了结"里，
+# 而它欠的那件事已经有人答了），也不能并进 agreed（专家并没有改口）。
+STATUS_ANSWERED = "answered"
 
 _OPEN_STATUSES = (STATUS_OPEN,)
 
 STATUS_LABELS: Dict[str, str] = {
     STATUS_AGREED: "已了结",
     STATUS_DEFERRED: "待定（信息缺口）",
+    STATUS_ANSWERED: "缺口已补",
     STATUS_DISSENT: "已了结（带分歧）",
     STATUS_RULED: "已裁决",
     STATUS_OPEN: "未了结",
@@ -708,6 +712,9 @@ def _summarize(
             "points": total,
             "agreed": counts.get(STATUS_AGREED, 0),
             "deferred": counts.get(STATUS_DEFERRED, 0),
+            # 用户补过答案的点：缺口已经闭合，不再算待定；但专家并没有改口，
+            # 也不并进 agreed。单独计数，免得"待定 0 个"读成"全都同意了"。
+            "answered": counts.get(STATUS_ANSWERED, 0),
             "open": counts.get(STATUS_OPEN, 0),
             # 分歧与裁决不计入 agreed：它们能往下走，但方案里必须留着异见。
             "dissent": counts.get(STATUS_DISSENT, 0),
