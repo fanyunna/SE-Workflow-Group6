@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SE Workflow · 设计规格 → 任务分解 → 编排可视化</title>
+<title>SE Workflow · 想法 → 讨论 → 方案 → 需求规格 → 设计规格 → 编排</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --ink:#1a1e24; --muted:#7a8290; --line:#e8eaee;
@@ -26,14 +26,6 @@
   .brand{display:flex; align-items:baseline; gap:10px; min-width:0}
   .brand b{font-size:15px; letter-spacing:.2px}
   .brand span{color:var(--muted); font-size:12px; white-space:nowrap}
-  .steps{display:flex; gap:4px; margin-left:auto; align-items:center}
-  .step{
-    display:flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
-    color:var(--muted); font-size:12px; white-space:nowrap; cursor:pointer;
-  }
-  .step.on{background:var(--accent-soft); color:var(--accent); font-weight:600}
-  .step i{font-style:normal; width:16px; height:16px; border-radius:50%;
-    display:grid; place-items:center; font-size:10px; border:1px solid currentColor}
   .badge-llm{font-size:11px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted)}
   .badge-llm.on{border-color:#c6d8ff; background:var(--accent-soft); color:var(--accent)}
 
@@ -216,11 +208,6 @@
     box-shadow:0 5px 12px rgba(73,102,216,.25)
   }
   .brand span{font-size:12px; color:#8a93a4}
-  .steps{gap:6px}
-  .step{padding:6px 12px; border:1px solid transparent; border-radius:10px; color:#7d8798; font-size:11.5px}
-  .step.on{background:#f0f3ff; border-color:#e2e8ff; color:#405aca}
-  .step i{width:18px; height:18px; border:0; background:#edf0f5; color:#7a8497; font-size:10px; font-weight:700}
-  .step.on i{background:#526bd8; color:#fff}
   .badge-llm{padding:5px 10px; border-color:#e5e9f0; color:#758096; background:#fafbfc; font-size:10.5px}
   .badge-llm.on{border-color:#dbe3ff; background:#f2f5ff; color:#425dcc}
   main{grid-template-columns:minmax(0,1fr); min-height:0}
@@ -667,13 +654,12 @@
     main{grid-template-columns:minmax(0,1fr)}
     .panes{padding:18px}
     header{padding:0 18px;gap:12px}
-    .step{padding:5px 8px}
   }
   @media(max-width:760px){
     html,body{height:auto;min-height:100%}
     body{height:auto;min-height:100vh;overflow:auto;grid-template-rows:auto auto}
     header{height:auto;min-height:62px;flex-wrap:wrap;padding:12px 16px}
-    .brand span{display:none}.steps{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+    .brand span{display:none}
     main{grid-template-columns:1fr;min-height:calc(100vh - 62px)}
     .content{min-height:70vh}
     .workflow-config{align-items:stretch;flex-direction:column;gap:0;padding:10px}
@@ -697,7 +683,6 @@
   /* Larger, calmer type scale and clearer spacing */
   header{height:70px;gap:24px}
   .brand b{font-size:16px}.brand span{font-size:13px}
-  .steps{gap:8px}.step{font-size:12.5px;padding:7px 12px}.step i{width:20px;height:20px;font-size:11px}
   .badge-llm{font-size:11.5px;padding:6px 11px}
   .workflow-config{gap:0;padding:9px 28px}
   .wf-toggle{font-size:12px;padding:5px 11px}
@@ -757,7 +742,6 @@
   @media(max-width:760px){
     header{height:auto;min-height:66px}
     .brand b{font-size:15px}.brand span{display:none}
-    .step{font-size:11.5px;padding:6px 8px}
     .workflow-config{padding:13px}
     .workflow-config-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .workflow-config-field label{font-size:11px}
@@ -781,7 +765,6 @@
   body{font-size:15px;line-height:1.65}
   header{height:74px}
   .brand b{font-size:18px}.brand span{font-size:14px}
-  .steps{gap:10px}.step{font-size:14px;padding:8px 13px}.step i{width:22px;height:22px;font-size:12px}
   .badge-llm{font-size:13px;padding:7px 12px}
   .workflow-config{gap:0;padding:10px 30px}
   .wf-toggle{font-size:12.5px}
@@ -836,7 +819,6 @@
   @media(max-width:760px){
     header{height:auto;min-height:68px}
     .brand b{font-size:16px}.brand span{display:none}
-    .step{font-size:12.5px;padding:7px 9px}
     .workflow-config{padding:14px}
     .workflow-config-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .workflow-config-field label{font-size:12.5px}
@@ -904,21 +886,6 @@
   .sidebar-link{width:100%;height:38px;padding:0 12px;text-align:left;border:0;background:transparent;color:#596273;border-radius:9px;font-size:12.5px}
   .sidebar-link:hover,.sidebar-link.on{background:#e4e6eb;color:#293247}
   .sidebar-section{display:flex;align-items:center;justify-content:space-between;margin:15px 7px 2px;color:#858c99;font-size:11px;font-weight:700;letter-spacing:.3px}
-  /* 工作流路径：从规格页那张空态大卡搬来的。搬过来就得有用——三行都能点，
-     指到对应页签。侧栏只有 258px，所以去掉「结构化需求」那类产出标签：
-     它们是解释，不是信息；留一句这一步在干什么就够。 */
-  .sidebar-section.sec-flow i{font-style:normal;font-weight:600;color:#9aa1ae;font-size:10px}
-  /* flex:none 是必须的：侧栏是 flex 列，任务列表抢空间时这三行会被压扁，
-     缩到比内容还矮，副标题就被切掉一半——看起来像字体问题，实际是 flex 缩了。 */
-  .side-flow{display:flex;flex:none;flex-direction:column;gap:1px;padding:2px 3px 0}
-  .side-flow-step{display:flex;align-items:center;gap:8px;width:100%;height:auto;min-height:34px;padding:3px 7px;border:0;border-radius:8px;background:transparent;text-align:left;color:#4f5869;cursor:pointer}
-  .side-flow-step:hover{background:#e8eaf0}
-  .side-flow-step.on{background:#e1e4eb;color:#293247}
-  .side-flow-step b{flex:none;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#eef1ff;color:#5168cf;font-size:9px;font-weight:750}
-  .side-flow-step:last-child b{background:#e9f7f2;color:#168477}
-  .side-flow-step span{display:flex;flex-direction:column;min-width:0;font-size:11.5px;font-weight:600;line-height:1.25}
-  .side-flow-step small{font-size:9.5px;font-weight:500;color:#8d94a3;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .side-flow-step.on small{color:#6d7688}
   /* 角色区：参会专家是开项目时最先要定的事，排在项目列表上面 */
   .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
   .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
@@ -1022,8 +989,6 @@
     .sidebar-roles{flex-wrap:wrap;max-height:none}
     .app-sidebar>.project-list{flex:none;flex-direction:row;max-height:44px;overflow-x:auto;overflow-y:hidden}
     .project-row{flex:none;width:170px}.project-item{flex:none;min-height:32px}.sidebar-footer{display:none}
-    /* 窄屏侧栏已经挤成一条，路径图鉴在这里只是把正文推得更远；页签本身就是这个顺序。 */
-    .sidebar-section.sec-flow,.side-flow{display:none}
     .content:has(#pane-workspace.on) .panes{padding:10px}
     .workspace-main{min-height:calc(100vh - 280px)}
     .workspace-files{padding:10px}.workspace-project-head{padding:12px 14px}
@@ -1254,14 +1219,12 @@
 </head>
 <body>
 <header>
+  <!-- 页头原来挂着一排「1 规格解析 / 2 任务分解 / 3 编排可视化」。那三步是旧模型：
+       新的主流程有 11 站，这三步只是其中后段的三站，而且页签里已经一字不差地有一份。
+       进度由流程条负责（在会话卡里，跟着 phase 走），页头只留一句完整的链路概览。 -->
   <div class="brand">
     <b>SE Workflow</b>
-    <span>设计规格 → PM 任务分解 → 执行编排 → 可视化</span>
-  </div>
-  <div class="steps">
-    <div class="step" id="st1"><i>1</i>规格解析</div>
-    <div class="step" id="st2"><i>2</i>任务分解</div>
-    <div class="step" id="st3"><i>3</i>编排可视化</div>
+    <span>想法 → 多体讨论 → 方案评价 → 需求规格 → 设计规格 → 任务编排 → 执行交付</span>
   </div>
   <span class="badge-llm" id="llmBadge">LLM 检测中</span>
 </header>
@@ -1282,15 +1245,6 @@
     <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">正在读取专家库…</div></div>
     <div class="sidebar-section sec-projects"><span>任务</span></div>
     <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取任务…</div></div>
-    <!-- 工作流路径原来是一张占满规格页的空态卡片：一张只能看的说明卡，占掉半个屏幕，
-         而它讲的三步在页头步骤条和页签上各有一份。挪到这里之后三行都能点，
-         从「装饰」变成「跳转入口」——侧栏里放得下的说明，才有资格留下。 -->
-    <div class="sidebar-section sec-flow"><span>工作流路径</span><i>3 步</i></div>
-    <div class="side-flow" id="sideFlow">
-      <button type="button" class="side-flow-step on" data-goto-pane="spec"><b>01</b><span>设计规格<small>提取需求与约束</small></span></button>
-      <button type="button" class="side-flow-step" data-goto-pane="tasks"><b>02</b><span>PM 任务分解<small>形成有出处的开发任务</small></span></button>
-      <button type="button" class="side-flow-step" data-goto-pane="plan"><b>03</b><span>任务编排<small>依赖分析与批次规划</small></span></button>
-    </div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
   </aside>
   <div class="content">
@@ -4832,10 +4786,6 @@ function updateCounts() {
   $("#nSpec").textContent = state.spec ? state.spec.requirements.length + " 条需求" : "";
   $("#nTask").textContent = state.tasks.length ? state.tasks.length + " 条" : "";
   $("#nPlan").textContent = state.plan ? state.plan.batches.length + " 批次" : "";
-  const done = state.spec ? 1 : 0;
-  $("#st1").classList.toggle("on", !!state.spec);
-  $("#st2").classList.toggle("on", !!state.tasks.length);
-  $("#st3").classList.toggle("on", !!state.plan);
 }
 
 function switchTab(name) {
@@ -4851,10 +4801,6 @@ function switchTab(name) {
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p === target));
   if (changed) $(".panes").scrollTop = 0;
   $("#workflowNav").classList.toggle("on", name !== "workspace");
-  // 侧栏的路径图鉴跟着页签亮：点了「任务分解」，那里就得亮起来，
-  // 否则三行看起来只是装饰，用户不知道自己走到第几步。
-  document.querySelectorAll(".side-flow-step").forEach(b =>
-    b.classList.toggle("on", b.dataset.gotoPane === name));
   if (name === "runs") loadRuns();
 }
 
@@ -4866,7 +4812,6 @@ $("#pane-plan").addEventListener("click", event => {
   if (event.target.closest("#execBtn")) showDeliveryStart();
 });
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => switchTab(t.dataset.pane));
-document.querySelectorAll(".side-flow-step").forEach(b => b.onclick = () => switchTab(b.dataset.gotoPane));
 $("#loadRunBtn").onclick = () => openRunReview();
 $("#replayRunBtn").onclick = replayRun;
 $("#exportRunBtn").onclick = exportRunReport;
@@ -4941,9 +4886,6 @@ new MutationObserver(syncReplanMini).observe($("#rePlanBtn"), {attributes: true,
 syncReplanMini();
 $("#clearBtn").onclick = () => { $("#specText").value = ""; };
 $("#loghead").onclick = () => setLogExpanded($("#logbar").classList.contains("collapsed"));
-$("#st1").onclick = () => switchTab("spec");
-$("#st2").onclick = () => switchTab("tasks");
-$("#st3").onclick = () => switchTab("plan");
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     if ($("#ideaPanel").hidden) run(false);

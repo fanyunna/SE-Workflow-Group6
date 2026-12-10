@@ -222,8 +222,13 @@ def advance(state, client=None, answer=""):
                 raise ValueError("主持人没有返回澄清判断")
             question = result["question"].strip()
         else:
-            missing = _offline_missing(_input(state))
-            question = missing[0] if missing else ""
+            # 只取 missing[0] 会把后面的缺口丢掉：用户用散文答了「目标」，
+            # _fields 认的是「目标：」前缀，所以这一项仍然算缺——去重判据把它清空，
+            # 直接跳进方案，功能和验收两条就再也没人问。按顺序找第一条没问过的。
+            asked = {_norm_question(entry["question"]) for entry in state["answers"]}
+            question = next(
+                (q for q in _offline_missing(_input(state)) if _norm_question(q) not in asked), ""
+            )
         if question and _norm_question(question) in {
             _norm_question(entry["question"]) for entry in state["answers"]
         }:

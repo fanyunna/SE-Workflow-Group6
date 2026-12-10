@@ -1314,7 +1314,9 @@ def _fallback(idea: str, details: str) -> Dict[str, Any]:
 
 def _guess_product(idea: str) -> str:
     # 冒号/破折号之后通常是需求罗列，产品名只取前面的部分。
-    match = re.search(r"(?:想做|要做|做|开发|建设|创建)\s*(?:一个|一款|一套)?\s*([^，。；,;\n：:]{2,32})", idea)
+    # 量词必须带上单字「个/款/套」：口语里「我想做个记账小工具」远比「做一个」常见，
+    # 漏了它就只吃掉「做」，产品名变成「个记账小工具」。
+    match = re.search(r"(?:想做|要做|做|开发|建设|创建)\s*(?:一个|一款|一套|一项|个|款|套|项)?\s*([^，。；,;\n：:]{2,32})", idea)
     guess = match.group(1).strip() if match else idea.strip()
     guess = re.split(r"[：:，。；,;\n]", guess)[0].strip()
     return guess[:40] or "待命名产品"

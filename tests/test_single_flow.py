@@ -59,6 +59,16 @@ def ready_state(idea=IDEA):
     return state
 
 
+def prose_state(idea=IDEA, text="先按最简单的做"):
+    """一路用散文作答（不带「目标：」这类前缀），把三个缺口逐个问完。"""
+    state = workflow.start(idea, 2, proposals=True)
+    workflow.advance(state)
+    while state["phase"] == "clarification":
+        workflow.advance(state, None, text)
+        workflow.advance(state)
+    return state
+
+
 class SingleFlowTest(unittest.TestCase):
     def test_ready_idea_goes_to_proposals_not_ledger(self):
         state = ready_state()
@@ -97,11 +107,7 @@ class SingleFlowTest(unittest.TestCase):
     def test_missing_acceptance_sends_back(self):
         # 用户没答验收（答复里没有「验收：」前缀），草稿也没有验收章节：
         # 这种规格不能过，得退回补充。
-        state = workflow.start("我想做一个点餐小程序", 2, proposals=True)
-        workflow.advance(state)
-        self.assertEqual(state["phase"], "clarification")
-        workflow.advance(state, None, "先按最简单的做")
-        workflow.advance(state)
+        state = prose_state("我想做一个点餐小程序")
         self.assertEqual(state["phase"], "proposals")
         workflow.attach_debate(state, debate(draft="# 产品：点餐\n\n## 任务目标\n排队太久\n"))
         workflow.advance(state, None, "方案 A")
@@ -114,6 +120,25 @@ class SingleFlowTest(unittest.TestCase):
         state = ready_state("我想做一个点餐小程序\n验收：能下单并拿到取餐号")
         workflow.attach_debate(state, debate(draft="# 产品：点餐\n\n## 任务目标\n排队太久\n"))
         self.assertIn("能下单并拿到取餐号", state["draft"])
+
+    def test_prose_answer_moves_to_next_gap(self):
+        # 用户用散文答了「目标」，答复里没有「目标：」前缀，_fields 仍判它缺失。
+        # 只取第一个缺口时，去重判据会把问题清空、直接跳进方案，
+        # 后面的「功能」「验收」就再也没人问——问过的那条要跳过，不是整体放弃。
+        state = workflow.start("我想做一个点餐小程序", 2, proposals=True)
+        workflow.advance(state)
+        self.assertIn("目标", state["question"])
+        workflow.advance(state, None, "给食堂顾客用，减少排队时间")
+        workflow.advance(state)
+        self.assertEqual(state["phase"], "clarification", "还有缺口就不能往下走")
+        self.assertIn("功能", state["question"], "下一个该问功能，不是把整组缺口丢掉")
+
+    def test_guess_product_keeps_single_ge(self):
+        # 口语「做个…」比「做一个…」更常见；量词漏了单字「个」，
+        # 产品名会被截成「个记账小工具」，后面所有模块名都跟着错。
+        from idea_to_spec import _guess_product
+        self.assertEqual(_guess_product("我想做个给小区邻居换东西的小工具"), "给小区邻居换东西的小工具")
+        self.assertEqual(_guess_product("我想做一个食堂点餐小程序"), "食堂点餐小程序")
 
 
 if __name__ == "__main__":
