@@ -3,6 +3,13 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 修掉「建任务弹 `'WindowsPath' object has no attribute 'is_relative_to'`」
+
+- **现象**：新建任务时填好工作区路径点确定，页面弹「服务端异常：'WindowsPath' object has no attribute 'is_relative_to'」。
+- **原因**：`Path.is_relative_to` 是 Python 3.9 才加的方法，而运行时服务是 `...\Python38\python.exe` 起的（机器上装了多个 Python，`python app.py` 落到哪个取决于 PATH）。两处调用点：`app._register_workspace`（平台目录内 / 与其他任务重叠的判定）、`local_workspace.file_path`（越界校验）。
+- **改法**：新增 `local_workspace.within(path, root)`，用 3.6 起就有的 `relative_to` 表达同一语义，三处调用统一换掉。刻意不用 `startswith` 近似——`/a/bc` 会被当成 `/a/b` 的子目录，两个无关任务被判「工作区重叠」。启动横幅改为打印实际解释器与版本，低于 3.10 补一行提示，避免下次再让用户面对一句英文属性名反查原因。
+- **验收**：`tests/test_local_workspace.py` 7 条（同目录 / 子目录 / 父目录 / 同前缀兄弟目录 / 盘符大小写 / `../` 越界）；接口烟测四条分支（平台目录内、与已有任务重叠、合法新建、清理），均已清理临时任务与目录；全量 463 条通过。另用 `Python38` 起一份 8124 实例验证原报错已消失、拒绝提示为中文。
+
 ## 2026-12 · 两个页面都能补待定点，并把「插一句」这句话的去向说清
 
 - **问题一**：待定点的答复入口只做在规格页（写项目 `entry` 的账本），工作流页的账本在会话 `state` 里——同一个点在一个页面能补、另一个页面只能看着，而两边状态字面上完全一样。

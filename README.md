@@ -22,6 +22,7 @@ python app.py            # 打开 http://127.0.0.1:8000
 ```
 
 - 平台本身只用 Python 3.10+ 标准库，**不需要 pip install**。目标项目所需的语言、依赖和浏览器由它自己的检查脚本与启动说明声明。
+- 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。启动横幅现在会打印实际解释器（`解释器: Python 3.x · C:\...\python.exe`），低于 3.10 还会补一行提示——这样遇到 `'WindowsPath' object has no attribute 'is_relative_to'` 之类的报错时，第一眼就能对上是版本问题。
 - 未配置 API Key 时可以演练需求与编排。真实产品交付使用模型执行、审查和修复。
 - 想要大模型分解：在项目根建 `.env`，内容 `DEEPSEEK_API_KEY=sk-xxx`，重启即可（界面右上角会显示"LLM 已接入"）。
 
@@ -133,6 +134,7 @@ JSON 对象支持 `product`、`goal`、`modules`（模块含 `name` 和 `require
 41. **两处会"跳过用户"的缺陷**：①**散文作答会让后续缺口再没人问**（`requirements_workflow.advance`）：离线缺口检测 `_offline_missing` 认的是 `目标：` / `功能：` / `验收：` 前缀，用户用散文答「给食堂顾客用，减少排队」，`_fields` 依然判"目标缺失"；而取缺口时只取 `missing[0]`，这一条又被去重判据（"问过的不要再问"）清空，于是 `question=""` 直接跳进方案——功能和验收两条缺口从此没人问过。现在按缺口顺序找**第一条没问过的**，问过的那条跳过而不是整体放弃。②**口语量词「个」把产品名截断**（`idea_to_spec._guess_product`）：正则里的量词只有 `一个|一款|一套`，`我想做个记账小工具` 只吃掉「做」，产品名变成「个记账小工具」，之后所有模块名、验收条件都跟着错。量词补上单字 `个|款|套|项`。两条都加了回归测试（`test_prose_answer_moves_to_next_gap`、`test_guess_product_keeps_single_ge`），其中前者顺带暴露出旧测试 `test_missing_acceptance_sends_back` 把缺陷当成了预期——它断言"散文答一次就进 proposals"，已改为用 `prose_state` 把三个缺口逐个问完。
 42. **同一个"待定"的点，两个页面都能补一句**：待定点（缺数据、不缺分歧）的答复入口第 38 条只做在了规格页，数据写的是项目 `entry` 里的账本；工作流页的账本存在会话 `state` 里，是另一份存储，于是同一个点在一个页面能补、在另一个页面只能看着——而两边的状态字面上完全一样，用户只会以为点坏了。现在会话侧也有 `requirements_workflow.answer_deferred_point` 与 `POST /api/workflow-point-answer`（校验顺序、状态迁移、写「约束」章节、刷新视图四件事与项目侧一致）。三处刻意的判断：①**接口返回整份会话视图**而不是只回一个点，前端直接 `showWorkflowSession` 重渲染——只回增量的话，前端得自己拼一次状态，拼错了就是"账本已补、界面还挂着"；②**只有还在账本里的点给按钮**（前端用 `s.issues` 的 id 集合判活）：`history` 里的是上一轮归档的点，早被清出账本，给它们按钮，点下去只会 404——一个按了必然失败的按钮比没有更伤人；③**二次答复必须拒**：第一次补完转 `answered`，再补就等于悄悄改结论。踩到的坑：`_session_lock` 拿编号前 8 位当十六进制取模，在 `_session_path` 之前调用会把 `invalid literal for int()` 直接抛给用户，顺序反过来就好。见 `tests/test_workflow_point_answer.py`（8 条）。
 43. **「想对专家说一句再议一轮」本来就有，缺的是说清这句话去哪**：查下来「插一句」不需要新机制——讨论收不住停在人工三选一（`decision`）时，选「放宽预算再吵一轮」会把输入框里的话记进 `state["answers"]`，而 `_context()` 正是下一轮表态与交锋的提示词来源，所以这句话专家真的会读到，轮次编号也接着往下排（`_rounds_used(state)+1`）。真正的问题是**输入框只叫「分歧记录 / 裁决依据」、占位文字只提「整合」和「裁决」**，用户根本不知道选「再吵一轮」时它是插话，于是补了一句却以为会被当成备注记下、下一轮依旧吵同一件事。改成「分歧记录 / 裁决依据 / 想对专家说的一句」，占位文字写明选「再吵一轮」时这句话会作为下一轮输入交给专家。补了一条测试直接查 `_context()` 的序列化结果里有没有这句话——只验 `answers` 里存了不算数，要验的是它确实进了提示词。
+44. **路径校验不能依赖解释器版本**：建任务时填好工作区点确定，页面弹「服务端异常：`'WindowsPath' object has no attribute 'is_relative_to'`」。原因是 `Path.is_relative_to` **3.9 才有**，而运行时那份服务是 `...\Python38\python.exe` 起的（机器上装了多个 Python，`python app.py` 落到哪个全看 PATH）。改法分两层：①**语义层**——`local_workspace.within(path, root)` 用 3.6 就有的 `relative_to` 表达同一判断，`file_path` 的越界校验与 `_register_workspace` 的两处（平台目录内、与其他任务重叠）全部改用它。这里刻意**不用 `startswith` 近似**：`/a/bc` 会被判成 `/a/b` 的子目录，两个互不相关的任务就被判成「工作区重叠」，用户被挡在自己选的目录外——`tests/test_local_workspace.py` 专门钉了这条；②**可观测层**——启动横幅打印实际解释器与版本，低于 3.10 补一行提示。这类问题的真正代价不是那一行代码，而是**报错离原因太远**：用户只看到一句英文属性名，得反查才知道该换解释器。见 `tests/test_local_workspace.py`（7 条）。
 
 ## 可配置项
 
@@ -172,7 +174,7 @@ se-workflow/
 ├─ web/index.html    单页可视化（原生 JS，自绘 SVG 依赖图 + 运行与复盘页）
 ├─ docs/            设计文档：可观测框架设计、SPEC.md（四层形式化规格）、DESIGN-ALIGNMENT.md（设计↔实现映射）、CHECKLIST.md（增量交付清单）
 ├─ examples/         三份不同产品的样例设计规格
-└─ tests/            391 条自测（python -X utf8 -m unittest discover -s tests -v；CI 见 .github/workflows/tests.yml）
+└─ tests/            463 条自测（python -X utf8 -m unittest discover -s tests -v；CI 见 .github/workflows/tests.yml）
 ```
 
 ## 接口

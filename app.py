@@ -1588,13 +1588,13 @@ def _register_workspace(body, pid):
     root = local_workspace.directory(body.get("workspace_path"), create=False) if not body.get("create_workspace") else None
     candidate = root or Path(str(body.get("workspace_path") or "")).resolve()
     internal = Path(PROJECTS).resolve()
-    if candidate.is_relative_to(internal) or internal.is_relative_to(candidate):
+    if local_workspace.within(candidate, internal) or local_workspace.within(internal, candidate):
         raise ValueError("请选择独立于平台数据目录的任务文件夹")
     for project in _list_projects():
         if project["id"] == pid or not project.get("workspace_path"):
             continue
         other = Path(project["workspace_path"])
-        if candidate.is_relative_to(other) or other.is_relative_to(candidate):
+        if local_workspace.within(candidate, other) or local_workspace.within(other, candidate):
             raise ValueError("该目录与另一个任务的工作区重叠")
     return root or local_workspace.directory(body.get("workspace_path"), create=True)
 
@@ -1796,10 +1796,19 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = load_llm_config(ROOT)
+    version = ".".join(str(n) for n in sys.version_info[:3])
     print("=" * 66)
     print(" SE Workflow 原型 · design spec → PM 任务分解 → 编排 → 可视化")
     print("=" * 66)
     print(f" LLM  : {'已接入 ' + cfg.model if cfg.available else '未配置 API Key，走规则分解（离线可演示）'}")
+    print(f" 解释器: Python {version} · {sys.executable}")
+    # 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。落到 3.8 上
+    # 不会立刻报错，而是在某个功能点上抛一句 "'WindowsPath' object has no
+    # attribute 'is_relative_to'"——用户看到的只是页面上一个看不懂的弹窗。
+    # 这里把版本和解释器路径直接打在启动横幅里，出问题第一眼就能对上号。
+    if sys.version_info < (3, 10):
+        print(f" 注意 : 需要 Python 3.10+，当前是 {version}，部分功能可能异常；"
+              f"建议改用 3.10 以上解释器启动")
     print(f" 地址 : http://{args.host}:{args.port}")
     print("=" * 66)
 
