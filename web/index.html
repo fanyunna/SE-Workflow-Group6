@@ -354,6 +354,19 @@
   .choice-foot .hint{flex:1 1 auto;min-width:0}
   .choice-foot button{background:none;border:none;padding:0;font-size:11.5px;color:#7c8799;cursor:pointer}
   .choice-foot button:hover{color:var(--accent)}
+  /* 澄清提问的选择题：候选答复 + 「其他（自己写）」。
+     候选只摆出来让他挑，不选就等于没说过——所以提交时仍然是空的就必须拦住。 */
+  .ask-choice{margin:2px 0 6px;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .ask-choice-head{margin:0 0 8px;font-size:11px;color:#7a8494}
+  .ask-choice .choice-opts{gap:7px}
+  .ask-choice .chip{font-size:11.5px;padding:5px 11px}
+  .ask-choice .chip-other{color:#7a8494;border-style:dashed}
+  .ask-choice .chip-other.on{border-style:solid}
+  /* .ask-other 是 label，默认 display:block 会盖掉 hidden 的 display:none，
+     所以必须显式补一条 [hidden]——否则"收起自己写"这条根本不生效。 */
+  .ask-other{display:block;margin-top:9px;font-size:11px;color:#7a8494}
+  .ask-other[hidden]{display:none}
+  .ask-other textarea{display:block;width:100%;margin-top:5px}
   .task-table-wrap{overflow-x:auto}
   .task-table-wrap table{min-width:940px}
   .idea-draft{margin-top:16px;padding-top:14px;border-top:1px solid #e7ebf2}
@@ -1512,12 +1525,80 @@ function proposalPickMarkup(s) {
     '<input type="hidden" data-workflow-answer value=""></div>';
 }
 
+// 澄清提问：候选答复 + 最后一项「其他（自己写）」。
+// 候选来自行业模板或主持人，只摆在桌上让他挑：不选就等于没说过，选了什么原话进规格。
+// 自己写那项是必需的出口——候选再全也会有不合适的时候，没有出口就只剩乱选或放弃。
+function clarifyMarkup(s) {
+  const opts = s.question_options || [];
+  // 没有候选（例如退回补充时那句"请根据审查意见补充需求：…"）就退回文本框：
+  // 那种问题本来就不是选择题，硬凑选项只会凑出四个都不对的答案。
+  if (!opts.length) return '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>';
+  const multi = !!s.question_multi;
+  return '<div class="ask-choice" data-ask-choice' + (multi ? ' data-multi="1"' : '') + '>' +
+    '<p class="ask-choice-head">' + (multi
+      ? "可以选多项，用「；」连起来算一条答复；都不合适就点最后一项自己写"
+      : "选一个最接近的；都不合适就点最后一项自己写") + '</p>' +
+    '<div class="choice-opts">' +
+    opts.map(v => '<button type="button" class="chip" data-clarify-opt="' + esc(v) + '">' + esc(v) + '</button>').join("") +
+    '<button type="button" class="chip chip-other" data-clarify-other="1">其他（自己写）</button>' +
+    '</div>' +
+    '<label class="ask-other" data-clarify-box hidden>自己写<textarea data-clarify-text rows="2" placeholder="一句话就够；这段会原文写进规格对应章节"></textarea></label>' +
+    '<input type="hidden" data-workflow-answer value="">' +
+    '</div>';
+}
+
+// 勾选结果拼成一句话塞进隐藏答复框——推进链路只认那一个框，
+// 不为选择题再开一条提交路径：多一条路径就是多一套状态同步。
+function syncClarifyAnswer(wrap) {
+  const box = wrap.querySelector("[data-workflow-answer]");
+  const picked = [...wrap.querySelectorAll("[data-clarify-opt].on")].map(b => b.dataset.clarifyOpt);
+  const typedBox = wrap.querySelector("[data-clarify-box]");
+  const typed = typedBox && !typedBox.hidden ? (wrap.querySelector("[data-clarify-text]")?.value || "").trim() : "";
+  if (box) box.value = picked.concat(typed ? [typed] : []).join("；");
+}
+
+function toggleClarifyOpt(btn) {
+  const wrap = btn.closest("[data-ask-choice]");
+  const multi = wrap.dataset.multi === "1";
+  const on = !btn.classList.contains("on");
+  if (!multi) {
+    wrap.querySelectorAll("[data-clarify-opt]").forEach(b => b.classList.remove("on"));
+    // 单选里选了候选，就是放弃了"自己写"：两个答案同时亮着，用户不知道该交哪个。
+    const other = wrap.querySelector("[data-clarify-other]");
+    const typedBox = wrap.querySelector("[data-clarify-box]");
+    if (other) other.classList.remove("on");
+    if (typedBox) { typedBox.hidden = true; const t = wrap.querySelector("[data-clarify-text]"); if (t) t.value = ""; }
+  }
+  btn.classList.toggle("on", on);
+  syncClarifyAnswer(wrap);
+}
+
+function toggleClarifyOther(btn) {
+  const wrap = btn.closest("[data-ask-choice]");
+  const typedBox = wrap.querySelector("[data-clarify-box]");
+  if (!typedBox) return;
+  const open = typedBox.hidden;
+  typedBox.hidden = !open;
+  btn.classList.toggle("on", open);
+  if (open && wrap.dataset.multi !== "1") {
+    wrap.querySelectorAll("[data-clarify-opt]").forEach(b => b.classList.remove("on"));
+  }
+  const text = wrap.querySelector("[data-clarify-text]");
+  if (open) text?.focus();
+  else if (text) text.value = "";
+  syncClarifyAnswer(wrap);
+}
+
 function workflowMarkup(session) {
   const s = session.state;
   const phase = s.phase || s.status;
   const terminal = phase === "approved" || phase === "delivered";
   const waiting = ["clarification", "decision", "waiting", "proposal_pick"].includes(phase);
   const retryStage = canRetryWorkflowStage(s);
+  // 选择题独立成块，不能塞进右下的 .idea-actions 那一行：那一行要和
+  // 「授权写入路径」「提交答复」并排，选项挤在 400px 里会折成两行两三列，
+  // 用户得横着读完再竖着读，比文本框还费劲。
+  const choiceBlock = phase === "clarification" && !retryStage ? clarifyMarkup(s) : "";
   // 讨论吵不出结果时，这里给的是三选一而不是一个自由文本框：
   // 自由文本框会被当成"用户同意了"，而选哪种处理方式决定了分歧写不写进方案。
   const escalation = phase === "decision" && s.escalation && s.escalation.needed ? s.escalation : null;
@@ -1543,7 +1624,10 @@ function workflowMarkup(session) {
     : phase === "proposal_pick" ? '<p class="hint">先在上面的方案里选一个：空着点继续，等于替你把第一个方案定了。</p>'
     : s.can_resume
       ? '<button type="button" class="primary" data-workflow-action="resume">继续执行</button>'
-      : (waiting && !retryStage ? '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>'
+      : (waiting && !retryStage
+          // 有选项时答案就在上面的选择题里，这里不再放一个空文本框：
+          // 两个入口都会"提交一条答复"，用户会不知道该填哪个。
+          ? (choiceBlock ? "" : '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>')
           + '<label>授权写入路径（可选，只放开这些文件）<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
           : '')
         + '<button type="button" class="primary" data-workflow-action="advance">' +
@@ -1755,7 +1839,7 @@ function workflowMarkup(session) {
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
       session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') + details +
-    (escalation ? controls : '<div class="idea-actions">' + controls + '</div>') +
+    choiceBlock + (escalation ? controls : '<div class="idea-actions">' + controls + '</div>') +
     '<p data-workflow-error role="status"></p></div>';
 }
 
@@ -1792,6 +1876,12 @@ function showWorkflowSession(container, session) {
       driveWorkflow("requirements", container, session);
       return;
     }
+    // 澄清选择题：只改隐藏答复框的值，不整块重渲染——重渲染会把刚勾中的项
+    // 和"自己写"里输入到一半的字一起冲掉，焦点也会跳回顶部。
+    const clarifyOpt = event.target.closest("[data-clarify-opt]");
+    if (clarifyOpt) { toggleClarifyOpt(clarifyOpt); return; }
+    const clarifyOther = event.target.closest("[data-clarify-other]");
+    if (clarifyOther) { toggleClarifyOther(clarifyOther); return; }
     const escalateKey = event.target.closest("[data-escalate]")?.dataset.escalate;
     if (escalateKey) {
       // 拼成「key：理由」交给服务端解析。纯文本答复会被当成默认的"带着分歧整合"，
@@ -1822,6 +1912,12 @@ function showWorkflowSession(container, session) {
     if (action === "design-approve") approveDesign(session.id, container);
     if (action === "advance") driveWorkflow(session.kind, container, session);
     if (action === "pause" || action === "resume" || action === "signoff" || action === "deliver_with_issues") toggleWorkflow(session.kind, container, session, action);
+  };
+  // 「自己写」边打边同步：提交时只读隐藏框，所以输入中途也得跟上，
+  // 否则用户打完字直接点提交，交上去的还是空的。
+  container.oninput = event => {
+    const text = event.target.closest("[data-clarify-text]");
+    if (text) syncClarifyAnswer(text.closest("[data-ask-choice]"));
   };
   // 卡片是 div 不是 button（里面要放 badge 与列表），键盘得自己接一下。
   container.onkeydown = event => {
@@ -1932,6 +2028,14 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
   workflowBusy[kind] = true;
   const key = workflowKey(kind);
   let answer = container.querySelector("[data-workflow-answer]")?.value || "";
+  // 选择题没勾就点提交：就地提示，不发请求。发过去后端也只会回一句「请先填写答复」，
+  // 白等一次往返，而这里明明已经知道他什么都没选。
+  if (container.querySelector("[data-ask-choice]") && !answer.trim()) {
+    const tip = container.querySelector("[data-workflow-error]");
+    if (tip) tip.textContent = "先选一个选项；都不合适就点最后一项「其他（自己写）」。";
+    workflowBusy[kind] = false;
+    return;
+  }
   const grantPaths = (container.querySelector("[data-contract-grant]")?.value || "").trim();
   const allowTests = container.querySelector("[data-workflow-tests]")?.checked || false;
   if (allowTests && session?.state.waiting_for_tests && !answer.trim()) answer = "允许执行任务命令和测试";

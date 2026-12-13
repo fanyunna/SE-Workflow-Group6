@@ -19,7 +19,7 @@ import re
 
 import discussion as ledger
 import discussion_obs
-from idea_to_spec import append_user_answer
+from idea_to_spec import append_user_answer, classify_idea
 from spec_parser import parse_spec
 
 # 需求讨论最多几个投票人：与 roles.MAX_ROLES 对齐。
@@ -87,6 +87,8 @@ def start(idea, max_rounds=2, proposals=False):
         # 起始轮次也不能超过放宽的硬上限，否则「说好最多 4 轮」和实际能跑到 5 轮对不上。
         "max_rounds": max(1, min(ledger.MAX_DEBATE_ROUNDS_CAP, max_rounds)),
         "answers": [], "feedback": [], "question": "", "draft": "", "spec_version": "",
+        # 澄清提问的可勾选候选：问题、候选、是否多选、对应章节。没有候选就退回文本框。
+        "question_options": [], "question_multi": False, "question_field": "",
         "cycle": 1, "returned_after": -1,
         # 账本是唯一事实来源；issues 是它给界面看的派生视图（见 _sync_point）。
         "ledger": [], "issues": [], "voters": [], "history": [],
@@ -103,7 +105,7 @@ def debate_idea(state):
     """
     parts = [str(state.get("idea") or "")]
     for entry in state.get("answers") or []:
-        answer = str((entry or {}).get("answer") or "").strip()
+        answer = _answer_text(entry)
         if answer:
             parts.append(answer)
     return "\n".join(part for part in parts if part.strip())
@@ -149,7 +151,7 @@ def _ensure_acceptance(state):
         return
     lines = []
     sources = [str(state.get("idea") or "")]
-    sources += [str((entry or {}).get("answer") or "") for entry in state.get("answers") or []]
+    sources += [_answer_text(entry) for entry in state.get("answers") or []]
     for answer in sources:
         for line in answer.strip().splitlines():
             match = re.match(r"^\s*验收[:：]\s*(.+)$", line)
@@ -194,10 +196,17 @@ def advance(state, client=None, answer=""):
     if phase == "approved":
         return
     if phase == "clarification":
+        # 选择题不等于答完了：前端把"自己填"的空框也走这条路，所以空答仍然拒。
         if not answer.strip():
             raise ValueError("请先填写答复")
-        state["answers"].append({"question": state["question"], "answer": answer.strip()})
-        state["question"] = ""
+        entry = {"question": state["question"], "answer": answer.strip()}
+        # 只有"从候选里勾出来的"才按问题所属章节归类（目标/功能/验收）。
+        # 用户手写的一句不能这么归：在「目标用户是谁」下面写「排队太久了」，
+        # 把它当目标塞进规格就是替他编需求——宁可留空，交给审查去问。
+        if state.get("question_field") and _picked(answer, state.get("question_options")):
+            entry["field"] = state["question_field"]
+        state["answers"].append(entry)
+        _clear_question(state)
         state["phase"] = "intake"
         return
     if phase == "decision":
@@ -216,22 +225,32 @@ def advance(state, client=None, answer=""):
         return
     if phase == "intake":
         context = _context(state)
+        options, multi, field = [], False, ""
         if client:
             result = ask(client, "需求主持人", "判断是否具备目标用户、目标与可验收功能。"
-                         "信息足够返回 {\"question\":\"\"}，否则给出一个最重要的具体问题。"
+                         '信息足够返回 {"question":"","options":[]}，否则给出一个最重要的具体问题，'
+                         "并给 3–4 个用户可以直接点选的候选答复：候选要具体、彼此互斥、"
+                         '写成答案本身而不是把问题再问一遍，返回 {"question":"…","options":["…"],"multi":false}。'
+                         "不要给「其他」「自己填」「暂不确定」这类选项——界面本来就带一个自己填的入口。"
                          "answers 里已经问过的不要再问：重复提问只会让用户重复回答。"
                          "答复不完整时，把缺口写进规格的待确认项，交给审查阶段判定。", context)
             if not isinstance(result.get("question"), str):
                 raise ValueError("主持人没有返回澄清判断")
             question = result["question"].strip()
+            options = _clean_options(result.get("options"))
+            multi = result.get("multi") in (True, 1, "true", "yes") and len(options) > 1
+            field = _field_of(question)
         else:
             # 只取 missing[0] 会把后面的缺口丢掉：用户用散文答了「目标」，
             # _fields 认的是「目标：」前缀，所以这一项仍然算缺——去重判据把它清空，
             # 直接跳进方案，功能和验收两条就再也没人问。按顺序找第一条没问过的。
             asked = {_norm_question(entry["question"]) for entry in state["answers"]}
-            question = next(
-                (q for q in _offline_missing(_input(state)) if _norm_question(q) not in asked), ""
-            )
+            pending = [(key, q) for key, q in _offline_gaps(_input(state))
+                       if _norm_question(q) not in asked]
+            field, question = pending[0] if pending else ("", "")
+            if question:
+                options = _gap_options(state["idea"], field)
+                multi = field == "功能"
         if question and _norm_question(question) in {
             _norm_question(entry["question"]) for entry in state["answers"]
         }:
@@ -242,12 +261,16 @@ def advance(state, client=None, answer=""):
         if not question and state["feedback"] and len(state["answers"]) == state.get("returned_after", -1):
             question = "请根据审查意见补充需求：" + "；".join(state["feedback"])
         if question:
-            state.update(phase="clarification", question=question)
+            # 候选答复跟着问题一起下发，前端据此渲染选择题；选项为空就退回文本框。
+            state.update(phase="clarification", question=question, question_options=options,
+                         question_multi=multi, question_field=field)
         elif state.get("proposals_mode"):
             # 单条主流程：问清楚了就交给辩论出方案，不再开逐议题表决。
             # 退回补充后也回到这里——补充的信息只有重跑辩论才进得了方案。
+            _clear_question(state)
             state["phase"] = "proposals"
         else:
+            _clear_question(state)
             _agenda(state, client, "discussion")
         return
     if phase in ("discussion", "review"):
@@ -750,22 +773,142 @@ def _norm_question(text):
     return re.sub(r"[\s　，。、；：！？（）()【】「」『』“”‘’\"'`,.;:!?]+", "", str(text or "")).casefold()
 
 
-def _offline_missing(value):
+# 缺口检查表：key 同时是答上去时用的章节前缀（「目标：…」这类），
+# 所以这两件事必须写在同一处，拆开改就会出现「答了但认不出」。
+_GAP_CHECKS = (
+    ("目标", "请补充「目标：…」，说明给谁使用、解决什么问题。"),
+    ("功能", "请补充「功能：…」，用分号分隔首版要实现的功能。"),
+    ("验收", "请补充「验收：…」，说明怎样判断功能完成。"),
+)
+
+
+def _offline_gaps(value):
+    """返回还没填的缺口：(章节, 问题)。"""
     fields = _fields(value)
-    checks = (
-        ("目标", "请补充「目标：…」，说明给谁使用、解决什么问题。"),
-        ("功能", "请补充「功能：…」，用分号分隔首版要实现的功能。"),
-        ("验收", "请补充「验收：…」，说明怎样判断功能完成。"),
-    )
-    return [question for key, question in checks if not fields.get(key)]
+    return [(key, question) for key, question in _GAP_CHECKS if not fields.get(key)]
+
+
+def _offline_missing(value):
+    return [question for _key, question in _offline_gaps(value)]
 
 
 def _fields(value):
     return dict(re.findall(r"(目标|功能|约束|验收|非功能)[:：][ \t]*([^\n]+)", value))
 
 
+# 验收条件没有行业模板可抄（模板里没有"怎样算做完"这一栏），所以给的是三条
+# 任何产品都成立的验收句式。它们只是候选，用户不选就等于没说过。
+_ACCEPTANCE_CANDIDATES = (
+    "能完整走通一次核心使用流程",
+    "数据能正确保存，下次打开仍然在",
+    "输入不合法时有明确提示，不白屏也不崩",
+)
+
+
+def _gap_options(idea, key, multi=False):
+    """给缺口问题配一组候选答复。
+
+    候选来自行业模板（`classify_idea`），不是对用户需求的断言：用户勾了才算数，
+    不勾就还是空白。所以这里不做"猜"，只做"摆在桌上让他挑"。
+    """
+    profile = classify_idea(idea)
+    if key == "目标":
+        return list(profile.get("users") or [])[:4]
+    if key == "功能":
+        # 功能是复数：一条条勾出来的才是他真想要的第一版，所以多选。
+        return list(profile.get("features") or [])[:5]
+    if key == "验收":
+        return list(_ACCEPTANCE_CANDIDATES)
+    return []
+
+
+# 选项里不能出现"其他/自己填/暂不确定"这类词：前端本来就补了一个"自己填"，
+# 模型再给一条就成了两个出口，而且"暂不确定"被选中后会被当成答过了，缺口反而填不上。
+_ESCAPE_WORDS = ("其他", "其它", "自己填", "自定义", "暂不确定", "说不清")
+
+
+def _clean_options(raw, limit=5):
+    """清洗候选答复：只要字符串、去空去重、丢掉"自己填"这类出口项。"""
+    if not isinstance(raw, list):
+        return []
+    options = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        text = item.strip().strip("　")
+        if not text or len(text) > 40:
+            continue
+        if any(word in text for word in _ESCAPE_WORDS):
+            continue
+        if text in options:
+            continue
+        options.append(text)
+        if len(options) >= limit:
+            break
+    return options
+
+
+# 模型问的是自然语言，但它问的大多还是那三个缺口。认出是哪一个，
+# 答上去才能带上「目标：」这类前缀——不带前缀，离线路径的 _fields 认不出，
+# 这份答复就只是"说过"，不会进规格的任何一节。
+_FIELD_HINTS = (
+    # 只用明确的"在问谁用"措辞，不敢拿单独的"用户"二字去匹：一模一样的词也出现在
+    # 「用户下单流程要不要支持退款」里，那种问题选出来的答案不是目标用户。
+    ("目标", r"目标用户|哪类用户|什么用户|用户是谁|使用者是谁|给谁|面向谁|主要服务|服务哪|解决什么.{0,4}问题"),
+    ("验收", r"验收|怎样算|怎么判断.{0,8}完成|完成标准|做完了|做完的标准|算做完"),
+    ("功能", r"功能|模块|要做哪些|第一版要|首版要"),
+)
+
+
+def _field_of(question):
+    for key, pattern in _FIELD_HINTS:
+        if re.search(pattern, str(question or "")):
+            return key
+    return ""
+
+
+def _picked(answer, options):
+    """这句是勾选出来的，还是自己写的？
+
+    只有勾选出来的才敢按问题所属章节归类：在「目标用户是谁」下面手写一句
+    「排队太久了」，把它当目标写进规格就是替他编需求。多选拼起来的每一段
+    都得在候选里，才算整句都是选的。
+    """
+    offered = [str(o) for o in (options or [])]
+    if not offered:
+        return False
+    parts = [part.strip() for part in re.split(r"[；;]", str(answer or "")) if part.strip()]
+    return bool(parts) and all(part in offered for part in parts)
+
+
+def _answer_text(entry):
+    """答复的可读形式：认得出章节就带前缀，让规格能直接引用。
+
+    只加在拼给下游的文本上，不动 `answer` 原文——记录里存的永远是用户亲手
+    选/写的那句话，加前缀是为了让 `_fields` 认得出，不是为了改写他的原话。
+    """
+    entry = entry or {}
+    answer = str(entry.get("answer") or "").strip()
+    field = str(entry.get("field") or "")
+    if field and answer and not re.match(rf"^{re.escape(field)}[:：]", answer):
+        return f"{field}：{answer}"
+    return answer
+
+
 def _input(state):
-    return "\n".join([state["idea"]] + [entry["answer"] for entry in state["answers"]])
+    return "\n".join([state["idea"]] + [_answer_text(entry) for entry in state["answers"]])
+
+
+def _clear_question(state):
+    """问题答完后，跟着它下发的选项必须一起清掉。
+
+    留着不动的后果很具体：下一次提问会沿用上一问的候选答复，用户点了一个
+    其实在答上一题，答完还"通过"了——错得很安静。
+    """
+    state["question"] = ""
+    state["question_options"] = []
+    state["question_multi"] = False
+    state["question_field"] = ""
 
 
 def _context(state):
