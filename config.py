@@ -21,6 +21,15 @@ DEFAULT_MODEL = "deepseek-chat"
 # 与《项目说明书》7.1 的约定地址 http://127.0.0.1:8000 保持一致。
 SERVER_PORT = 8000
 
+# ── 统一超时口径（秒）。模型调用与子进程检查都从这里取超时，避免各处散落硬编码。──
+MODEL_TIMEOUT = 120              # 常规模型对话一轮的读超时
+MODEL_PROBE_TIMEOUT = 45         # 讨论入口/收敛等快速探测调用
+SYNTAX_CHECK_TIMEOUT = 10        # 单文件语法检查
+PROJECT_COMMAND_TIMEOUT = 90     # 产品命令 / 单元测试在干净副本中的运行上限
+WORKER_COMMAND_TIMEOUT = 30      # Worker 临时命令在暂存副本中的运行上限
+KILL_WAIT_TIMEOUT = 5            # 超时后杀子进程的等待上限
+UI_DIALOG_TIMEOUT = 120          # 本地目录选择器等待上限
+
 # 任务粒度 → 是否给每个需求单独出前端任务、是否拆契约任务、估算缩放
 GRANULARITY_PRESETS = {
     "coarse": {
@@ -99,10 +108,37 @@ class OrchestrateConfig:
     # 每人最多同时承担几个任务（0=不限制）
     per_role_wip_limit: int = 2
     respect_priority: bool = True
+    # 规模档位（ADR-007 S1）：auto 按任务数/模块数自动判定，small 强制单线程顺序执行
+    profile: str = "auto"
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
         d["strategy_label"] = STRATEGIES.get(self.strategy, {}).get("label", self.strategy)
         return d
+
+
+def _task_field(task: Any, key: str, default: Any = "") -> Any:
+    """任务可能是 dict（前端传回）也可能是 Task 数据类，取值方式不同。"""
+    if isinstance(task, dict):
+        return task.get(key, default)
+    return getattr(task, key, default)
+
+
+def apply_profile(cfg: OrchestrateConfig, tasks) -> OrchestrateConfig:
+    """规模自适应（ADR-007 S1）：小项目压成单线程顺序执行，其余保持原策略。
+
+    判定口径固定为「任务数 ≤ 12 且只涉及 1 个模块」，不引入模型判断；
+    显式指定 small / large 时按指定值执行，便于演示与压测。
+    """
+    tasks = list(tasks or [])
+    profile = str(getattr(cfg, "profile", "auto") or "auto")
+    if profile not in ("small", "large"):
+        modules = {str(_task_field(task, "module", "")) for task in tasks}
+        profile = "small" if len(tasks) <= 12 and len(modules) == 1 else "large"
+    cfg.profile = profile
+    if profile == "small":
+        cfg.max_parallel = 1
+        cfg.strategy = "dependency_first"
+    return cfg
 
 
 @dataclass
@@ -110,7 +146,7 @@ class LLMConfig:
     api_key: str = ""
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
-    timeout: int = 90
+    timeout: int = MODEL_TIMEOUT
     enabled: bool = True
 
     @property
@@ -156,3 +192,35 @@ def load_llm_config(root: str = "") -> LLMConfig:
     model = os.environ.get("DEEPSEEK_MODEL") or env.get("DEEPSEEK_MODEL", DEFAULT_MODEL)
     disabled = (os.environ.get("SE_WORKFLOW_OFFLINE") or env.get("SE_WORKFLOW_OFFLINE", "")).lower() in ("1", "true", "yes")
     return LLMConfig(api_key=key, base_url=base, model=model, enabled=not disabled)
+
+
+def load_plan_llm_config(root: str = "") -> LLMConfig:
+    """规划/审查角色模型：与执行共用 base_url/key，仅模型可通过 DEEPSEEK_PLAN_MODEL 覆盖。
+
+    未单独配置时退回主模型（全局单模型行为不变）。用于"执行用便宜模型、
+    分解/返工/审查用更强模型"的分角色路由。
+    """
+    main = load_llm_config(root)
+    root = root or os.path.dirname(os.path.abspath(__file__))
+    env = _parse_dotenv(os.path.join(root, ".env"))
+    plan_model = os.environ.get("DEEPSEEK_PLAN_MODEL") or env.get("DEEPSEEK_PLAN_MODEL", "")
+    if not plan_model or plan_model == main.model:
+        return main
+    return LLMConfig(api_key=main.api_key, base_url=main.base_url, model=plan_model,
+                     timeout=main.timeout, enabled=main.enabled)
+
+
+def load_review_llm_config(root: str = "") -> LLMConfig:
+    """代码审查角色模型：默认沿用规划模型，可用 DEEPSEEK_REVIEW_MODEL 指定异构模型。
+
+    审查者与实现者换模型，是为了打断"自己写、自己判"的相关性盲区（ADR-007 D6）。
+    未配置时行为完全不变，退回规划/主模型。
+    """
+    base = load_plan_llm_config(root)
+    root = root or os.path.dirname(os.path.abspath(__file__))
+    env = _parse_dotenv(os.path.join(root, ".env"))
+    review_model = os.environ.get("DEEPSEEK_REVIEW_MODEL") or env.get("DEEPSEEK_REVIEW_MODEL", "")
+    if not review_model or review_model == base.model:
+        return base
+    return LLMConfig(api_key=base.api_key, base_url=base.base_url, model=review_model,
+                     timeout=base.timeout, enabled=base.enabled)

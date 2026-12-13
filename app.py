@@ -35,12 +35,15 @@ from urllib.parse import parse_qs, urlparse
 
 from config import (
     GRANULARITY_PRESETS,
+    MODEL_PROBE_TIMEOUT,
     SERVER_PORT,
     STRATEGIES,
     DecomposeConfig,
     LLMConfig,
     OrchestrateConfig,
     load_llm_config,
+    load_plan_llm_config,
+    load_review_llm_config,
 )
 from pipeline import Pipeline, simulate
 from executor import execute as execute_plan
@@ -59,6 +62,7 @@ from idea_to_spec import (
 )
 from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
+import discussion_obs
 import metrics
 import export
 import roles as role_catalog
@@ -79,15 +83,21 @@ _WORKSPACE_LOCK = threading.Lock()
 _DIRECTORY_PICKER_LOCK = threading.Lock()
 _SESSION_LOCKS = tuple(threading.Lock() for _ in range(64))
 _LLM_CFG = load_llm_config()
+# 规划角色模型（分解、返工编排）；未单独配置时与执行模型一致。
+_PLAN_CFG = load_plan_llm_config()
+# 代码审查角色模型：与实现者异构，避免"自己写自己判"（ADR-007 D6）；未配置时退回规划模型。
+_REVIEW_CFG = load_review_llm_config()
 # 演示开关：只让"任务分解"走规则，而"想法→规格"仍然可用模型。
 # 规则分解 <0.05s 且条数可复现（39/43/64），适合现场演示；模型分解约 20s。
 _RULE_DECOMPOSE = (os.environ.get("SE_WORKFLOW_RULE_DECOMPOSE") or "").strip().lower() in ("1", "true", "yes")
 # 真实执行开关：置 1 时执行引擎走离线模板模式（秒出、确定性），不调模型。
 _RULE_EXECUTE = (os.environ.get("SE_WORKFLOW_RULE_EXECUTE") or "").strip().lower() in ("1", "true", "yes")
+# 验证质量下限（ADR-007 S5）：可执行验收占比低于它就在交付卡片顶部告警，提醒结论不能只看模型自述。
+VERIFY_RATE_FLOOR = 0.8
 _PIPELINE = Pipeline(
-    LLMConfig(api_key=_LLM_CFG.api_key, base_url=_LLM_CFG.base_url, model=_LLM_CFG.model, enabled=False)
+    LLMConfig(api_key=_PLAN_CFG.api_key, base_url=_PLAN_CFG.base_url, model=_PLAN_CFG.model, enabled=False)
     if _RULE_DECOMPOSE
-    else _LLM_CFG
+    else _PLAN_CFG
 )
 
 
@@ -256,6 +266,8 @@ def _review_payload(run_id: str) -> dict:
         "deviation": dev,
         "attribution": attr,
         "suggestions": sugs,
+        # 事件流门禁（P1）：先把"事件本身可不可信"摆在结论前面，避免用脏事件流讲故事
+        "contract": metrics.validate_flow_events(events),
         "markdown": metrics.report_markdown(meta, summary, dev, attr, sugs, events),
     }
     return review
@@ -332,7 +344,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
     cfg = _LLM_CFG
     if cfg.available:
         # 入口要"敢等"一点，但别把浏览器拖死：单独给 45s 上限
-        quick = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=45, enabled=cfg.enabled)
+        quick = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=MODEL_PROBE_TIMEOUT, enabled=cfg.enabled)
         t0 = time.time()
         try:
             draft = draft_from_idea_llm(idea, details, quick, proposal=proposal, roles=roles)
@@ -350,6 +362,8 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
             draft["mode"] = "快速模板（模型降级）"
             draft["warning"] = f"模型生成失败，已退回快速模板：{exc}"
             _record_llm_call(trace, "模板兜底", "rule-template", t1, True)
+            # 入口级降级：三阶段任一环节失败都走这里，phase 记为讨论入口（粗粒度标记）
+            discussion_obs.emit_defense(rec, "LLM_CALL_FAILED", exc, "fallback_template", "R1a")
     else:
         t0 = time.time()
         draft = draft_from_idea(idea, details, roles=roles)
@@ -358,6 +372,8 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         _record_llm_call(trace, "模板兜底", "rule-template", t0, True)
 
     idea_stage.end(discussion=len(draft.get("discussion") or []), proposals=len(draft.get("proposals") or []), mode=draft.get("mode"))
+    # 作业1（ADR-006）：第一轮讨论细粒度事件（R1a 发言 / R1b 互评 / R2 主持收敛）
+    discussion_obs.emit_discussion_events(rec, draft)
     _emit_run(
         rec,
         "artifact.produced",
@@ -386,7 +402,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         t_conv = time.time()
         conv = None
         if cfg.available and draft.get("source") == "llm":
-            quick_conv = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=45, enabled=cfg.enabled)
+            quick_conv = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=MODEL_PROBE_TIMEOUT, enabled=cfg.enabled)
             try:
                 conv = converge_discussion_llm(
                     idea,
@@ -404,6 +420,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
                 raise
             except Exception as exc:
                 _record_llm_call(trace, "第二轮收敛", cfg.model, t_conv, False, exc)
+                discussion_obs.emit_defense(rec, "LLM_CALL_FAILED", exc, "fallback_rule", "converge")
                 conv = None
         if conv is None:
             conv = convergence_template(draft)
@@ -411,6 +428,8 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         draft["rebuttals"] = conv["rebuttals"]
         draft["consensus"] = conv["consensus"]
         draft["converge_mode"] = conv["converge_mode"]
+    # 作业1（ADR-006）：第二轮细粒度事件（回应 + 共识；模板跳过收敛时 mode 会标明）
+    discussion_obs.emit_discussion_events(rec, draft, round2_only=True)
     cons = draft.get("consensus") or {}
     conv_stage.end(
         rebuttals=len(draft.get("rebuttals") or []),
@@ -570,6 +589,8 @@ class Handler(BaseHTTPRequestHandler):
                         state = session["state"]
                         if session["kind"] != "delivery" or state["status"] != "delivered":
                             return self._json({"ok": False, "error": "独立审查通过后才能下载交付物"}, 409)
+                        if delivery_workflow.requires_signoff(state):
+                            return self._json({"ok": False, "error": "请先完成人工签收，再下载交付物"}, 409)
                         return self._send(200, _delivery_zip(session_path, state), "application/zip",
                                           attachment="delivery-" + sid + ".zip")
                 except ValueError as exc:
@@ -683,6 +704,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "design": {
                     key: record.get(key) for key in
                     ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at")}})
+            if path == "/api/run/discussion-summary":
+                # 作业1（ADR-006）：讨论复盘统计——收敛/交锋/防御/耗时，回放页数据源
+                run_id = (query.get("id") or [""])[0].strip()
+                if not run_id:
+                    return self._json({"ok": False, "error": "缺少运行编号"}, 400)
+                try:
+                    load_run(ROOT, run_id)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": "运行记录不存在"}, 404)
+                summary = discussion_obs.discussion_summary(read_events(ROOT, run_id))
+                return self._json({"ok": True, "run_id": run_id, "summary": summary})
             if path == "/api/review":
                 run_id = (query.get("id") or [""])[0].strip()
                 if not run_id:
@@ -1332,6 +1364,36 @@ def _design_approve(body):
     return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit}
 
 
+def _grant_paths(body):
+    """解析前端"授权写入路径"输入（F-1 正门）：只收相对路径，挡绝对路径和 ..
+
+    支持 contract_grants 数组，或 contract_grant 一个字符串（逗号/顿号/分号分隔）。
+    """
+    raw = body.get("contract_grants")
+    if raw is None:
+        raw = body.get("contract_grant")
+    if isinstance(raw, str):
+        items = re.split(r"[,，、;\s]+", raw)
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return []
+    paths = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        rel = item.strip().replace("\\", "/")
+        while rel.startswith("./"):
+            rel = rel[2:]
+        rel = rel.lstrip("/")
+        if (not rel or ".." in rel.split("/") or len(rel) > 200
+                or re.match(r"^[A-Za-z]:", rel) or rel.endswith("/")):
+            continue
+        if rel not in paths:
+            paths.append(rel)
+    return paths[:20]
+
+
 def _session_view(session):
     state = session["state"]
     if session["kind"] == "delivery":
@@ -1357,6 +1419,36 @@ def _session_view(session):
             state["can_retry_acceptance"] = True
             if state["question"] == "当前修复未通过。请补充处理意见以继续。":
                 state["question"] = "上一批任务的验收参数无效，可以重试当前批次。"
+        if state.get("paused"):
+            state["can_resume"] = True
+            state["pause_reason"] = state.get("pause_reason", "")
+        elif state["status"] in {"execute", "review", "repair", "acceptance"}:
+            state["can_pause"] = True
+        # 签收门（ADR-007 S5）：delivered 但未签收时，前端给"签收"按钮并提示写回被拦截
+        if delivery_workflow.requires_signoff(session["state"]):
+            state["can_signoff"] = True
+            state["signoff_hint"] = "交付已通过审查，签收后才会写回项目并允许打包下载"
+        # 带已知问题交付（F-1/F-2 出口）：只有"卡在人工处理且有未解决问题"时才给这个入口，
+        # 避免它变成绕过审查的通用按钮；放行后仍要过签收门。
+        # F-5：阻断级问题（契约死局/篡改测试/规格漂移）一律不给出口，必须先修。
+        if state["status"] == "waiting" and state.get("issues"):
+            blocking = delivery_workflow.blocking_issues(session["state"])
+            state["blocking_issue_count"] = len(blocking)
+            state["can_deliver_with_issues"] = not blocking
+        if state.get("known_issues"):
+            state["known_issue_count"] = len(state["known_issues"])
+        # 可预测性指标（ADR-007 D8）与"需要你决策"的差异视图（S3/L2 汇总层）。
+        summary = metrics.flow_summary(session["state"])
+        state["metrics"] = summary
+        # 精简证据包（P1）：交付卡片与复盘共用同一份摘要，每条带 task_id / cycle 引用
+        state["evidence"] = metrics.flow_evidence_packet(session["state"], max_items=6)
+        warnings = []
+        rate = summary.get("criterion_with_exec_check_rate")
+        if rate is not None and rate < VERIFY_RATE_FLOOR:
+            # 验证质量告警（ADR-007 S5 降级版）：验收只靠模型自述时，明确告诉用户结论不可全信
+            warnings.append(f"可执行验收占比 {int(rate * 100)}%，低于 {int(VERIFY_RATE_FLOOR * 100)}%："
+                            "多数验收只有文字结论，没有可复现命令支撑")
+        state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
     return {"ok": True, **{key: value for key, value in session.items() if key != "baseline"}, "state": state}
 
 
@@ -1447,7 +1539,8 @@ def _workflow_session(body):
                     raise ValueError(result.get("error") or "无法生成任务计划")
                 state = delivery_workflow.start(spec_text, result, allow_tests=body.get("allow_tests") is True,
                                                 require_product_checks=bool(workspace),
-                                                web_product=web_product)
+                                                web_product=web_product,
+                                                gate_profile=body.get("gate_profile"))
                 root = path / "workspace"
                 root.mkdir(parents=True)
                 if workspace:
@@ -1498,10 +1591,31 @@ def _workflow_session(body):
         if len(answer) > 100_000:
             raise ValueError("答复过长")
         rec, _ = _attach_run(session["run_id"])
+        action = str(body.get("action") or "").strip().lower()
+        if action == "takeover":
+            if session["kind"] != "delivery":
+                raise ValueError("仅交付会话支持任务接管")
+            summary = delivery_workflow.takeover(state, path / "workspace", body.get("task_id"),
+                                                 body.get("files"), note=str(body.get("note") or ""),
+                                                 checks=body.get("checks"), recorder=rec)
+            session["revision"] += 1
+            session["updated_at"] = _now()
+            _write_json(str(path / "state.json"), session)
+            _emit_run(rec, "workflow.step", stage=session["kind"],
+                      data={"phase": "takeover", "revision": session["revision"]})
+            return {**_session_view(session), "takeover": summary}
+        if action in {"pause", "resume"} and session["kind"] != "delivery":
+            raise ValueError("仅交付会话支持暂停与继续")
         available = _LLM_CFG.available and (session["kind"] == "requirements" or not _RULE_EXECUTE)
         client = DeepSeekClient(_LLM_CFG) if available else None
+        plan_available = _PLAN_CFG.available and not _RULE_EXECUTE
+        plan_client = DeepSeekClient(_PLAN_CFG) if plan_available else None
+        review_client = DeepSeekClient(_REVIEW_CFG) if (_REVIEW_CFG.available and not _RULE_EXECUTE) else plan_client
         if session["kind"] == "requirements":
+            # 作业1（ADR-006 §8）：状态差分观测——advance 前后对比发细粒度讨论事件
+            before_state = json.loads(json.dumps(state, ensure_ascii=False))
             requirements_workflow.advance(state, client, answer)
+            discussion_obs.emit_requirements_diff(rec, before_state, state)
             # 澄清够了就由这里跑辩论：需求模块不持有模型编排能力，硬塞进去会
             # 把 build_draft 的一整串依赖拖进状态机文件。
             if state.get("phase") == "proposals":
@@ -1516,10 +1630,24 @@ def _workflow_session(body):
             if phase == "approved" and rec:
                 rec.save_artifact("approved-spec.json", {"version": state["spec_version"], "text": state["draft"]})
         else:
-            delivery_workflow.advance(state, path / "workspace", Pipeline(), _orchestrate_cfg(state["orchestrate"]),
-                                      client, rec, answer, allow_tests=body.get("allow_tests") is True)
+            def _checkpoint(_state=None):
+                _write_json(str(path / "state.json"), session)
+            try:
+                delivery_workflow.advance(state, path / "workspace", Pipeline(_PLAN_CFG), _orchestrate_cfg(state["orchestrate"]),
+                                          client, rec, answer, allow_tests=body.get("allow_tests") is True,
+                                          on_checkpoint=_checkpoint, plan_client=plan_client, action=action,
+                                          review_client=review_client, grants=_grant_paths(body))
+            finally:
+                # 长批次中断或抛错时，已落地的成功任务也要持久化，避免整批进度丢失。
+                _checkpoint()
             phase = state["status"]
-        if phase in {"approved", "delivered"} and session.get("workspace_path") and not session.get("publication"):
+        # 签收门（ADR-007 S5）：course/serious 档的 delivered 必须先人工签收，才允许写回项目工作区
+        blocked = session["kind"] == "delivery" and delivery_workflow.requires_signoff(state)
+        if blocked:
+            session["publish_blocked"] = "等待人工签收：签收后才写回项目并允许打包下载"
+        else:
+            session.pop("publish_blocked", None)
+        if phase in {"approved", "delivered"} and not blocked and session.get("workspace_path") and not session.get("publication"):
             try:
                 with _WORKSPACE_LOCK:
                     if _project_deleted(session.get("project_id")):
@@ -1776,11 +1904,13 @@ def _decompose_cfg(d: dict) -> DecomposeConfig:
 
 def _orchestrate_cfg(d: dict) -> OrchestrateConfig:
     cfg = OrchestrateConfig()
-    for key in ("strategy", "max_parallel", "per_role_wip_limit", "respect_priority"):
+    for key in ("strategy", "max_parallel", "per_role_wip_limit", "respect_priority", "profile"):
         if key in d:
             setattr(cfg, key, d[key])
     if cfg.strategy not in STRATEGIES:
         cfg.strategy = "dependency_first"
+    if str(cfg.profile) not in ("auto", "small", "large"):
+        cfg.profile = "auto"
     try:
         cfg.max_parallel = max(1, min(8, int(cfg.max_parallel)))
         cfg.per_role_wip_limit = max(0, min(8, int(cfg.per_role_wip_limit)))
