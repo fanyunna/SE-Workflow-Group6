@@ -157,5 +157,35 @@ class ModelChoicesTest(unittest.TestCase):
         self.assertFalse(state["question_multi"])
 
 
+class LegacySessionTest(unittest.TestCase):
+    """选择题上线前建的会话：停在澄清但没有候选。"""
+
+    def legacy(self):
+        state = workflow.start("我想做一个食堂点餐小程序", 2, proposals=True)
+        # 模拟老存档：只有问题，没有候选字段
+        state.update(phase="clarification", question="这个小程序主要服务哪类用户？")
+        state.pop("question_options", None)
+        return state
+
+    def test_load_fills_options_for_old_session(self):
+        state = self.legacy()
+        self.assertTrue(workflow.fill_question_options(state))
+        self.assertEqual(state["question_field"], "目标")
+        self.assertIn("顾客", state["question_options"])
+
+    def test_fill_is_idempotent(self):
+        state = self.legacy()
+        workflow.fill_question_options(state)
+        self.assertFalse(workflow.fill_question_options(state))
+
+    def test_fill_skips_questions_it_cannot_place(self):
+        # 认不出是哪一节的自由问题就不补：补了候选项也没法归类，
+        # 用户勾了照样进不了规格，等于给了一个假的"已答"。
+        state = self.legacy()
+        state["question"] = "你希望这个产品叫什么名字？"
+        self.assertFalse(workflow.fill_question_options(state))
+        self.assertFalse(state.get("question_options"))
+
+
 if __name__ == "__main__":
     unittest.main()

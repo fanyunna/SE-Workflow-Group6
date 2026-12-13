@@ -899,6 +899,27 @@ def _input(state):
     return "\n".join([state["idea"]] + [_answer_text(entry) for entry in state["answers"]])
 
 
+def fill_question_options(state):
+    """给早先建的澄清会话补上候选答复（选择题上线前建的没有这个字段）。
+
+    补完必须落盘：前端据它渲染选项，后端据它判断"这句是不是勾出来的"。
+    两边若是各看一份（界面有选项、后端有序列表为空），用户勾了也白勾——
+    答复不会被归到「目标」这类章节，规格里照样缺。
+    """
+    if state.get("phase") != "clarification" or not str(state.get("question") or "").strip():
+        return False
+    if state.get("question_options"):
+        return False
+    field = _field_of(state.get("question"))
+    options = _gap_options(state.get("idea") or "", field)
+    if not options:
+        return False
+    state["question_options"] = options
+    state["question_multi"] = field == "功能"
+    state["question_field"] = field
+    return True
+
+
 def _clear_question(state):
     """问题答完后，跟着它下发的选项必须一起清掉。
 

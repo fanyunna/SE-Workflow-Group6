@@ -585,6 +585,12 @@ class Handler(BaseHTTPRequestHandler):
                         if not session or _project_deleted(session.get("project_id")):
                             return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
                         if path == "/api/workflow-session":
+                            # 选择题上线前建的会话停在澄清，没有候选可点。加载时补一次并落盘，
+                            # 否则用户得重开一个会话才看得到——而"刷新一下就有了"本来能做到。
+                            if requirements_workflow.fill_question_options(session["state"]):
+                                session["revision"] += 1
+                                session["updated_at"] = _now()
+                                _write_json(str(session_path / "state.json"), session)
                             return self._json(_session_view(session))
                         state = session["state"]
                         if session["kind"] != "delivery" or state["status"] != "delivered":
