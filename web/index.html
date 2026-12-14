@@ -637,6 +637,30 @@
   .design-issues{margin:6px 0 0;padding-left:16px;color:#8a3a2e;font-size:11px;line-height:1.7}
   .design-issues.warn{color:#8a6d3b}
   .design-issues b{font-weight:700;margin-right:2px}
+  /* 缺陷台账：跨轮汇总。`s.issues` 只有当前轮、`s.history` 每轮各一份清单，
+     两处都答不了「这 4 条现在各是什么状态、哪条其实没验过」。 */
+  .dl-card{margin:8px 0;border:1px solid var(--line);border-radius:7px;background:#fff}
+  .dl-card>summary{display:flex;align-items:baseline;gap:8px;padding:7px 10px;cursor:pointer;font-size:11.5px}
+  .dl-card>summary::marker{color:var(--muted)}
+  .dl-t{font-weight:700;color:var(--ink);white-space:nowrap}
+  .dl-m{color:var(--muted);font-size:11px;line-height:1.5}
+  .dl-table{width:100%;border-collapse:collapse;font-size:11px}
+  .dl-table th{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;background:#fafbfc}
+  .dl-table td{padding:6px 8px;border-bottom:1px solid #f2f4f7;vertical-align:top;color:#3c4453}
+  .dl-table tbody tr:last-child td{border-bottom:none}
+  .dl-table tr.is-open td{background:#fffaf7}
+  .dl-n{color:var(--muted);font-family:var(--mono);white-space:nowrap}
+  .dl-path{font-family:var(--mono);font-size:10.5px;color:#5b6472;max-width:180px;word-break:break-all}
+  .dl-msg{line-height:1.6}
+  .dl-span{font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:nowrap}
+  .dl-sev{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#f1f3f6;color:#5b6472;white-space:nowrap}
+  .dl-sev.bad{background:var(--danger-soft);color:var(--danger)}
+  .dl-sev.warn{background:var(--warn-soft);color:var(--warn)}
+  .dl-open{color:var(--danger)}
+  .dl-ok{color:var(--ok)}
+  .dl-weak{color:var(--warn)}
+  .dl-dim{color:var(--muted)}
+  .dl-note{margin:0;padding:7px 10px 8px;font-size:11px;line-height:1.7;color:#8a5310;background:var(--warn-soft);border-top:1px solid #f0dfc4}
   .openq li{margin:3px 0;color:#765b1e;font-size:11px;line-height:1.65}
   .idea-questions{padding:10px 13px;margin:8px 0;background:#fff8e8;border:1px solid #f2e2b8;border-radius:9px;color:#765b1e;font-size:11px;line-height:1.7}
   .idea-preview{max-height:250px;overflow:auto;margin:8px 0;padding:12px 14px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe;color:#34415b;font-size:11px;line-height:1.7}
@@ -1606,6 +1630,54 @@ function toggleClarifyOther(btn) {
   syncClarifyAnswer(wrap);
 }
 
+function defectLedgerMarkup(ledger) {
+  // 台账是「跨轮」的账：`s.issues` 只看当前这一轮，`s.history` 是每轮各一张清单，
+  // 两处都答不了「这 4 条现在各是什么状态」。有台账才有这张总表。
+  const items = (ledger && ledger.items) || [];
+  if (!items.length) return "";
+  const sm = (ledger && ledger.summary) || {};
+  const openN = sm.open || 0;
+  const weak = sm.unverified_closed || 0;
+  const reopened = sm.reopened || 0;
+  const churn = sm.churn || 0;
+  const head = "共 " + (sm.total || items.length) + " 条 · 未关 " + openN + " · 已关 " + (sm.closed || 0) +
+    (weak ? "（" + weak + " 条仅有「本轮未再报出」，无证据）" : "") +
+    (reopened ? " · 关了又开 " + reopened : "") +
+    (churn ? " · 同文件一关一开 " + churn : "");
+  const sev = s => s === "blocking" ? '<span class="dl-sev bad">阻断</span>'
+    : s === "warning" ? '<span class="dl-sev warn">提醒</span>'
+    : '<span class="dl-sev">' + esc(s || "—") + '</span>';
+  const rows = items.map((it, n) => {
+    const closed = it.status === "closed";
+    const closure = it.closure || {};
+    const verified = closure.strength === "verified";
+    // 结案依据要写清「凭什么」：有证据是这条真的被验过，仅未再报出只是这轮没人提它。
+    const basis = closed
+      ? (verified ? '<span class="dl-ok">有证据</span>（按' +
+          (closure.matched_by === "criterion" ? "验收条件" : "文件路径") + '）'
+        : '<span class="dl-weak">仅未再报出</span>')
+      : '<span class="dl-dim">—</span>';
+    const span = closed ? (it.opened_cycle + " → " + it.closed_cycle) : (it.opened_cycle + " → 未关");
+    return '<tr class="' + (closed ? "" : "is-open") + '">' +
+      '<td class="dl-n">' + (n + 1) + '</td>' +
+      '<td>' + (closed ? "已关" : '<b class="dl-open">未关</b>') + '</td>' +
+      '<td>' + sev(it.severity) + '</td>' +
+      '<td class="dl-path">' + esc(it.path || "—") + '</td>' +
+      '<td class="dl-msg">' + esc(it.message || "") + '</td>' +
+      '<td class="dl-span">' + esc(span) + (it.reopened_count ? "（重开 " + it.reopened_count + "）" : "") + '</td>' +
+      '<td>' + basis + '</td></tr>';
+  }).join("");
+  return '<details class="dl-card"' + (openN || weak ? " open" : "") + '>' +
+    '<summary><span class="dl-t">缺陷台账</span><span class="dl-m">' + esc(head) + '</span></summary>' +
+    '<table class="dl-table"><thead><tr><th>#</th><th>状态</th><th>严重度</th><th>位置</th>' +
+    '<th>问题</th><th>轮次</th><th>结案依据</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    (weak ? '<p class="dl-note">「仅未再报出」不等于修好：本轮没有任何指向这一条的通过证据，' +
+      '只是审查没再提到它。要当核销用，得按条复验。</p>' : "") +
+    (churn ? '<p class="dl-note">同文件一关一开：改这处的同时把那处改坏了。继续自动返工大概率还在原地，' +
+      '该换实现思路或放宽该条要求。</p>' : "") +
+    '</details>';
+}
+
 function workflowMarkup(session) {
   const s = session.state;
   const phase = s.phase || s.status;
@@ -1824,6 +1896,7 @@ function workflowMarkup(session) {
       (s.review_progress ? '<p>审查已完成 ' + s.review_progress.completed + ' 项，剩余 ' +
         s.review_progress.remaining + ' 项</p>' : '') +
       (s.acceptance_remaining ? '<p>待核对验收登记 ' + esc(s.acceptance_remaining) + ' 项</p>' : '') +
+      defectLedgerMarkup(s.defect_ledger) +
       (s.issues.length ? '<ul>' + s.issues.map(i => '<li>' +
         esc([(i.task_ids || []).join("、"), i.criterion, i.path, i.message].filter(Boolean).join(" · ")) + '</li>').join("") + '</ul>' : '') +
       ((s.execution_failures || []).length ? '<details><summary>执行失败的工具记录</summary><ul>' +
