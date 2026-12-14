@@ -22,6 +22,7 @@ from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
 import discussion_obs
+import defect_ledger
 import metrics
 import product_checks
 from requirements_workflow import ask
@@ -37,6 +38,10 @@ REVIEW_EVIDENCE_BATCH = 24
 ACCEPTANCE_REPAIR_BATCH = 8
 # 连续 N 轮审查：工作区摘要未变且问题指纹集合相同，即判定返工无实质进展，转 waiting 交人裁决。
 REVIEW_STALL_LIMIT = 2
+# 振荡转人工：停滞检测只认"两轮完全一样"，而"这轮关掉一条、下轮新开另一条"永远不一样，
+# 于是永远不触发，代价是一直烧额度却谁也不知道在来回改同一处。
+# 判据放在 defect_ledger.oscillation 里（同一条关了又在窗口内重开 / 同一文件一轮里一关一开）。
+OSCILLATION_TO_HUMAN = True
 # 契约拒写熔断（F-1）：同一任务在单次调用内连续被契约拒绝 N 次，说明"任务目标"与"允许文件"互斥，
 # 继续重试只会把工具预算烧在同一个拒绝上，因此直接终断本轮，交给返工编排重排或交人裁定。
 SCOPE_BLOCK_LIMIT = 2
@@ -2115,6 +2120,12 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
             return
         issues, evidence = result
         state["history"].append({"cycle": state["cycle"], "evidence": evidence, "issues": issues})
+        # 缺陷台账（旁路投影）：每轮从历次快照重算，所以老会话升级上来也能立刻看到"第几条开着"。
+        # 只写 state 与事件，不参与判定；判定用的是下面 review.result 与停滞/振荡两处。
+        state["defect_ledger"] = defect_ledger.build(state["history"])
+        _emit(recorder, "review.ledger", stage="review", actor="review-agent",
+              status="warn" if state["defect_ledger"]["summary"]["open"] else "ok",
+              data=defect_ledger.summary(state["defect_ledger"]))
         _emit(recorder, "review.result", stage="review", actor="review-agent",
               status="warn" if issues else "ok",
               data={"cycle": state["cycle"], "issues": len(issues),
@@ -2132,6 +2143,14 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
                          question="返工后工作区与上一轮审查相比没有实质改动，以下问题仍未解决：" + summary + "。请补充处理意见后继续。")
             return
         state.update(stall_rounds=stall_rounds, review_digest=digest, review_keys=keys)
+        churn = defect_ledger.oscillation(state["defect_ledger"])
+        if OSCILLATION_TO_HUMAN and churn["is_oscillating"]:
+            # 与停滞不是同一类：停滞是"没动"，这里是"一直在动但不收敛"。
+            # 继续返工只会重复同一处改动，交人裁决比再跑一轮更省。
+            state.update(status="waiting", issues=issues,
+                         question="返工在原地来回：" + (churn["hint"] or "同一处问题反复出现")
+                                  + "。继续自动返工大概率还是同一处改动，请裁决是否换实现思路或放宽该条要求。")
+            return
         _failed(state, issues)
         return
     batches = state["plan"]["batches"]
