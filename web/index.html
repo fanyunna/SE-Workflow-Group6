@@ -330,6 +330,13 @@
   .spec-entry-foot{min-height:31px}
   .spec-entry-actions{display:flex;align-items:center;gap:7px}
   .spec-entry-actions button{height:30px;padding:5px 11px;font-size:10.5px}
+  /* 导入条：放在文本框与「解析并分解」之间，不抢主按钮的位置 */
+  .spec-import{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 9px}
+  .spec-import button{height:30px;padding:5px 11px;font-size:10.5px}
+  .spec-import-hint{color:#8792a6;font-size:9.5px}
+  .spec-import-hint.ok{color:#3f7d4f}
+  .spec-import-hint.err{color:#c0392b}
+  #specPanel.dragging textarea{border-color:#9aa9ec;background:#f4f6ff;box-shadow:inset 0 0 0 1px #c7d0f5}
   .entry-modes{display:flex;gap:7px;margin:12px 0 8px}  .entry-mode{border:1px solid #e0e6f0;background:#f8f9fc;color:#66738a;border-radius:8px;padding:7px 12px;font:inherit;font-size:11px;cursor:pointer}
   .entry-mode.on{border-color:#cbd5fa;background:#eef1ff;color:#4c63d0;font-weight:700}
   .entry-scope{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;padding:7px 11px;border:1px solid #dfe8f8;border-radius:8px;background:#f4f7fd;color:#4a5875;font-size:11px}
@@ -734,6 +741,9 @@
   .spec-entry textarea{min-height:190px;height:190px;font-size:13px;line-height:1.65;margin:14px 0 11px;padding:12px 14px}
   .spec-entry-actions{gap:9px}
   .spec-entry-actions button{height:36px;padding:7px 14px;font-size:12px}
+  .spec-import{margin:2px 0 11px}
+  .spec-import button{height:34px;padding:6px 13px;font-size:12px}
+  .spec-import-hint{font-size:11px}
   .verification-card{padding:20px 24px}
   .history{font-size:12px;gap:7px}
   .history div{padding:7px 0}
@@ -1327,7 +1337,14 @@
           </div>
           <div id="specPanel" hidden>
             <textarea id="specText" placeholder="# 产品：示例产品&#10;## 任务目标&#10;描述目标用户和要解决的问题&#10;## 功能模块&#10;### 模块名称&#10;- 可独立验收的产品需求"></textarea>
-            <button type="button" id="readWorkspaceSpec" hidden>读取工作区设计规格</button>
+            <!-- 规格通常早就写在某个 md 里了，让人再粘一遍既费事又容易粘漏；两条来源并排：
+                 本地文件（不需要绑定工作区）+ 已绑定工作区里约定的那份。 -->
+            <div class="spec-import">
+              <button type="button" id="specFileBtn">从本地文件导入</button>
+              <input type="file" id="specFilePicker" accept=".md,.markdown,.mdown,.txt,.text,.rst,.adoc,.json,.yaml,.yml" hidden>
+              <button type="button" id="readWorkspaceSpec" hidden>读取工作区设计规格</button>
+              <span class="spec-import-hint" id="specFileHint">支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框</span>
+            </div>
             <div class="spec-entry-foot">
               <span class="hint">更换产品只需更换规格文本，无需修改工作流代码。</span>
               <div class="spec-entry-actions"><button class="ghost" id="clearBtn">清空</button><button class="primary" id="runBtn">解析并分解</button></div>
@@ -5087,6 +5104,111 @@ $("#readWorkspaceSpec").onclick = async () => {
   } catch (error) { alert(error.message); }
 };
 $("#projectName").addEventListener("keydown", e => { if (e.key === "Enter") createProject(); });
+
+/* ---------------- 已有设计规格：从本地文件导入 ----------------
+   规格一般早就写在某个 md 里，逼人再粘一遍既费事又容易粘漏。
+   走前端 FileReader：不要求先绑定工作区，粘完照样能直接解析分解。
+   本地文件只进文本框，不上传、不落盘——要不要存进任务资料由用户自己决定。 */
+const SPEC_FILE_MAX = 400000;  // 跟后端「工作区规格过大」同一条线，免得导进来再说太大
+const SPEC_FILE_EXTS = ["md", "markdown", "mdown", "txt", "text", "rst", "adoc", "json", "yaml", "yml"];
+
+function setSpecFileHint(text, kind) {
+  const el = $("#specFileHint");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "spec-import-hint" + (kind ? " " + kind : "");
+}
+
+function readTextFile(file, encoding) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("文件读不出来"));
+    reader.readAsText(file, encoding);
+  });
+}
+
+async function readSpecFileText(file) {
+  let text = await readTextFile(file, "utf-8");
+  // 记事本另存为 ANSI 的文件是 GBK，按 UTF-8 读会整片变成替换字符。看到替换字符就按 GBK 再读一次，
+  // 中文规格里出现 U+FFFD 基本只可能是编码不对，不会是「文件里本来就有这个符号」。
+  if (text.includes("\uFFFD")) {
+    try {
+      const gbk = await readTextFile(file, "gbk");
+      if (!gbk.includes("\uFFFD")) text = gbk;
+    } catch (e) { /* 浏览器不认这个编码标签，就用 UTF-8 的结果 */ }
+  }
+  return text.replace(/^\uFEFF/, "");  // Windows 记事本会给 UTF-8 加 BOM，带着它首行标题会认不出来
+}
+
+async function loadSpecFile(file) {
+  if (!file) return;
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (!SPEC_FILE_EXTS.includes(ext)) {
+    setSpecFileHint("「" + file.name + "」不是文本格式。请先把规格另存为 .md 或 .txt 再导入。", "err");
+    return;
+  }
+  if (file.size > SPEC_FILE_MAX) {
+    setSpecFileHint("「" + file.name + "」超过 400KB，规格太长没法直接解析，请只截设计规格正文。", "err");
+    return;
+  }
+  let text = "";
+  try {
+    text = await readSpecFileText(file);
+  } catch (error) {
+    setSpecFileHint("读取「" + file.name + "」失败：" + error.message, "err");
+    return;
+  }
+  if (!text.trim()) {
+    setSpecFileHint("「" + file.name + "」是空文件。", "err");
+    return;
+  }
+  const current = $("#specText").value.trim();
+  if (current && current !== text.trim() &&
+      !window.confirm("文本框里已经有规格了，用「" + file.name + "」整段覆盖？")) {
+    setSpecFileHint("已取消导入，文本框里的内容没动。");
+    return;
+  }
+  $("#specText").value = text;
+  $("#specText").dispatchEvent(new Event("input"));  // 让草稿保存、按钮状态都跟着刷新
+  // 换了规格文本，之前评审通过的那份就作废：否则它会被当成「已批准」给新规格放行。
+  if (approvedRequirements && String(approvedRequirements.text || "").trim() !== text.trim()) approvedRequirements = null;
+  setSpecFileHint("已导入「" + file.name + "」· " + text.length + " 字", "ok");
+  logEvent("info", "input", "规格", "从本地文件导入设计规格：" + file.name);
+}
+
+$("#specFileBtn").onclick = () => $("#specFilePicker").click();
+$("#specFilePicker").onchange = e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";  // 清掉选中项，同一个文件改完再选还能触发 change
+  loadSpecFile(file);
+};
+
+// 拖拽导入：拖到面板任意位置都行，不用精确落在文本框上。
+(function bindSpecDrop() {
+  const panel = $("#specPanel");
+  const hasFiles = e => Boolean(e.dataTransfer) && Array.from(e.dataTransfer.types || []).includes("Files");
+  ["dragenter", "dragover"].forEach(type => panel.addEventListener(type, e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();  // 不拦的话浏览器会直接把文件当页面打开
+    panel.classList.add("dragging");
+  }));
+  panel.addEventListener("dragleave", e => {
+    if (panel.contains(e.relatedTarget)) return;  // 在面板内部换目标不算离开
+    panel.classList.remove("dragging");
+  });
+  panel.addEventListener("drop", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    panel.classList.remove("dragging");
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (e.dataTransfer.files.length > 1) {
+      setSpecFileHint("一次只导入一份规格，已取「" + file.name + "」。", "err");
+    }
+    loadSpecFile(file);
+  });
+})();
+
 $("#addTextFileBtn").onclick = createTextFile;
 $("#uploadFileBtn").onclick = () => $("#filePicker").click();
 $("#filePicker").onchange = uploadFiles;
@@ -5125,7 +5247,10 @@ $("#rePlanMiniBtn").onclick = rePlan;
 function syncReplanMini() { $("#rePlanMiniBtn").hidden = $("#rePlanBtn").disabled; }
 new MutationObserver(syncReplanMini).observe($("#rePlanBtn"), {attributes: true, attributeFilter: ["disabled"]});
 syncReplanMini();
-$("#clearBtn").onclick = () => { $("#specText").value = ""; };
+$("#clearBtn").onclick = () => {
+  $("#specText").value = "";
+  setSpecFileHint("支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框");
+};
 $("#loghead").onclick = () => setLogExpanded($("#logbar").classList.contains("collapsed"));
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
