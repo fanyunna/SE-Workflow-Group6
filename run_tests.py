@@ -27,12 +27,18 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 
 # 分层不是按目录，是按"这一步在流水线里干什么"，报错时能直接定位到阶段。
 LAYERS: dict[str, list[str]] = {
-    "解析层": ["test_spec_parser", "test_idea_to_spec", "test_generalization"],
-    "讨论层": ["test_discussion", "test_requirements_ledger", "test_roles"],
+    "解析层": ["test_spec_parser", "test_idea_to_spec", "test_generalization", "test_idea_choices"],
+    "讨论层": ["test_discussion", "test_requirements_ledger", "test_roles", "test_clarify_choices",
+               "test_decision_answer", "test_workflow_point_answer", "test_discussion_obs",
+               "test_discussion_workflow_obs", "test_experts"],
     "设计层": ["test_design_spec"],
     "规划层": ["test_pm_agent", "test_traceability", "test_dynamic_flow", "test_templates"],
-    "执行层": ["test_executor", "test_export_gate", "test_versioning"],
-    "流程层": ["test_pipeline", "test_workflow_sessions", "test_runs", "test_observability"],
+    "执行层": ["test_executor", "test_export_gate", "test_versioning", "test_defect_ledger",
+               "test_replay_defects", "test_web_ledger", "test_local_workspace"],
+    "流程层": ["test_pipeline", "test_workflow_sessions", "test_runs", "test_observability",
+               "test_single_flow", "test_delivery_interaction", "test_flow2_context_metrics",
+               "test_flow2_contract_closure", "test_flow2_evidence_contract",
+               "test_flow2_gate_profile", "test_flow2_guardrails"],
 }
 
 SLOW_LAYER = "流程层"
