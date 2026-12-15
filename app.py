@@ -896,6 +896,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     return self._json({"ok": False, "error": "规格内容为空"}, 400)
                 design = None
+                run_pid = str(body.get("project_id") or "")
+                # 走作业1→作业2 衔接时规格是讨论流程产出的已批准稿，不是用户自己给的文档，
+                # 不能算「文档出处」；只有用户自带规格（粘贴/导入/读工作区）才算。
+                doc_source = [] if body.get("requirements_id") else _user_documents(run_pid, text)
                 if body.get("requirements_id"):
                     try:
                         text = _approved_spec(body["requirements_id"], text, body.get("project_id") or "")
@@ -927,7 +931,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 with _LOCK:
                     result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
-                                           user_source=_user_words(str(body.get("project_id") or "")))
+                                           user_source=_user_words(run_pid),
+                                           document_source=doc_source)
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -1053,9 +1058,11 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
+                reo_pid = str(body.get("project_id") or "")
                 with _LOCK:
                     result = _PIPELINE.reorchestrate(body, ocfg,
-                                                     user_source=_user_words(str(body.get("project_id") or "")))
+                                                     user_source=_user_words(reo_pid),
+                                                     document_source=_user_documents(reo_pid))
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1533,12 +1540,14 @@ def _workflow_session(body):
                 web_product = (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
                     words = _user_words(pid)
+                    doc_source = [] if requirements_id else _user_documents(pid, spec_text)
                     if isinstance(body.get("tasks"), list) and body["tasks"]:
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
                                                         "tasks": body["tasks"], "plan": body.get("plan")}, ocfg,
-                                                       user_source=words)
+                                                       user_source=words, document_source=doc_source)
                     else:
-                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words)
+                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words,
+                                               document_source=doc_source)
                     if workspace and result.get("ok"):
                         result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
                 if not result.get("ok"):
@@ -1878,6 +1887,42 @@ def _user_words(pid: str) -> list:
             if isinstance(item, dict) and isinstance(item.get("reason"), str):
                 words.append(item["reason"])
     return [word.strip() for word in words if word and word.strip()]
+
+
+# 用户自己提供/指定的规格文档来源。导入本地文件、粘贴、读工作区、选示例都算；
+# 已知的 AI 来源（确认后的讨论草稿）不算。
+_SPEC_DOC_ORIGINS = ("user", "workspace", "example")
+
+
+def _user_documents(pid: str, spec_text: str = "") -> list:
+    """用户自己提供/指定的规格文档原文，供追溯核验「出自文档」这一档。
+
+    走「我已有设计规格」时用户给的是一份文档而不是口语原话，需求里带的是文档的
+    措辞（`｜原话：…` 就是照着文档抄的）；只拿 _user_words 去核对，条条都会被
+    判成引文不实。文档出处单记一档 documented（带行号），不并进 sourced。
+    AI 起草、用户点确认的草稿（spec_origin=draft，或老存档里规格与讨论草稿相同）
+    不收：草稿里的原话标记是模型按提示词补的，把草稿当出处等于让门禁替模型自己
+    签合格证。与 `_user_words` 的分工就在这里。
+    """
+    if not pid:
+        return []
+    try:
+        project = _read_project(pid)
+    except (FileNotFoundError, ValueError, OSError, json.JSONDecodeError):
+        return []
+    entry = project.get("entry") or {}
+    text = str(spec_text or entry.get("spec_text") or "").strip()
+    if not text:
+        return []
+    origin = str(entry.get("spec_origin") or "").strip()
+    if not origin:
+        # 老存档没有来源标记：mode=spec 且规格与讨论草稿不同，才认作用户提供的文档。
+        draft = str(entry.get("draft_current") or entry.get("draft_markdown") or "").strip()
+        if str(entry.get("mode") or "") == "spec" and text != draft:
+            origin = "user"
+    if origin not in _SPEC_DOC_ORIGINS:
+        return []
+    return [text]
 
 
 def _list_projects() -> list:

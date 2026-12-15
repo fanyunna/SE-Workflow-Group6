@@ -1513,6 +1513,10 @@ const workflowBusy = {requirements:false, delivery:false};
 const workflowStatusLabels = {open:"未了结", agreed:"已了结", deferred:"待定（缺信息）",
   answered:"缺口已补", dissent:"已了结（带分歧）", ruled:"已裁决"};
 let approvedRequirements = null;
+// 规格文本的来源：user（粘贴/导入文件）/ workspace（读工作区）/ example（示例）/
+// draft（AI 起草、用户点确认的草稿）/ ""（未知，老存档）。后端按它决定这份规格能
+// 不能当「用户提供的文档」给需求作出处——draft 不能，草稿里的「｜原话」是模型补的。
+let specOrigin = "";
 
 function workflowKey(kind) {
   return "se-workflow-session:" + (state.project?.id || "default") + ":" + kind;
@@ -1994,6 +1998,7 @@ function showWorkflowSession(container, session) {
         return;
       }
       approvedRequirements = {id:session.id, text:session.state.draft.trim()};
+      specOrigin = "draft";
       $("#specText").value = session.state.draft;
       setEntryMode("spec");
       run();
@@ -2485,6 +2490,7 @@ function renderTplHint() {
 async function loadExample(file) {
   const data = await api("/api/example?file=" + encodeURIComponent(file));
   setEntryMode("spec");
+  specOrigin = "example";
   $("#specText").value = data.text;
   document.querySelectorAll("#exampleChips .chip").forEach(c => c.classList.toggle("on", c.dataset.file === file));
 }
@@ -2561,6 +2567,7 @@ function readOrchestrate() {
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
   state.traceGate = data.trace_gate || null;
+  state.traceReport = data.traceability || null;
   if (!keepTab) { state.impactReqId = null; state.failIds = []; state.doneIds = []; state.replanCount = 0; }
   state.coverage = data.coverage; state.validation = data.validation || null; state.meta = data.meta || state.meta;
   if (data.meta && data.meta.llm) updateLlmBadge(data.meta.llm);
@@ -3414,6 +3421,7 @@ function confirmIdeaDraft() {
   if (ideaDiscussionData && ideaSelectedProposal) {
     recordDecision(ideaSelectedProposal, "确认", (decisionOf(ideaDiscussionData, ideaSelectedProposal) || {}).reason || "");
   }
+  specOrigin = "draft";
   $("#specText").value = draft;
   setEntryMode("spec");
   scheduleEntrySave();
@@ -3458,6 +3466,9 @@ function renderSpec() {
     : "";
   const coverMap = {};
   state.tasks.forEach(t => (t.source_refs || []).forEach(r => { coverMap[r.req_id] = (coverMap[r.req_id] || 0) + 1; }));
+  // 追溯报告逐条的来源（sourced=用户原话 / documented=出自用户提供的文档 / invented=引文不实）。
+  const traceRows = {};
+  ((state.traceReport && state.traceReport.rows) || []).forEach(r => { traceRows[r.req_id] = r; });
 
   $("#specBody").innerHTML = `
     ${gateBanner}
@@ -3475,6 +3486,11 @@ function renderSpec() {
     <div class="card">
       <h4>结构化需求<span class="sub">${(() => {
         const fn = (s.requirements || []).filter(r => (r.kind || "functional") === "functional");
+        if (Object.keys(traceRows).length) {
+          const words = fn.filter(r => (traceRows[r.req_id] || {}).source === "sourced").length;
+          const docs = fn.filter(r => (traceRows[r.req_id] || {}).source === "documented").length;
+          return `功能需求 ${fn.length} 条：${words} 条能指回你的原话，${docs} 条出自你提供的文档；两者都指不回去的就是模型自己加的，编排前会被拦下`;
+        }
         const withQuote = fn.filter(r => (r.quote || "").trim()).length;
         return `功能需求 ${fn.length} 条，其中 ${withQuote} 条能指回你的原话；指不回去的就是模型自己加的，编排前会被拦下`;
       })()}</span></h4>
@@ -3486,9 +3502,21 @@ function renderSpec() {
             <td class="src">${esc(r.req_id)}</td>
             <td>${esc(r.module || "—")}${r.kind !== "functional" ? ` <span class="tag">${r.kind === "non_functional" ? "非功能" : r.kind === "constraint" ? "约束" : "验收"}</span>` : ""}</td>
             <td>${esc(r.text)}</td>
-            <td>${(r.quote || "").trim()
-              ? `<span class="src" title="${esc(r.quote)}">「${esc(r.quote)}」</span>`
-              : (r.kind || "functional") === "functional" ? `<span class="tag pending">无出处</span>` : `<span class="src">—</span>`}</td>
+            <td>${(() => {
+              const tr = traceRows[r.req_id] || {};
+              const q = (r.quote || "").trim();
+              const docTag = () => `<span class="tag" title="出自你提供的规格文档，不是亲口说过">出自文档${tr.doc_line ? " L" + tr.doc_line : ""}</span>`;
+              if (q) {
+                return `<span class="src" title="${esc(q)}">「${esc(q)}」</span>` + (
+                  tr.source === "documented" ? " " + docTag()
+                  : tr.source === "sourced" ? ` <span class="tag" title="在你亲口说过的话里逐字找到">你的原话</span>`
+                  : tr.source === "invented" ? ` <span class="tag blocked" title="你说过的话和你提供的文档里都找不到">引文不实</span>`
+                  : "");
+              }
+              if ((r.kind || "functional") !== "functional") return `<span class="src">—</span>`;
+              if (tr.source === "documented") return docTag();
+              return `<span class="tag pending">无出处</span>`;
+            })()}</td>
             <td><span class="tag p${(r.priority || "P1")[1]}">${esc(r.priority)}</span></td>
             <td class="src" title="${esc(r.section)}">${r.line ? "L" + r.line : "—"}</td>
             <td class="num">${coverMap[r.req_id] ? coverMap[r.req_id] + " 条" : "<span class='tag pending'>未覆盖</span>"}</td>
@@ -3670,6 +3698,7 @@ async function rePlan() {
         // 它会用 data.plan（null）覆盖掉 state.plan，而这次重排是"被拒绝"，
         // 旧计划仍然有效，不能因为一次没通过的修订就把现役计划清空。
         state.traceGate = data.trace_gate || null;
+        state.traceReport = data.traceability || state.traceReport || null;
         state.spec = data.spec || state.spec;
         state.tasks = data.tasks || state.tasks;
         renderSpec(); renderTasks(); updateCounts();
@@ -5169,6 +5198,7 @@ $("#readWorkspaceSpec").onclick = async () => {
     if (pid !== state.project?.id) return;
     const current = $("#specText").value.trim();
     if (approvedRequirements?.text !== data.text.trim()) approvedRequirements = null;
+    specOrigin = "workspace";
     $("#specText").value = data.text;
     $("#specText").dispatchEvent(new Event("input"));
     if (current !== data.text.trim() && state.plannedSpecText !== data.text.trim()) {
@@ -5242,6 +5272,7 @@ async function loadSpecFile(file) {
     setSpecFileHint("已取消导入，文本框里的内容没动。");
     return;
   }
+  specOrigin = "user";
   $("#specText").value = text;
   $("#specText").dispatchEvent(new Event("input"));  // 让草稿保存、按钮状态都跟着刷新
   // 换了规格文本，之前评审通过的那份就作废：否则它会被当成「已批准」给新规格放行。
@@ -5311,7 +5342,7 @@ $("#ideaText").addEventListener("input", () => {
   $("#ideaRunBtn").disabled = true;
   scheduleEntrySave();
 });
-$("#specText").addEventListener("input", scheduleEntrySave);
+$("#specText").addEventListener("input", e => { if (e.isTrusted) specOrigin = "user"; scheduleEntrySave(); });
 $("#ideaConfirmCheck").onchange = () => { $("#ideaRunBtn").disabled = !$("#ideaConfirmCheck").checked || state.busy; };
 $("#ideaRunBtn").onclick = confirmIdeaDraft;
 $("#runBtn").onclick = () => run(false);
@@ -5321,6 +5352,7 @@ function syncReplanMini() { $("#rePlanMiniBtn").hidden = $("#rePlanBtn").disable
 new MutationObserver(syncReplanMini).observe($("#rePlanBtn"), {attributes: true, attributeFilter: ["disabled"]});
 syncReplanMini();
 $("#clearBtn").onclick = () => {
+  specOrigin = "";
   $("#specText").value = "";
   setSpecFileHint("支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框");
 };
@@ -5356,6 +5388,7 @@ function collectEntry() {
     mode: $("#ideaPanel").hidden ? "spec" : "idea",
     idea_text: $("#ideaText").value,
     spec_text: $("#specText").value,
+    spec_origin: specOrigin,
     draft_markdown: ideaDraftBase || "",
     draft_current: ideaDraftCurrent || "",
     preview: ideaDraftPreviewData || null,
@@ -5409,7 +5442,12 @@ function restoreEntry(entry) {
   ideaChoices = []; ideaSelections = {}; ideaChoicesFor = "";
   $("#ideaChoices").hidden = true; $("#ideaChoices").innerHTML = "";
   if ($("#ideaRefineBtn")) $("#ideaRefineBtn").textContent = "想法还比较粗？列几组选项让我勾";
-  if (e && typeof e.spec_text === "string") $("#specText").value = e.spec_text;
+  if (e && typeof e.spec_text === "string") {
+    $("#specText").value = e.spec_text;
+    specOrigin = typeof e.spec_origin === "string" ? e.spec_origin : "";
+  } else {
+    specOrigin = "";
+  }
   if (e && e.draft_markdown) {
     ideaDraftBase = e.draft_markdown;
     ideaDraftCurrent = e.draft_current || e.draft_markdown;
@@ -6008,6 +6046,8 @@ function resetWorkflow() {
   state.plannedSpecText = "";
   state.spec = null; state.tasks = []; state.plan = null; state.coverage = null; state.validation = null; state.meta = null;
   state.traceGate = null;
+  state.traceReport = null;
+  specOrigin = "";
   state.planDiff = null; state.selected = null; state.impactReqId = null; state.simIndex = -1;
   $("#specText").value = "";
   $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";

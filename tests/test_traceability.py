@@ -291,5 +291,151 @@ class RequirementSourceTest(unittest.TestCase):
         self.assertEqual(report["stats"]["source_ratio"], 0.5)
 
 
+class DocumentSourceTest(unittest.TestCase):
+    """「我已有设计规格」这条路：用户给的是一份文档，不是口语原话。
+
+    只拿 user_source 对，规格里每条「｜原话：…」都会被判引文不实（实测 28/28 全断，
+    计划被拦死）。文档出处单记一档 documented（带行号），与 sourced（亲口说过）
+    分开计数——它证明的是「这份文档里写着」，不是「用户说过」。
+    """
+
+    WORDS = ["我想做一个类似小红书那样的APP"]
+    DOC = (
+        "# 产品：生活方式图文社区\n"
+        "\n"
+        "## 功能模块\n"
+        "### 图文笔记\n"
+        "- [P0] 运营账号发布笔记并在列表展示。｜原话：发布功能由运营账号统一发布\n"
+        "- [P0] 普通用户点赞收藏评论。｜原话：浏览、点赞、收藏、评论\n"
+    )
+
+    def _spec(self, requirements):
+        return {"spec_id": "s", "product": "社区", "requirements": requirements}
+
+    def _tasks(self, rids):
+        return [_task(f"T-{rid}", [rid]) for rid in rids]
+
+    def test_quote_from_user_document_is_documented_not_invented(self):
+        spec = self._spec([{"req_id": "R-001", "text": "运营账号发布笔记", "kind": "functional",
+                            "quote": "发布功能由运营账号统一发布"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        self.assertEqual(report["issues"], [])
+        row = report["rows"][0]
+        self.assertEqual(row["source"], "documented")
+        self.assertEqual(row["source_label"], "出自文档")
+        self.assertEqual(row["doc_line"], 5)
+        self.assertFalse(traceability.gate(report)["blocked"])
+
+    def test_documented_is_not_counted_as_user_sourced(self):
+        spec = self._spec([{"req_id": "R-001", "text": "点赞收藏评论", "kind": "functional",
+                            "quote": "浏览、点赞、收藏、评论"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        self.assertEqual(report["stats"]["sourced"], 0)
+        self.assertEqual(report["stats"]["documented"], 1)
+        self.assertEqual(report["stats"]["source_ratio"], 0.0)
+        self.assertEqual(report["rows"][0]["doc_line"], 6)
+
+    def test_quote_in_neither_words_nor_document_still_blocks(self):
+        spec = self._spec([{"req_id": "R-001", "text": "人脸识别进店", "kind": "functional",
+                            "quote": "我一进店就要刷脸"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        self.assertIn("trace.invented_source", [i["code"] for i in report["issues"]])
+        self.assertTrue(traceability.gate(report)["blocked"])
+        self.assertEqual(report["rows"][0]["source"], "invented")
+        # 有文档时告诉用户「文档里也没有」，不然改起来无从下手。
+        self.assertIn("你提供的文档里都找不到", report["issues"][0]["message"])
+
+    def test_user_words_still_win_over_document(self):
+        """同一句既是你说的又在文档里：按更强的「有原话」记，不降级成文档。"""
+        spec = self._spec([{"req_id": "R-001", "text": "做一个类似小红书", "kind": "functional",
+                            "quote": "类似小红书那样的APP"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        self.assertEqual(report["rows"][0]["source"], "sourced")
+        self.assertEqual(report["stats"]["documented"], 0)
+
+    def test_requirement_text_in_document_counts_without_quote(self):
+        """文档没有 ｜原话 标记时，需求正文本身就在文档第 N 行——按文档出处算，不按无出处拦。"""
+        spec = self._spec([{"req_id": "R-001", "text": "普通用户点赞收藏评论", "kind": "functional"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["rows"][0]["source"], "documented")
+        self.assertEqual(report["rows"][0]["doc_line"], 6)
+
+    def test_document_only_without_user_words_warns_but_does_not_block(self):
+        spec = self._spec([{"req_id": "R-001", "text": "点赞收藏评论", "kind": "functional",
+                            "quote": "浏览、点赞、收藏、评论"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=[], document_source=[self.DOC])
+        self.assertIn("trace.source_document_only", [i["code"] for i in report["issues"]])
+        self.assertFalse(traceability.gate(report)["blocked"])
+
+    def test_markdown_reports_document_source_and_line(self):
+        spec = self._spec([{"req_id": "R-001", "text": "运营账号发布笔记", "kind": "functional",
+                            "quote": "发布功能由运营账号统一发布"}])
+        report = traceability.build(spec, self._tasks(["R-001"]),
+                                    user_source=self.WORDS, document_source=[self.DOC])
+        md = traceability.render_markdown(report, "社区")
+        self.assertIn("出自文档 L5", md)
+        self.assertIn("另有 1 条出自你提供的文档", md)
+
+    def test_without_document_source_behaviour_is_unchanged(self):
+        """不传 document_source 时，原有判据（无原话即无出处）不受影响。"""
+        spec = self._spec([{"req_id": "R-001", "text": "点赞收藏评论", "kind": "functional",
+                            "quote": "浏览、点赞、收藏、评论"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        self.assertIn("trace.invented_source", [i["code"] for i in report["issues"]])
+        self.assertEqual(report["stats"]["documented"], 0)
+
+
+class SpecDocumentOriginTest(unittest.TestCase):
+    """app._user_documents：只有用户自己提供/指定的规格才算「文档出处」。"""
+
+    DOC = "# 产品：x\n## 功能模块\n### A\n- [P0] 用户登录｜原话：用户可以登录"
+
+    def _call(self, entry, spec_text=""):
+        from unittest import mock
+        import app as app_mod
+        with mock.patch.object(app_mod, "_read_project", return_value={"entry": entry}):
+            return app_mod._user_documents("p1", spec_text)
+
+    def test_user_import_and_paste_count(self):
+        self.assertEqual(self._call({"mode": "spec", "spec_origin": "user", "spec_text": self.DOC}), [self.DOC])
+
+    def test_workspace_and_example_count(self):
+        for origin in ("workspace", "example"):
+            self.assertEqual(self._call({"mode": "spec", "spec_origin": origin, "spec_text": self.DOC}),
+                             [self.DOC], origin)
+
+    def test_ai_confirmed_draft_does_not_count(self):
+        """AI 起草、用户点确认的草稿不是「文档出处」——草稿里的原话标记是模型补的。"""
+        self.assertEqual(self._call({"mode": "spec", "spec_origin": "draft", "spec_text": self.DOC}), [])
+
+    def test_legacy_entry_equal_to_draft_does_not_count(self):
+        entry = {"mode": "spec", "spec_text": self.DOC, "draft_current": self.DOC}
+        self.assertEqual(self._call(entry), [])
+
+    def test_legacy_entry_different_from_draft_counts_as_user_doc(self):
+        entry = {"mode": "spec", "spec_text": self.DOC, "draft_current": "# 产品：另一份草稿\n"}
+        self.assertEqual(self._call(entry), [self.DOC])
+
+    def test_explicit_spec_text_wins_for_the_current_run(self):
+        """正文刚改完还没来得及落盘时，用的应是这次真正提交的规格文本。"""
+        newer = self.DOC + "\n- [P0] 新增一条"
+        entry = {"mode": "spec", "spec_origin": "user", "spec_text": self.DOC}
+        self.assertEqual(self._call(entry, newer), [newer.strip()])
+
+    def test_empty_or_unknown_returns_empty(self):
+        self.assertEqual(self._call({"mode": "spec", "spec_origin": "user", "spec_text": "   "}), [])
+        self.assertEqual(self._call({"mode": "idea", "spec_text": self.DOC}), [])
+        from unittest import mock
+        import app as app_mod
+        with mock.patch.object(app_mod, "_read_project", side_effect=FileNotFoundError):
+            self.assertEqual(app_mod._user_documents("p1"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
