@@ -52,6 +52,7 @@ STATUS_LABEL = {
 SOURCE_LABEL = {
     "sourced": "有原话",
     "documented": "出自文档",
+    "approved": "已批准规格",
     "none": "无出处",
     "invented": "引文不实",
     "unverified": "未校验",
@@ -159,6 +160,7 @@ def build(
     evidence: Optional[List[Dict[str, Any]]] = None,
     user_source: Optional[Iterable[str]] = None,
     document_source: Optional[Iterable[str]] = None,
+    approved_source: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """计算追溯矩阵。
 
@@ -172,6 +174,9 @@ def build(
     措辞——只拿 user_source 对，条条都会判成引文造假。文档出处单记一档
     `documented`，不并进 `sourced`：它证明的是「这份文档里写着，第 N 行」，
     不是「用户亲口说过」。AI 起草、用户点确认的草稿不属于文档出处，别传进来。
+    approved_source 是用户在需求工作流里明确批准过的需求规格（AI 起草 + 人工确认）。
+    这类规格的「｜原话」是模型按文档措辞补的，既不是用户逐字原话，也不是用户自带文档；
+    出处单记一档 `approved`（已批准规格）——它证明「这份规格你确认过」，不是「你说过」。
     """
     spec = spec or {}
     tasks = tasks or []
@@ -189,6 +194,9 @@ def build(
     docs = [str(d) for d in (document_source or []) if str(d or "").strip()]
     doc_corpus = _squash("".join(docs))
     has_doc = bool(doc_corpus)
+    approved_docs = [str(d) for d in (approved_source or []) if str(d or "").strip()]
+    approved_corpus = _squash("".join(approved_docs))
+    has_approved = bool(approved_corpus)
 
     # 交付态 criteria 按 task_id 归集；计划阶段用任务自带验收标准
     if criteria:
@@ -255,7 +263,11 @@ def build(
             # 命中判据与用户原话同一套（去标点后逐字连续），文档里没有的句子照样拦。
             source = "documented"
             doc_line = int(req.get("line") or 0) or _doc_line(docs, quote or body)
-        elif not has_corpus and not has_doc:
+        elif has_approved and _quote_ok(quote or body, approved_corpus):
+            # 需求规格是工作流起草、用户明确批准过的稿子：出处是「已批准规格」，
+            # 不是「用户亲口原话」，也不是用户自带的规格文档。引文仍须在批准稿里找得到。
+            source = "approved"
+        elif not has_corpus and not has_doc and not has_approved:
             source = "unverified"
         elif quote:
             source = "invented"
@@ -264,7 +276,9 @@ def build(
                 "code": "trace.invented_source",
                 "req_id": rid,
                 "message": f"{rid} 声称出自「{_brief(quote, 18)}」，但"
-                           + ("在你说过的话和你提供的文档里都找不到" if has_doc else "用户从没这样说过")
+                           + ("在你说过的话、你提供的文档和你已批准的规格里都找不到" if has_approved and has_doc
+                              else "在你说过的话和你已批准的规格里都找不到" if has_approved
+                              else "在你说过的话和你提供的文档里都找不到" if has_doc else "用户从没这样说过")
                            + "（引文不实）",
             })
         else:
@@ -382,10 +396,19 @@ def build(
     func_rows = [r for r in rows if r["source"] != "n/a"]
     sourced = sum(1 for r in func_rows if r["source"] == "sourced")
     documented = sum(1 for r in func_rows if r["source"] == "documented")
+    approved = sum(1 for r in func_rows if r["source"] == "approved")
+    if approved and not sourced and not documented:
+        issues.append({
+            "level": LEVEL_WARNING,
+            "code": "trace.source_approved",
+            "req_id": "",
+            "message": f"需求出处按你已批准的需求规格核对（{approved} 条）：规格由工作流起草、经你确认，引文不是逐字亲口原话",
+        })
+        warnings = [i for i in issues if i["level"] == LEVEL_WARNING]
     return {
         "ok": not errors,
         "evidence_checked": check_evidence,
-        "source_checked": has_corpus or has_doc,
+        "source_checked": has_corpus or has_doc or has_approved,
         "stats": {
             "requirements": total,
             "covered": covered,
@@ -396,6 +419,7 @@ def build(
             "acceptance": len(acceptance_rows),
             "sourced": sourced,
             "documented": documented,
+            "approved": approved,
             "source_checked_count": len(func_rows),
             "source_ratio": round(sourced / len(func_rows), 3) if func_rows else 0.0,
             "coverage_ratio": round(covered / total, 3) if total else 0.0,
@@ -456,6 +480,7 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
             s=(
                 f"有用户原话 {stats.get('sourced', 0)}/{stats.get('source_checked_count', 0)} 条"
                 + (f"，另有 {stats.get('documented')} 条出自你提供的文档" if stats.get("documented") else "")
+                + (f"，另有 {stats.get('approved')} 条出自你已批准的需求规格" if stats.get("approved") else "")
                 if report.get("source_checked") else "未校验用户原话"
             ),
             e=evidence_note,
@@ -478,6 +503,8 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
         if row.get("source") == "documented":
             line = f" L{row['doc_line']}" if row.get("doc_line") else ""
             quote = (_brief(row.get("quote") or row.get("text") or "", 18) + f"（出自文档{line}）")
+        elif row.get("source") == "approved":
+            quote = (_brief(row.get("quote") or row.get("text") or "", 18) + "（出自已批准规格）")
         else:
             quote = _brief(row.get("quote") or "", 18) if row.get("quote") else f"（{row.get('source_label') or '无出处'}）"
         lines.append(

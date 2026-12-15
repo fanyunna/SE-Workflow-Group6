@@ -610,6 +610,14 @@ class Handler(BaseHTTPRequestHandler):
                         "strategies": [{"key": k, "label": v["label"], "desc": v["desc"]} for k, v in STRATEGIES.items()],
                     }
                 )
+            if path == "/api/benchmark":
+                from workflow_benchmark import CASES
+                sample = os.path.join(ROOT, "benchmark-sample.json")
+                rows = []
+                if os.path.isfile(sample):
+                    with open(sample, encoding="utf-8") as source:
+                        rows = json.load(source)
+                return self._json({"cases": CASES, "model": _LLM_CFG.model, "available": _LLM_CFG.available, "sample": rows})
             if path == "/api/templates":
                 return self._json({"ok": True, "templates": list_templates()})
             if path in ("/api/roles", "/api/experts"):
@@ -896,6 +904,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     return self._json({"ok": False, "error": "规格内容为空"}, 400)
                 design = None
+                approved_source = None
                 run_pid = str(body.get("project_id") or "")
                 # 走作业1→作业2 衔接时规格是讨论流程产出的已批准稿，不是用户自己给的文档，
                 # 不能算「文档出处」；只有用户自带规格（粘贴/导入/读工作区）才算。
@@ -905,6 +914,9 @@ class Handler(BaseHTTPRequestHandler):
                         text = _approved_spec(body["requirements_id"], text, body.get("project_id") or "")
                         # 第二道门：施工图评审通过，才允许把需求规格交给编排器。
                         design = _approved_design(body["requirements_id"], text)
+                        # 已批准的需求规格单记一档出处：它由工作流起草、用户确认过，
+                        # 既不是逐字原话，也不是用户自带文档；不给这一档会被判引文造假。
+                        approved_source = [text]
                     except ValueError as exc:
                         return self._json({"ok": False, "error": str(exc)}, 400)
                 if body.get("require_complete_spec"):
@@ -932,7 +944,8 @@ class Handler(BaseHTTPRequestHandler):
                 with _LOCK:
                     result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
                                            user_source=_user_words(run_pid),
-                                           document_source=doc_source)
+                                           document_source=doc_source,
+                                           approved_source=approved_source)
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -1059,10 +1072,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 reo_pid = str(body.get("project_id") or "")
+                approved_source = None
+                if body.get("requirements_id"):
+                    session = _read_json_file(str(_session_path(str(body["requirements_id"])) / "state.json"))
+                    st = (session or {}).get("state") or {}
+                    if session and session.get("kind") == "requirements" and st.get("phase") == "approved":
+                        approved_source = [str(st.get("draft") or "")]
+                        if session.get("project_id") != reo_pid:
+                            approved_source = None
                 with _LOCK:
                     result = _PIPELINE.reorchestrate(body, ocfg,
                                                      user_source=_user_words(reo_pid),
-                                                     document_source=_user_documents(reo_pid))
+                                                     document_source=_user_documents(reo_pid),
+                                                     approved_source=approved_source)
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1075,6 +1097,11 @@ class Handler(BaseHTTPRequestHandler):
                     result["run_id"] = run_id
                 return self._json(result)
 
+            if path == "/api/benchmark":
+                if not self._local_request():
+                    return self._json({"error": "请从本地页面启动评测"}, 403)
+                from workflow_benchmark import evaluate
+                return self._json(evaluate(body.get("case"), body.get("group"), _LLM_CFG))
             if path == "/api/execute":
                 """真实执行：按计划逐任务生成代码文件并落盘，产出可运行项目。"""
                 tasks = body.get("tasks") or []
@@ -1115,6 +1142,7 @@ class Handler(BaseHTTPRequestHandler):
                     client=client, recorder=rec,
                     done_ids=body.get("done_task_ids") or [],
                     max_tasks=_int_or_zero(body.get("max_tasks")),
+                    browser=body.get("browser") is True and self._local_request(),
                 )
                 stage.end(tasks=len(tasks), failed=len(result["failed_task_ids"]))
                 _finish_trace(trace, started)
@@ -1531,11 +1559,13 @@ def _workflow_session(body):
                 if not spec_text or len(spec_text) > 100_000:
                     raise ValueError("请提交有效的设计规格")
                 design = None
+                approved_source = None
                 if requirements_id:
                     spec_text = _approved_spec(requirements_id, spec_text, pid, workspace)
                     # 走作业1→作业2 的衔接就必须过第二道门；直接贴规格的路径不受影响
                     # （那是用户自带施工图的情形，本原型允许独立使用作业2）。
                     design = _approved_design(requirements_id, spec_text)
+                    approved_source = [spec_text]
                 tpl, dcfg, ocfg = _template_merged_cfgs(body)
                 web_product = (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
@@ -1544,10 +1574,11 @@ def _workflow_session(body):
                     if isinstance(body.get("tasks"), list) and body["tasks"]:
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
                                                         "tasks": body["tasks"], "plan": body.get("plan")}, ocfg,
-                                                       user_source=words, document_source=doc_source)
+                                                       user_source=words, document_source=doc_source,
+                                                       approved_source=approved_source)
                     else:
                         result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words,
-                                               document_source=doc_source)
+                                               document_source=doc_source, approved_source=approved_source)
                     if workspace and result.get("ok"):
                         result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
                 if not result.get("ok"):

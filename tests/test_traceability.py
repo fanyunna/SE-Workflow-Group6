@@ -437,5 +437,80 @@ class SpecDocumentOriginTest(unittest.TestCase):
             self.assertEqual(app_mod._user_documents("p1"), [])
 
 
+class ApprovedSpecSourceTest(unittest.TestCase):
+    """「想法→讨论→需求规格」这条路：规格是工作流起草、用户确认批准过的稿子。
+
+    规格里的「｜原话：…」是模型按需求措辞补的，既不是用户逐字原话，也不是用户自带文档。
+    只拿 user_source 对，28 条需求全判引文不实，任务分解完仍被拦死。
+    """
+
+    WORDS = ["我想做一个类似小红书那样的APP"]
+    APPROVED = (
+        "# 产品：生活方式图文社区\n"
+        "## 功能模块\n"
+        "### 图文笔记\n"
+        "- [P0] 运营账号发布图文笔记｜原话：发布功能由运营账号统一发布\n"
+        "- [P0] 普通用户点赞收藏评论｜原话：浏览、点赞、收藏、评论\n"
+    )
+
+    def _spec(self, requirements):
+        return {"spec_id": "s", "product": "社区", "requirements": requirements}
+
+    def _tasks(self, rids):
+        return [_task(f"T-{rid}", [rid]) for rid in rids]
+
+    def _build(self, spec):
+        return traceability.build(spec, self._tasks([r["req_id"] for r in spec["requirements"]]),
+                                  user_source=self.WORDS, approved_source=[self.APPROVED])
+
+    def test_quote_from_approved_spec_is_approved_not_invented(self):
+        spec = self._spec([{"req_id": "R-001", "text": "运营账号发布图文笔记", "kind": "functional",
+                            "quote": "发布功能由运营账号统一发布"}])
+        report = self._build(spec)
+        self.assertEqual(report["error_count"], 0)
+        row = report["rows"][0]
+        self.assertEqual(row["source"], "approved")
+        self.assertEqual(row["source_label"], "已批准规格")
+        self.assertFalse(traceability.gate(report)["blocked"])
+        self.assertEqual(report["stats"]["approved"], 1)
+        self.assertEqual(report["stats"]["sourced"], 0)
+
+    def test_approved_only_warns_that_it_is_not_verbatim_words(self):
+        spec = self._spec([{"req_id": "R-001", "text": "点赞收藏评论", "kind": "functional",
+                            "quote": "浏览、点赞、收藏、评论"}])
+        report = self._build(spec)
+        codes = [i["code"] for i in report["issues"]]
+        self.assertIn("trace.source_approved", codes)
+        self.assertFalse(traceability.gate(report)["blocked"])
+
+    def test_quote_not_even_in_approved_spec_still_blocks(self):
+        spec = self._spec([{"req_id": "R-001", "text": "人脸识别进店", "kind": "functional",
+                            "quote": "我一进店就要刷脸"}])
+        report = self._build(spec)
+        self.assertIn("trace.invented_source", [i["code"] for i in report["issues"]])
+        self.assertTrue(traceability.gate(report)["blocked"])
+        self.assertIn("你已批准的规格里都找不到", report["issues"][0]["message"])
+
+    def test_user_words_still_win_over_approved(self):
+        spec = self._spec([{"req_id": "R-001", "text": "做一个类似小红书", "kind": "functional",
+                            "quote": "类似小红书那样的APP"}])
+        report = self._build(spec)
+        self.assertEqual(report["rows"][0]["source"], "sourced")
+        self.assertEqual(report["stats"]["approved"], 0)
+
+    def test_markdown_reports_approved_source(self):
+        spec = self._spec([{"req_id": "R-001", "text": "运营账号发布图文笔记", "kind": "functional",
+                            "quote": "发布功能由运营账号统一发布"}])
+        md = traceability.render_markdown(self._build(spec), "社区")
+        self.assertIn("出自已批准规格", md)
+        self.assertIn("另有 1 条出自你已批准的需求规格", md)
+
+    def test_without_approved_source_behaviour_is_unchanged(self):
+        spec = self._spec([{"req_id": "R-001", "text": "运营账号发布图文笔记", "kind": "functional",
+                            "quote": "发布功能由运营账号统一发布"}])
+        report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
+        self.assertIn("trace.invented_source", [i["code"] for i in report["issues"]])
+
+
 if __name__ == "__main__":
     unittest.main()

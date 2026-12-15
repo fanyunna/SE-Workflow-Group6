@@ -1262,6 +1262,15 @@
   .pick-eval td{padding:3px 8px 3px 0;vertical-align:top;border-top:1px solid var(--line)}
   .pick-verdict{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--ok-soft);color:var(--ok);white-space:nowrap}
   .pick-verdict.no{background:var(--danger-soft);color:var(--danger)}
+  .quality-panel{max-width:1120px;margin:auto;overflow-wrap:anywhere}
+  .quality-panel h2{font-size:20px;margin:0 0 12px}
+  .quality-panel .controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:16px 0}
+  .quality-panel .table-scroll{overflow:auto}
+  .quality-panel td:first-child{min-width:105px}
+  .quality-panel details{padding:10px 0;border-top:1px solid var(--line)}
+  .quality-panel summary{cursor:pointer;font-weight:600}
+  .quality-panel .bad{color:var(--danger)}
+  .quality-panel .good{color:var(--ok)}
 </style>
 </head>
 <body>
@@ -1319,7 +1328,9 @@
       <button type="button" class="tab on" data-pane="spec" aria-current="page">规格解析 <span class="n" id="nSpec"></span></button>
       <button type="button" class="tab" data-pane="tasks">任务分解 <span class="n" id="nTask"></span></button>
       <button type="button" class="tab" data-pane="plan">编排与可视化 <span class="n" id="nPlan"></span></button>
+      <button type="button" class="tab" data-pane="quality">自动化验证</button>
       <button type="button" class="tab" data-pane="runs">运行与复盘</button>
+      <button type="button" class="tab" data-pane="benchmark">基准评测</button>
       <button type="button" class="tab" data-pane="workspace" disabled>任务文件与对话</button>
     </div>
 
@@ -1406,6 +1417,27 @@
             <div class="chat-compose"><textarea id="chatInput" placeholder="向任务助手提问…（Ctrl / ⌘ + Enter 发送）"></textarea><div class="chat-compose-foot"><span class="hint" id="chatStatus">选择任务后开始对话</span><button class="primary" id="sendChatBtn" disabled>发送</button></div></div>
           </section>
         </div>
+      </div>
+      <div class="pane" id="pane-quality">
+        <section class="card quality-panel">
+          <h2>自动化验证</h2>
+          <div class="controls"><button id="qualityRefresh">刷新证据</button><button id="qualityPlan">返回编排与审查</button></div>
+          <div id="qualityReport" aria-live="polite"></div>
+        </section>
+      </div>
+      <div class="pane" id="pane-benchmark">
+        <section class="card quality-panel">
+          <h2>网页记录管理评测</h2>
+          <p>同一模型、相同需求，每组每轮最多 6 次请求。A 直接生成，B 按固定的界面和脚本任务编排生成，C 在 B 的基础上加入检查和返工。</p>
+          <p>独立浏览器测试覆盖页面启动、空白输入、新增、刷新和删除。每轮会调用在线模型，结果保存在本浏览器。</p>
+          <div class="controls">
+            <select id="benchCase" aria-label="评测案例"></select>
+            <select id="benchRepeat" aria-label="重复次数"><option value="1">每组 1 次</option><option value="3">每组 3 次</option></select>
+            <button class="primary" id="benchRun" disabled>开始三组对照</button>
+            <button id="benchStop" disabled>本组结束后停止</button>
+          </div>
+          <p id="benchStatus" role="status"></p><div id="benchResults"></div>
+        </section>
       </div>
       <div class="pane" id="pane-runs">
         <div class="card" id="projectWorkflowHistory" hidden></div>
@@ -1938,6 +1970,7 @@ function workflowMarkup(session) {
 }
 
 function showWorkflowSession(container, session) {
+  if (session.kind === "delivery" && $("#pane-quality").classList.contains("on")) renderQuality(session.state);
   container.hidden = false;
   container.innerHTML = workflowMarkup(session);
   const download = container.querySelector("[data-workflow-download]");
@@ -3489,7 +3522,10 @@ function renderSpec() {
         if (Object.keys(traceRows).length) {
           const words = fn.filter(r => (traceRows[r.req_id] || {}).source === "sourced").length;
           const docs = fn.filter(r => (traceRows[r.req_id] || {}).source === "documented").length;
-          return `功能需求 ${fn.length} 条：${words} 条能指回你的原话，${docs} 条出自你提供的文档；两者都指不回去的就是模型自己加的，编排前会被拦下`;
+          const approved = fn.filter(r => (traceRows[r.req_id] || {}).source === "approved").length;
+          const parts = [`${words} 条能指回你的原话`, `${docs} 条出自你提供的文档`];
+          if (approved) parts.push(`${approved} 条出自你已批准的需求规格`);
+          return `功能需求 ${fn.length} 条：${parts.join("，")}；都指不回去的就是模型自己加的，编排前会被拦下`;
         }
         const withQuote = fn.filter(r => (r.quote || "").trim()).length;
         return `功能需求 ${fn.length} 条，其中 ${withQuote} 条能指回你的原话；指不回去的就是模型自己加的，编排前会被拦下`;
@@ -3506,15 +3542,18 @@ function renderSpec() {
               const tr = traceRows[r.req_id] || {};
               const q = (r.quote || "").trim();
               const docTag = () => `<span class="tag" title="出自你提供的规格文档，不是亲口说过">出自文档${tr.doc_line ? " L" + tr.doc_line : ""}</span>`;
+              const approvedTag = () => `<span class="tag" title="出自你在工作流里确认过的需求规格（AI 起草、人工批准），不是逐字原话">已批准规格</span>`;
               if (q) {
                 return `<span class="src" title="${esc(q)}">「${esc(q)}」</span>` + (
                   tr.source === "documented" ? " " + docTag()
+                  : tr.source === "approved" ? " " + approvedTag()
                   : tr.source === "sourced" ? ` <span class="tag" title="在你亲口说过的话里逐字找到">你的原话</span>`
-                  : tr.source === "invented" ? ` <span class="tag blocked" title="你说过的话和你提供的文档里都找不到">引文不实</span>`
+                  : tr.source === "invented" ? ` <span class="tag blocked" title="你说过的话、你提供的文档和你已批准的规格里都找不到">引文不实</span>`
                   : "");
               }
               if ((r.kind || "functional") !== "functional") return `<span class="src">—</span>`;
               if (tr.source === "documented") return docTag();
+              if (tr.source === "approved") return approvedTag();
               return `<span class="tag pending">无出处</span>`;
             })()}</td>
             <td><span class="tag p${(r.priority || "P1")[1]}">${esc(r.priority)}</span></td>
@@ -3689,9 +3728,12 @@ async function rePlan() {
   if (state.busy || !state.tasks.length) return;
   setBusy(true);
   try {
-    const data = await api("/api/reorchestrate", {
-      spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate(),
-    });
+    const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate() };
+    if (state.project) reoPayload.project_id = state.project.id;
+    if (approvedRequirements?.id && approvedRequirements.text?.trim() === $("#specText").value.trim()) {
+      reoPayload.requirements_id = approvedRequirements.id;
+    }
+    const data = await api("/api/reorchestrate", reoPayload);
     if (!data.ok) {
       if (data.blocked) {
         // 删任务删断了覆盖：把断链清单摆到规格页。这里刻意不走 applyResult——
@@ -5032,7 +5074,7 @@ function renderExecOutput(data) {
       <span class="tt">${data.mode === "llm" ? "LLM 生成" : "离线模板"}</span>
 <span class="tt">${(data.files || []).length} 个文件</span>
       ${(data.deferred_task_ids || []).length ? `<span class="tt">${data.deferred_task_ids.length} 个任务延后</span>` : ""}
-      ${fails.length ? `<span class="tt bad">${fails.length} 个任务失败</span>` : `<span class="tt ok">全部任务成功</span>`}
+      ${fails.length ? `<span class="tt bad">${fails.length} 个任务失败</span>` : `<span class="tt">本批生成结束</span>`}
     </div>
     <div class="exec-entry-actions">
       ${!canPreview ? '<span>这次运行缺少预览编号，更新后请重新执行。</span>'
@@ -5148,6 +5190,125 @@ function updateCounts() {
   $("#nPlan").textContent = state.plan ? state.plan.batches.length + " 批次" : "";
 }
 
+function checkRows(rows) {
+  if (!rows.length) return '<p>暂无检查记录。</p>';
+  const passed = rows.filter(row => row.ok === true).length;
+  const failed = rows.filter(row => row.ok === false).length;
+  return '<p>通过 ' + passed + ' 项 · 失败 ' + failed + ' 项 · 待验证 ' + (rows.length - passed - failed) +
+    ' 项</p><div class="table-scroll"><table><thead><tr><th>检查项</th><th>结果</th><th>证据或原因</th></tr></thead><tbody>' +
+    rows.map(row => '<tr><td>' + esc(row.name) + '</td><td>' +
+      (row.ok === true ? '<b class="good">通过</b>' : row.ok === false ? '<b class="bad">失败</b>' : '待验证') +
+      '</td><td>' + esc(row.detail) + '</td></tr>').join('') + '</tbody></table></div>';
+}
+
+function renderQuality(delivery, checks = []) {
+  const criteria = (delivery?.criteria || []).map(c => ({
+    name:c.id, ok:c.verified, detail:[c.text,c.method].filter(Boolean).join(' · ')
+  }));
+  const rounds = delivery?.history || [];
+  const history = rounds.slice().reverse().map((round, index) =>
+    '<details' + (index ? '' : ' open') + '><summary>第 ' + esc(round.cycle) + ' 轮 · ' +
+    (round.issues || []).length + ' 个问题' + (round.superseded ? '（已被后续审查替代）' : '') + '</summary>' +
+    checkRows([...(round.issues || []).map(issue => ({name:issue.criterion || issue.path || '审查',ok:false,detail:issue.message})),
+      ...(round.evidence || []).map(e => ({name:e.command_id || e.criterion || e.kind,ok:e.ok,detail:e.detail || e.path}))]) + '</details>').join('');
+  $("#qualityReport").innerHTML = (delivery ? '<h3>交付验收</h3>' + checkRows(criteria) + history :
+    '<p>当前任务还没有交付审查记录。请在「编排与可视化」中选择「执行并审查」。</p>') +
+    (checks.length ? '<h3>最近一次快捷生成检查</h3>' + checkRows(checks) : '');
+}
+
+async function loadQuality() {
+  const key = workflowKey("delivery");
+  const id = localStorage.getItem(key);
+  const pid = state.project?.id;
+  $("#qualityReport").textContent = '正在读取验证记录…';
+  const [session, manifest] = await Promise.allSettled([
+    id ? api('/api/workflow-session?id=' + encodeURIComponent(id)) : null,
+    pid ? api('/api/build-file?' + new URLSearchParams({id:pid,name:'manifest.json'})) : state.execResult
+  ]);
+  if (workflowKey("delivery") !== key) return;
+  renderQuality(session.value?.state, manifest.value?.checks || []);
+  if (session.status === 'rejected') $("#qualityReport").textContent = session.reason.message;
+}
+
+$('#qualityRefresh').onclick = loadQuality;
+$('#qualityPlan').onclick = () => switchTab('plan');
+let benchActive = false;
+let benchStop = false;
+const benchKey = 'wf-record-benchmark-v1';
+
+function renderBenchmark(rows) {
+  const output = $('#benchResults');
+  if (!rows.length) { output.textContent = '尚无实测结果。'; return; }
+  const average = (values, unit) => values.length ? (values.reduce((a,b) => a+b,0) / values.length).toFixed(1) + unit : '—';
+  const groups = ['A','B','C'].map(group => {
+    const samples = rows.filter(row => row.group === group);
+    const valid = samples.filter(row => row.rounds.at(-1).every(check => check.ok !== null));
+    const startup = valid.map(row => row.rounds.at(-1)[0].ok ? 100 : 0);
+    const functional = valid.map(row => row.rounds.at(-1).slice(1,5).filter(c => c.ok).length * 25);
+    const initial = valid.map(row => row.rounds[0].slice(1,5).filter(c => c.ok).length * 25);
+    return '<tr><td>' + group + '</td><td>' + valid.length + ' / ' + samples.length + '</td><td>' +
+      average(startup,'%') + '</td><td>' + average(initial,'%') + '</td><td>' + average(functional,'%') + '</td><td>' +
+      average(samples.map(r=>r.seconds),' 秒') + '</td><td>' + average(samples.map(r=>r.calls),'') +
+      '</td><td>' + (samples.every(r=>r.tokens != null) ? average(samples.map(r=>r.tokens),'') : '未提供') + '</td></tr>';
+  });
+  output.innerHTML = '<div class="table-scroll"><table><thead><tr><th>组别</th><th>有效 / 总数</th><th>启动率</th><th>首轮功能通过率</th><th>最终功能通过率</th><th>平均耗时</th><th>平均调用</th><th>平均 Token</th></tr></thead><tbody>' +
+    groups.join('') + '</tbody></table></div><p>功能通过率按四项固定要求计分。浏览器环境不可用的样本不计入通过率。</p>' +
+    rows.slice().reverse().map(row => '<details><summary>' + esc(row.case + ' · ' + row.group + ' · ' + row.model) +
+      '</summary>' + row.rounds.map((checks,i) => '<h4>' + (i ? '返工后' : '首轮') + '</h4>' + checkRows(checks)).join('') + '</details>').join('');
+}
+
+async function loadBenchmark() {
+  if (benchActive) return;
+  const status = $('#benchStatus');
+  try {
+    const saved = JSON.parse(localStorage.getItem(benchKey) || '[]');
+    renderBenchmark(saved);
+    const config = await api('/api/benchmark');
+    if (!saved.length && config.sample?.length) renderBenchmark(config.sample);
+    const select = $('#benchCase');
+    if (!select.options.length) {
+      for (const item of config.cases) select.add(new Option(item,item));
+      select.add(new Option('全部 10 个案例','*'));
+    }
+    $('#benchRun').disabled = !config.available;
+    const sampleNotice = !saved.length && config.sample?.length ? '下表为随项目提供的单次实测样例。' : '';
+    status.textContent = sampleNotice + (config.available ? '当前模型 ' + config.model : '配置在线模型后即可开始评测。');
+  } catch (error) { status.textContent = error.message; }
+}
+
+$('#benchStop').onclick = () => { benchStop = true; };
+$('#benchRun').onclick = async () => {
+  if (benchActive) return;
+  benchActive = true;
+  benchStop = false;
+  const select = $('#benchCase');
+  const cases = select.value === '*' ? [...select.options].map(o=>o.value).filter(v=>v !== '*') : [select.value];
+  const repetitions = Number($('#benchRepeat').value);
+  const status = $('#benchStatus');
+  const results = [];
+  $('#benchRun').disabled = select.disabled = $('#benchRepeat').disabled = true;
+  $('#benchStop').disabled = false;
+  try {
+    for (const item of cases) {
+      for (let i=0; i<repetitions; i++) {
+        for (const group of ['A','B','C']) {
+          if (benchStop) { status.textContent = '已停止，已完成的结果已保留。'; return; }
+          status.textContent = item + ' · 第 ' + (i+1) + ' 轮 · ' + group + ' 组评测中…';
+          const result = await api('/api/benchmark',{case:item,group});
+          results.push(result);
+          localStorage.setItem(benchKey, JSON.stringify(results));
+          renderBenchmark(results);
+        }
+      }
+    }
+    status.textContent = '本次评测已完成。';
+  } catch (error) { status.textContent = error.message; }
+  finally {
+    benchActive = false;
+    $('#benchRun').disabled = select.disabled = $('#benchRepeat').disabled = false;
+    $('#benchStop').disabled = true;
+  }
+};
 function switchTab(name) {
   const target = document.getElementById("pane-" + name);
   if (!target) return;
@@ -5162,6 +5323,8 @@ function switchTab(name) {
   if (changed) $(".panes").scrollTop = 0;
   $("#workflowNav").classList.toggle("on", name !== "workspace");
   if (name === "runs") loadRuns();
+  if (name === "quality") loadQuality();
+  if (name === "benchmark") loadBenchmark();
 }
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }

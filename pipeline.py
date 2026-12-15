@@ -90,6 +90,7 @@ class Pipeline:
         design: Optional[Dict[str, Any]] = None,
         user_source: Optional[List[str]] = None,
         document_source: Optional[List[str]] = None,
+        approved_source: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         dcfg = dcfg or DecomposeConfig()
         ocfg = ocfg or OrchestrateConfig()
@@ -219,7 +220,7 @@ class Pipeline:
         # user_source 是用户自己的原话：没有它，门禁只能验「说到的都做到了」，
         # 验不了「说的是他想要的」。
         trace = traceability.build(spec.to_dict(), [t.to_dict() for t in tasks], user_source=user_source,
-                                   document_source=document_source)
+                                   document_source=document_source, approved_source=approved_source)
         trace_gate = traceability.gate(trace)
         for issue in trace["issues"]:
             log.push("quality", "error" if issue["level"] == "error" else "warn", issue["message"])
@@ -229,6 +230,7 @@ class Pipeline:
             f"需求追溯{'通过' if trace['ok'] else '存在断链'}：{trace['stats']['covered']}/{trace['stats']['requirements']} 条需求有任务承接，"
             f"{trace['stats']['with_criteria']} 条有验收标准，{trace['stats']['sourced']}/{trace['stats']['source_checked_count']} 条有用户原话"
             + (f"（另有 {trace['stats']['documented']} 条出自你提供的文档）" if trace["stats"].get("documented") else "")
+            + (f"（另有 {trace['stats']['approved']} 条出自已批准需求规格）" if trace["stats"].get("approved") else "")
             + ("" if trace["ok"] else f"，{trace['error_count']} 个断链需处理"),
         )
         if recorder is not None:
@@ -340,7 +342,8 @@ class Pipeline:
 
     def reorchestrate(self, payload: Dict[str, Any], ocfg: OrchestrateConfig,
                       user_source: Optional[List[str]] = None,
-                      document_source: Optional[List[str]] = None) -> Dict[str, Any]:
+                      document_source: Optional[List[str]] = None,
+                      approved_source: Optional[List[str]] = None) -> Dict[str, Any]:
         """人工审核后重排：接收前端编辑过的任务集，产出新计划与差异。"""
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
@@ -355,7 +358,7 @@ class Pipeline:
         # 真正会删断覆盖的入口。删掉某条需求唯一的承接任务后照旧冻结计划，
         # 等于让「人工审核」变成把漏做合法化的通道。
         trace = traceability.build(spec.to_dict(), [t.to_dict() for t in tasks], user_source=user_source,
-                                   document_source=document_source)
+                                   document_source=document_source, approved_source=approved_source)
         trace_gate = traceability.gate(trace)
         if trace_gate["blocked"]:
             detail = "；".join(str(item.get("message")) for item in trace_gate["reasons"][:3])
