@@ -3,6 +3,12 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 交付会话沙盒部署：按启动清单拉起真实进程，同源网关预览，卡片上「▶ 打开交付应用」
+
+- **现象**：已交付的会话只能「下载已审查的交付文件」（zip）。交付物往往不是单页，而是多服务 + 静态前端：真实交付（`83ea7295…`）是 7 个标准库 HTTP 服务 + 2 个静态页面，页面用相对路径 `/api/...` 调后端、还需按路径反代到不同服务。让用户解压、看 README、起进程、自己配反代，等于把审查通过的成果又退回手工验证。
+- **改法**：新增 `sandbox_deploy.py`：①优先读工作区 `workflow-serve.json` 启动清单（services: id/argv/routes/port_env/env；apps: id/root/title），没有就按源码推导（带 `__main__` 的 HTTPServer 模块、`re.compile` 正则/注释/文档里的 `/api` 路由、含 `index.html` 的目录）；②工作区复制到临时副本，给每个服务分配空闲端口、注入 `HOST/PORT` 拉起真实子进程并等端口就绪（沿用 `product_checks` 可执行白名单，python 补 `-X utf8` 避免 `-E` 让中文错误乱码）；③在 127.0.0.1 随机端口起同源网关：`/<app>/` 静态页面、`/api/...` 按最长字面匹配转发给对应服务，静态与 API 同源，前端相对路径 fetch 不用改；④部分服务启动失败不阻塞整体预览，如实标 `degraded` 与失败日志，全部失败才报错；停止时回收进程、网关与临时副本。`app.py` 增加 `/api/sandbox/deploy|stop|status`（只认本机请求、只对 `delivered` 交付会话）；交付卡片在下载/签收旁新增「▶ 打开交付应用」与状态行（就绪数、未就绪列表、停止预览）。
+- **验收**：新增 `tests/test_sandbox_deploy.py` 21 条（清单校验、源码推导、路由优先级、部署后静态/代理/越界拒绝、复用与停止回收、部分/全部失败、接口校验、前端契约），注册进流程层；全量测试通过。真实会话 `83ea7295…` 经 `/api/sandbox/deploy` 启动约 5–9 秒：6/7 服务就绪，`notes` 因交付物自身 `backend/notes/__init__.py` 导入 `NoteError` 失败被如实标为未就绪（对应接口 502 带日志明细）；`qa` 页、`/api/courses/c1/materials`、`POST /api/courses/c1/qa/ask` 经网关正常。无头 Edge 验证卡片按钮、弹窗地址、状态行与「停止预览」全流程且零异常。
+
 ## 2026-12 · 验收检查登记：同置测试可登记、ID 歧义自动纠正或列出选项、被拒提交回灌为反例
 
 - **现象**：T-02-S2 连续十余轮提交同一条被拒错误 `checks[0].expected 须填写与 path 对应的完整 unittest ID`，最终停在「验收参数在调用额度内未能纠正」。任务契约限定只能写 `backend/materials/**`，模型把测试写在 `backend/materials/test_upload_api.py`（测试真实存在且可跑），但 `_test_module` 只认 `tests/` 下的文件，模块前缀恒为 `None`，这条报错无论模型写什么都不可能满足。

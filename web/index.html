@@ -1745,7 +1745,11 @@ function workflowMarkup(session) {
     ? '<button type="button" class="primary" data-workflow-action="handoff">通过施工图评审后送入编排</button>'
     : (s.can_signoff
       ? '<button type="button" class="primary" data-workflow-action="signoff">签收并写回项目</button>'
-      : '<a data-workflow-download>下载已审查的交付文件</a>'))
+      : '<a data-workflow-download>下载已审查的交付文件</a>') +
+      (session.kind === "delivery"
+        // 交付物不一定要先下载解压、自己照 README 起服务：沙盒在临时副本里拉起真实进程，
+        // 再经同源网关把页面与 API 代理出来，新标签页直接点开就能用。
+        ? '<button type="button" data-workflow-preview>▶ 打开交付应用</button>' : ''))
     : escalation ? escalatePanel
     : phase === "proposal_pick" ? '<p class="hint">先在上面的方案里选一个：空着点继续，等于替你把第一个方案定了。</p>'
     : s.can_resume
@@ -1968,7 +1972,9 @@ function workflowMarkup(session) {
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
       session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') + details +
-    choiceBlock + (escalation ? controls : '<div class="idea-actions">' + controls + '</div>') +
+    choiceBlock + (escalation ? controls : '<div class="idea-actions">' + controls +
+      (session.kind === "delivery" && phase === "delivered"
+        ? '<span class="hint" data-sandbox-status role="status"></span>' : '') + '</div>') +
     '<p data-workflow-error role="status"></p></div>';
 }
 
@@ -1978,11 +1984,17 @@ function showWorkflowSession(container, session) {
   container.innerHTML = workflowMarkup(session);
   const download = container.querySelector("[data-workflow-download]");
   if (download) download.href = API_BASE + "/api/workflow-artifacts?id=" + encodeURIComponent(session.id);
+  if (session.kind === "delivery" && (session.state.phase || session.state.status) === "delivered") {
+    refreshDeliverySandbox(session, container);
+  }
   if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
   container.onclick = event => {
     // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
     const roundCard = event.target.closest(".round-card[data-round]");
     if (roundCard) { openRoundCard(roundCard, ""); return; }
+    // 交付物沙盒预览：点「▶ 打开交付应用」先拉起（或复用）沙盒，再打开同源网关地址。
+    if (event.target.closest("[data-workflow-preview]")) { openDeliverySandbox(session, container); return; }
+    if (event.target.closest("[data-sandbox-stop]")) { stopDeliverySandbox(session, container); return; }
     // 待定点「补一句」：表单就地展开。这一下不能整块重渲染——用户刚滚到这个点，
     // 重渲染会把位置弹回顶部，等于让他再找一次。
     const askBtn = event.target.closest("[data-ask-point]");
@@ -2154,6 +2166,67 @@ async function toggleWorkflow(kind, container, session, action) {
     workflowBusy[kind] = false;
   }
   if (applied && action === "resume") driveWorkflow(kind, container, session);
+}
+
+/* ---- 交付物沙盒预览：在临时副本里拉起交付应用，经同源网关打开 ---- */
+function sandboxStatusMarkup(d) {
+  const services = d.services || [];
+  const ready = services.filter(item => item.status === "running").length;
+  const notReady = services.filter(item => item.status !== "running").map(item => item.id);
+  const apps = d.apps || [];
+  return '沙盒预览运行中（' + esc(d.manifest_source || "启动清单") + '）· ' +
+    apps.length + ' 个页面 · ' + ready + '/' + services.length + ' 个服务就绪' +
+    (notReady.length ? ' · <span class="dl-sev bad">未就绪：' + esc(notReady.join("、")) + '</span>' : '') + ' · ' +
+    '<a href="' + esc(d.url) + '" target="_blank" rel="noopener">在新标签打开</a> · ' +
+    '<button type="button" data-sandbox-stop>停止预览</button>';
+}
+
+async function openDeliverySandbox(session, container) {
+  const status = container.querySelector("[data-sandbox-status]");
+  // 同步先开空白窗口：await 之后再 window.open 会被浏览器当成弹窗拦掉。
+  const popup = window.open("about:blank", "_blank");
+  if (status) status.textContent = "正在启动交付应用（复制副本、分配端口、拉起服务）…";
+  try {
+    const d = await api("/api/sandbox/deploy", {id: session.id});
+    if (popup) {
+      try { popup.opener = null; } catch (e) { /* 忽略 */ }
+      popup.location.href = d.url;
+    }
+    const host = container.querySelector("[data-sandbox-status]");
+    if (host) host.innerHTML = sandboxStatusMarkup(d);
+    logEvent("info", "sandbox", "已启动", "交付应用已在沙盒中启动：" + d.url);
+  } catch (error) {
+    if (popup) { try { popup.close(); } catch (e) { /* 忽略 */ } }
+    const host = container.querySelector("[data-sandbox-status]");
+    if (host) host.textContent = "沙盒启动失败：" + (error.message || String(error));
+    logEvent("error", "sandbox", "失败", error.message || String(error));
+  }
+}
+
+async function refreshDeliverySandbox(session, container) {
+  const host = container.querySelector("[data-sandbox-status]");
+  if (!host) return;
+  try {
+    const d = await api("/api/sandbox/status?id=" + encodeURIComponent(session.id));
+    if ((d.status === "running" || d.status === "degraded") && container.isConnected) {
+      const target = container.querySelector("[data-sandbox-status]");
+      if (target) target.innerHTML = sandboxStatusMarkup(d);
+    }
+  } catch (e) { /* 没有运行中的沙盒或查询失败：保持空态 */ }
+}
+
+async function stopDeliverySandbox(session, container) {
+  const host = container.querySelector("[data-sandbox-status]");
+  if (host) host.textContent = "正在停止预览并回收进程…";
+  try {
+    await api("/api/sandbox/stop", {id: session.id});
+    const target = container.querySelector("[data-sandbox-status]");
+    if (target) target.textContent = "已停止预览，临时副本已清理。";
+    logEvent("info", "sandbox", "已停止", "沙盒预览已停止");
+  } catch (error) {
+    const target = container.querySelector("[data-sandbox-status]");
+    if (target) target.textContent = "停止失败：" + (error.message || String(error));
+  }
 }
 
 async function driveWorkflow(kind, container, session = null, extra = null) {

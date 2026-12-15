@@ -50,6 +50,7 @@ from executor import execute as execute_plan
 import delivery_workflow
 import local_workspace
 import requirements_workflow
+import sandbox_deploy
 from idea_to_spec import (
     append_user_answer,
     apply_choice_selections,
@@ -555,8 +556,14 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         try:
-            if (path.startswith("/api/project") or path.startswith("/api/workflow-")) and not self._local_request():
+            if (path.startswith("/api/project") or path.startswith("/api/workflow-")
+                    or path.startswith("/api/sandbox")) and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/sandbox/status":
+                sid = (query.get("id") or [""])[0]
+                if not re.fullmatch(r"[0-9a-f]{32}", sid or ""):
+                    return self._json({"ok": False, "error": "工作流会话编号无效"}, 400)
+                return self._json(sandbox_deploy.status(sid))
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -758,8 +765,34 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(e)}, 400)
 
         try:
-            if (path.startswith("/api/project") or path == "/api/workflow-session") and not self._local_request():
+            if (path.startswith("/api/project") or path == "/api/workflow-session"
+                    or path.startswith("/api/sandbox")) and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/sandbox/deploy":
+                # 沙盒部署：给已交付的交付会话起临时副本 + 真实进程 + 同源网关。
+                try:
+                    sid = body.get("id")
+                    session = _read_session_for_sandbox(sid)
+                    if session.get("kind") != "delivery" or session["state"].get("status") != "delivered":
+                        return self._json({"ok": False, "error": "交付物审查通过并交付后才能启动沙盒预览"}, 409)
+                    workspace = _session_path(sid) / "workspace"
+                    if not workspace.is_dir():
+                        return self._json({"ok": False, "error": "交付物工作区不存在，无法启动沙盒预览"}, 409)
+                    return self._json(sandbox_deploy.deploy(sid, workspace))
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                except sandbox_deploy.DeployError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 409)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+            if path == "/api/sandbox/stop":
+                try:
+                    sid = body.get("id")
+                    if not isinstance(sid, str) or not re.fullmatch(r"[0-9a-f]{32}", sid):
+                        raise ValueError("工作流会话编号无效")
+                    return self._json(sandbox_deploy.stop(sid))
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/experts":
                 # 写盘接口只接受本机来源：专家库是全局的，一个跨站请求就能把
                 # 所有人的模型配置改成别的，而下次讨论会静默按新配置跑。
@@ -1305,6 +1338,15 @@ def _session_path(sid):
     if not isinstance(sid, str) or not re.fullmatch(r"[0-9a-f]{32}", sid):
         raise ValueError("工作流会话编号无效")
     return Path(PROJECTS) / "_workflow" / sid
+
+
+def _read_session_for_sandbox(sid):
+    """校验会话编号并读出会话记录；已删除项目或不存在一律按不存在处理。"""
+    path = _session_path(sid)
+    session = _read_json_file(str(path / "state.json"))
+    if not session or _project_deleted(session.get("project_id")):
+        raise FileNotFoundError(str(sid))
+    return session
 
 
 def _session_lock(sid):
@@ -2031,6 +2073,7 @@ def main() -> None:
         print("\n已停止")
     finally:
         srv.server_close()
+        sandbox_deploy.shutdown_all()
 
 
 if __name__ == "__main__":
