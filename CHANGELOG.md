@@ -3,6 +3,13 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 需求规格可人工编辑：改哪条只动哪条，追溯新增「你亲手修改」档，施工图随之作废
+
+- **现象**：流水线产出的一切都是只读的。需求规格生成后只要有一条不符合预期（措辞不准、漏了一条、多了一条），用户没有任何地方能改——只能回去改输入重跑整条流水线，讨论记录、任务分解、计划版本全丢；回到需求会话里也只能看不能动。用户原话：「现在这个项目每一块都是死的」。
+- **改法**：新增 `spec_edit.py`（纯函数）：`apply_edits(spec, edits, manual_req_ids)` 接收 `product / goal / requirements（带 req_id 为改，不带为增）/ removed / constraints / acceptance`，校验空正文、正文夹带「｜原话：」、非法 kind/priority、不存在的 req_id，返回新规格、新 Markdown、`manual` 名单与 `changes{added,changed,removed}`。`render_markdown` 把编号写进正文（`- [P1] R-002 正文｜原话：…`），`spec_parser` 新增 `REQ_ID_RE` 识别显式编号并按最大编号续号——删中间一条不再顶掉后面的编号。追溯 `traceability.build` 增加 `manual_source` 与 `manual` 档（「你亲手修改」），优先于 sourced/documented/approved，但仍过 uncovered / no_criteria 检查；`pipeline.run / reorchestrate` 透传。`/api/spec/edit` 只算规格、**不重跑流水线**，前端保存后清掉被删需求的 `source_refs`，已有任务时再走原有 `/api/reorchestrate`（同一套追溯门禁 + 新版本计划 + diff）。三个入口都接通：①入口二规格表「✎ 编辑需求」逐行编辑/删除/新增；②入口一想法草稿加 Markdown 编辑器（`/api/confirm-spec-draft` 带 `base_markdown`，后续勾选合并不会冲掉手工修改）；③需求会话卡片内「✎ 编辑规格」走 `action: "edit-spec"` → `requirements_workflow.apply_spec_edit`。已批准会话的编辑必须过审查（`_review_issues`：有验收条件、无阻断项、可解析出需求），不过就整次不保存并把原因说清；通过则更新 `draft`、`spec_version`、`user_edited`、`user_edits`，已发布到工作区的同步重写 `docs/design-spec.md`（磁盘文件被外部改过则报 `publish_error`、不覆盖）。需求正文变了以后 `design.json` 置 `stale=True`（带 `stale_reason`），`_design_approve` 拒批，施工图卡片显示「已过期 · 需重新生成」并禁用评审通过。
+- **三个判断**：①**编辑不重跑整条流水线**——只更新规格本身、保留已有任务与计划，让「改一条措辞」的代价从「整链重来」降到「一次重排」；②**编号必须稳定**——编号写进 Markdown 并被解析器认回来，否则删一条会让后面所有需求错位，任务的 `source_refs` 会指到别的需求上，追溯就假了；③**来源判定要认人**——亲手改过的条目记「你亲手修改」，没改的仍按原话/文档逐字核验，新增需求也仍须有任务承接（门禁不放水，断链时在规格页横幅给出「按当前规格重新分解任务」）。
+- **验收**：新增 `tests/test_spec_edit.py` 33 条（编辑/删除/新增/编号与 roundtrip/各类校验错误/追溯 manual 与统计/流水线透传/接口/会话编辑的审查拒绝与工作区写回及外部改动冲突/施工图 stale 与拒批/前端契约），注册进流程层；全量测试通过。重启服务（pid 4560）后接口冒烟：`/api/run` 起两条需求 → `/api/spec/edit` 改 R-001 并新增 R-003 → `manual=[R-001,R-003]`、正文含稳定编号；`/api/reorchestrate` 的追溯 `rows` 中 R-001/R-003 出处为 `manual`、`stats.manual=2`，R-003 无任务承接被门禁拦下（1 处断链，如实报「R-003…没有任何任务承接」）；改不存在的 R-999 返回 400；删除 R-002 生效；`/api/confirm-spec-draft` 接受手工正文。
+
 ## 2026-12 · 交付会话沙盒部署：按启动清单拉起真实进程，同源网关预览，卡片上「▶ 打开交付应用」
 
 - **现象**：已交付的会话只能「下载已审查的交付文件」（zip）。交付物往往不是单页，而是多服务 + 静态前端：真实交付（`83ea7295…`）是 7 个标准库 HTTP 服务 + 2 个静态页面，页面用相对路径 `/api/...` 调后端、还需按路径反代到不同服务。让用户解压、看 README、起进程、自己配反代，等于把审查通过的成果又退回手工验证。

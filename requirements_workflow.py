@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import re
 
@@ -188,6 +189,44 @@ def choose_proposal(state, name):
     # 下游才能用冻结清单复核「交付的到底是不是审批过的那一版」。
     state["spec_version"] = discussion_obs.spec_fingerprint(state["draft"])
     state["phase"] = "approved"
+
+
+def apply_spec_edit(state, draft):
+    """用户手工修改需求规格草稿（Markdown 原文）。
+
+    返回 {"issues", "phase"}：
+    - 内容为空、解析不出任何需求条目 → ValueError（不保存）；
+    - 已批准（approved）的会话改完仍要过确定性审查，不合格就拒绝保存并列出问题，
+      保证「已批准」这个状态永远对应一份合格规格；通过则更新 draft 与 spec_version，
+      下游写回的工作区文件、施工图的指纹核对都按新正文重新算；
+    - 还没批准的阶段（proposal_pick 等）允许保存，问题写进 feedback 供界面提示。
+    """
+    text = str(draft or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise ValueError("规格内容不能为空")
+    if len(text) > 100_000:
+        raise ValueError("规格内容过长（最多 100000 字）")
+    parsed = parse_spec(text)
+    if not parsed.requirements:
+        raise ValueError("规格里没有解析出需求条目，请保留「## 功能模块 / ### 模块名 / - 需求」结构")
+    issues = _review_issues(text)
+    phase = state.get("phase")
+    if phase == "approved" and issues:
+        raise ValueError("这次修改没有保存：规格还不满足审查要求——" + "；".join(issues))
+    before = str(state.get("draft") or "")
+    state.setdefault("user_edits", []).append({
+        "phase": phase, "before_chars": len(before), "after_chars": len(text),
+        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+    })
+    state["draft"] = text
+    state["user_edited"] = True
+    state["user_edited_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    if phase == "approved":
+        state["spec_version"] = discussion_obs.spec_fingerprint(text)
+        state["feedback"] = []
+    else:
+        state["feedback"] = issues
+    return {"issues": issues, "phase": phase}
 
 
 def advance(state, client=None, answer=""):

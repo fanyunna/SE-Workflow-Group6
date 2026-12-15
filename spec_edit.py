@@ -1,0 +1,295 @@
+"""需求规格的人工编辑：把用户在页面上改的内容落到结构化规格上，并渲染回 Markdown。
+
+为什么要有这一层：原来工作流是一条单向流水线——规格、任务、计划都是只读产物，
+用户发现某条需求写歪了、漏了、多了，只能回到最前面的输入框重跑整条链，
+连没问题的部分也一起换掉。这里提供「改哪条只动哪条」的落点：
+
+- 需求行可以改（正文 / 模块 / 优先级 / 类型 / 原话）、删除、新增；编号保持稳定，
+  新增的接在最大编号之后，不会因为删掉一条就把后面所有需求号顶掉；
+- 用户亲手改过或新增的需求记进 `manual`（追溯里单记一档 `manual`，显示为
+  「你亲手修改」）：它不是用户当初输入里的原话，也不是文档引文，而是人明确
+  改成了这样——追溯门禁不该拿旧原话去判它「引文不实」，也不该再要求它逐字
+  对得上旧输入。没改过的条目原样保留原来的出处档位；
+- 改完的规格会重新渲染成模板格式的 Markdown，写回输入框（导出、刷新、后续
+  重新分解都读这一份），保证「页面看到的」和「存下来的」是同一份东西。
+
+只做纯数据变换，不碰磁盘、不调模型；接口层在 app.py，门禁在 traceability.py。
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import re
+from typing import Any, Dict, Iterable, List, Optional
+
+KINDS = ("functional", "non_functional", "constraint", "acceptance")
+PRIORITIES = ("P0", "P1", "P2")
+MAX_REQUIREMENTS = 500
+MAX_TEXT = 2000
+MAX_QUOTE = 300
+MAX_MODULE = 60
+MAX_PRODUCT = 80
+MAX_GOAL = 1000
+MAX_LIST_ITEMS = 50
+REQ_ID_RE = re.compile(r"^R-(\d+)$")
+VAGUE_RE = re.compile(
+    r"(等等|等$|之类|等相关|TBD|tbd|TODO|todo|待定|待确认|待补充|视情况|后续再议|另行说明)"
+)
+
+
+def _oneline(value: Any) -> str:
+    """压成单行：Markdown 里一个换行就是一个新条目或新标题，需求正文里不能带。"""
+    text = re.sub(r"[ \t]*[\r\n]+[ \t]*", " ", str(value or ""))
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
+def _bounded(value: Any, limit: int, label: str) -> str:
+    text = _oneline(value)
+    if len(text) > limit:
+        raise ValueError(f"{label}过长（最多 {limit} 字，当前 {len(text)} 字）")
+    return text
+
+
+def _req_line(req: Dict[str, Any]) -> str:
+    # 带上原编号：删改一条不会顶掉后面的需求号，任务对需求的引用保持对得上。
+    rid = str(req.get("req_id") or "").strip()
+    prefix = f"{rid} " if rid else ""
+    line = f"- [{req.get('priority') or 'P1'}] {prefix}{req.get('text') or ''}"
+    quote = str(req.get("quote") or "").strip()
+    if quote:
+        line += f"｜原话：{quote}"
+    return line
+
+
+def render_markdown(spec: Dict[str, Any]) -> str:
+    """把结构化规格渲染回模板格式的 Markdown（spec_parser 能再解析出同样的需求）。"""
+    spec = spec or {}
+    requirements = spec.get("requirements") or []
+    lines: List[str] = [
+        f"# 产品：{_oneline(spec.get('product')) or '未命名产品'}",
+        "",
+        "## 任务目标",
+        _oneline(spec.get("goal")) or "（未填写）",
+        "",
+        "## 功能模块",
+    ]
+    functional = [r for r in requirements if (r.get("kind") or "functional") == "functional"]
+    module_names: List[str] = []
+    for module in spec.get("modules") or []:
+        name = str(module.get("name") or "").strip()
+        if name and name not in module_names and any(r.get("module") == name for r in functional):
+            module_names.append(name)
+    for req in functional:
+        name = str(req.get("module") or "通用").strip() or "通用"
+        if name not in module_names:
+            module_names.append(name)
+    if module_names:
+        for name in module_names:
+            lines.extend(["", f"### {name}"])
+            lines.extend(_req_line(r) for r in functional if (str(r.get("module") or "通用").strip() or "通用") == name)
+    else:
+        lines.extend(["", "### 待补充功能", "", "（暂未填写功能需求）"])
+
+    non_functional = [r for r in requirements if (r.get("kind") or "functional") == "non_functional"]
+    lines.extend(["", "## 非功能要求"])
+    lines.extend(_req_line(r) for r in non_functional)
+
+    lines.extend(["", "## 约束"])
+    lines.extend(f"- {_oneline(c)}" for c in (spec.get("constraints") or []) if _oneline(c))
+    lines.extend(_req_line(r) for r in requirements if r.get("kind") == "constraint")
+
+    lines.extend(["", "## 验收条件"])
+    lines.extend(f"- {_oneline(a)}" for a in (spec.get("acceptance") or []) if _oneline(a))
+    lines.extend(_req_line(r) for r in requirements if r.get("kind") == "acceptance")
+    return "\n".join(lines).strip() + "\n"
+
+
+def _renumber_modules(data: Dict[str, Any]) -> None:
+    """按功能需求里实际出现的模块重建 modules 列表，保证 requirement_ids 与需求一致。"""
+    old_order: List[str] = []
+    summaries: Dict[str, str] = {}
+    for module in data.get("modules") or []:
+        name = str(module.get("name") or "").strip()
+        if name:
+            summaries.setdefault(name, str(module.get("summary") or ""))
+            if name not in old_order:
+                old_order.append(name)
+    names = [name for name in old_order
+             if any((r.get("kind") or "functional") == "functional" and r.get("module") == name
+                    for r in data.get("requirements") or [])]
+    for req in data.get("requirements") or []:
+        name = req.get("module") or "通用"
+        if (req.get("kind") or "functional") == "functional" and name not in names:
+            names.append(name)
+    data["modules"] = [
+        {
+            "module_id": f"M{i:02d}",
+            "name": name,
+            "summary": summaries.get(name, ""),
+            "requirement_ids": [r["req_id"] for r in data.get("requirements") or []
+                                if (r.get("kind") or "functional") == "functional" and r.get("module") == name],
+        }
+        for i, name in enumerate(names, 1)
+    ]
+
+
+def _questions(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """与 spec_parser._build_questions 同一套判据，但用编辑后的稳定编号。"""
+    questions: List[Dict[str, Any]] = []
+
+    def add(target: str, question: str, severity: str = "normal") -> None:
+        questions.append({"q_id": f"Q-{len(questions) + 1:02d}", "target": target,
+                          "question": question, "severity": severity})
+
+    if not data.get("goal"):
+        add("任务目标", "规格里没有写任务目标，任务分解缺少优先级依据，请补充一句话目标。", "blocking")
+    if not data.get("requirements"):
+        add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 功能模块 / ### 模块名 / - 需求」结构。", "blocking")
+    for module in data.get("modules") or []:
+        if not module.get("requirement_ids"):
+            add(module.get("name") or "模块", f"模块「{module.get('name') or ''}」下没有具体需求条目，本期是否包含该模块？")
+    if not data.get("acceptance"):
+        add("验收条件", "没有验收条件，任务级验收标准只能按通用规则生成，建议补充整体验收口径。")
+    if not data.get("constraints"):
+        add("约束", "没有技术约束，默认按通用 Web 技术栈排期。")
+    for req in data.get("requirements") or []:
+        if VAGUE_RE.search(req.get("text") or ""):
+            add(req["req_id"], f"需求「{(req.get('text') or '')[:24]}…」表述含“等/待定/TODO”类未闭合措辞，请确认边界。")
+    return questions
+
+
+def _next_req_id(existing: Iterable[str]) -> str:
+    numbers = [int(m.group(1)) for m in (REQ_ID_RE.match(str(rid or "")) for rid in existing) if m]
+    used = {str(rid) for rid in existing}
+    n = max(numbers, default=0) + 1
+    while f"R-{n:03d}" in used:
+        n += 1
+    return f"R-{n:03d}"
+
+
+def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
+                manual_req_ids: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    """把编辑落到规格上，返回新规格 + Markdown + 摘要。
+
+    edits 字段均可选：
+      product / goal：整段改写；
+      requirements：[{req_id?, text, module?, priority?, kind?, quote?}] —— 带 req_id 是改已有，
+        不带是新增（自动分配新编号）；没列出的已有条目保持不变；
+      removed：[req_id] 要删掉的需求；
+      constraints / acceptance：整张列表替换（传 [] 表示清空）。
+    返回 {"spec", "spec_text", "manual", "changes": {"added", "changed", "removed"}}。
+    """
+    if not isinstance(spec, dict) or not isinstance(edits, dict):
+        raise ValueError("缺少规格或编辑内容")
+    data = copy.deepcopy(spec)
+    requirements: List[Dict[str, Any]] = [dict(r) for r in (data.get("requirements") or []) if isinstance(r, dict)]
+    by_id: Dict[str, Dict[str, Any]] = {str(r.get("req_id") or ""): r for r in requirements if r.get("req_id")}
+
+    product = data.get("product")
+    if "product" in edits and edits.get("product") is not None:
+        product = _bounded(edits.get("product"), MAX_PRODUCT, "产品名")
+        if not product:
+            raise ValueError("产品名不能为空")
+        data["product"] = product
+    if "goal" in edits and edits.get("goal") is not None:
+        data["goal"] = _bounded(edits.get("goal"), MAX_GOAL, "项目目标")
+
+    removed_raw = edits.get("removed") or []
+    if not isinstance(removed_raw, list):
+        raise ValueError("removed 应为需求编号列表")
+    removed = [str(x).strip() for x in removed_raw if str(x).strip() in by_id]
+    removed_set = set(removed)
+    if removed_set:
+        requirements = [r for r in requirements if str(r.get("req_id")) not in removed_set]
+
+    manual: List[str] = []
+    for rid in manual_req_ids or []:
+        rid = str(rid or "").strip()
+        if rid in by_id and rid not in removed_set and rid not in manual:
+            manual.append(rid)
+
+    raw_items = edits.get("requirements")
+    changed: List[str] = []
+    added: List[str] = []
+    if raw_items is not None:
+        if not isinstance(raw_items, list):
+            raise ValueError("requirements 应为列表")
+        if len(raw_items) + len(requirements) > MAX_REQUIREMENTS:
+            raise ValueError(f"需求条目过多（最多 {MAX_REQUIREMENTS} 条）")
+        for item in raw_items:
+            if not isinstance(item, dict):
+                raise ValueError("需求条目格式无效")
+            rid = str(item.get("req_id") or "").strip()
+            if rid in removed_set:
+                raise ValueError(f"{rid} 在删除列表里，不能再修改")
+            if rid and rid not in by_id:
+                raise ValueError(f"要修改的需求 {rid} 不存在（可能已被删除）")
+            text = _bounded(item.get("text"), MAX_TEXT, "需求正文")
+            if not text:
+                raise ValueError("需求正文不能为空")
+            if re.search(r"[｜|]\s*原话\s*[:：]", text):
+                raise ValueError("需求正文里不能包含「｜原话：」，那是出处标注的语法")
+            kind = str(item.get("kind") or (by_id.get(rid) or {}).get("kind") or "functional").strip()
+            if kind not in KINDS:
+                raise ValueError("需求类型只能是 functional / non_functional / constraint / acceptance")
+            priority = str(item.get("priority") or (by_id.get(rid) or {}).get("priority") or "P1").strip().upper()
+            if priority not in PRIORITIES:
+                raise ValueError("优先级只能是 P0 / P1 / P2")
+            module = _bounded(item.get("module", (by_id.get(rid) or {}).get("module")), MAX_MODULE, "模块名") or "通用"
+            if "quote" in item and item.get("quote") is not None:
+                quote = _bounded(item.get("quote"), MAX_QUOTE, "原话")
+            else:
+                quote = str((by_id.get(rid) or {}).get("quote") or "").strip()
+            if len(quote) > MAX_QUOTE:
+                raise ValueError(f"原话过长（最多 {MAX_QUOTE} 字）")
+            if rid:
+                current = by_id[rid]
+                before = {key: str(current.get(key) or "") for key in ("text", "module", "kind", "priority", "quote")}
+                after = {"text": text, "module": module, "kind": kind, "priority": priority, "quote": quote}
+                if before != after:
+                    current.update(after)
+                    changed.append(rid)
+                    if rid not in manual:
+                        manual.append(rid)
+            else:
+                if len(requirements) >= MAX_REQUIREMENTS:
+                    raise ValueError(f"需求条目过多（最多 {MAX_REQUIREMENTS} 条）")
+                new_id = _next_req_id(list(by_id) + added)
+                new_req = {
+                    "req_id": new_id, "text": text, "module": module, "kind": kind,
+                    "priority": priority, "section": "人工补充", "line": 0, "quote": quote,
+                }
+                requirements.append(new_req)
+                by_id[new_id] = new_req
+                added.append(new_id)
+                manual.append(new_id)
+
+    for field, limit in (("constraints", 300), ("acceptance", 300)):
+        if field in edits and edits.get(field) is not None:
+            values = edits.get(field)
+            if not isinstance(values, list):
+                raise ValueError(f"{field} 应为字符串列表")
+            cleaned = []
+            for item in values:
+                text = _bounded(item, limit, "约束/验收条件")
+                if text:
+                    cleaned.append(text)
+            if len(cleaned) > MAX_LIST_ITEMS:
+                raise ValueError(f"条目过多（最多 {MAX_LIST_ITEMS} 条）")
+            data[field] = cleaned
+
+    manual = [rid for rid in manual if rid in {str(r.get("req_id")) for r in requirements}]
+    data["requirements"] = requirements
+    _renumber_modules(data)
+    data["questions"] = _questions(data)
+    markdown = render_markdown(data)
+    data["source_format"] = "markdown"
+    data["raw_chars"] = len(markdown)
+    data["spec_id"] = "SPEC-" + hashlib.md5(
+        (str(data.get("product") or "") + "|" + markdown).encode("utf-8")).hexdigest()[:8].upper()
+    return {
+        "spec": data,
+        "spec_text": markdown,
+        "manual": manual,
+        "changes": {"added": added, "changed": changed, "removed": removed},
+    }

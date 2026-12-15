@@ -49,6 +49,9 @@ PRIORITY_RE = re.compile(r"^\s*[\[（(]\s*(P[0-2])\s*[\]）)]\s*|^\s*(P[0-2])\s*
 # 需求行尾的出处标注：`- [P0] 手机号登录｜原话：能用手机号登录就行`。
 # 用全角竖线而不是半角 `|`，否则会和表格分隔符打架。
 QUOTE_RE = re.compile(r"\s*[｜|]{1}\s*原话\s*[:：]\s*(.+?)\s*$")
+# 需求行首显式编号：`- [P1] R-003 支持导出 PDF`。人工编辑过的规格会带上原编号，
+# 这样删掉中间一条需求不会把后面的编号整体前移，任务里的需求引用不会跟着错位。
+REQ_ID_RE = re.compile(r"^(R-\d{3,})\s+(.+)$")
 BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)、])\s+(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 # 不用 # 的中文章节标题：「一、项目目标」「二．功能模块」
@@ -277,7 +280,15 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         if not body_clean:
             return
         req_seq += 1
-        rid = f"R-{req_seq:03d}"
+        explicit = REQ_ID_RE.match(body_clean)
+        if explicit:
+            rid = explicit.group(1)
+            body_clean = _clean(explicit.group(2))
+            if not body_clean:
+                return
+            req_seq = max(req_seq, int(rid[2:]))
+        else:
+            rid = f"R-{req_seq:03d}"
         reqs.append(
             Requirement(
                 req_id=rid,

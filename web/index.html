@@ -1368,6 +1368,11 @@
               <div class="idea-questions" id="ideaQuestions" hidden></div>
               <div class="idea-actions"><span class="idea-status">选项变化后，规格摘要会自动更新。</span></div>
               <div class="idea-preview" id="ideaDraftPreview"></div>
+              <div class="idea-actions"><button type="button" class="ghost" id="editIdeaDraftBtn">✎ 编辑草稿正文</button><span class="hint">不满意可以直接改 Markdown，保存后会重新解析并更新摘要</span></div>
+              <div id="ideaDraftEditor" hidden>
+                <textarea id="ideaDraftText" rows="14" style="width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace" placeholder="# 产品：…&#10;## 任务目标&#10;…&#10;## 功能模块&#10;### 模块名&#10;- [P0] 需求正文｜原话：…"></textarea>
+                <div class="idea-actions"><button type="button" class="primary" id="ideaDraftSaveBtn">保存并重新解析</button><button type="button" id="ideaDraftCancelBtn">取消</button><span class="hint" id="ideaDraftEditStatus" role="status"></span></div>
+              </div>
               <div class="idea-confirm"><label><input id="ideaConfirmCheck" type="checkbox">我已检查并确认草稿内容</label><button class="primary" id="ideaRunBtn" type="button" disabled>确认后进入任务分解</button></div>
             </div>
           </div>
@@ -1550,6 +1555,14 @@ let approvedRequirements = null;
 // draft（AI 起草、用户点确认的草稿）/ ""（未知，老存档）。后端按它决定这份规格能
 // 不能当「用户提供的文档」给需求作出处——draft 不能，草稿里的「｜原话」是模型补的。
 let specOrigin = "";
+// 需求规格的人工编辑：编辑态开关 + 用户亲手改过/新增的需求编号。
+// 后端追溯把这些编号单记一档「你亲手修改」——不再拿旧原话判它们引文不实。
+let specEditing = false;
+let specManual = [];
+// 待确认规格草稿（想法页）的手工编辑态。
+let ideaDraftEditing = false;
+// 需求会话卡片里「需求规格（效果图）」的手工编辑态：session id → 编辑中的正文。
+const workflowSpecEdit = {};
 
 function workflowKey(kind) {
   return "se-workflow-session:" + (state.project?.id || "default") + ":" + kind;
@@ -1864,12 +1877,26 @@ function workflowMarkup(session) {
       body: '<ul class="wf-list">' + s.feedback.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>',
     });
     // 标题别写死"评审通过"：审查还没结束就挂这句话，等于替审查先下了结论。
-    if (s.draft) cards.push({
-      slug: "draft", open: terminal,
-      title: "需求规格（效果图" + (terminal ? " · 评审通过" : " · 待审查") + "）",
-      meta: s.draft.length + " 字",
-      body: '<pre class="wf-pre">' + esc(s.draft) + '</pre>',
-    });
+    if (s.draft) {
+      const draftEditing = !!workflowSpecEdit[session.id];
+      const draftBody = draftEditing
+        ? '<textarea data-spec-draft-input rows="18" style="width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace" placeholder="按模板保留 # 产品 / ## 功能模块 / ### 模块名 / - 需求">' +
+            esc(workflowSpecEdit[session.id]) + '</textarea>' +
+          '<div class="idea-actions"><button type="button" class="primary" data-workflow-action="spec-edit-save">保存修改</button>' +
+          '<button type="button" data-workflow-action="spec-edit-cancel">取消</button></div>' +
+          '<p class="hint" data-spec-edit-error role="status"></p>'
+        : '<pre class="wf-pre">' + esc(s.draft) + '</pre>' +
+          '<div class="idea-actions"><button type="button" class="ghost" data-workflow-action="spec-edit-open">✎ 编辑规格</button>' +
+          '<span class="hint">' + (terminal
+            ? '改完会更新规格版本；已生成的施工图随即作废，需重新生成并通过评审'
+            : '直接改 Markdown 正文，保存后按同一套审查规则校验') + '</span></div>';
+      cards.push({
+        slug: "draft", open: terminal || draftEditing,
+        title: "需求规格（效果图" + (terminal ? " · 评审通过" : " · 待审查") + (s.user_edited ? " · 已人工修改" : "") + "）",
+        meta: s.draft.length + " 字",
+        body: draftBody,
+      });
+    }
 
     // 交锋轮次在档案页也摊成卡片网格（与想法页同一套长相）：一轮一张，
     // 整轮论据放进 <template> 跟着卡片走，点开才塞进弹层——档案页篇幅本来就长，
@@ -1978,6 +2005,27 @@ function workflowMarkup(session) {
     '<p data-workflow-error role="status"></p></div>';
 }
 
+async function saveWorkflowSpecEdit(session, container) {
+  const box = container.querySelector("[data-spec-draft-input]");
+  const err = container.querySelector("[data-spec-edit-error]");
+  const draft = ((box && box.value) || "").replace(/\r\n/g, "\n").trim();
+  if (!draft) { if (err) err.textContent = "规格内容不能为空"; return; }
+  if (workflowBusy.requirements) return;
+  workflowBusy.requirements = true;
+  if (err) err.textContent = "正在保存并重新审查…";
+  try {
+    const updated = await api("/api/workflow-session", {id: session.id, revision: session.revision, action: "edit-spec", draft});
+    delete workflowSpecEdit[session.id];
+    if (updated.stale) { if (err) err.textContent = "会话已被更新，请刷新后重试"; return; }
+    showWorkflowSession(container, updated);
+    logEvent("info", "review", "编辑规格", "已手工修改需求规格，版本与下游校验已更新");
+  } catch (e) {
+    if (err) err.textContent = e.message || String(e);
+  } finally {
+    workflowBusy.requirements = false;
+  }
+}
+
 function showWorkflowSession(container, session) {
   if (session.kind === "delivery" && $("#pane-quality").classList.contains("on")) renderQuality(session.state);
   container.hidden = false;
@@ -2035,6 +2083,19 @@ function showWorkflowSession(container, session) {
       return;
     }
     const action = event.target.closest("[data-workflow-action]")?.dataset.workflowAction;
+    if (action === "spec-edit-open") {
+      workflowSpecEdit[session.id] = session.state.draft || "";
+      container.innerHTML = workflowMarkup(session);
+      if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
+      return;
+    }
+    if (action === "spec-edit-cancel") {
+      delete workflowSpecEdit[session.id];
+      container.innerHTML = workflowMarkup(session);
+      if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
+      return;
+    }
+    if (action === "spec-edit-save") { saveWorkflowSpecEdit(session, container); return; }
     if (action === "handoff") {
       // 第二道门在前端也拦一次：不是不信任服务端，而是别让人点完才看到一句报错。
       const design = designStates[session.id];
@@ -2047,6 +2108,7 @@ function showWorkflowSession(container, session) {
       }
       approvedRequirements = {id:session.id, text:session.state.draft.trim()};
       specOrigin = "draft";
+      specManual = [];
       $("#specText").value = session.state.draft;
       setEntryMode("spec");
       run();
@@ -2087,7 +2149,7 @@ async function loadDesign(sid, container) {
 }
 
 function designMarkup(design) {
-  const phaseLabel = { draft: "有阻断项 · 不可施工", review: "待评审", approved: "评审通过" };
+  const phaseLabel = { draft: "有阻断项 · 不可施工", review: "待评审", approved: "评审通过", stale: "已过期 · 需重新生成" };
   if (!design) {
     return '<p class="hint">还没有设计规格（施工图）。需求规格说明「做成什么样」，施工图说明「怎么搭」——' +
       '模块接口、数据模型、任务级验收映射都要在这里定，编排器才有依据拆任务。</p>' +
@@ -2095,8 +2157,10 @@ function designMarkup(design) {
   }
   const audit = design.audit || {};
   const stats = audit.coverage || {};
+  const stale = design.phase === "stale";
   const badge = '<span class="dp-state ' + (design.phase === "approved" ? "agreed" : design.phase === "draft" ? "open" : "deferred") + '">' +
     esc(phaseLabel[design.phase] || design.phase) + '</span>';
+  const staleHint = stale ? '<p class="hint">' + esc(design.stale_reason || "需求规格已修改，旧施工图作废，请重新生成并通过评审后再送入编排") + '</p>' : '';
   const blocking = (audit.blocking || []).length
     ? '<ul class="design-issues">' + audit.blocking.map(i => '<li><b>阻断</b>　' + esc(i.detail) + '</li>').join("") + '</ul>' : '';
   const warnings = (audit.warnings || []).length
@@ -2106,13 +2170,14 @@ function designMarkup(design) {
   const mode = design.mode === "template" ? "离线骨架（未调用模型）" : "模型生成";
   const fallback = design.fallback ? '<p class="hint">模型生成失败，已退回骨架：' + esc(design.fallback) + '</p>' : '';
   const exportBtn = '<button type="button" data-design-export>导出施工图（Markdown）</button>';
+  const canApprove = audit.ok && !stale;
   const actions = design.phase === "approved"
     ? exportBtn + '<button type="button" data-workflow-action="design-generate">重新生成</button>'
     : exportBtn + '<button type="button" data-workflow-action="design-generate">重新生成</button>' +
-      '<button type="button" class="primary" data-workflow-action="design-approve"' + (audit.ok ? '' : ' disabled') + '>评审通过</button>' +
-      '<input type="text" data-design-note placeholder="评审意见（可选）" style="flex:1;min-width:160px">';
+      '<button type="button" class="primary" data-workflow-action="design-approve"' + (canApprove ? '' : ' disabled') + '>评审通过</button>' +
+      (canApprove ? '<input type="text" data-design-note placeholder="评审意见（可选）" style="flex:1;min-width:160px">' : '');
   return '<p><b>设计规格（施工图）</b>　' + badge + '　<span class="hint">' + esc(mode) + ' · ' + esc(cover) + '</span></p>' +
-    fallback + blocking + warnings +
+    staleHint + fallback + blocking + warnings +
     (design.note ? '<p class="hint">评审意见：' + esc(design.note) + '</p>' : '') +
     '<details><summary>查看施工图</summary><pre style="white-space:pre-wrap">' + esc(design.markdown || "") + '</pre></details>' +
     '<div class="idea-actions">' + actions + '</div>';
@@ -2602,6 +2667,7 @@ async function loadExample(file) {
   const data = await api("/api/example?file=" + encodeURIComponent(file));
   setEntryMode("spec");
   specOrigin = "example";
+  specManual = [];
   $("#specText").value = data.text;
   document.querySelectorAll("#exampleChips .chip").forEach(c => c.classList.toggle("on", c.dataset.file === file));
 }
@@ -2623,6 +2689,7 @@ async function run(requireCompleteSpec = false) {
     if (requireCompleteSpec) payload.require_complete_spec = true;
     if (state.project) payload.project_id = state.project.id;
     if (approvedRequirements?.text === text) payload.requirements_id = approvedRequirements.id;
+    if (specManual.length) payload.manual_req_ids = specManual.slice();
     logEvent("info", "input", "提交", "规格已提交，等待解析");
     const data = await api("/api/run", payload);
     if (!data.ok) {
@@ -2677,6 +2744,8 @@ function readOrchestrate() {
 
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
+  // 手工改过的需求编号只保留还在规格里的（重跑后编号就算对不上也不会误放行）。
+  specManual = specManual.filter(id => ((data.spec && data.spec.requirements) || []).some(r => r.req_id === id));
   state.traceGate = data.trace_gate || null;
   state.traceReport = data.traceability || null;
   if (!keepTab) { state.impactReqId = null; state.failIds = []; state.doneIds = []; state.replanCount = 0; }
@@ -3524,6 +3593,65 @@ function renderIdeaPreview(spec) {
     (features || "<div class=\"preview-empty\">还没有识别到功能需求，请补充描述后重新生成。</div>") + constraints;
 }
 
+function openIdeaDraftEditor() {
+  const box = $("#ideaDraftText");
+  if (!box) return;
+  box.value = ideaDraftCurrent || ideaDraftBase || "";
+  ideaDraftEditing = true;
+  $("#ideaDraftEditor").hidden = false;
+  $("#ideaDraftPreview").hidden = true;
+  $("#editIdeaDraftBtn").hidden = true;
+  $("#ideaConfirmCheck").checked = false;
+  $("#ideaConfirmCheck").disabled = true;
+  $("#ideaRunBtn").disabled = true;
+  $("#ideaDraftEditStatus").textContent = "";
+  box.focus();
+}
+
+function closeIdeaDraftEditor() {
+  ideaDraftEditing = false;
+  $("#ideaDraftEditor").hidden = true;
+  $("#ideaDraftPreview").hidden = false;
+  $("#editIdeaDraftBtn").hidden = false;
+  const hasDraft = Boolean(ideaDraftCurrent || ideaDraftBase);
+  $("#ideaConfirmCheck").disabled = !hasDraft;
+}
+
+async function saveIdeaDraftEdit() {
+  const status = $("#ideaDraftEditStatus");
+  const text = ($("#ideaDraftText").value || "").replace(/\r\n/g, "\n").trim();
+  if (!text) { if (status) status.textContent = "草稿不能为空。"; return; }
+  if (status) status.textContent = "正在重新解析…";
+  try {
+    // 复用现有的「选项 → 规格」接口：空选项不会增删任何内容，只做解析与阻断项检查。
+    const data = await api("/api/confirm-spec-draft", {
+      idea: ($("#ideaText").value || "").trim() || "（用户直接编辑草稿）",
+      base_markdown: text,
+      selections: {},
+      choice_questions: ideaChoices,
+    });
+    ideaDraftCurrent = data.draft_markdown || text;
+    // 之后的选项勾选是在你改过的这一版上继续合并，而不是回到模型原稿把你改的冲掉。
+    ideaDraftBase = ideaDraftCurrent;
+    ideaDraftPreviewData = data.preview || null;
+    $("#ideaDraftPreview").innerHTML = renderIdeaPreview(ideaDraftPreviewData);
+    ideaDraftEditing = false;
+    $("#ideaDraftEditor").hidden = true;
+    $("#ideaDraftPreview").hidden = false;
+    $("#editIdeaDraftBtn").hidden = false;
+    $("#ideaConfirmCheck").checked = false;
+    $("#ideaConfirmCheck").disabled = false;
+    $("#ideaRunBtn").disabled = true;
+    if (status) status.textContent = data.can_confirm
+      ? "已保存并重新解析。"
+      : "已保存，但仍有阻断项：" + (data.blocking_questions || []).map(q => q.question).join("；");
+    scheduleEntrySave();
+    logEvent("info", "review", "编辑草稿", "已手工修改规格草稿并重新解析");
+  } catch (e) {
+    if (status) status.textContent = "保存失败：" + (e.message || String(e));
+  }
+}
+
 function confirmIdeaDraft() {
   if (!$("#ideaConfirmCheck").checked) return;
   const draft = ideaDraftCurrent.trim();
@@ -3533,6 +3661,7 @@ function confirmIdeaDraft() {
     recordDecision(ideaSelectedProposal, "确认", (decisionOf(ideaDiscussionData, ideaSelectedProposal) || {}).reason || "");
   }
   specOrigin = "draft";
+  specManual = [];
   $("#specText").value = draft;
   setEntryMode("spec");
   scheduleEntrySave();
@@ -3560,11 +3689,110 @@ function pushHistory(data) {
     : `<div>再跑一个不同产品，即可验证通用性</div>`);
 }
 
+/* ---------------- 需求规格编辑 ----------------
+   原来规格表只能看：AI 写成什么样就是什么样，想改一条只能回输入框重跑整条链。
+   这里让每一行需求都可以改正文/模块/类型/原话/优先级、可删可增；保存时走
+   /api/spec/edit 更新规格，已有任务保留，只把被删需求的引用清掉，再走原有
+   /api/reorchestrate 追溯门禁 + 新版本计划。用户亲手改过的需求编号记在
+   specManual，追溯里单记「你亲手修改」一档，不再拿旧原话判它们引文不实。 */
+function specEditRowMarkup(r) {
+  const kind = (r && r.kind) || "functional";
+  const pri = (r && r.priority) || "P1";
+  const kindOpts = ["functional", "non_functional", "constraint", "acceptance"]
+    .map(v => `<option value="${v}"${v === kind ? " selected" : ""}>${{functional:"功能", non_functional:"非功能", constraint:"约束", acceptance:"验收"}[v]}</option>`).join("");
+  const priOpts = ["P0", "P1", "P2"].map(v => `<option value="${v}"${v === pri ? " selected" : ""}>${v}</option>`).join("");
+  return `<tr data-spec-row="${esc((r && r.req_id) || "")}">
+    <td class="src">${r && r.req_id ? esc(r.req_id) : "新"}</td>
+    <td><input data-se-field="module" value="${esc((r && r.module) || "通用")}" placeholder="模块" style="width:88px"></td>
+    <td><select data-se-field="kind">${kindOpts}</select></td>
+    <td><textarea data-se-field="text" rows="2" style="width:100%">${esc((r && r.text) || "")}</textarea></td>
+    <td><input data-se-field="quote" value="${esc((r && r.quote) || "")}" placeholder="可留空" style="width:130px"></td>
+    <td><select data-se-field="priority">${priOpts}</select></td>
+    <td><button type="button" class="ghost" data-se-remove>删除</button></td>
+  </tr>`;
+}
+
+function renderSpecEditor(s) {
+  const html = `
+    <div class="banner warn">正在编辑需求规格：改完点「保存修改」。已有任务不会重做，只对齐被删需求的引用；新增的需求在补上承接任务前会被追溯门禁拦下，届时可点「按当前规格重新分解任务」。</div>
+    <div class="card">
+      <h4>编辑需求规格<span class="sub">编号保持不变；删掉一条不会把后面的编号顶前</span></h4>
+      <table>
+        <thead><tr><th style="width:56px">编号</th><th style="width:100px">模块</th><th style="width:84px">类型</th><th>需求</th><th style="width:150px">你的原话</th><th style="width:62px">优先级</th><th style="width:62px">操作</th></tr></thead>
+        <tbody id="specEditRows">${(s.requirements || []).map(specEditRowMarkup).join("")}</tbody>
+      </table>
+      <div class="idea-actions">
+        <button type="button" data-spec-add>＋ 新增一条需求</button>
+        <button type="button" class="primary" id="saveSpecEditBtn">保存修改</button>
+        <button type="button" id="cancelSpecEditBtn">取消</button>
+      </div>
+      <p class="hint" id="specEditStatus" role="status"></p>
+    </div>`;
+  $("#specBody").innerHTML = html;
+  $("#specBody").querySelector("[data-spec-add]").onclick = () => {
+    $("#specEditRows").insertAdjacentHTML("beforeend", specEditRowMarkup({text: "", module: "通用", kind: "functional", priority: "P1", quote: ""}));
+  };
+  $("#specEditRows").onclick = e => {
+    const btn = e.target.closest("[data-se-remove]");
+    if (btn) btn.closest("tr").remove();
+  };
+  $("#saveSpecEditBtn").onclick = saveSpecEdit;
+  $("#cancelSpecEditBtn").onclick = () => { specEditing = false; renderSpec(); };
+}
+
+async function saveSpecEdit() {
+  if (state.busy || !state.spec) return;
+  const status = $("#specEditStatus");
+  const rows = [...document.querySelectorAll("#specEditRows tr")];
+  const requirements = []; const kept = new Set();
+  for (const tr of rows) {
+    const val = f => (tr.querySelector(`[data-se-field="${f}"]`)?.value || "").trim();
+    const rid = tr.dataset.specRow || "";
+    const text = val("text");
+    if (!text) { if (status) status.textContent = "有需求条目的正文为空，请补充或删掉这一行。"; return; }
+    if (rid) kept.add(rid);
+    requirements.push({req_id: rid || undefined, text, module: val("module") || "通用", kind: val("kind"), priority: val("priority"), quote: val("quote")});
+  }
+  const removed = (state.spec.requirements || []).map(r => r.req_id).filter(id => !kept.has(id));
+  if (status) status.textContent = "正在保存…";
+  let data;
+  try {
+    data = await api("/api/spec/edit", {spec: state.spec, edits: {requirements, removed}, manual_req_ids: specManual});
+  } catch (e) {
+    if (status) status.textContent = e.message || String(e);
+    return;
+  }
+  state.spec = data.spec;
+  specManual = data.manual || [];
+  $("#specText").value = data.spec_text || $("#specText").value;
+  specEditing = false;
+  const changes = data.changes || {};
+  const parts = [];
+  if ((changes.added || []).length) parts.push("新增 " + changes.added.join("、"));
+  if ((changes.changed || []).length) parts.push("修改 " + changes.changed.join("、"));
+  if ((changes.removed || []).length) parts.push("删除 " + changes.removed.join("、"));
+  logEvent("info", "review", "编辑需求", parts.length ? parts.join("；") : "没有实际改动");
+  if ((changes.removed || []).length && (state.tasks || []).length) {
+    let stripped = 0;
+    state.tasks.forEach(t => {
+      const before = (t.source_refs || []).length;
+      t.source_refs = (t.source_refs || []).filter(r => !(r && changes.removed.includes(r.req_id)));
+      stripped += before - t.source_refs.length;
+    });
+    if (stripped) logEvent("info", "review", "对齐引用", "已从任务里清掉被删需求的 " + stripped + " 条引用");
+  }
+  scheduleEntrySave();
+  try { await flushEntrySave(); } catch (e) { /* 草稿保存失败不拦重排 */ }
+  renderSpec(); updateCounts();
+  if ((state.tasks || []).length) await rePlan();
+}
+
 /* ---------------- 规格面板 ---------------- */
 function renderSpec() {
   const s = state.spec;
   $("#specBody").style.display = "block";
   if (!s) return;
+  if (specEditing) { renderSpecEditor(s); return; }
   const qs = s.questions || [];
   const blockQ = qs.filter(q => q.severity === "blocking");
   // 追溯门禁把计划拦下来时，必须说清"缺哪一条"，否则用户只看到一个没生成的计划。
@@ -3573,6 +3801,8 @@ function renderSpec() {
     ? `<div class="banner err"><b>需求追溯未通过，计划未生成</b>（${gate.reasons.length} 处断链）`
       + `<ul style="margin:6px 0 0 16px;padding:0">${gate.reasons.slice(0, 5).map(r => `<li>${esc(r.message)}</li>`).join("")}</ul>`
       + (gate.reasons.length > 5 ? `<div style="margin-top:4px">…另有 ${gate.reasons.length - 5} 处</div>` : "")
+      + (gate.reasons.some(r => r.code === "trace.uncovered")
+          ? '<div style="margin-top:6px"><button type="button" class="ghost" id="redecomposeBtn">按当前规格重新分解任务</button></div>' : "")
       + `</div>`
     : "";
   const coverMap = {};
@@ -3584,7 +3814,7 @@ function renderSpec() {
   $("#specBody").innerHTML = `
     ${gateBanner}
     ${blockQ.length ? `<div class="banner err">有 ${blockQ.length} 个阻断性缺项：${blockQ.map(q => esc(q.question)).join("；")}</div>` : ""}
-    <div class="spec-export-row"><button type="button" class="ghost" id="exportSpecBtn">⭳ 导出需求规格（Markdown）</button></div>
+    <div class="spec-export-row"><button type="button" class="ghost" id="editSpecBtn">✎ 编辑需求</button><button type="button" class="ghost" id="exportSpecBtn">⭳ 导出需求规格（Markdown）</button></div>
     <div class="card">
       <h4>产品与目标<span class="sub">${esc(s.source_format)} · ${s.raw_chars} 字符 · ${s.version}</span></h4>
       <div class="kv">
@@ -3602,8 +3832,10 @@ function renderSpec() {
           const words = fn.filter(r => (traceRows[r.req_id] || {}).source === "sourced").length;
           const docs = fn.filter(r => (traceRows[r.req_id] || {}).source === "documented").length;
           const approved = fn.filter(r => (traceRows[r.req_id] || {}).source === "approved").length;
+          const manualN = fn.filter(r => (traceRows[r.req_id] || {}).source === "manual").length;
           const parts = [`${words} 条能指回你的原话`, `${docs} 条出自你提供的文档`];
           if (approved) parts.push(`${approved} 条出自你已批准的需求规格`);
+          if (manualN) parts.push(`${manualN} 条由你亲手修改`);
           return `功能需求 ${fn.length} 条：${parts.join("，")}；都指不回去的就是模型自己加的，编排前会被拦下`;
         }
         const withQuote = fn.filter(r => (r.quote || "").trim()).length;
@@ -3622,10 +3854,12 @@ function renderSpec() {
               const q = (r.quote || "").trim();
               const docTag = () => `<span class="tag" title="出自你提供的规格文档，不是亲口说过">出自文档${tr.doc_line ? " L" + tr.doc_line : ""}</span>`;
               const approvedTag = () => `<span class="tag" title="出自你在工作流里确认过的需求规格（AI 起草、人工批准），不是逐字原话">已批准规格</span>`;
+              const manualTag = () => `<span class="tag" title="这条需求是你亲手改过或新增的，出处就是你本人">你亲手修改</span>`;
               if (q) {
                 return `<span class="src" title="${esc(q)}">「${esc(q)}」</span>` + (
                   tr.source === "documented" ? " " + docTag()
                   : tr.source === "approved" ? " " + approvedTag()
+                  : tr.source === "manual" ? " " + manualTag()
                   : tr.source === "sourced" ? ` <span class="tag" title="在你亲口说过的话里逐字找到">你的原话</span>`
                   : tr.source === "invented" ? ` <span class="tag blocked" title="你说过的话、你提供的文档和你已批准的规格里都找不到">引文不实</span>`
                   : "");
@@ -3633,6 +3867,7 @@ function renderSpec() {
               if ((r.kind || "functional") !== "functional") return `<span class="src">—</span>`;
               if (tr.source === "documented") return docTag();
               if (tr.source === "approved") return approvedTag();
+              if (tr.source === "manual") return manualTag();
               return `<span class="tag pending">无出处</span>`;
             })()}</td>
             <td><span class="tag p${(r.priority || "P1")[1]}">${esc(r.priority)}</span></td>
@@ -3670,6 +3905,10 @@ function renderSpec() {
 
   const exSpecBtn = $("#specBody").querySelector("#exportSpecBtn");
   if (exSpecBtn) exSpecBtn.onclick = exportSpec;
+  const edSpecBtn = $("#specBody").querySelector("#editSpecBtn");
+  if (edSpecBtn) edSpecBtn.onclick = () => { specEditing = true; renderSpec(); };
+  const redoBtn = $("#specBody").querySelector("#redecomposeBtn");
+  if (redoBtn) redoBtn.onclick = () => run();
   $("#specBody").querySelectorAll("[data-impact-req]").forEach(btn => {
     btn.onclick = () => {
       state.impactReqId = btn.dataset.impactReq;
@@ -3811,6 +4050,7 @@ async function rePlan() {
   try {
     const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate() };
     if (state.project) reoPayload.project_id = state.project.id;
+    if (specManual.length) reoPayload.manual_req_ids = specManual.slice();
     if (approvedRequirements?.id && approvedRequirements.text?.trim() === $("#specText").value.trim()) {
       reoPayload.requirements_id = approvedRequirements.id;
     }
@@ -4128,7 +4368,7 @@ function buildSpecMarkdown(spec, rawText, traceRows) {
   const s = spec || {};
   const reqs = s.requirements || [];
   const kindLabel = {functional: "功能", non_functional: "非功能", constraint: "约束", acceptance: "验收"};
-  const srcLabel = {sourced: "你的原话", documented: "出自文档", approved: "已批准规格",
+  const srcLabel = {sourced: "你的原话", documented: "出自文档", approved: "已批准规格", manual: "你亲手修改",
     invented: "引文不实", none: "无出处", unverified: "未校验"};
   const trace = {};
   (traceRows || []).forEach(r => { if (r && r.req_id) trace[r.req_id] = r; });
@@ -5563,6 +5803,7 @@ $("#readWorkspaceSpec").onclick = async () => {
     const current = $("#specText").value.trim();
     if (approvedRequirements?.text !== data.text.trim()) approvedRequirements = null;
     specOrigin = "workspace";
+    specManual = [];
     $("#specText").value = data.text;
     $("#specText").dispatchEvent(new Event("input"));
     if (current !== data.text.trim() && state.plannedSpecText !== data.text.trim()) {
@@ -5637,6 +5878,7 @@ async function loadSpecFile(file) {
     return;
   }
   specOrigin = "user";
+  specManual = [];
   $("#specText").value = text;
   $("#specText").dispatchEvent(new Event("input"));  // 让草稿保存、按钮状态都跟着刷新
   // 换了规格文本，之前评审通过的那份就作废：否则它会被当成「已批准」给新规格放行。
@@ -5688,6 +5930,9 @@ $("#filePreview").onclick = e => { if (e.target.id === "filePreview") $("#filePr
 $("#ideaModeBtn").onclick = () => setEntryMode("idea");
 $("#specModeBtn").onclick = () => setEntryMode("spec");
 $("#makeDraftBtn").onclick = startRequirements;
+if ($("#editIdeaDraftBtn")) $("#editIdeaDraftBtn").onclick = openIdeaDraftEditor;
+if ($("#ideaDraftSaveBtn")) $("#ideaDraftSaveBtn").onclick = saveIdeaDraftEdit;
+if ($("#ideaDraftCancelBtn")) $("#ideaDraftCancelBtn").onclick = closeIdeaDraftEditor;
 $("#ideaRefineBtn").onclick = loadIdeaChoices;
 $("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
@@ -5706,7 +5951,7 @@ $("#ideaText").addEventListener("input", () => {
   $("#ideaRunBtn").disabled = true;
   scheduleEntrySave();
 });
-$("#specText").addEventListener("input", e => { if (e.isTrusted) specOrigin = "user"; scheduleEntrySave(); });
+$("#specText").addEventListener("input", e => { if (e.isTrusted) { specOrigin = "user"; specManual = []; } scheduleEntrySave(); });
 $("#ideaConfirmCheck").onchange = () => { $("#ideaRunBtn").disabled = !$("#ideaConfirmCheck").checked || state.busy; };
 $("#ideaRunBtn").onclick = confirmIdeaDraft;
 $("#runBtn").onclick = () => run(false);
@@ -5717,6 +5962,7 @@ new MutationObserver(syncReplanMini).observe($("#rePlanBtn"), {attributes: true,
 syncReplanMini();
 $("#clearBtn").onclick = () => {
   specOrigin = "";
+  specManual = [];
   $("#specText").value = "";
   setSpecFileHint("支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框");
 };
@@ -5753,6 +5999,7 @@ function collectEntry() {
     idea_text: $("#ideaText").value,
     spec_text: $("#specText").value,
     spec_origin: specOrigin,
+    spec_manual: specManual.slice(),
     draft_markdown: ideaDraftBase || "",
     draft_current: ideaDraftCurrent || "",
     preview: ideaDraftPreviewData || null,
@@ -5792,6 +6039,10 @@ function restoreEntry(entry) {
   const e = entry && typeof entry === "object" ? entry : null;
   restoringEntry = true;
   ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
+  ideaDraftEditing = false;
+  if ($("#ideaDraftEditor")) $("#ideaDraftEditor").hidden = true;
+  if ($("#ideaDraftPreview")) $("#ideaDraftPreview").hidden = false;
+  if ($("#editIdeaDraftBtn")) $("#editIdeaDraftBtn").hidden = false;
   ideaDiscussionData = null; ideaSelectedProposal = "";
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaConfirmCheck").checked = false;
@@ -5809,8 +6060,10 @@ function restoreEntry(entry) {
   if (e && typeof e.spec_text === "string") {
     $("#specText").value = e.spec_text;
     specOrigin = typeof e.spec_origin === "string" ? e.spec_origin : "";
+    specManual = Array.isArray(e.spec_manual) ? e.spec_manual.filter(x => typeof x === "string") : [];
   } else {
     specOrigin = "";
+    specManual = [];
   }
   if (e && e.draft_markdown) {
     ideaDraftBase = e.draft_markdown;
@@ -6388,6 +6641,7 @@ async function saveWorkflow() {
 function restoreWorkflow(wf) {
   if (wf && wf.result && wf.result.spec) {
     $("#specText").value = wf.spec_text || "";
+    specManual = [];
     state.plannedSpecText = (wf.spec_text || "").trim();
     approvedRequirements = wf.requirements_id ? {id:wf.requirements_id, text:state.plannedSpecText} : null;
     if (wf.config) {
@@ -6412,6 +6666,7 @@ function resetWorkflow() {
   state.traceGate = null;
   state.traceReport = null;
   specOrigin = "";
+  specManual = [];
   state.planDiff = null; state.selected = null; state.impactReqId = null; state.simIndex = -1;
   $("#specText").value = "";
   $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";

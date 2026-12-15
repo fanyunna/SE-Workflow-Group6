@@ -63,6 +63,7 @@ from idea_to_spec import (
 )
 from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
+import spec_edit
 import discussion_obs
 import metrics
 import export
@@ -724,7 +725,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "design": None})
                 return self._json({"ok": True, "design": {
                     key: record.get(key) for key in
-                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at")}})
+                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at",
+                     "stale", "stale_reason")}})
             if path == "/api/run/discussion-summary":
                 # 作业1（ADR-006）：讨论复盘统计——收敛/交锋/防御/耗时，回放页数据源
                 run_id = (query.get("id") or [""])[0].strip()
@@ -962,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
                         questions = "；".join(q["question"] for q in blocking)
                         return self._json({"ok": False, "error": "规格还缺少必要内容：" + questions, "questions": blocking}, 400)
                 tpl, dcfg, ocfg = _template_merged_cfgs(body)
+                manual_source = [str(x) for x in (body.get("manual_req_ids") or []) if str(x or "").strip()] \
+                    if isinstance(body.get("manual_req_ids"), list) else []
                 trace = _new_trace("decompose_orchestrate")
                 started = time.time()
                 rec = _start_run(
@@ -978,7 +982,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
                                            user_source=_user_words(run_pid),
                                            document_source=doc_source,
-                                           approved_source=approved_source)
+                                           approved_source=approved_source,
+                                           manual_source=manual_source)
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -1102,9 +1107,26 @@ class Handler(BaseHTTPRequestHandler):
                 blocking = [q.to_dict() for q in parsed.questions if q.severity == "blocking"]
                 return self._json({"ok": True, "draft_markdown": markdown, "preview": parsed.to_dict(), "can_confirm": not blocking, "blocking_questions": blocking})
 
+            if path == "/api/spec/edit":
+                """需求规格的人工编辑：把页面上改的内容落到结构化规格上。
+
+                不重跑整条流水线：只更新规格本身并返回新正文；如果已有任务，由前端
+                接着调用 /api/reorchestrate 走同一套追溯门禁与新版本计划。
+                """
+                manual_ids = body.get("manual_req_ids")
+                if not isinstance(manual_ids, list):
+                    manual_ids = []
+                try:
+                    return self._json({"ok": True, **spec_edit.apply_edits(
+                        body.get("spec"), body.get("edits") or {}, manual_ids)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 reo_pid = str(body.get("project_id") or "")
+                manual_source = [str(x) for x in (body.get("manual_req_ids") or []) if str(x or "").strip()] \
+                    if isinstance(body.get("manual_req_ids"), list) else []
                 approved_source = None
                 if body.get("requirements_id"):
                     session = _read_json_file(str(_session_path(str(body["requirements_id"])) / "state.json"))
@@ -1117,7 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = _PIPELINE.reorchestrate(body, ocfg,
                                                      user_source=_user_words(reo_pid),
                                                      document_source=_user_documents(reo_pid),
-                                                     approved_source=approved_source)
+                                                     approved_source=approved_source,
+                                                     manual_source=manual_source)
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1436,6 +1459,8 @@ def _design_approve(body):
     record = _read_design(sid) if sid else None
     if not record:
         raise FileNotFoundError("还没有生成设计规格")
+    if record.get("stale") or record.get("phase") == "stale":
+        raise ValueError(str(record.get("stale_reason") or "需求规格已修改，旧施工图已作废，请先重新生成"))
     audit = record.get("audit") or {}
     if not audit.get("ok"):
         blocking = [item.get("detail") for item in audit.get("blocking") or []]
@@ -1692,6 +1717,51 @@ def _workflow_session(body):
             _emit_run(rec, "workflow.step", stage=session["kind"],
                       data={"phase": "takeover", "revision": session["revision"]})
             return {**_session_view(session), "takeover": summary}
+        if action == "edit-spec":
+            # 需求规格（效果图）的人工修改：这里是「已生成的需求规格」的正门——
+            # 用户发现写歪了、漏了、多了，直接改正文，而不是回到最前面重新生成。
+            if session["kind"] != "requirements":
+                raise ValueError("仅需求会话支持修改需求规格")
+            old_draft = str(state.get("draft") or "")
+            result = requirements_workflow.apply_spec_edit(state, body.get("draft"))
+            if state.get("phase") == "approved" and session.get("workspace_path") and session.get("publication"):
+                # 已批准时规格会写回工作区：改了正文也要同步，但用户手工动过的文件不覆盖。
+                try:
+                    with _WORKSPACE_LOCK:
+                        if _project_deleted(session.get("project_id")):
+                            raise FileNotFoundError("任务已删除")
+                        root = _bound_root(session)
+                        staged = path / "workspace"
+                        target = staged / local_workspace.SPEC_PATH
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(state["draft"].strip() + "\n", encoding="utf-8", newline="")
+                        disk = root / local_workspace.SPEC_PATH
+                        expected = old_draft.strip() + "\n"
+                        if disk.is_file() and disk.read_text(encoding="utf-8") != expected:
+                            raise ValueError(
+                                "工作区里的 " + local_workspace.SPEC_PATH + " 已被改动过，没有自动覆盖；"
+                                "请先合并或还原这个文件，再重新保存")
+                        current_digest = local_workspace.digest(disk) if disk.is_file() else None
+                        local_workspace.publish(root, staged, {local_workspace.SPEC_PATH: current_digest},
+                                                [local_workspace.SPEC_PATH])
+                        session.setdefault("baseline", {})[local_workspace.SPEC_PATH] = local_workspace.digest(target)
+                        session["publication"] = {"files": [local_workspace.SPEC_PATH], "time": _now()}
+                    session.pop("publish_error", None)
+                except (OSError, ValueError) as exc:
+                    session["publish_error"] = str(exc)
+            # 施工图是按旧正文画的：正文一变，旧施工图立即作废，必须重新生成并通过评审才能送入编排。
+            design = _read_design(sid)
+            if design and design.get("phase") != "stale" and design.get("requirements_digest") != design_spec.digest(state["draft"]):
+                design["phase"] = "stale"
+                design["stale"] = True
+                design["stale_reason"] = "需求规格已修改，旧施工图作废，请重新生成并通过评审"
+                _save_design(sid, design)
+            session["revision"] += 1
+            session["updated_at"] = _now()
+            _write_json(str(path / "state.json"), session)
+            _emit_run(rec, "workflow.step", stage="requirements",
+                      data={"phase": "edit-spec", "revision": session["revision"]})
+            return {**_session_view(session), "edit": result}
         if action in {"pause", "resume"} and session["kind"] != "delivery":
             raise ValueError("仅交付会话支持暂停与继续")
         available = _LLM_CFG.available and (session["kind"] == "requirements" or not _RULE_EXECUTE)

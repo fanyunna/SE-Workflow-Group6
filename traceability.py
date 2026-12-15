@@ -53,6 +53,7 @@ SOURCE_LABEL = {
     "sourced": "有原话",
     "documented": "出自文档",
     "approved": "已批准规格",
+    "manual": "你亲手修改",
     "none": "无出处",
     "invented": "引文不实",
     "unverified": "未校验",
@@ -161,6 +162,7 @@ def build(
     user_source: Optional[Iterable[str]] = None,
     document_source: Optional[Iterable[str]] = None,
     approved_source: Optional[Iterable[str]] = None,
+    manual_source: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """计算追溯矩阵。
 
@@ -177,6 +179,9 @@ def build(
     approved_source 是用户在需求工作流里明确批准过的需求规格（AI 起草 + 人工确认）。
     这类规格的「｜原话」是模型按文档措辞补的，既不是用户逐字原话，也不是用户自带文档；
     出处单记一档 `approved`（已批准规格）——它证明「这份规格你确认过」，不是「你说过」。
+    manual_source 是用户亲手改过或新增的需求编号：它既不是当初输入里的原话，也不是
+    文档引文，而是人明确改成了这样——单记一档 `manual`（你亲手修改），不再拿旧原话
+    去判它「引文不实」，但任务承接、验收、证据这几环照旧检查。
     """
     spec = spec or {}
     tasks = tasks or []
@@ -184,6 +189,8 @@ def build(
     by_task = {str(t.get("task_id")): t for t in tasks}
     ev_index = _evidence_index(evidence)
     check_evidence = bool(evidence)
+    manual_ids = {str(x) for x in (manual_source or []) if str(x or "").strip()}
+    has_manual = bool(manual_ids)
 
     sources = [str(s) for s in (user_source or []) if str(s or "").strip()]
     corpus = _squash("".join(sources))
@@ -256,6 +263,9 @@ def build(
         doc_line = 0
         if not functional:
             source = "n/a"
+        elif rid in manual_ids:
+            # 用户亲手改过/新增的条目：出处就是「他自己改的」，不再拿旧原话去判引文。
+            source = "manual"
         elif has_corpus and quote and _quote_ok(quote, corpus):
             source = "sourced"
         elif has_doc and _quote_ok(quote or body, doc_corpus):
@@ -397,6 +407,7 @@ def build(
     sourced = sum(1 for r in func_rows if r["source"] == "sourced")
     documented = sum(1 for r in func_rows if r["source"] == "documented")
     approved = sum(1 for r in func_rows if r["source"] == "approved")
+    manual = sum(1 for r in func_rows if r["source"] == "manual")
     if approved and not sourced and not documented:
         issues.append({
             "level": LEVEL_WARNING,
@@ -408,7 +419,7 @@ def build(
     return {
         "ok": not errors,
         "evidence_checked": check_evidence,
-        "source_checked": has_corpus or has_doc or has_approved,
+        "source_checked": has_corpus or has_doc or has_approved or has_manual,
         "stats": {
             "requirements": total,
             "covered": covered,
@@ -420,6 +431,7 @@ def build(
             "sourced": sourced,
             "documented": documented,
             "approved": approved,
+            "manual": manual,
             "source_checked_count": len(func_rows),
             "source_ratio": round(sourced / len(func_rows), 3) if func_rows else 0.0,
             "coverage_ratio": round(covered / total, 3) if total else 0.0,
@@ -481,6 +493,7 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
                 f"有用户原话 {stats.get('sourced', 0)}/{stats.get('source_checked_count', 0)} 条"
                 + (f"，另有 {stats.get('documented')} 条出自你提供的文档" if stats.get("documented") else "")
                 + (f"，另有 {stats.get('approved')} 条出自你已批准的需求规格" if stats.get("approved") else "")
+                + (f"，另有 {stats.get('manual')} 条由你亲手修改" if stats.get("manual") else "")
                 if report.get("source_checked") else "未校验用户原话"
             ),
             e=evidence_note,
@@ -505,6 +518,8 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
             quote = (_brief(row.get("quote") or row.get("text") or "", 18) + f"（出自文档{line}）")
         elif row.get("source") == "approved":
             quote = (_brief(row.get("quote") or row.get("text") or "", 18) + "（出自已批准规格）")
+        elif row.get("source") == "manual":
+            quote = (_brief(row.get("text") or row.get("quote") or "", 18) + "（你亲手修改）")
         else:
             quote = _brief(row.get("quote") or "", 18) if row.get("quote") else f"（{row.get('source_label') or '无出处'}）"
         lines.append(
