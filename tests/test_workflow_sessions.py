@@ -762,6 +762,45 @@ class DeliveryTest(unittest.TestCase):
                 self.assertEqual(state["status"], "execute")
                 self.assertEqual((state["cycle"], state["batch"], state["plan"]["version"]), previous)
 
+    def test_retry_acceptance_keeps_user_guidance_and_granted_paths(self):
+        """「重试当前批次」不能把用户写的说明丢掉，否则界面给不给输入框都等于卡死。"""
+        state = delivery.start(SPEC, delivery_result())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state.update(
+                status="waiting", cycle=2,
+                issues=[{**delivery._issue("checks[0].expected 须填写完整 unittest ID", ["T-01"]),
+                         "reason": "invalid_acceptance_check"}],
+                question="验收参数在调用额度内未能纠正。可以重试当前批次。",
+            )
+            self.assertTrue(delivery.can_retry_acceptance(state))
+            delivery.advance(
+                state, root, Pipeline(), OrchestrateConfig(),
+                Client(lambda *_: self.fail("retry should only resume the batch")),
+                answer="expected 要写成 test_counter.CounterTest.test_increment",
+                grants=["tests/test_counter.py"],
+            )
+        self.assertEqual(state["status"], "execute")
+        self.assertEqual(state["question"], "")
+        self.assertEqual(state["answer"], "expected 要写成 test_counter.CounterTest.test_increment")
+        self.assertEqual(state["user_decisions"][-1]["answer"],
+                         "expected 要写成 test_counter.CounterTest.test_increment")
+        self.assertIn("tests/test_counter.py", state["contract_grants"]["T-01"])
+
+    def test_retry_acceptance_without_answer_keeps_previous_behavior(self):
+        state = delivery.start(SPEC, delivery_result())
+        with tempfile.TemporaryDirectory() as tmp:
+            state.update(
+                status="waiting", cycle=2,
+                issues=[{**delivery._issue("checks[0].expected 须填写完整 unittest ID", ["T-01"]),
+                         "reason": "invalid_acceptance_check"}],
+                question="验收参数在调用额度内未能纠正。可以重试当前批次。",
+            )
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(),
+                             Client(lambda *_: self.fail("retry should only resume the batch")))
+        self.assertEqual(state["status"], "execute")
+        self.assertEqual(state.get("user_decisions") or [], [])
+
     def test_worker_compacts_model_context_and_keeps_full_spec_and_file_reads_available(self):
         result = delivery_result()
         requirement = result["spec"]["requirements"][0]
@@ -1231,6 +1270,20 @@ class ReviewStabilityTest(unittest.TestCase):
         self.assertEqual(state["status"], "waiting")
         self.assertEqual(state["stall_rounds"], delivery.REVIEW_STALL_LIMIT)
         self.assertTrue(state["question"])
+
+
+class WaitingInputHtmlTest(unittest.TestCase):
+    """前端契约：等待态必须给输入入口，尤其是 retryStage（can_retry_acceptance）时。"""
+
+    HTML = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(encoding="utf-8")
+
+    def test_retry_acceptance_waiting_still_renders_answer_box(self):
+        self.assertIn("waiting && (!retryStage || s.can_retry_acceptance)", self.HTML)
+        self.assertIn("data-workflow-answer rows=\"3\"", self.HTML)
+        self.assertIn("data-contract-grant", self.HTML)
+
+    def test_retry_button_label_stays_for_acceptance_stage(self):
+        self.assertIn('s.can_retry_acceptance ? "重试当前批次"', self.HTML)
 
 
 if __name__ == "__main__":

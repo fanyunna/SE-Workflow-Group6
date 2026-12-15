@@ -1750,9 +1750,11 @@ function workflowMarkup(session) {
     : phase === "proposal_pick" ? '<p class="hint">先在上面的方案里选一个：空着点继续，等于替你把第一个方案定了。</p>'
     : s.can_resume
       ? '<button type="button" class="primary" data-workflow-action="resume">继续执行</button>'
-      : (waiting && !retryStage
+      : (waiting && (!retryStage || s.can_retry_acceptance)
           // 有选项时答案就在上面的选择题里，这里不再放一个空文本框：
           // 两个入口都会"提交一条答复"，用户会不知道该填哪个。
+          // 验收参数卡住的重试态（can_retry_acceptance）也必须给答复框：
+          // 否则只剩一个「重试当前批次」，重试不补充说明还是撞同一个错，界面上看就是卡死。
           ? (choiceBlock ? "" : '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>')
           + '<label>授权写入路径（可选，只放开这些文件）<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
           : '')

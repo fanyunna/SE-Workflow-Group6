@@ -3,6 +3,13 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 等待态卡死修复：验收参数重试时也要给答复框，并且答复不能丢
+
+- **现象**：交付到第 3 轮停在「验收参数在调用额度内未能纠正。可以重试当前批次。」，卡片上只有一个「重试当前批次」按钮，**没有答复输入框**，点按钮只是一次次重跑同一批任务、撞同一个错（`checks[0].expected 须填写与 path 对应的完整 unittest ID`），看着就是卡死。
+- **根因**：两点叠加。①前端 `workflowMarkup` 把输入框的渲染条件写成 `waiting && !retryStage`，而 `can_retry_acceptance` 属于 `canRetryWorkflowStage`，`retryStage` 为真时整段输入框被跳过；②后端 `_advance` 的 `can_retry_acceptance` 分支只把 `status` 改回 `execute` 就返回，收到用户答复也不记录、不写进 `user_answer`、不处理授权的写入路径——即使前端给了输入框也会被丢掉。
+- **改法**：前端条件改为 `waiting && (!retryStage || s.can_retry_acceptance)`；后端在该分支里若带了答复或授权路径，记入 `user_decisions`、并入 `contract_grants`，并把答复写进 `state["answer"]`（执行上下文 `_context` 以 `user_answer` 注入 Worker）。不填答复时行为与原来一致（直接重试）。
+- **验收**：新增 4 条测试（带说明+授权路径的记录与状态转移、空答复保持原行为、前端渲染契约 2 条）；重启服务（pid 9816）后无头 Edge 渲染该真实会话：`hasAnswer=true`、`hasGrant=true`、按钮「重试当前批次」；全量 720 条通过。
+
 ## 2026-12 · 需求文档、设计文档、追溯矩阵可以直接导出 Markdown
 
 - **现象**：页面上能导出的只有计划产出的 WBS、Mermaid 流程图、复盘报告和讨论记录。**需求规格**只在面板里以表格渲染，**设计规格（施工图）**只在「查看施工图」的 `<pre>` 里显示，两者都没有下载按钮，只能手工选中复制；`/api/export` 后端其实一直在算 `traceability_md`，前端没给入口，等于白算。

@@ -2089,6 +2089,16 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
             if not client:
                 state["question"] = "请启用模型服务后重试当前批次。"
                 return
+            answer_text = answer.strip()
+            # 重试前用户给的说明要留下来并带进执行上下文（user_answer）与授权表：
+            # 只把状态改回 execute 等于原样再跑一遍，同一处验收参数照样填错。
+            if answer_text or grants:
+                state.setdefault("user_decisions", []).append(
+                    {"cycle": state["cycle"], "question": state["question"],
+                     "answer": answer_text or "重试当前批次"})
+                grant_paths(state, list(grants or []) + _contract_grants(answer_text))
+            if answer_text:
+                state["answer"] = answer_text
             state.update(status="execute", question="")
             return
         if state.get("waiting_for_tests") and not allow_tests:
