@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from llm import IncompleteModelOutput
 from pipeline import _emit
+from quality_checks import report, syntax_error
 
 MAX_FILE_BYTES = 200_000          # 单文件上限，防模型失控输出
 MAX_FILES_PER_TASK = 4            # 单任务最多产出文件数
@@ -317,6 +318,8 @@ def execute(
     recorder: Any = None,
     done_ids: Optional[List[str]] = None,
     max_tasks: int = 0,
+    verify: bool = True,
+    browser: bool = False,
 ) -> Dict[str, Any]:
     """按计划批次真实执行：逐任务生成文件并落盘。
 
@@ -395,9 +398,18 @@ def execute(
                             raise ValueError("模型返回的主文件为空或超出大小上限")
                         files = [(main_file, content + "\n")]
                     else:
-                        files = _gen_via_llm(client, spec_text, t, main_file, kind, existing_files)
+                        prompt = spec_text
+                        if error:
+                            prompt = "上轮检查失败，请修正并重新提交完整文件：" + error + "\n" + spec_text
+                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files)
+                    if verify:
+                        for path, content in files:
+                            problem = syntax_error(path, content)
+                            if problem:
+                                raise ValueError(path + " 语法检查失败：" + problem)
                     break
                 except Exception as exc:  # LLMError / ValueError / 网络异常
+                    files = []
                     error = str(exc)[:300]
                     if attempt < RETRY_LIMIT:
                         single_file = isinstance(exc, IncompleteModelOutput) and callable(getattr(client, "chat", None))
@@ -436,7 +448,9 @@ def execute(
     if Path(out_dir, entry).is_file():
         existing_files.append(entry)
 
+    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser) if verify else []
     manifest = {
+        "checks": checks,
         "kind": kind,
         "product": product,
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -452,6 +466,7 @@ def execute(
 
     return {
         "ok": not failed,
+        "checks": checks,
         "kind": kind,
         "out_dir": out_dir,
         "files": sorted(set(existing_files)),
