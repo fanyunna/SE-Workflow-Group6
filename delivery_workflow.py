@@ -359,16 +359,25 @@ def _worker_checks(state, task, root, actions, files=None):
         if check in ("unit_test", "project_command"):
             expected = expected.strip()
         if check == "unit_test":
-            parts = expected.split(".")
-            if (len(parts) < 3 or not all(part.isidentifier() for part in parts)
-                    or ".".join(parts[:-2]) != _test_module(rel)):
+            module = _test_module(rel)
+            if not module:
+                # 业务目录里的同置测试（test_*.py）现在也认；连 test_*.py 都不是的文件不能登记 unit_test。
                 raise InvalidAcceptanceCheck(
-                    f"{field}.expected 须填写与 path 对应的完整 unittest ID，例如 test_home.HomeTest.test_status"
+                    f"{field}.path 须是 tests/ 下的 .py 测试文件，或业务目录内的 test_*.py 测试文件"
+                    "（例如 tests/test_home.py、backend/materials/test_upload_api.py）"
                 )
+            if files is None:
+                # 没有暂存源码可查时保持旧口径：只能按 path 对应的模块手写完整 ID。
+                parts = expected.split(".")
+                if (len(parts) < 3 or not all(part.isidentifier() for part in parts)
+                        or ".".join(parts[:-2]) != module):
+                    raise InvalidAcceptanceCheck(
+                        f"{field}.expected 须填写与 path 对应的完整 unittest ID，例如 test_home.HomeTest.test_status"
+                    )
         if check == "project_command":
             if rel != product_checks.MANIFEST:
                 raise InvalidAcceptanceCheck(f"{field}.path 须填写 {product_checks.MANIFEST}")
-            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", expected):
+            if files is None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", expected):
                 raise InvalidAcceptanceCheck(f"{field}.expected 须填写清单中的命令 ID，例如 smoke")
         if check == "syntax" and (expected != "syntax" or Path(rel).suffix.lower() not in {".py", ".js", ".json"}):
             raise InvalidAcceptanceCheck(f"{field}.expected 须填写 syntax，且 path 必须是可检查的代码或 JSON 文件")
@@ -378,21 +387,34 @@ def _worker_checks(state, task, root, actions, files=None):
                 if source is None:
                     raise ValueError("文件尚不存在，须先写入或选择已有文件")
                 if check == "unit_test":
-                    classes = (node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
-                    ids = {f"{_test_module(rel)}.{cls.name}.{method.name}" for cls in classes for method in cls.body
-                           if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test")}
+                    ids = _unit_test_ids(rel, source)
                     if expected not in ids:
-                        raise ValueError("该文件未声明此测试方法，可选 ID：" + "、".join(sorted(ids)[:30]))
+                        # 确定性纠正：只写了类.方法或 模块.类.方法 且在本文件唯一匹配时，直接补全为规范 ID。
+                        suffix = sorted(test_id for test_id in ids if test_id.endswith("." + expected))
+                        if len(suffix) == 1:
+                            expected = suffix[0]
+                        else:
+                            raise ValueError(
+                                "expected 须填完整测试 ID，请从可选 ID 中选："
+                                + ("、".join(sorted(ids)[:30]) if ids else "（该文件没有 test 开头的测试方法）")
+                            )
                 elif check == "project_command":
                     ids = _command_ids(source)
                     if expected not in ids:
-                        raise ValueError("清单未声明该验收命令，可选 ID：" + "、".join(sorted(ids)))
+                        raise ValueError(
+                            "清单未声明该验收命令，可选 ID：" + ("、".join(sorted(ids)) or "（清单中没有命令）")
+                        )
             except (OSError, ValueError, SyntaxError) as exc:
                 raise InvalidAcceptanceCheck(f"{field} {rel}：{exc}") from exc
         known = next((c for c in state["criteria"] if c["id"] == criterion_id and c["task_id"] in (tid, "")), None)
         label = action.get("text")
         if criterion_id not in (None, "") and known is None:
-            raise InvalidAcceptanceCheck(f"{field}.id 必须引用本任务或规格已有的验收条件")
+            available = sorted({c["id"] for c in state["criteria"] if c["task_id"] in (tid, "")})
+            raise InvalidAcceptanceCheck(
+                f"{field}.id 必须引用本任务或规格已有的验收条件"
+                + (f"（可选：{'、'.join(available[:12])}）" if available else "")
+                + "；新增条件请省略 id 并提供 text"
+            )
         if known is None and (not isinstance(label, str) or not label.strip()):
             raise InvalidAcceptanceCheck(f"{field}.text 必须为新增验收条件提供说明")
         key = known["id"] if known else f"{tid}-EXEC-{hashlib.sha256(label.strip().encode()).hexdigest()[:10]}"
@@ -506,6 +528,8 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     tools = _tools_context(state)
     continued = bool(transcript)
     check_error = next((entry["check_error"] for entry in reversed(transcript) if "check_error" in entry), "")
+    rejected = next((entry.get("rejected_checks") for entry in reversed(transcript)
+                     if entry.get("rejected_checks") is not None), None)
     context = _context(state, task)
     first_turn_spec = state["spec_text"][:MAX_SPEC_INJECT]
     scope_blocks = 0
@@ -549,15 +573,21 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      '首轮提供设计规格节选（超长部分用 read_spec 分页读取），后续保留本任务的要求，其他规格条目可随时用 read_spec 查询。'
                      '已知需要多个文件时使用 read_many。workspace_files 已列出工作区文件；除非缺少所需路径，否则跳过 list。'
                      '写入工具已确认暂存，无需重读确认。'
-                     '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查。'
+                     '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查；'
+                     'previous_rejected_checks 是上轮被拒的原始提交（反例），'
+                     'valid_check_targets 列出了暂存文件里真实存在的测试 ID 与清单命令 ID，请直接从中选。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
-                     '行为测试用 unit_test，path 是测试文件，expected 必须是 unittest discover 报告的完整方法 ID，'
-                     '例如 tests/test_home.py 和 test_home.HomeTest.test_status。' + verification + guidance,
+                     '行为测试用 unit_test：测试文件优先写 tests/test_*.py（ID 前缀为去掉 tests/ 的模块名，'
+                     '如 tests/test_home.py → test_home.HomeTest.test_status）；任务契约限定业务目录时写同目录 test_*.py'
+                     '（ID 前缀为全路径点分名，如 backend/materials/test_upload_api.py → '
+                     'backend.materials.test_upload_api.UploadApiTest.test_x）。' + verification + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
                       "suggested_path": main, "tool_history": _worker_history(transcript),
                       "actions_used": len(transcript), "actions_remaining": budget - index,
                       "continuing_draft": continued, "submission_only": final_turn,
                       "previous_check_error": check_error,
+                      **({"previous_rejected_checks": rejected} if rejected is not None else {}),
+                      **({"valid_check_targets": _available_check_targets(state, files)} if check_error else {}),
                       "draft_files": sorted(files), "registered_criteria": sorted({check["criterion"]["id"] for check in added}),
                       **tools})
         name = action.get("action")
@@ -582,8 +612,9 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                         raise InvalidAcceptanceCheck("提交前须补齐本任务的验收登记：" + "、".join(missing))
             except InvalidAcceptanceCheck as exc:
                 check_error = str(exc)
-                transcript.append({"action": {"action": name}, "result": {"error": check_error},
-                                   "check_error": check_error})
+                rejected = _clip_checks(submitted)
+                transcript.append({"action": {"action": name}, "rejected_checks": rejected,
+                                   "result": {"error": check_error}, "check_error": check_error})
                 continue
             added.extend(new_checks)
             check_error = ""
@@ -821,14 +852,15 @@ def _write_budget_error(files, rel, content):
 
 
 def _tests_baseline(state, root):
-    """冻结 tests/ 基线：首次调用写入，之后只允许新增文件（ADR-007 D5）。
+    """冻结测试基线：首次调用写入，之后只允许新增文件（ADR-007 D5）。
 
-    返回 (当前基线, 被修改或删除的路径列表)。删除也算篡改：文件从 state["files"] 消失后
-    比对结果必然是 <deleted>。
+    覆盖 tests/ 下的测试，以及业务目录里的同置测试（test_*.py），否则同置测试可以被
+    返工改松而不触发篡改。返回 (当前基线, 被修改或删除的路径列表)。
     """
     current = {}
     for name in sorted(state.get("files") or {}):
-        if not str(name).startswith(TESTS_PREFIX):
+        if not (str(name).startswith(TESTS_PREFIX)
+                or (Path(name).name.startswith("test_") and Path(name).suffix == ".py")):
             continue
         try:
             current[name] = hashlib.sha256((root / name).read_bytes()).hexdigest()
@@ -936,10 +968,71 @@ def _merge(state, root, outputs, client):
 
 
 def _test_module(path):
+    """把测试文件路径映射为 unittest 报告的模块前缀。
+
+    tests/ 下的模块沿用历史口径（去掉 tests/ 前缀，如 tests/test_home.py → test_home）；
+    业务目录内的同置测试（test_*.py）用全路径点分名（backend/materials/test_x.py →
+    backend.materials.test_x），与 _run_unit_tests 的发现方式一致，也避免同名模块冲突。
+    """
     parts = Path(path).parts
     if len(parts) >= 2 and parts[0] == "tests" and Path(parts[-1]).suffix == ".py":
         return ".".join((*parts[1:-1], Path(parts[-1]).stem))
+    if (len(parts) >= 2 and Path(parts[-1]).suffix == ".py" and parts[-1].startswith("test_")
+            and all(part.isidentifier() for part in parts[:-1])
+            and Path(parts[-1]).stem.isidentifier()):
+        return ".".join((*parts[:-1], Path(parts[-1]).stem))
     return None
+
+
+def _unit_test_ids(path, source):
+    """解析测试源码，返回 unittest 会报告的完整测试 ID 集合（规范前缀 + 类 + 方法）。"""
+    module = _test_module(path)
+    if not module:
+        return set()
+    classes = (node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
+    return {f"{module}.{cls.name}.{method.name}" for cls in classes for method in cls.body
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test")}
+
+
+def _available_check_targets(state, files):
+    """列出暂存文件里真实可引用的 unit_test / project_command 目标，供模型选择而不是手写。"""
+    test_paths, command_ids = [], []
+    for rel in sorted(set(files) | set(state.get("files") or {})):
+        source = files.get(rel)
+        if source is None:
+            continue
+        if _test_module(rel):
+            try:
+                ids = sorted(_unit_test_ids(rel, source))[:40]
+            except SyntaxError:
+                ids = []
+            if ids:
+                test_paths.append({"path": rel, "module": _test_module(rel), "ids": ids})
+        elif rel == product_checks.MANIFEST:
+            try:
+                command_ids = sorted(_command_ids(source))
+            except (ValueError, TypeError):
+                command_ids = []
+    targets = {}
+    if test_paths:
+        targets["unit_test_paths"] = test_paths
+    if command_ids:
+        targets["project_command_ids"] = command_ids
+    return targets
+
+
+def _test_files(names):
+    """工作区里的测试文件：tests/ 下的测试 + 业务目录里的同置测试（test_*.py）。"""
+    return sorted(name for name in names
+                  if _test_module(name) and Path(name).name.startswith("test_") and name.endswith(".py"))
+
+
+def _clip_checks(value, limit=2000):
+    """把被拒的原始提交裁到可控大小，避免回灌上下文时撑爆预算。"""
+    text = json.dumps(value, ensure_ascii=False)
+    if len(text) <= limit:
+        return value
+    return {"truncated": text[:limit]}
 
 
 def _verified_test_id(check, tests):
@@ -1020,7 +1113,7 @@ def _local_review(state, root):
         evidence.append({"path": name, "kind": "syntax", **outcome})
         if not outcome["ok"]:
             issues.append(_issue(outcome["detail"], owners, name))
-    tests = [name for name in state["files"] if name.startswith("tests/") and Path(name).name.startswith("test_") and name.endswith(".py")]
+    tests = _test_files(state["files"])
     product = state.get("require_product_checks")
     needs_unittest = not product or any(check["method"] == "unit_test" for checks in state["checks"].values() for check in checks)
     test_result = _run_unit_tests(root, state["files"]) if needs_unittest and tests and state["allow_tests"] else {
@@ -1444,7 +1537,7 @@ def _review(state, root, client, recorder=None):
 
 
 def _run_unit_tests(root, files):
-    script = """import json, pathlib, sys, unittest
+    script = """import importlib, json, pathlib, sys, unittest
 sys.path.insert(0, str(pathlib.Path.cwd()))
 class Result(unittest.TextTestResult):
     def startTest(self, test):
@@ -1456,10 +1549,30 @@ class Result(unittest.TextTestResult):
         passed.append(test.id())
 passed = []
 collected = []
-suite = unittest.defaultTestLoader.discover('tests')
+import_errors = []
+loader = unittest.defaultTestLoader
+suite = unittest.TestSuite()
+if pathlib.Path('tests').is_dir():
+    suite.addTests(loader.discover('tests'))
+root = pathlib.Path.cwd()
+for path in sorted(root.rglob('test_*.py')):
+    rel = path.relative_to(root)
+    parts = rel.with_suffix('').parts
+    if rel.parts[0] == 'tests' or not all(part.isidentifier() for part in parts):
+        continue
+    if any(part.startswith('.') or part in {'__pycache__', 'node_modules'} for part in parts):
+        continue
+    try:
+        module = importlib.import_module('.'.join(parts))
+    except Exception as exc:
+        import_errors.append(f"{rel.as_posix()}: {type(exc).__name__}: {exc}")
+        continue
+    suite.addTests(loader.loadTestsFromModule(module))
 result = unittest.TextTestRunner(verbosity=2, resultclass=Result).run(suite)
 print(json.dumps({"passed": passed, "collected": collected}))
-sys.exit(0 if passed and result.wasSuccessful() else 1)
+if import_errors:
+    print("\\n".join(import_errors), file=sys.stderr)
+sys.exit(0 if passed and result.wasSuccessful() and not import_errors else 1)
 """
     try:
         with tempfile.TemporaryDirectory() as scratch:

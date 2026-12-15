@@ -35,7 +35,7 @@ LAYERS: dict[str, list[str]] = {
     "规划层": ["test_pm_agent", "test_traceability", "test_dynamic_flow", "test_templates"],
     "执行层": ["test_executor", "test_quality_checks", "test_export_gate", "test_versioning", "test_defect_ledger",
                "test_replay_defects", "test_web_ledger", "test_web_export", "test_local_workspace"],
-    "流程层": ["test_pipeline", "test_workflow_sessions", "test_runs", "test_observability",
+    "流程层": ["test_pipeline", "test_workflow_sessions", "test_acceptance_registration", "test_runs", "test_observability",
                "test_single_flow", "test_delivery_interaction", "test_flow2_context_metrics",
                "test_flow2_contract_closure", "test_flow2_evidence_contract",
                "test_flow2_gate_profile", "test_flow2_guardrails"],

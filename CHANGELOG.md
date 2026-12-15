@@ -3,6 +3,13 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 验收检查登记：同置测试可登记、ID 歧义自动纠正或列出选项、被拒提交回灌为反例
+
+- **现象**：T-02-S2 连续十余轮提交同一条被拒错误 `checks[0].expected 须填写与 path 对应的完整 unittest ID`，最终停在「验收参数在调用额度内未能纠正」。任务契约限定只能写 `backend/materials/**`，模型把测试写在 `backend/materials/test_upload_api.py`（测试真实存在且可跑），但 `_test_module` 只认 `tests/` 下的文件，模块前缀恒为 `None`，这条报错无论模型写什么都不可能满足。
+- **根因**：①测试发现与 `unit_test` 校验都绑死 `tests/` 目录，与任务契约（后端任务只许写业务目录、`tests/**` 归测试任务）冲突；②被拒时只给一句泛化报错，不列可选 ID，还把模型提交的原始参数从 transcript 里丢掉了，重试时模型看不到上轮写了什么。
+- **改法**：`_test_module` 同时识别 `tests/` 与业务目录内 `test_*.py`（后者 ID 前缀为全路径点分名，如 `backend.materials.test_upload_api`）；`_run_unit_tests` 增加对同置测试文件的 importlib 发现；测试基线、本地审查与验收候选同步覆盖同置测试。`_worker_checks` 读到暂存源码时对 `unit_test` / `project_command` 做确定性校验：完整 ID 唯一后缀匹配自动补全，否则报错列出可选 ID；`id` 引用未知条件时列出本任务可选 ID。被拒原始提交以 `rejected_checks` 写入 transcript，下一轮上下文注入 `previous_rejected_checks` 与 `valid_check_targets`。
+- **验收**：新增 `tests/test_acceptance_registration.py` 11 条并注册进流程层；用真实卡住会话（`c6f268b8…`）草稿实测，7 条检查里的 3 条计划条件全部规范化登记成功，同置测试 14 条里 13 条通过（余 1 条是草稿测试自身 mock 报错）；全量 731 条通过。
+
 ## 2026-12 · 等待态卡死修复：验收参数重试时也要给答复框，并且答复不能丢
 
 - **现象**：交付到第 3 轮停在「验收参数在调用额度内未能纠正。可以重试当前批次。」，卡片上只有一个「重试当前批次」按钮，**没有答复输入框**，点按钮只是一次次重跑同一批任务、撞同一个错（`checks[0].expected 须填写与 path 对应的完整 unittest ID`），看着就是卡死。
