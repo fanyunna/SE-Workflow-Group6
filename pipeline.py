@@ -605,6 +605,7 @@ def _spec_from_dict(d: Dict[str, Any]) -> DesignSpec:
         acceptance=list(d.get("acceptance") or []),
         source_format=d.get("source_format", "markdown"),
         raw_chars=int(d.get("raw_chars") or 0),
+        doc_sections=dict(d.get("doc_sections") or {}),
     )
     spec.modules = [
         Module(module_id=m.get("module_id", f"M{i:02d}"), name=m.get("name", ""), summary=m.get("summary", ""), requirement_ids=list(m.get("requirement_ids") or []))

@@ -27,7 +27,17 @@ TASK_STATUS = ("ready", "pending", "blocked", "done")
 TASK_KINDS = ("contract", "backend", "frontend", "data", "test", "ops", "doc")
 ROLES = ("pm", "backend", "frontend", "qa", "devops", "design")
 PRIORITIES = ("P0", "P1", "P2")
-REQ_KINDS = ("functional", "non_functional", "constraint", "acceptance")
+REQ_KINDS = ("functional", "non_functional", "interface", "data", "other", "constraint", "acceptance")
+# 需求规格说明书模板里各章对应的需求类型（展示用；constraint/acceptance 仍按老口径存在）
+REQ_KIND_LABEL = {
+    "functional": "功能需求",
+    "non_functional": "非功能需求",
+    "interface": "接口需求",
+    "data": "数据需求",
+    "other": "其他需求",
+    "constraint": "约束",
+    "acceptance": "验收",
+}
 
 STATUS_LABEL = {
     "ready": "可执行",
@@ -124,6 +134,9 @@ class DesignSpec:
     questions: List[Question] = field(default_factory=list)
     source_format: str = "markdown"
     raw_chars: int = 0
+    # 模板里不产出需求的说明性章节（引言 / 范围 / 术语 / 目标用户 / 假设 / 附录 …），
+    # 原样保留，人工编辑重渲染时不丢；键是章节名，值是正文文本。
+    doc_sections: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -138,6 +151,7 @@ class DesignSpec:
             "constraints": list(self.constraints),
             "acceptance": list(self.acceptance),
             "questions": [q.to_dict() for q in self.questions],
+            "doc_sections": dict(self.doc_sections),
         }
 
     def requirement_ids(self) -> List[str]:

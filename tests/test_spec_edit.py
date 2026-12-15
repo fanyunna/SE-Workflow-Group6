@@ -125,7 +125,7 @@ class SpecEditTest(unittest.TestCase):
         self.assertEqual(out["spec"]["goal"], "让上班族 3 分钟点完餐")
         self.assertEqual(out["spec"]["acceptance"], ["下单后 5 分钟内出餐", "支付失败可重试"])
         self.assertEqual(out["spec"]["constraints"], [])
-        self.assertIn("# 产品：点餐小程序 Pro", out["spec_text"])
+        self.assertIn("# 需求规格说明书 · 点餐小程序 Pro", out["spec_text"])
         self.assertEqual(out["spec"]["spec_id"][:5], "SPEC-")
         self.assertIn("约束", [q["target"] for q in out["spec"]["questions"]])
 

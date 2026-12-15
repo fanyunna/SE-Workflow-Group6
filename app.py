@@ -72,6 +72,7 @@ import experts as expert_library
 import traceability
 import discussion as decision_ledger
 import design_spec
+import doc_templates
 from observability import RunRecorder, list_all_runs, list_runs, load_run, open_span, read_events
 from templates import get_template, list_templates, template_snapshot
 
@@ -718,6 +719,18 @@ class Handler(BaseHTTPRequestHandler):
                 review["events"] = events[-300:]
                 review.update(_run_artifacts(run_id))
                 return self._json(review)
+            if path == "/api/doc-template":
+                # 空白模板与生成/兜底/渲染/评审同源（doc_templates.blank_template）：
+                # 用户在界面上下载到的就是系统要求填写的那一份，不会两处各写各的。
+                try:
+                    kind = (query.get("kind") or ["requirements"])[0]
+                    product = (query.get("product") or [""])[0]
+                    owner = (query.get("owner") or [""])[0]
+                    date = (query.get("date") or [""])[0]
+                    return self._json({"ok": True, **doc_templates.blank_template(
+                        kind, product=product, owner=owner, date=date)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/design-spec":
                 sid = (query.get("id") or [""])[0].strip()
                 record = _read_design(sid) if sid else None
@@ -994,6 +1007,16 @@ class Handler(BaseHTTPRequestHandler):
                     _finish_run(rec, "ok" if result.get("ok") else "failed")
                     result["run_id"] = rec.run_id
                 return self._json(result)
+
+            if path == "/api/doc-template":
+                try:
+                    return self._json({"ok": True, **doc_templates.blank_template(
+                        body.get("kind") or "requirements",
+                        product=str(body.get("product") or ""),
+                        owner=str(body.get("owner") or ""),
+                        date=str(body.get("date") or ""))})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
 
             if path == "/api/design-spec":
                 try:
@@ -1423,17 +1446,26 @@ def _design_generate(body):
     requirements_text = str(session["state"].get("draft") or "")
     product = parse_spec(requirements_text).product
     mode = str(body.get("mode") or "auto")
+    # 《产品设计规格书》头部的版本号/负责人/日期：默认取当天日期，负责人可空（写「未填写」）。
+    meta = {
+        "version": str(body.get("version") or "V1.0.0"),
+        "owner": str(body.get("owner") or ""),
+        "date": str(body.get("date") or datetime.date.today().isoformat()),
+    }
+    history = body.get("history") if isinstance(body.get("history"), list) else None
     fallback = ""
     generated = {"ok": False, "error": "", "markdown": ""}
     if mode != "template" and _LLM_CFG.available:
         generated = design_spec.generate(
             DeepSeekClient(_LLM_CFG), requirements_text, product=product,
-            source=f"需求规格 {sid[:8]}")
+            source=f"需求规格 {sid[:8]}", meta=meta, history=history)
         if not generated.get("ok"):
             # 模型失败不阻断：退回骨架，并在返回里说清降级原因，别让人以为这是模型画的。
             fallback = generated.get("error") or "模型生成失败"
     if not generated.get("ok"):
-        generated = {"ok": True, "error": "", "markdown": design_spec.template(requirements_text, product=product),
+        generated = {"ok": True, "error": "",
+                     "markdown": design_spec.template(requirements_text, product=product,
+                                                      meta=meta, history=history),
                      "mode": "template"}
     report = design_spec.review(requirements_text, generated["markdown"])
     record = {

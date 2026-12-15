@@ -1244,18 +1244,21 @@ def apply_choice_selections(
 
     markdown = base_markdown.strip() or _to_markdown(_guess_product(idea), idea, [], [], [], [])
     if users:
-        markdown = _append_to_section(markdown, ("任务目标", "项目目标"), f"目标用户：{users}")
+        markdown = _append_to_section(markdown, ("产品目标", "任务目标", "项目目标"), f"目标用户：{users}")
     constraints = ([f"首期平台：{platform}"] if platform and platform != "暂不确定" else [])
     constraints.extend(f"范围选择：{item}" for item in scope if item != "暂不确定")
     for constraint in constraints:
-        markdown = _append_to_section(markdown, "约束", f"- {constraint}")
+        markdown = _append_to_section(markdown, ("约束", "其他需求"), f"- {constraint}")
     if features:
-        markdown = re.sub(r"### 待补充功能\s*\n\s*（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）\s*", "", markdown)
+        # 去掉模板/旧草稿里的「待补充功能」占位块，再把勾选的功能作为新模块追加到功能需求章
+        markdown = re.sub(
+            r"### (?:\d+\.\d+\s+)?待补充功能\s*\n\s*(?:（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）|（暂未填写功能需求）)\s*",
+            "", markdown)
         # 勾选的选项就是用户的原话：这句话是他亲手选的，逐字可核。
         module = "\n### 用户选择的第一版功能\n" + "\n".join(
             f"- [P1] {feature}｜原话：{feature}" for feature in features
         )
-        markdown = _append_to_section(markdown, "功能模块", module)
+        markdown = _append_to_section(markdown, ("功能需求", "功能模块"), module)
     return markdown.strip() + "\n"
 
 
@@ -1272,23 +1275,37 @@ def _selected_list(value: Any, options: set) -> List[str]:
 def _append_to_section(markdown: str, title, content: str) -> str:
     """往指定章节末尾追加内容；章节不存在就在文末新建。
 
-    title 允许传候选列表：章节名改过一个字（「项目目标」→「任务目标」），
+    title 允许传候选列表：章节名改过一个字（「项目目标」→「任务目标」→「产品目标」），
     只认新名字会让老存档的规格被追加出第二个目标章节——同一份文档两个目标，
-    比没有目标更难解释。
+    比没有目标更难解释。编号标题（「### 2.1 产品目标」「### 7.1 约束」）也认：
+    按标题核心名匹配，追加位置在下一个同级或更浅标题之前。
     """
+    import doc_templates
+
     titles = (title,) if isinstance(title, str) else tuple(title)
     lines = markdown.splitlines()
-    start = -1
+    start, level = -1, 0
+    # 候选标题按优先级找：("约束", "其他需求") 里「7.1 约束」优先于「7 其他需求」，
+    # 否则答复会被追加到整个「其他需求」章末尾（落进 7.2 其他），解析成 other 而不是约束。
     for name in titles:
-        try:
-            start = lines.index("## " + name)
+        for i, line in enumerate(lines):
+            m = re.match(r"^(#{2,6})\s+(.+?)\s*$", line)
+            if not m:
+                continue
+            if doc_templates.strip_numbering(m.group(2)) == name:
+                start, level = i, len(m.group(1))
+                break
+        if start >= 0:
             break
-        except ValueError:
-            continue
     if start < 0:
         lines.extend(["", "## " + titles[0]])
-        start = len(lines) - 1
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        start, level = len(lines) - 1, 2
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        m = re.match(r"^(#{1,6})\s+", lines[i])
+        if m and len(m.group(1)) <= level:
+            end = i
+            break
     lines[end:end] = [content]
     return "\n".join(lines)
 
@@ -1303,13 +1320,33 @@ def append_user_answer(markdown: str, index: str, title: str, answer: str) -> st
     """
     base = markdown.strip() or _to_markdown("待命名产品", "", [], [], [], [])
     line = f"- 用户答复（{index} {title}）：{answer}"
-    return _append_to_section(base, ("约束",), line).strip() + "\n"
+    return _append_to_section(base, ("约束", "其他需求"), line).strip() + "\n"
 
 
 def _fallback(idea: str, details: str) -> Dict[str, Any]:
     # Offline mode preserves only what the user actually wrote; it does not invent features.
+    # 用户按「目标：/功能：/验收：」这类带前缀的行写过的东西要落进模板对应章节，
+    # 否则离线草稿只剩「待补充功能」，解析出 0 条需求，连确定性审查都过不去。
     goal = idea if not details else f"{idea}\n用户补充：{details}"
-    return {"product": _guess_product(idea), "goal": goal, "modules": [], "questions": []}
+    fields = dict(re.findall(r"(目标|功能|非功能|约束|验收)[:：][ \t]*([^\n]+)", goal))
+
+    def parts(key: str) -> List[str]:
+        return [part.strip() for part in re.split("[；;]", fields.get(key, "")) if part.strip()]
+
+    features = parts("功能")
+    modules: List[Dict[str, Any]] = []
+    if features:
+        modules = [{"name": "首版功能", "requirements": [
+            {"text": text, "priority": "P1", "quote": ""} for text in features]}]
+    return {
+        "product": _guess_product(idea),
+        "goal": fields.get("目标", "").strip() or goal,
+        "modules": modules,
+        "non_functional": parts("非功能"),
+        "constraints": parts("约束"),
+        "acceptance": parts("验收"),
+        "questions": [],
+    }
 
 
 def _guess_product(idea: str) -> str:
@@ -1387,8 +1424,11 @@ def _req_line(req: Dict[str, Any]) -> str:
 
     原话不是装饰：追溯门禁会拿它去用户原话里逐字核对，核不上就判定引文造假。
     所以这里只负责如实写出模型给的那句话，不做任何补写。
+    「｜原话：」是解析器的出处标注语法，正文里不能混进去。
     """
-    line = f"- [{req.get('priority') or 'P1'}] {_oneline(req['text'], 300)}"
+    rid = str(req.get("req_id") or "").strip()
+    prefix = f"{rid} " if rid else ""
+    line = f"- [{req.get('priority') or 'P1'}] {prefix}{_oneline(req['text'], 300)}"
     quote = str(req.get("quote") or "").strip()
     if quote:
         line += f"｜原话：{_oneline(quote, 200)}"
@@ -1396,14 +1436,41 @@ def _req_line(req: Dict[str, Any]) -> str:
 
 
 def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str], constraints: List[str], acceptance: List[str]) -> str:
-    lines = [f"# 产品：{_oneline(product, 60)}", "", "## 任务目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
+    """按《需求规格说明书》模板（doc_templates.REQ_CHAPTERS）输出草稿。
+
+    空章节写占位语而不是删掉：模板结构本身就是要让用户看见「这里还缺内容」，
+    占位语在解析时会被跳过，不会变成假需求。
+    """
+    seq = 0
+
+    def next_id() -> str:
+        nonlocal seq
+        seq += 1
+        return f"R-{seq:03d}"
+
+    lines = [f"# 需求规格说明书 · {_oneline(product, 60)}", ""]
+    lines += ["## 1 引言", "", "### 1.1 目的", "（待补充）", "",
+              "### 1.2 范围", "（待补充）", "", "### 1.3 术语与缩写", "（待补充）", ""]
+    lines += ["## 2 总体描述", "", "### 2.1 产品目标", _oneline(goal, 1000) or "（请补充项目目标）", "",
+              "### 2.2 目标用户与场景", "（待补充）", "", "### 2.3 假设与依赖", "（待补充）", "",
+              "## 3 功能需求"]
     if modules:
-        for module in modules:
-            lines.extend(["", f"### {_oneline(module['name'], 80)}"])
-            lines.extend(_req_line(r) for r in module["requirements"])
+        for index, module in enumerate(modules, start=1):
+            lines.extend(["", f"### 3.{index} {_oneline(module['name'], 80)}"])
+            for req in module["requirements"]:
+                lines.append(_req_line({**req, "req_id": req.get("req_id") or next_id()}))
     else:
-        lines.extend(["", "### 待补充功能", "", "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
-    for title, items in (("非功能要求", non_functional), ("约束", constraints), ("验收条件", acceptance)):
-        lines.extend(["", f"## {title}"])
-        lines.extend(f"- {_oneline(item, 200)}" for item in items)
+        lines.extend(["", "### 3.1 待补充功能", "",
+                      "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
+    lines.extend(["", "## 4 非功能需求"])
+    lines.extend(_req_line({"req_id": next_id(), "priority": "P1", "text": item}) for item in non_functional)
+    if not non_functional:
+        lines.extend(["", "（待补充）"])
+    lines += ["", "## 5 接口需求", "", "（待补充）", "", "## 6 数据需求", "", "（待补充）", "",
+              "## 7 其他需求", "", "### 7.1 约束", ""]
+    lines.extend(f"- {_oneline(item, 200)}" for item in constraints)
+    lines += ["", "### 7.2 其他", "", "（待补充）", "", "## 8 验收标准", ""]
+    lines.extend(f"- {_oneline(item, 200)}" for item in acceptance)
+    lines += ["", "## 9 附录", "", "### 9.1 待确认问题", "", "（待补充）",
+              "", "### 9.2 需求来源与原话", ""]
     return "\n".join(lines).strip() + "\n"

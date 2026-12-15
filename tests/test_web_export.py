@@ -33,8 +33,10 @@ class SpecExportContractTest(unittest.TestCase):
 
     def test_builder_has_all_sections(self):
         fn = _between("function buildSpecMarkdown", "function exportSpec")
-        for heading in ("# 需求规格：", "## 产品与目标", "## 结构化需求",
-                        "## 规格级验收条件", "## 待确认问题", "## 附：原始输入全文"):
+        for heading in ("# 需求规格说明书 ·", "## 1 引言", "### 1.1 目的", "## 2 总体描述",
+                        "## 3 功能需求", "4 非功能需求", "5 接口需求", "6 数据需求",
+                        "## 7 其他需求", "## 8 验收标准", "## 9 附录",
+                        "### 9.1 待确认问题", "### 9.2 需求来源与原话", "### 9.3 原始输入全文"):
             self.assertIn(heading, fn, heading)
 
     def test_source_labels_match_ui_wording(self):
@@ -54,13 +56,22 @@ class SpecExportContractTest(unittest.TestCase):
     def test_export_spec_downloads_markdown_with_product_name(self):
         fn = _between("function exportSpec", "function exportDesign")
         self.assertIn("downloadTextFile(name, md)", fn)
-        self.assertIn("需求规格_", fn)
+        self.assertIn("需求规格说明书_", fn)
         self.assertIn(".md", fn)
 
     def test_export_skips_when_no_spec(self):
         fn = _between("function exportSpec", "function exportDesign")
         self.assertIn("if (!state.spec)", fn)
         self.assertIn("还没有需求规格可导出", fn)
+
+    def test_template_download_entries_share_backend(self):
+        fn = _between("function exportDesign", "/* 计划导出")
+        self.assertIn("/api/doc-template", fn)
+        self.assertIn("downloadDocTemplate", fn)
+        self.assertIn('id="specTemplateBtn"', HTML)
+        self.assertIn("downloadDocTemplate(\"requirements\")", HTML)
+        self.assertIn("data-design-template", HTML)
+        self.assertIn("data-design-template", _between("function designMarkup", "async function generateDesign"))
 
 
 class DesignExportContractTest(unittest.TestCase):
@@ -76,7 +87,7 @@ class DesignExportContractTest(unittest.TestCase):
         fn = _between("function exportDesign", "/* 计划导出")
         self.assertIn("designStates[sid]", fn)
         self.assertIn("design.markdown", fn)
-        self.assertIn("设计规格-施工图.md", fn)
+        self.assertIn("产品设计规格书.md", fn)
 
     def test_export_design_guards_empty_markdown(self):
         fn = _between("function exportDesign", "/* 计划导出")

@@ -20,6 +20,8 @@ import re
 
 import discussion as ledger
 import discussion_obs
+import doc_templates
+import spec_edit
 from idea_to_spec import append_user_answer, classify_idea
 from spec_parser import parse_spec
 
@@ -131,6 +133,7 @@ def attach_debate(state, debate):
         "warning": debate.get("warning") or "",
     }
     state["draft"] = str(debate.get("draft_markdown") or "")
+    state["template_required"] = True
     state["debate_rounds"] = debate.get("debate_rounds") or []
     _ensure_acceptance(state)
     state["phase"] = "proposal_pick"
@@ -160,7 +163,7 @@ def _ensure_acceptance(state):
                 lines.append("- " + match.group(1).strip())
     if not lines:
         return
-    head = re.search(r"^#{2,3}\s*验收(?:条件|标准)\s*$", draft, re.M)
+    head = re.search(r"^#{2,3}\s*(?:\d+(?:\.\d+)*[\.、．]?\s+)?验收(?:条件|标准)\s*$", draft, re.M)
     if head:
         state["draft"] = draft[:head.end()] + "\n" + "\n".join(lines) + "\n" + draft[head.end():].lstrip("\n")
     else:
@@ -178,7 +181,7 @@ def choose_proposal(state, name):
     if not str(state.get("draft") or "").strip():
         raise ValueError("这次讨论没有产出规格草稿")
     # 审查员的票可以全过，但缺验收条件的规格不能过关——这条判据不依赖模型。
-    problems = _review_issues(state["draft"])
+    problems = _review_issues(state["draft"], require_template=state.get("template_required"))
     if problems:
         state["feedback"] = list(problems)
         state["returned_after"] = len(state.get("answers") or [])
@@ -209,7 +212,7 @@ def apply_spec_edit(state, draft):
     parsed = parse_spec(text)
     if not parsed.requirements:
         raise ValueError("规格里没有解析出需求条目，请保留「## 功能模块 / ### 模块名 / - 需求」结构")
-    issues = _review_issues(text)
+    issues = _review_issues(text, require_template=state.get("template_required"))
     phase = state.get("phase")
     if phase == "approved" and issues:
         raise ValueError("这次修改没有保存：规格还不满足审查要求——" + "；".join(issues))
@@ -496,7 +499,9 @@ def _finish_review(state):
         [_point_summary(point, state.get("voters") or []) for point in unresolved
          if _point_summary(point, state.get("voters") or [])]
         # 确定性判据独立于模型投票：审查员全票通过也不能让缺验收条件的规格过关。
-        + _review_issues(state["draft"])
+        # 新工作流产出的稿子（template_required）还要按《需求规格说明书》模板检查章节齐不齐；
+        # 老会话没这个标记，照旧放行，避免一编辑旧规格就被「缺 引言」卡死。
+        + _review_issues(state["draft"], require_template=state.get("template_required"))
     ))
     if rejected:
         state["feedback"] = rejected
@@ -1016,11 +1021,18 @@ def _draft_context(state):
     return context
 
 
-def _review_issues(text):
+def _review_issues(text, require_template=False):
     parsed = parse_spec(text)
     problems = [q.question for q in parsed.questions if q.severity == "blocking"]
     if not parsed.acceptance:
         problems.append("规格须有明确的验收条件")
+    if require_template:
+        # 新模板的确定性门禁：九章缺一章都不算合格文档（内容空不空由审查员与待确认问题去说，
+        # 不能在这里把离线兜底（没有模型时许多章节只能写「待补充」）一棍子打死）。
+        structure = doc_templates.requirements_structure(text)
+        if structure["missing"]:
+            problems.append("规格须按《需求规格说明书》模板写，缺少章节："
+                            + "、".join(structure["missing"]))
     return problems
 
 
@@ -1028,9 +1040,8 @@ def _draft(state, client):
     if client:
         result = ask(client, "需求主持人", '依据需求议题结论、交锋里谈定的具体口径和用户答复写规格，'
                      '返回 {"markdown":"完整 Markdown"}。'
-                     "章节为产品、任务目标、功能模块、非功能要求、约束、验收条件。"
-                     "功能模块须用三级标题组织项目符号。"
-                     "硬性要求：每个决策点的结论都要落进对应章节，并写清可施工的细节"
+                     + doc_templates.REQUIREMENTS_PROMPT
+                     + "硬性要求：每个决策点的结论都要落进对应章节，并写清可施工的细节"
                      "（数据来源、阈值与判定口径、状态流转、失败降级路径）。"
                      "只写「自动带出书名」这类抽象要求等于没写，审查会因此退回。",
                      _draft_context(state))
@@ -1042,7 +1053,27 @@ def _draft(state, client):
         product = state["idea"].splitlines()[0][:60]
         if re.match(r"^(目标|功能|约束|验收)[:：]", product):
             product = "用户提交的任务"
-        bullets = lambda key: "\n".join(f"- {part.strip()}" for part in re.split("[；;]", fields.get(key, "")) if part.strip())
-        draft = f"# 产品：{product}\n\n## 任务目标\n{fields['目标']}\n\n## 功能模块\n### 首版功能\n{bullets('功能')}\n"
-        draft += f"\n## 非功能要求\n{bullets('非功能')}\n\n## 约束\n{bullets('约束')}\n\n## 验收条件\n{bullets('验收')}\n"
+
+        def parts(key):
+            return [part.strip() for part in re.split("[；;]", fields.get(key, "")) if part.strip()]
+
+        requirements = []
+        for text in parts("功能"):
+            requirements.append({"req_id": f"R-{len(requirements) + 1:03d}", "text": text,
+                                 "module": "首版功能", "kind": "functional", "priority": "P1"})
+        for text in parts("非功能"):
+            requirements.append({"req_id": f"R-{len(requirements) + 1:03d}", "text": text,
+                                 "module": "非功能", "kind": "non_functional", "priority": "P1"})
+        draft_spec = {
+            "product": product,
+            "goal": fields.get("目标", ""),
+            "modules": [{"name": "首版功能"}],
+            "requirements": requirements,
+            "constraints": parts("约束"),
+            "acceptance": parts("验收"),
+            "doc_sections": {},
+        }
+        draft = spec_edit.render_markdown(draft_spec)
     state["draft"] = draft
+    # 这份稿子由本版工作流按模板产出：审查要按模板章节检查；老会话没有这个标记照旧放行。
+    state["template_required"] = True

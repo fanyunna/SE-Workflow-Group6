@@ -22,7 +22,7 @@ import hashlib
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-KINDS = ("functional", "non_functional", "constraint", "acceptance")
+KINDS = ("functional", "non_functional", "interface", "data", "other", "constraint", "acceptance")
 PRIORITIES = ("P0", "P1", "P2")
 MAX_REQUIREMENTS = 500
 MAX_TEXT = 2000
@@ -62,17 +62,42 @@ def _req_line(req: Dict[str, Any]) -> str:
 
 
 def render_markdown(spec: Dict[str, Any]) -> str:
-    """把结构化规格渲染回模板格式的 Markdown（spec_parser 能再解析出同样的需求）。"""
+    """按《需求规格说明书》模板（doc_templates.REQ_CHAPTERS）渲染 Markdown。
+
+    结构固定为：1 引言 / 2 总体描述 / 3 功能需求 / 4 非功能需求 / 5 接口需求 /
+    6 数据需求 / 7 其他需求 / 8 验收标准 / 9 附录；需求行带稳定编号，parse_spec 能原样解析回来。
+    """
     spec = spec or {}
     requirements = spec.get("requirements") or []
+    doc = spec.get("doc_sections") or {}
+    doc_text = lambda key: str(doc.get(key) or "").strip()  # noqa: E731
+
+    def block(key: str) -> str:
+        return doc_text(key) or "（待补充）"
+
     lines: List[str] = [
-        f"# 产品：{_oneline(spec.get('product')) or '未命名产品'}",
+        f"# 需求规格说明书 · {_oneline(spec.get('product')) or '未命名产品'}",
         "",
-        "## 任务目标",
-        _oneline(spec.get("goal")) or "（未填写）",
+        "## 1 引言",
         "",
-        "## 功能模块",
     ]
+    if doc_text("intro"):
+        lines.extend([doc_text("intro"), ""])
+    lines.extend([
+        "### 1.1 目的", block("purpose"), "",
+        "### 1.2 范围", block("scope"), "",
+        "### 1.3 术语与缩写", block("terms"), "",
+        "## 2 总体描述", "",
+    ])
+    if doc_text("overall"):
+        lines.extend([doc_text("overall"), ""])
+    lines.extend([
+        "### 2.1 产品目标", _oneline(spec.get("goal")) or "（待补充）", "",
+        "### 2.2 目标用户与场景", block("users"), "",
+        "### 2.3 假设与依赖", block("assumptions"), "",
+        "## 3 功能需求", "",
+    ])
+
     functional = [r for r in requirements if (r.get("kind") or "functional") == "functional"]
     module_names: List[str] = []
     for module in spec.get("modules") or []:
@@ -84,23 +109,48 @@ def render_markdown(spec: Dict[str, Any]) -> str:
         if name not in module_names:
             module_names.append(name)
     if module_names:
-        for name in module_names:
-            lines.extend(["", f"### {name}"])
-            lines.extend(_req_line(r) for r in functional if (str(r.get("module") or "通用").strip() or "通用") == name)
+        for index, name in enumerate(module_names, start=1):
+            lines.extend(["", f"### 3.{index} {name}"])
+            lines.extend(_req_line(r) for r in functional
+                         if (str(r.get("module") or "通用").strip() or "通用") == name)
     else:
-        lines.extend(["", "### 待补充功能", "", "（暂未填写功能需求）"])
+        lines.extend(["", "### 3.1 待补充功能", "", "（暂未填写功能需求）"])
 
-    non_functional = [r for r in requirements if (r.get("kind") or "functional") == "non_functional"]
-    lines.extend(["", "## 非功能要求"])
-    lines.extend(_req_line(r) for r in non_functional)
+    def kind_block(title: str, kind: str) -> None:
+        items = [r for r in requirements if r.get("kind") == kind]
+        lines.extend(["", f"## {title}", ""])
+        lines.extend(_req_line(r) for r in items)
 
-    lines.extend(["", "## 约束"])
+    kind_block("4 非功能需求", "non_functional")
+    kind_block("5 接口需求", "interface")
+    kind_block("6 数据需求", "data")
+
+    lines.extend(["", "## 7 其他需求", "", "### 7.1 约束", ""])
     lines.extend(f"- {_oneline(c)}" for c in (spec.get("constraints") or []) if _oneline(c))
     lines.extend(_req_line(r) for r in requirements if r.get("kind") == "constraint")
+    lines.extend(["", "### 7.2 其他", ""])
+    lines.extend(_req_line(r) for r in requirements if r.get("kind") == "other")
 
-    lines.extend(["", "## 验收条件"])
+    lines.extend(["", "## 8 验收标准", ""])
     lines.extend(f"- {_oneline(a)}" for a in (spec.get("acceptance") or []) if _oneline(a))
     lines.extend(_req_line(r) for r in requirements if r.get("kind") == "acceptance")
+
+    # 9 附录：由待确认问题与需求原话自动生成（不存原文，避免重渲染时重复/过期）。
+    lines.extend(["", "## 9 附录", "", "### 9.1 待确认问题", ""])
+    questions = spec.get("questions") or []
+    if questions:
+        for q in questions:
+            tag = "阻断" if q.get("severity") == "blocking" else "待确认"
+            lines.append(f"- [{tag}] {q.get('target') or ''}：{q.get('question') or ''}")
+    else:
+        lines.append("没有待确认项。")
+    lines.extend(["", "### 9.2 需求来源与原话", ""])
+    for r in requirements:
+        rid = str(r.get("req_id") or "").strip()
+        if not rid:
+            continue
+        quote = str(r.get("quote") or "").strip()
+        lines.append(f"- {rid}：{quote if quote else '（无原话）'}")
     return "\n".join(lines).strip() + "\n"
 
 
@@ -144,7 +194,7 @@ def _questions(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not data.get("goal"):
         add("任务目标", "规格里没有写任务目标，任务分解缺少优先级依据，请补充一句话目标。", "blocking")
     if not data.get("requirements"):
-        add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 功能模块 / ### 模块名 / - 需求」结构。", "blocking")
+        add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 3 功能需求 / ### 3.1 模块名 / - 需求」结构。", "blocking")
     for module in data.get("modules") or []:
         if not module.get("requirement_ids"):
             add(module.get("name") or "模块", f"模块「{module.get('name') or ''}」下没有具体需求条目，本期是否包含该模块？")
@@ -231,7 +281,7 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
                 raise ValueError("需求正文里不能包含「｜原话：」，那是出处标注的语法")
             kind = str(item.get("kind") or (by_id.get(rid) or {}).get("kind") or "functional").strip()
             if kind not in KINDS:
-                raise ValueError("需求类型只能是 functional / non_functional / constraint / acceptance")
+                raise ValueError("需求类型只能是 functional / non_functional / interface / data / other / constraint / acceptance")
             priority = str(item.get("priority") or (by_id.get(rid) or {}).get("priority") or "P1").strip().upper()
             if priority not in PRIORITIES:
                 raise ValueError("优先级只能是 P0 / P1 / P2")
