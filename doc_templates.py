@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 REQ_DOC_TITLE = "需求规格说明书"
 DESIGN_DOC_TITLE = "产品设计规格书"
@@ -107,9 +107,27 @@ def _meaningful_lines(body: str) -> List[str]:
     return out
 
 
+def _subsections(body: str) -> List[Tuple[str, str]]:
+    """章内 `###` 子章节：返回 [(去编号子标题, 正文)]。没有子标题就返回空列表。"""
+    out: List[Tuple[str, List[str]]] = []
+    cur: List[str] | None = None
+    for raw in str(body or "").splitlines():
+        m = re.match(r"^###\s+(.+?)\s*$", raw)
+        if m:
+            cur = []
+            out.append((strip_numbering(m.group(1)), cur))
+            continue
+        if cur is not None:
+            cur.append(raw)
+    return [(title, "\n".join(lines)) for title, lines in out]
+
+
 def requirements_structure(markdown: str) -> Dict[str, Any]:
     """需求规格说明书的模板结构检查。
 
+    - 章级：REQ_CHAPTERS 九章缺一章、或某章正文只剩占位语，都算不合格；
+    - 子章节：章内出现 `### 1.1 目的` 这类子标题时，每个子章节也必须有实质内容
+      （只在子标题存在时检查：手写稿若整段写在章标题下，不强制拆子标题）。
     uses_template 判断这份文档是否按新模板写的（老格式：任务目标/功能模块/…）——
     老存档不强制新模板，避免旧会话一编辑就被「缺 引言」卡死。
     """
@@ -117,16 +135,25 @@ def requirements_structure(markdown: str) -> Dict[str, Any]:
     secs = dict(heading_chapters(text, 2))
     missing: List[str] = []
     empty: List[str] = []
+    empty_subs: List[str] = []
     for title in REQ_CHAPTERS:
         if title not in secs:
             missing.append(title)
-        elif not _meaningful_lines(secs[title]):
+            continue
+        body = secs[title]
+        if not _meaningful_lines(body):
             empty.append(title)
+            continue
+        for sub_title, sub_body in _subsections(body):
+            if not _meaningful_lines(sub_body):
+                empty_subs.append(f"{title} · {sub_title}")
     uses = bool(re.search(r"^#\s*(?:需求规格说明书|需求规格)", text, re.M)) or any(
         name in secs for name in ("引言", "总体描述", "接口需求", "数据需求", "其他需求")
     )
     return {"uses_template": uses, "missing": missing, "empty": empty,
-            "ok": not missing and not empty, "chapters": [t for t, _ in heading_chapters(text, 2)]}
+            "empty_subs": empty_subs,
+            "ok": not missing and not empty and not empty_subs,
+            "chapters": [t for t, _ in heading_chapters(text, 2)]}
 
 
 def design_structure(markdown: str) -> Dict[str, Any]:
@@ -187,7 +214,40 @@ REQUIREMENTS_PROMPT = """输出必须严格按下面的「需求规格说明书�
 ## 9 附录
 ### 9.1 待确认问题
 ### 9.2 需求来源与原话
-写不出内容的章节也要保留标题并写明「本期不涉及」及理由，不要留空章。"""
+每一章都必须有实质内容，禁止写「（待补充）」「待填写」这类占位语：
+- 讨论没谈到的章节由你按产品类型给出可施工的基线（例如非功能需求给响应时间/容量/权限/数据安全的具体口径，接口与数据需求写清实体、字段、存储与外部依赖），拿不准的标「默认约定，待确认」并同步写进 9.1。
+- 确实不涉及的章节（例如没有外部系统对接）也要写明「本期不涉及：理由」，不能留空章。"""
+
+# 离线/无模型兜底时，用户没提到的「非功能 / 接口 / 数据 / 其他」四章用显式的不涉及说明补齐，
+# 而不是留「（待补充）」——它们只是一句范围声明，解析器不会把它当成需求条目。
+KIND_NOTE_TEXTS: Dict[str, str] = {
+    "non_functional": "本期不涉及额外非功能指标：用户输入未提出，按第 8 章验收标准核对（待确认）。",
+    "interface": "本期不涉及外部接口需求：用户输入未提出外部系统对接（待确认）。",
+    "data": "本期不涉及额外数据需求：数据范围以第 3 章功能需求中的数据操作为准（待确认）。",
+    "constraints": "本期不涉及额外约束：以第 3 章功能需求列表为范围边界（待确认）。",
+    "other": "本期不涉及其他需求：用户输入未提出额外要求（待确认）。",
+}
+
+
+def offline_doc_sections(product: str = "", goal: str = "", features: Sequence[str] = (),
+                         constraints: Sequence[str] = ()) -> Dict[str, str]:
+    """无模型兜底：只用用户已经写过的内容，把说明性章节补成可读陈述。
+
+    只陈述能从输入直接核对的事实（范围由功能与约束列出），不确定的地方显式写
+    「待确认」，既不留「（待补充）」空章，也不替用户编出未提过的功能。
+    """
+    name = str(product or "").strip() or "未命名产品"
+    feats = [str(f).strip() for f in (features or []) if str(f).strip()]
+    cons = [str(c).strip() for c in (constraints or []) if str(c).strip()]
+    scope = (f"本期交付：{'、'.join(feats[:8])}。" if feats else "本期范围以第 3 章功能需求为准。")
+    scope += ("范围边界与不做事项见 7.1 约束。" if cons else "用户未提出额外范围约束（待确认）。")
+    return {
+        "purpose": f"明确「{name}」要解决的问题与可验收的需求边界，供研发、测试与验收共同对照。",
+        "scope": scope,
+        "terms": "本期无特殊术语与缩写；文中术语按通用软件工程含义理解。",
+        "users": "以 2.1 产品目标中描述的使用对象为准（待确认）",
+        "assumptions": "假设：需求条目均来自用户输入，未答复事项以第 9.1 节待确认问题为准；依赖：无外部系统依赖（待确认）。",
+    }
 
 DESIGN_PROMPT = """设计规格书按下面的「产品设计规格书」模板组织（生成内容会由系统按模板渲染，标题编号与顺序固定）：
 # 产品设计规格书 · <产品名>

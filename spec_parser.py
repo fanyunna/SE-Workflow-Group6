@@ -94,6 +94,12 @@ VAGUE_RE = re.compile(
 PLACEHOLDER_LINE_RE = re.compile(
     r"^[（(]\s*(待补充|待填写|未填写|请补充|请填写|待补|暂无|暂未填写|请在这里填写)"
 )
+# 范围声明（「本期不涉及：…」「本期无外部接口需求…」）：说明这一章为什么空着，
+# 不是一条要开发的需求。保留在章节正文里让模板完整性检查算它「有内容」，
+# 但不进入需求列表——否则会凭空多出一条没有任务能承接的假需求。
+NONE_SCOPE_LINE_RE = re.compile(
+    r"^(?:本期|本版本|本版|首版|第一版|当前版本)\s*(?:不涉及|无|暂不涉及|暂不|不含)"
+)
 # 标题里像「产品：xxx」的写法
 PRODUCT_TITLE_RE = re.compile(r"^(?:产品|项目|系统)\s*[:：]\s*(.+)$")
 # 一级标题末尾常见的文档后缀，取产品名时去掉
@@ -351,7 +357,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         # 模板占位语不是需求：「（待补充）」「（暂未填写功能需求）」这类留白行直接跳过，
         # 否则空白章节会被解析出一条假需求，或者把「（待补充）」塞进任务描述。
         probe = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", line).strip()
-        if PLACEHOLDER_LINE_RE.match(probe):
+        if PLACEHOLDER_LINE_RE.match(probe) or NONE_SCOPE_LINE_RE.match(probe):
             continue
 
         # 表格：表头与 | --- | 分隔行都不入需求，数据行按列取值后当成普通需求文本

@@ -90,6 +90,7 @@ SKU：菜品规格。
 - R-001：快速点餐
 
 ### 9.3 需求编号说明
+编号按 R-001 起顺序分配，删除后不回收。
 ### 3.9 这不是功能模块
 附录里的三级标题不应被改判成功能模块。
 """
@@ -380,6 +381,101 @@ class ExtraRequirementKindsTaskTest(unittest.TestCase):
         self.assertEqual(by_ref["R-005"].kind, "backend")
         self.assertEqual(by_ref["R-006"].kind, "data")
         self.assertEqual(by_ref["R-007"].kind, "doc")
+
+
+class DiscussionSpecCompletenessTest(unittest.TestCase):
+    """讨论产出的需求规格必须逐章有实质内容，不能带着（待补充）过关。"""
+
+    def test_full_fields_render_every_chapter(self):
+        md = idea_to_spec._to_markdown(
+            "AI学伴", "留学生上传英文课件后按章节提问并回溯出处",
+            [{"name": "PDF资料上传", "requirements": [
+                {"text": "留学生上传 PDF 后返回可直接解析或需 OCR 的分流结果", "priority": "P0", "quote": "含扫描件需 OCR"}]},
+             {"name": "章节答疑", "requirements": [
+                 {"text": "留学生在章节内提问并得到带页码的答案", "priority": "P0", "quote": "按章节提问并给出出处"}]},
+             {"name": "出处回溯", "requirements": [
+                 {"text": "点击出处跳转原页并高亮片段", "priority": "P0", "quote": "给出出处"}]}],
+            ["章节答疑首字返回 ≤5 秒"], ["第一版仅本人可见"], ["上传原生 PDF 后可提问并回溯出处"],
+            purpose="明确 AI 学伴首版的需求与验收边界。",
+            scope="本期只做 PDF 上传、章节答疑与出处回溯，不做多人共享。",
+            terms=["OCR：光学字符识别，用于扫描件取文。"],
+            users=["留学生", "授课教师"],
+            scenarios=["上传英文课件后用中文提问并查看英文原文出处。"],
+            assumptions=["假设课件可合法上传；依赖：大模型 API（默认约定，待确认）。"],
+            interface=["调用大模型 API 生成答案，返回文本与引用片段。"],
+            data=["PDF 原文、OCR 文本块与物理页序号映射保存至用户删除资料。"],
+            other=["支持导出月度使用统计（待确认）。"],
+            questions=["是否需要离线导出？"],
+        )
+        structure = doc_templates.requirements_structure(md)
+        self.assertEqual(structure["missing"], [])
+        self.assertEqual(structure["empty"], [])
+        self.assertNotIn("（待补充）", md)
+        parsed = parse_spec(md)
+        kinds = {r.req_id: r.kind for r in parsed.requirements}
+        self.assertEqual([kinds[k] for k in sorted(kinds)], 
+                         ["functional", "functional", "functional", "non_functional",
+                          "interface", "data", "other"])
+        self.assertEqual(parsed.doc_sections.get("purpose"), "明确 AI 学伴首版的需求与验收边界。")
+        self.assertIn("留学生、授课教师", parsed.doc_sections.get("users", ""))
+        self.assertIn("大模型 API", parsed.doc_sections.get("assumptions", ""))
+        self.assertIn("R-001：含扫描件需 OCR", md)
+        self.assertIn("是否需要离线导出", md)
+        self.assertEqual(rw._review_issues(md, require_template=True), [])
+
+    def test_scope_note_counts_as_content_but_not_requirement(self):
+        md = """# 需求规格说明书 · 计数器
+## 5 接口需求
+本期不涉及外部接口需求：全部功能本地完成（待确认）。
+"""
+        self.assertEqual(parse_spec(md).requirements, [])
+        self.assertIn("接口需求", [t for t, _ in doc_templates.heading_chapters(md, 2)])
+        self.assertEqual(doc_templates.requirements_structure(md)["empty"], [])
+
+    def test_review_gate_rejects_empty_chapters(self):
+        empty_terms = REQ_TEMPLATE.replace("SKU：菜品规格。", "（待补充）")
+        issues = rw._review_issues(empty_terms, require_template=True)
+        self.assertTrue(any("还是空的" in item and "术语" in item for item in issues))
+        # 老会话没有 template_required 标记：不带空章门禁，照旧放行
+        self.assertEqual(rw._review_issues(empty_terms), [])
+
+    def test_prompts_forbid_placeholders(self):
+        self.assertIn("禁止", doc_templates.REQUIREMENTS_PROMPT)
+        self.assertIn("（待补充）", doc_templates.REQUIREMENTS_PROMPT)
+        self.assertIn("必须有实质内容", doc_templates.REQUIREMENTS_PROMPT)
+        for field in ("purpose", "scope", "terms", "scenarios", "assumptions",
+                      "non_functional", "interface", "data", "other"):
+            self.assertIn(field + "：", idea_to_spec.DRAFT_SYSTEM, field)
+        self.assertIn("（待补充）", idea_to_spec.DRAFT_SYSTEM)
+
+    def test_offline_draft_is_complete_and_passes_gate(self):
+        draft = idea_to_spec.draft_from_idea(
+            "食堂点餐\n目标：上班族 3 分钟点完餐\n功能：浏览菜单；微信支付\n验收：下单后 5 分钟内出餐")
+        md = draft["draft_markdown"]
+        structure = doc_templates.requirements_structure(md)
+        self.assertEqual(structure["missing"], [])
+        self.assertEqual(structure["empty"], [])
+        self.assertEqual(rw._review_issues(md, require_template=True), [])
+        parsed = parse_spec(md)
+        self.assertEqual([r.text for r in parsed.requirements if r.kind == "functional"], ["浏览菜单", "微信支付"])
+        self.assertIn("本期不涉及", md)
+
+    def test_render_markdown_notes_fill_empty_kind_chapters(self):
+        spec = {
+            "product": "计数器", "goal": "记录次数", "modules": [{"name": "计数器"}],
+            "requirements": [{"req_id": "R-001", "text": "增加一次", "module": "计数器",
+                              "kind": "functional", "priority": "P1"}],
+            "constraints": ["仅浏览器端"], "acceptance": ["增加后返回最新次数"],
+            "doc_sections": doc_templates.offline_doc_sections("计数器", "记录次数", ["增加一次"], ["仅浏览器端"]),
+            "section_notes": dict(doc_templates.KIND_NOTE_TEXTS),
+        }
+        md = spec_edit.render_markdown(spec)
+        self.assertEqual(doc_templates.requirements_structure(md)["empty"], [])
+        self.assertEqual(rw._review_issues(md, require_template=True), [])
+        without_notes = dict(spec)
+        without_notes.pop("section_notes")
+        md2 = spec_edit.render_markdown(without_notes)
+        self.assertIn("接口需求", " ".join(rw._review_issues(md2, require_template=True)))
 
 
 if __name__ == "__main__":

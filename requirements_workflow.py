@@ -275,6 +275,9 @@ def advance(state, client=None, answer=""):
                          '写成答案本身而不是把问题再问一遍，返回 {"question":"…","options":["…"],"multi":false}。'
                          "不要给「其他」「自己填」「暂不确定」这类选项——界面本来就带一个自己填的入口。"
                          "answers 里已经问过的不要再问：重复提问只会让用户重复回答。"
+                         "同时看一眼《需求规格说明书》模板的其他章节（范围边界、非功能指标、外部接口、"
+                         "数据范围、约束）：明显缺失且比功能问题更关键时可以先问其中一条，"
+                         "否则由规格按工程基线补默认口径并列入待确认问题，不要逐章复述式发问。"
                          "答复不完整时，把缺口写进规格的待确认项，交给审查阶段判定。", context)
             if not isinstance(result.get("question"), str):
                 raise ValueError("主持人没有返回澄清判断")
@@ -837,7 +840,9 @@ def _offline_missing(value):
 
 
 def _fields(value):
-    return dict(re.findall(r"(目标|功能|约束|验收|非功能)[:：][ \t]*([^\n]+)", value))
+    return dict(re.findall(
+        r"(目标用户|目的|目标|范围|术语|用户|场景|假设|功能|非功能|接口|数据|约束|其他|验收|问题)"
+        r"[:：][ \t]*([^\n]+)", value))
 
 
 # 验收条件没有行业模板可抄（模板里没有"怎样算做完"这一栏），所以给的是三条
@@ -1027,27 +1032,55 @@ def _review_issues(text, require_template=False):
     if not parsed.acceptance:
         problems.append("规格须有明确的验收条件")
     if require_template:
-        # 新模板的确定性门禁：九章缺一章都不算合格文档（内容空不空由审查员与待确认问题去说，
-        # 不能在这里把离线兜底（没有模型时许多章节只能写「待补充」）一棍子打死）。
+        # 新模板的确定性门禁：九章缺一章、或某章只剩「（待补充）」占位语，都不算合格文档。
+        # 离线/兜底路径由 doc_templates.offline_doc_sections 与 KIND_NOTE_TEXTS 显式补齐，
+        # 不会被这条卡死；老会话没有 template_required 标记，照旧放行。
         structure = doc_templates.requirements_structure(text)
         if structure["missing"]:
             problems.append("规格须按《需求规格说明书》模板写，缺少章节："
                             + "、".join(structure["missing"]))
+        if structure["empty"]:
+            problems.append("规格须按《需求规格说明书》模板写，以下章节还是空的（只有占位语）："
+                            + "、".join(structure["empty"]))
+        if structure.get("empty_subs"):
+            problems.append("规格须按《需求规格说明书》模板写，以下小节还是空的（只有占位语）："
+                            + "、".join(structure["empty_subs"]))
     return problems
 
 
 def _draft(state, client):
     if client:
-        result = ask(client, "需求主持人", '依据需求议题结论、交锋里谈定的具体口径和用户答复写规格，'
-                     '返回 {"markdown":"完整 Markdown"}。'
-                     + doc_templates.REQUIREMENTS_PROMPT
-                     + "硬性要求：每个决策点的结论都要落进对应章节，并写清可施工的细节"
-                     "（数据来源、阈值与判定口径、状态流转、失败降级路径）。"
-                     "只写「自动带出书名」这类抽象要求等于没写，审查会因此退回。",
-                     _draft_context(state))
-        draft = result.get("markdown")
-        if not isinstance(draft, str) or not draft.strip():
-            raise ValueError("主持人未产出规格")
+        def draft_once(extra=""):
+            result = ask(client, "需求主持人", '依据需求议题结论、交锋里谈定的具体口径和用户答复写规格，'
+                         '返回 {"markdown":"完整 Markdown"}。'
+                         + doc_templates.REQUIREMENTS_PROMPT
+                         + "硬性要求：每个决策点的结论都要落进对应章节，并写清可施工的细节"
+                         "（数据来源、阈值与判定口径、状态流转、失败降级路径）。"
+                         "只写「自动带出书名」这类抽象要求等于没写，审查会因此退回。" + extra,
+                         _draft_context(state))
+            md = result.get("markdown")
+            if not isinstance(md, str) or not md.strip():
+                raise ValueError("主持人未产出规格")
+            return md
+
+        draft = draft_once()
+        structure = doc_templates.requirements_structure(draft)
+        gaps = structure["missing"] + structure["empty"] + structure.get("empty_subs", [])
+        if gaps:
+            # 一次补全重试：模型首版把没谈到的章节留成「（待补充）」，不重试就会带着空章往下走。
+            # 重试失败不丢首版草稿（后续由审查门禁把它退回补充）。
+            try:
+                retry = draft_once(
+                    "上一次输出的规格里，以下章节或小节缺失或只有占位语：" + "、".join(gaps)
+                    + "。请逐章补齐后重新输出完整 Markdown：确实不涉及的写「本期不涉及：理由」，禁止占位语。")
+            except Exception:
+                retry = ""
+            if retry:
+                retry_structure = doc_templates.requirements_structure(retry)
+                retry_gaps = (retry_structure["missing"] + retry_structure["empty"]
+                              + retry_structure.get("empty_subs", []))
+                if len(retry_gaps) <= len(gaps):
+                    draft = retry
     else:
         fields = _fields(_input(state))
         product = state["idea"].splitlines()[0][:60]
@@ -1064,6 +1097,24 @@ def _draft(state, client):
         for text in parts("非功能"):
             requirements.append({"req_id": f"R-{len(requirements) + 1:03d}", "text": text,
                                  "module": "非功能", "kind": "non_functional", "priority": "P1"})
+        for key, kind, module_name, priority in (
+                ("接口", "interface", "接口", "P1"), ("数据", "data", "数据", "P1"),
+                ("其他", "other", "其他", "P2")):
+            for text in parts(key):
+                requirements.append({"req_id": f"R-{len(requirements) + 1:03d}", "text": text,
+                                     "module": module_name, "kind": kind, "priority": priority})
+
+        features = [r["text"] for r in requirements if r["kind"] == "functional"]
+        derived = doc_templates.offline_doc_sections(product, fields.get("目标", ""), features, parts("约束"))
+        user_text = fields.get("目标用户", "").strip() or fields.get("用户", "").strip()
+        doc_sections = {
+            "purpose": fields.get("目的", "").strip() or derived["purpose"],
+            "scope": fields.get("范围", "").strip() or derived["scope"],
+            "terms": fields.get("术语", "").strip() or derived["terms"],
+            "users": (user_text if user_text.startswith("目标用户") else f"目标用户：{user_text}")
+                     if user_text else "目标用户：" + derived["users"],
+            "assumptions": fields.get("假设", "").strip() or derived["assumptions"],
+        }
         draft_spec = {
             "product": product,
             "goal": fields.get("目标", ""),
@@ -1071,7 +1122,9 @@ def _draft(state, client):
             "requirements": requirements,
             "constraints": parts("约束"),
             "acceptance": parts("验收"),
-            "doc_sections": {},
+            "questions": [{"target": "用户补充", "question": q, "severity": "info"} for q in parts("问题")],
+            "doc_sections": doc_sections,
+            "section_notes": dict(doc_templates.KIND_NOTE_TEXTS),
         }
         draft = spec_edit.render_markdown(draft_spec)
     state["draft"] = draft

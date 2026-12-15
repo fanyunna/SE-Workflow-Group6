@@ -116,20 +116,31 @@ def render_markdown(spec: Dict[str, Any]) -> str:
     else:
         lines.extend(["", "### 3.1 待补充功能", "", "（暂未填写功能需求）"])
 
-    def kind_block(title: str, kind: str) -> None:
+    notes = spec.get("section_notes") or {}
+
+    def kind_block(title: str, kind: str, key: str) -> None:
         items = [r for r in requirements if r.get("kind") == kind]
         lines.extend(["", f"## {title}", ""])
-        lines.extend(_req_line(r) for r in items)
+        if items:
+            lines.extend(_req_line(r) for r in items)
+        elif _oneline(notes.get(key)):
+            lines.append(f"- {_oneline(notes.get(key))}")
+        else:
+            lines.append("（待补充）")
 
-    kind_block("4 非功能需求", "non_functional")
-    kind_block("5 接口需求", "interface")
-    kind_block("6 数据需求", "data")
+    kind_block("4 非功能需求", "non_functional", "non_functional")
+    kind_block("5 接口需求", "interface", "interface")
+    kind_block("6 数据需求", "data", "data")
 
     lines.extend(["", "## 7 其他需求", "", "### 7.1 约束", ""])
-    lines.extend(f"- {_oneline(c)}" for c in (spec.get("constraints") or []) if _oneline(c))
-    lines.extend(_req_line(r) for r in requirements if r.get("kind") == "constraint")
+    constraint_lines = [f"- {_oneline(c)}" for c in (spec.get("constraints") or []) if _oneline(c)]
+    constraint_lines += [_req_line(r) for r in requirements if r.get("kind") == "constraint"]
+    lines.extend(constraint_lines or [_oneline(notes.get("constraints")) or "（待补充）"])
     lines.extend(["", "### 7.2 其他", ""])
-    lines.extend(_req_line(r) for r in requirements if r.get("kind") == "other")
+    other_lines = [_req_line(r) for r in requirements if r.get("kind") == "other"]
+    if not other_lines:
+        other_lines = [_oneline(notes.get("other")) or "（待补充）"]
+    lines.extend(other_lines)
 
     lines.extend(["", "## 8 验收标准", ""])
     lines.extend(f"- {_oneline(a)}" for a in (spec.get("acceptance") or []) if _oneline(a))
