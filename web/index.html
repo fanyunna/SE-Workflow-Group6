@@ -463,6 +463,7 @@
   .dec-act.dec-暂缓{background:#fff4e0;color:#a3541d}
   .disc-export{display:flex;justify-content:flex-end;margin-top:8px}
   .disc-export button{padding:3px 10px;border:1px solid #dfe4ee;border-radius:8px;background:#fff;color:#4c63d0;font:inherit;font-size:10px;cursor:pointer}
+  .spec-export-row{display:flex;justify-content:flex-end;margin:0 0 8px}
   .prop-card .prop-name{color:#222c44;font-size:11px;font-weight:700;margin-bottom:4px}
   .prop-card .prop-goal{color:#34415b;font-size:10.5px;line-height:1.6;margin-bottom:5px}
   .prop-card ul{margin:3px 0;padding-left:16px;color:#5b6b7d;font-size:10.5px;line-height:1.6}
@@ -2036,6 +2037,7 @@ function showWorkflowSession(container, session) {
       setEntryMode("spec");
       run();
     }
+    if (event.target.closest("[data-design-export]")) { exportDesign(session.id); return; }
     if (action === "design-generate") generateDesign(session.id, container);
     if (action === "design-approve") approveDesign(session.id, container);
     if (action === "advance") driveWorkflow(session.kind, container, session);
@@ -2089,9 +2091,10 @@ function designMarkup(design) {
     (stats.design_modules || 0) + ' 个设计模块 · ' + (stats.acceptance_rows || 0) + ' 条验收映射';
   const mode = design.mode === "template" ? "离线骨架（未调用模型）" : "模型生成";
   const fallback = design.fallback ? '<p class="hint">模型生成失败，已退回骨架：' + esc(design.fallback) + '</p>' : '';
+  const exportBtn = '<button type="button" data-design-export>导出施工图（Markdown）</button>';
   const actions = design.phase === "approved"
-    ? '<button type="button" data-workflow-action="design-generate">重新生成</button>'
-    : '<button type="button" data-workflow-action="design-generate">重新生成</button>' +
+    ? exportBtn + '<button type="button" data-workflow-action="design-generate">重新生成</button>'
+    : exportBtn + '<button type="button" data-workflow-action="design-generate">重新生成</button>' +
       '<button type="button" class="primary" data-workflow-action="design-approve"' + (audit.ok ? '' : ' disabled') + '>评审通过</button>' +
       '<input type="text" data-design-note placeholder="评审意见（可选）" style="flex:1;min-width:160px">';
   return '<p><b>设计规格（施工图）</b>　' + badge + '　<span class="hint">' + esc(mode) + ' · ' + esc(cover) + '</span></p>' +
@@ -3506,6 +3509,7 @@ function renderSpec() {
   $("#specBody").innerHTML = `
     ${gateBanner}
     ${blockQ.length ? `<div class="banner err">有 ${blockQ.length} 个阻断性缺项：${blockQ.map(q => esc(q.question)).join("；")}</div>` : ""}
+    <div class="spec-export-row"><button type="button" class="ghost" id="exportSpecBtn">⭳ 导出需求规格（Markdown）</button></div>
     <div class="card">
       <h4>产品与目标<span class="sub">${esc(s.source_format)} · ${s.raw_chars} 字符 · ${s.version}</span></h4>
       <div class="kv">
@@ -3589,6 +3593,8 @@ function renderSpec() {
       ${(state.coverage?.duplicate_tasks || []).length ? `<div class="banner warn" style="margin-top:10px">${state.coverage.duplicate_tasks.map(esc).join("；")}</div>` : ""}
     </div>`;
 
+  const exSpecBtn = $("#specBody").querySelector("#exportSpecBtn");
+  if (exSpecBtn) exSpecBtn.onclick = exportSpec;
   $("#specBody").querySelectorAll("[data-impact-req]").forEach(btn => {
     btn.onclick = () => {
       state.impactReqId = btn.dataset.impactReq;
@@ -3796,6 +3802,7 @@ function renderPlan() {
           <div class="menu-pop">
             <button id="exportWbsBtn" type="button">Markdown WBS</button>
             <button id="exportMermaidBtn" type="button">Mermaid 流程图</button>
+            <button id="exportTraceBtn" type="button">追溯矩阵</button>
           </div>
         </details>
         <button id="simFailBtn" class="scenario-action" type="button">模拟失败并重排</button>
@@ -3942,6 +3949,8 @@ function renderPlan() {
   if (exWbs) exWbs.onclick = () => { exportPlan("wbs"); closeExportMenu(); };
   const exMmd = $("#exportMermaidBtn");
   if (exMmd) exMmd.onclick = () => { exportPlan("mermaid"); closeExportMenu(); };
+  const exTrace = $("#exportTraceBtn");
+  if (exTrace) exTrace.onclick = () => { exportPlan("trace"); closeExportMenu(); };
   const heatSel = $("#heatMode");
   if (heatSel) heatSel.onchange = () => setHeatMode(heatSel.value);
   const segBind = (sel, key) => {
@@ -4018,21 +4027,138 @@ function coverageGateBannerHtml() {
   </details>`;
 }
 
-/* 计划导出：Markdown WBS / Mermaid 流程图，直接下载文件 */
+/* ---------------- 文档导出：需求规格 / 设计规格 / 追溯矩阵 ---------------- */
+function downloadTextFile(name, text, mime) {
+  const blob = new Blob([text], {type: (mime || "text/markdown") + ";charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function mdSafeName(s, fallback) {
+  const clean = String(s || "").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "");
+  return clean || fallback;
+}
+
+// 表格单元格里不能有裸的竖线和换行，否则一列需求会把整张表撑歪。
+function mdCell(v) {
+  return String(v == null ? "" : v).replace(/\|/g, "\\|").replace(/\s*\r?\n\s*/g, " ").trim();
+}
+
+// 需求规格导出：结构化规格表 + 验收条件 + 待确认问题 + 原始输入全文。
+// 原话/出处两列直接读追溯报告，口径和页面上的标签一致，不在导出里另起一套说法。
+function buildSpecMarkdown(spec, rawText, traceRows) {
+  const s = spec || {};
+  const reqs = s.requirements || [];
+  const kindLabel = {functional: "功能", non_functional: "非功能", constraint: "约束", acceptance: "验收"};
+  const srcLabel = {sourced: "你的原话", documented: "出自文档", approved: "已批准规格",
+    invented: "引文不实", none: "无出处", unverified: "未校验"};
+  const trace = {};
+  (traceRows || []).forEach(r => { if (r && r.req_id) trace[r.req_id] = r; });
+  const lines = [];
+  lines.push("# 需求规格：" + (s.product || "未命名产品"));
+  lines.push("");
+  const meta = [];
+  if (s.version) meta.push("版本 " + s.version);
+  if (s.source_format) meta.push("来源格式 " + s.source_format);
+  if (s.raw_chars) meta.push("原文 " + s.raw_chars + " 字符");
+  if (meta.length) { lines.push("> " + meta.join(" · ")); lines.push(""); }
+  lines.push("## 产品与目标");
+  lines.push("");
+  lines.push("- **产品**：" + (s.product || "未命名产品"));
+  lines.push("- **目标**：" + (s.goal || "未填写"));
+  lines.push("- **模块**：" + ((s.modules || []).map(m => m && m.name ? m.name : m).filter(Boolean).join("、") || "—"));
+  lines.push("- **约束**：" + ((s.constraints || []).join("；") || "—"));
+  lines.push("");
+  lines.push("## 结构化需求");
+  lines.push("");
+  if (!reqs.length) {
+    lines.push("（没有解析出需求条目）");
+  } else {
+    lines.push("| 编号 | 类型 | 模块 | 需求 | 优先级 | 原话 | 出处 | 行号 |");
+    lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    reqs.forEach(r => {
+      const kind = r.kind || "functional";
+      const tr = trace[r.req_id] || {};
+      let source = "";
+      if (tr.source && srcLabel[tr.source]) {
+        source = srcLabel[tr.source] + (tr.source === "documented" && tr.doc_line ? " L" + tr.doc_line : "");
+      } else if (kind === "functional") {
+        source = (r.quote || "").trim() ? "—" : "无出处";
+      } else {
+        source = "—";
+      }
+      lines.push("| " + [
+        mdCell(r.req_id), mdCell(kindLabel[kind] || kind), mdCell(r.module || "—"), mdCell(r.text),
+        mdCell(r.priority || "P1"), mdCell((r.quote || "").trim() || "—"), mdCell(source),
+        r.line ? "L" + r.line : "—",
+      ].join(" | ") + " |");
+    });
+  }
+  lines.push("");
+  const acceptance = s.acceptance || [];
+  if (acceptance.length) {
+    lines.push("## 规格级验收条件");
+    lines.push("");
+    acceptance.forEach((a, i) => lines.push((i + 1) + ". " + mdCell(a)));
+    lines.push("");
+  }
+  lines.push("## 待确认问题");
+  lines.push("");
+  const qs = s.questions || [];
+  if (!qs.length) {
+    lines.push("没有待确认项，规格信息完整。");
+  } else {
+    qs.forEach(q => lines.push("- **" + (q.severity === "blocking" ? "阻断" : "待确认") + "** " +
+      mdCell(q.target || "") + "：" + mdCell(q.question || "")));
+  }
+  lines.push("");
+  const raw = String(rawText || "").trim();
+  if (raw) {
+    lines.push("---");
+    lines.push("");
+    lines.push("## 附：原始输入全文");
+    lines.push("");
+    lines.push(raw);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+function exportSpec() {
+  if (!state.spec) { logEvent("warn", "export", "跳过", "还没有需求规格可导出"); return; }
+  const raw = (($("#specText") || {}).value || "").trim();
+  const md = buildSpecMarkdown(state.spec, raw, (state.traceReport && state.traceReport.rows) || []);
+  const name = "需求规格_" + mdSafeName(state.spec.product, "spec") + ".md";
+  downloadTextFile(name, md);
+  logEvent("info", "export", "导出", `已导出 ${name}（需求规格）`);
+}
+
+function exportDesign(sid) {
+  const design = designStates[sid];
+  const md = ((design && design.markdown) || "").trim();
+  if (!md) { logEvent("warn", "export", "跳过", "还没有施工图可导出，先点「生成施工图」"); return; }
+  const name = "设计规格-施工图.md";
+  downloadTextFile(name, design.markdown);
+  logEvent("info", "export", "导出", `已导出 ${name}（设计规格）`);
+}
+
+/* 计划导出：Markdown WBS / Mermaid 流程图 / 追溯矩阵，直接下载文件 */
 async function exportPlan(kind) {
   if (!state.tasks || !state.tasks.length) return;
   try {
     const d = await api("/api/export", {spec: state.spec, tasks: state.tasks, plan: state.plan});
     if (!d.ok) { logEvent("error", "export", "失败", d.error || "导出失败"); return; }
-    const text = kind === "wbs" ? d.wbs_md : d.mermaid;
-    const name = kind === "wbs" ? "wbs.md" : "plan-flow.mmd";
-    const blob = new Blob([text], {type: "text/plain;charset=utf-8"});
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(a.href);
-    logEvent("info", "export", "导出", `已导出 ${name}（${kind === "wbs" ? "Markdown WBS" : "Mermaid 流程图"}）`);
+    const target = {
+      wbs: {text: d.wbs_md, name: "wbs.md", label: "Markdown WBS", mime: "text/markdown"},
+      mermaid: {text: d.mermaid, name: "plan-flow.mmd", label: "Mermaid 流程图", mime: "text/plain"},
+      trace: {text: d.traceability_md, name: "traceability.md", label: "追溯矩阵", mime: "text/markdown"},
+    }[kind];
+    if (!target || !target.text) { logEvent("warn", "export", "跳过", "没有可导出的内容"); return; }
+    downloadTextFile(target.name, target.text, target.mime);
+    logEvent("info", "export", "导出", `已导出 ${target.name}（${target.label}）`);
   } catch (e) { logEvent("error", "export", "失败", e.message); }
 }
 
