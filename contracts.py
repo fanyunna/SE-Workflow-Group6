@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import re
+import fnmatch
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional
 
@@ -447,3 +448,65 @@ def validate_coverage_gate(tasks: List["Task"], spec: "DesignSpec") -> Dict[str,
         "coverage_ratio": cov["coverage_ratio"],
         "executable_coverage_ratio": cov["executable_coverage_ratio"],
     }
+
+
+SCOPE_FILE_RE = re.compile(
+    r"(?<![\w./\\-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|pyi|html|htm|css|scss|js|mjs|cjs|jsx|"
+    r"ts|tsx|vue|json|md|txt|ya?ml|ini|cfg|toml|sql|sh|bat|cmd|ps1|java|go|rs|cs|rb|php))"
+)
+
+
+def scope_paths_from_contract(deliverable: str, acceptance_criteria: List[str]) -> List[str]:
+    """Files explicitly promised by a task's deliverable/acceptance contract.
+
+    The planner is required to keep files_allowed consistent with these paths.
+    A task titled "add tests" but allowed only one business file is not a
+    human decision point; it is an internally contradictory contract.
+    """
+    paths: List[str] = []
+    for text in [str(deliverable or "")] + [str(item or "") for item in (acceptance_criteria or [])]:
+        for match in SCOPE_FILE_RE.finditer(text.replace("\\", "/")):
+            path = match.group(1).strip().lstrip("/")
+            if not path or path in paths or path.endswith("/"):
+                continue
+            parts = path.split("/")
+            if any(part in ("", ".", "..") for part in parts) or len(path) > 240:
+                continue
+            paths.append(path)
+    return paths
+
+
+def augment_task_scope(task: Any) -> List[str]:
+    """Add files that the task's own deliverable/acceptance promise to write.
+
+    Only existing contracts are edited: an empty ``files_allowed`` means
+    "unconstrained" and stays untouched.  Forbidden paths always win.  This
+    runs when tasks are planned and again at execution boundaries, so old
+    sessions get the same consistency fix without an LLM re-plan.
+    """
+    if isinstance(task, dict):
+        allowed = list(task.get("files_allowed") or [])
+        forbidden = list(task.get("files_forbidden") or [])
+        deliverable = task.get("deliverable") or ""
+        criteria = task.get("acceptance_criteria") or []
+    else:
+        allowed = list(getattr(task, "files_allowed", []) or [])
+        forbidden = list(getattr(task, "files_forbidden", []) or [])
+        deliverable = getattr(task, "deliverable", "")
+        criteria = getattr(task, "acceptance_criteria", []) or []
+    if not allowed:
+        return []
+    added: List[str] = []
+    for path in scope_paths_from_contract(deliverable, criteria):
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in forbidden):
+            continue
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in allowed):
+            continue
+        allowed.append(path)
+        added.append(path)
+    if added:
+        if isinstance(task, dict):
+            task["files_allowed"] = allowed
+        else:
+            task.files_allowed = allowed
+    return added

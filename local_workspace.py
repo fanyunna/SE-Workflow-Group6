@@ -18,6 +18,10 @@ MAX_BYTES = 100 * 1024 * 1024
 IGNORED_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build", "coverage"}
 PRIVATE_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+# 本地成品脚手架会生成 .gitignore（以及可选的 .env.example），它们必须能随产品
+# 一起写回用户目录；其余点文件/点目录仍然禁止，避免把 .git、.env 等带出去。
+# 与 local_product.release.ALLOWED_DOTFILES 保持同一份白名单。
+ALLOWED_DOTFILES = {".gitignore", ".env.example"}
 
 
 def choose_directory():
@@ -96,7 +100,9 @@ def file_path(root, name):
     if not isinstance(name, str) or "\\" in name:
         raise ValueError("工作区文件路径无效")
     parts = name.split("/")
-    if any(not part or part.startswith(".") or part.endswith((" ", "."))
+    if any(not part
+           or (part.startswith(".") and part not in ALLOWED_DOTFILES)
+           or part.endswith((" ", "."))
            or part.lower().split(".")[0] in WINDOWS_DEVICES
            or any(c in part for c in ':*?"<>|\x00') for part in parts) or parts[-1].lower().endswith(PRIVATE_SUFFIXES):
         raise ValueError("工作区文件路径无效")

@@ -18,23 +18,42 @@ MANIFEST = "workflow-checks.json"
 PROJECT_CHECK_TIMEOUT = PROJECT_COMMAND_TIMEOUT
 KINDS = {"setup", "build", "unit", "smoke", "browser"}
 EXECUTABLES = {"node", "npm", "pnpm", "yarn", "uv", "pytest", "go", "cargo", "dotnet", "java", "mvn", "gradle"}
+PROJECT_PYTHON = "project_python"
+MAX_COMMAND_TIMEOUT = 1200
 
 
 def available_executables():
-    return ["python", *(name for name in sorted(EXECUTABLES) if shutil.which(name))]
+    return ["python", PROJECT_PYTHON, *(name for name in sorted(EXECUTABLES) if shutil.which(name))]
 
 
 def evidence(name, kind, ok, detail):
     return {"kind": "project_command", "command_kind": kind, "command_id": name, "ok": ok, "detail": detail}
 
 
-def _argv(command):
+def _project_python(root):
+    root = Path(root).resolve()
+    venv = root / ".venv"
+    if venv.is_symlink() or getattr(venv, "is_junction", lambda: False)():
+        raise ValueError("项目虚拟环境不能是链接")
+    candidate = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if candidate.is_symlink() or getattr(candidate, "is_junction", lambda: False)():
+        raise ValueError("项目 Python 不能是链接")
+    if not candidate.is_file():
+        raise ValueError("项目虚拟环境不存在，请先运行 setup")
+    return [str(candidate.resolve())]
+
+
+def _argv(command, root=None):
     if not isinstance(command, list) or not 1 <= len(command) <= 30 or any(
         not isinstance(arg, str) or not arg or len(arg) > 500 or re.search(r'[&|<>^%!\r\n\x00"]', arg)
         for arg in command
     ):
         raise ValueError("项目命令须提供参数数组，不接受 Shell 表达式")
     executable, *args = command
+    if executable == PROJECT_PYTHON:
+        if root is None:
+            return [PROJECT_PYTHON, *args]
+        return [*_project_python(root), *args]
     if executable in {"python", "python3"}:
         return [sys.executable, "-E", "-s", *args]
     if executable not in EXECUTABLES:
@@ -57,7 +76,7 @@ def command_environment(temp_dir):
 
 
 def _execute(root, command, timeout=PROJECT_CHECK_TIMEOUT):
-    args = _argv(command)
+    args = _argv(command, root=root)
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                else {"start_new_session": True})
     with tempfile.TemporaryDirectory(dir=root.parent) as temp_dir, tempfile.TemporaryFile(dir=temp_dir) as output:
@@ -105,8 +124,8 @@ def run_worker_command(root, changes, command):
         return {"ok": False, "detail": str(exc)}
 
 
-def _manifest(root, web_product):
-    data = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+def validate_manifest(data, web_product, required_kinds=None):
+    """Validate a workflow-checks manifest object and return its commands."""
     commands = data.get("commands") if isinstance(data, dict) else None
     if not isinstance(commands, list) or not 1 <= len(commands) <= 12:
         raise ValueError("workflow-checks.json 应包含 1–12 个 commands")
@@ -120,12 +139,22 @@ def _manifest(root, web_product):
         if not isinstance(kind, str) or kind not in KINDS:
             raise ValueError("检查类型须为 setup、build、unit、smoke 或 browser")
         _argv(entry.get("argv"))
+        if "timeout" in entry:
+            if type(entry["timeout"]) is not int or not 1 <= entry["timeout"] <= MAX_COMMAND_TIMEOUT:
+                raise ValueError("检查 timeout 须为 1–%d 的整数秒" % MAX_COMMAND_TIMEOUT)
         names.add(name)
         kinds.add(kind)
-    required = {"unit", "smoke"} | ({"browser"} if web_product else set())
+    required = set(required_kinds or ({"unit", "smoke"} | ({"browser"} if web_product else set())))
+    if web_product:
+        required.add("browser")
     if required - kinds:
         raise ValueError("缺少产品检查：" + "、".join(sorted(required - kinds)))
     return commands
+
+
+def _manifest(root, web_product, required_kinds=None):
+    data = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    return validate_manifest(data, web_product, required_kinds=required_kinds)
 
 
 def _browser_executed(detail):
@@ -141,9 +170,9 @@ def _browser_executed(detail):
     return True
 
 
-def run(root, web_product):
+def run(root, web_product, required_kinds=None):
     try:
-        commands = _manifest(root, web_product)
+        commands = _manifest(root, web_product, required_kinds=required_kinds)
         with tempfile.TemporaryDirectory() as scratch:
             stage = Path(scratch)
             _copy(root, stage)
@@ -153,7 +182,7 @@ def run(root, web_product):
                 if any(not r["ok"] and r["command_kind"] in {"setup", "build"} for r in results):
                     results.append(evidence(name, kind, False, "前置准备或构建失败"))
                     continue
-                ok, detail = _execute(stage, entry["argv"])
+                ok, detail = _execute(stage, entry["argv"], timeout=entry.get("timeout", PROJECT_CHECK_TIMEOUT))
                 if ok and kind == "browser" and not _browser_executed(detail):
                     ok, detail = False, "浏览器验收未完整执行。请检查浏览器及测试依赖。\n" + detail
                 results.append(evidence(name, kind, ok, detail))

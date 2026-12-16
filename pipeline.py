@@ -89,6 +89,7 @@ class Pipeline:
         recorder=None,
         design: Optional[Dict[str, Any]] = None,
         user_source: Optional[List[str]] = None,
+        profile: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         dcfg = dcfg or DecomposeConfig()
         ocfg = ocfg or OrchestrateConfig()
@@ -137,7 +138,7 @@ class Pipeline:
         t_dec = time.time()
         dec_stage = open_span(recorder, "decompose", "pm-agent", granularity=dcfg.granularity).begin()
         agent = PMAgent(self._client(), dcfg, emit=lambda p, e, m: log.push(p, e, m))
-        tasks, meta = agent.decompose(spec, design=design)
+        tasks, meta = agent.decompose(spec, design=design, profile=profile)
         dec_ms = int((time.time() - t_dec) * 1000)
         dec_stage.end(tasks=len(tasks), mode=meta["mode"], llm_tasks=meta.get("llm_tasks", 0), rule_tasks=meta.get("rule_tasks", 0))
         mode_label = {"llm": "大模型分解", "rule": "规则分解", "rule_fallback": "规则兜底（LLM 不可用）"}.get(meta["mode"], meta["mode"])
