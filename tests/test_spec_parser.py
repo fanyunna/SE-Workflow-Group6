@@ -229,6 +229,20 @@ class JsonSpecTest(unittest.TestCase):
         self.assertEqual([m.name for m in spec.modules], ["A"])
         self.assertEqual([r.text for r in spec.requirements], ["做一件事"])
 
+    def test_json_constraints_acceptance_stay_out_of_requirements(self):
+        # 与 Markdown 路径对齐：约束/验收只进各自列表，绝不混进 requirements，
+        # 否则 check_coverage 会把「只用小程序」「能搜到」当成待覆盖需求，
+        # 报出等价的 Markdown 输入根本不会有的假缺口。
+        spec = parse_spec(
+            '{"product": "示例", "goal": "目标", '
+            '"modules": [{"name": "A", "requirements": ["做一件事"]}], '
+            '"non_functional": ["加载<2秒"], "constraints": ["只用小程序"], "acceptance": ["能搜到"]}'
+        )
+        kinds = {r.text: r.kind for r in spec.requirements}
+        self.assertEqual(kinds, {"做一件事": "functional", "加载<2秒": "non_functional"})
+        self.assertEqual(spec.constraints, ["只用小程序"])
+        self.assertEqual(spec.acceptance, ["能搜到"])
+
 
 class RoundtripTest(unittest.TestCase):
     """生成端 → markdown → 解析端必须对得上。

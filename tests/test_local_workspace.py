@@ -43,6 +43,22 @@ class WithinTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             local_workspace.file_path(Path("/a/b"), "x/../../etc/passwd")
 
+    def test_publishable_dotfiles_are_allowed(self):
+        # 本地成品脚手架自带 .gitignore，写回时不能把它当非法隐藏文件挡掉。
+        self.assertEqual(
+            local_workspace.file_path(Path("/a/b"), ".gitignore"),
+            Path("/a/b/.gitignore"),
+        )
+        self.assertEqual(
+            local_workspace.file_path(Path("/a/b"), ".env.example"),
+            Path("/a/b/.env.example"),
+        )
+
+    def test_other_dotfiles_are_still_rejected(self):
+        for name in (".env", ".git/config", ".github/workflows/ci.yml"):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    local_workspace.file_path(Path("/a/b"), name)
 
 if __name__ == "__main__":
     unittest.main()

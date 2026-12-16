@@ -14,6 +14,27 @@ from typing import Any, Dict, List, Optional
 
 STANCES = ("支持", "反驳", "补充")
 MODEL_MODES = ("模型收敛", "模型生成（多体讨论）")
+KNOWN_DISCUSSION_TYPES = (
+    "discussion.speak", "discussion.critique", "discussion.moderate",
+    "discussion.rebuttal", "discussion.consensus", "discussion.defense",
+    "discussion.issue", "discussion.clarify", "discussion.decision",
+    "discussion.draft",
+)
+
+
+def _decision_is_effective(event: Dict[str, Any]) -> bool:
+    """V1.5：区分“收到裁决”与“裁决已被采纳”。
+
+    事件数据没有显式 effective/applied/accepted 字段时，沿用旧语义视为生效，
+    保证历史 run 的复盘口径不变。
+    """
+    data = event.get("data") if isinstance(event, dict) else {}
+    if not isinstance(data, dict):
+        return True
+    for key in ("effective", "applied", "accepted"):
+        if key in data:
+            return bool(data[key])
+    return True
 
 
 def spec_fingerprint(text: str) -> str:
@@ -318,6 +339,8 @@ def validate_discussion_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
     errors: List[str] = []
     warnings: List[str] = []
     seqs: List[int] = []
+    envelope_warnings: List[str] = []
+    unknown_types: List[str] = []
     for index, event in enumerate(events or []):
         if not isinstance(event, dict):
             errors.append(f"#{index} 事件不是对象")
@@ -327,12 +350,21 @@ def validate_discussion_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
             seqs.append(seq)
         else:
             errors.append(f"#{index} seq 不是整数")
+        if not event.get("run_id"):
+            envelope_warnings.append(f"#{index} 缺少 run_id")
+            warnings.append(f"#{index} 缺少 run_id")
+        if not event.get("ts"):
+            envelope_warnings.append(f"#{index} 缺少 ts")
+            warnings.append(f"#{index} 缺少 ts")
         etype = event.get("type") or ""
         if not etype:
             errors.append(f"#{index} 缺少 type")
             continue
         if not etype.startswith("discussion."):
             continue
+        if etype not in KNOWN_DISCUSSION_TYPES:
+            unknown_types.append(etype)
+            warnings.append(f"#{index} 未知 discussion 事件类型：{etype}")
         data = event.get("data")
         if not isinstance(data, dict):
             errors.append(f"#{index} {etype} 的 data 不是对象")
@@ -374,7 +406,9 @@ def validate_discussion_events(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         errors.append("事件 seq 不连续（可能存在续写重开）")
     return {"ok": not errors, "errors": errors[:20], "warnings": warnings[:20],
             "event_count": len(events or []), "discussion_events": sum(
-                1 for e in events or [] if isinstance(e, dict) and str(e.get("type") or "").startswith("discussion."))}
+                1 for e in events or [] if isinstance(e, dict) and str(e.get("type") or "").startswith("discussion.")),
+            "envelope_warnings": envelope_warnings[:20],
+            "unknown_discussion_types": sorted(set(unknown_types))}
 
 
 def evidence_packet(events: List[Dict[str, Any]], max_items: int = 12) -> Dict[str, Any]:
@@ -533,11 +567,24 @@ def discussion_summary(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         gate_status = "resolved"
     else:
         gate_status = "not_needed"
+    effective_decisions = sum(1 for e in decision if _decision_is_effective(e))
+    recorded_only = len(decision) - effective_decisions
+    if not need_human:
+        effective_status = "not_needed"
+    elif effective_decisions >= need_human:
+        effective_status = "resolved"
+    elif effective_decisions:
+        effective_status = "partially_effective"
+    else:
+        effective_status = "unresolved"
     human_gates = {
         "need_human": need_human,
         "decision_count": len(decision),
+        "decision_effective_count": effective_decisions,
+        "decision_recorded_only": recorded_only,
         "clarify_count": len(clarify),
         "status": gate_status,
+        "effective_status": effective_status,
     }
     rollback_to_intake = sum(1 for e in defense if (e.get("data") or {}).get("code") == "REVIEW_REJECTED")
     rollback_to_intake += outcome_count.get("changes", 0)
@@ -555,6 +602,7 @@ def discussion_summary(events: List[Dict[str, Any]]) -> Dict[str, Any]:
         "issues": len(opened),
         "need_human": need_human,
         "human_gate": gate_status,
+        "human_gate_effective": effective_status,
         "rollback": rollback_funnel,
         "contract_ok": contract["ok"],
         "spec_hash": spec_version[:12],
@@ -597,7 +645,9 @@ def discussion_summary(events: List[Dict[str, Any]]) -> Dict[str, Any]:
                 {
                     "code": (e.get("data") or {}).get("code"),
                     "detail": (e.get("data") or {}).get("detail"),
+                    "action": (e.get("data") or {}).get("action"),
                     "phase": (e.get("data") or {}).get("phase"),
+                    "ref": f"seq:{e.get('seq', '?')}",
                 }
                 for e in defense
             ],

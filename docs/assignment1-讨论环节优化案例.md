@@ -67,3 +67,16 @@
 | 人工审核与关键节点决策 | `human_gates`、`digest.human_gate` | 记录 `need_human/decision_count/clarify_count`，状态分为 `unresolved/resolved/not_needed`；观测只记录事实，不代替用户拍板 |
 
 这些字段全部是 `discussion-summary` 返回值上的纯新增，事件流与 ADR-006 既有契约不变。因此本案例既能回应老师提出的质量与成本问题，也不会把“仅供参考”的建议变成未经授权的引擎改动。
+
+## 6. 借鉴相邻组的兼容补强（V1.5）
+
+老师提到 `TheBland73/am-workflow` 组的作业一也做得好。查看其公开文档后，可借鉴的不是完整编排器，而是三件事：**上下文分域、状态/事件边界、人工干预审计**。本轮只把其中能在作业1观测层验证的部分落进来。
+
+| 相邻组做法 | 我们的落地方式 | 为什么这样改 |
+|---|---|---|
+| 7 个设计域，每次会话只读一个域；术语表和决策日志作为共享底座 | 在 ADR-006 §10 明确 V1.5 兼容边界；不新增事件 type，不把引擎决策权塞进观测层 | 学习“边界清楚”，但不照搬整套文档体系 |
+| 事件有统一信封；`seq/ts/run_id` 与事件类型一起用于审计；未知事件计数 | `contract_check` 新增 `envelope_warnings`、`unknown_discussion_types` | 让复盘能发现信封缺失和新类型，但历史 run 不被误判失败 |
+| 人工命令区分“收到”和“生效”；被拒操作保留原因 | `human_gates` 新增 `decision_effective_count`、`decision_recorded_only`、`effective_status`；`defense.details` 增加 `action/ref` | 区分“用户说了”与“系统采纳了”，让关键决策和被拒动作可回查 |
+| `state.json` 是唯一状态源，events 只做时间线 | 本轮不引入状态源改造；继续让 `discussion-summary` 只做复盘观测 | 该机制属于完整编排器，超出作业1观测层范围 |
+
+V1.5 的边界很明确：**借鉴纪律，不照搬架构**。它没有把 UI 变成控制器，也没有加入 `pause/resume/rerun-ticket/adjudicate` 命令，更没有实现多层 Super Agent；只在复盘数据里补上“信封可查、未知可报、裁决可追、降级可回看”的观测量。

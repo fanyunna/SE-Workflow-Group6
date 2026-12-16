@@ -21,6 +21,7 @@ from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, detect_pr
 from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
+from contracts import augment_task_scope
 import discussion_obs
 import defect_ledger
 import metrics
@@ -51,6 +52,18 @@ AUTHORIZATION_BLOCK_LIMIT = 2
 # 返工总轮次上限（F-4）：人工答复会把 repair_until 重置为 cycle+2，等于允许无限续期。
 # 这里给一个与"人类回答次数"无关的硬上限，避免 10 轮 8 轮地空转。
 MAX_REPAIR_CYCLE = 6
+# 普通答复不解除硬上限；只有明确改写任务契约（授权新路径）才能申请有限的人工追加轮次。
+# 2026-12-16：真实项目连续遇到 T-03/T-04/T-09 的契约边界、且 T-14 收尾时出现读循环后，
+# 把人工上限从 2 提到 3、再提到 4，保留已完成任务继续推进；自动返工的 6 轮硬上限不变。
+MAX_HUMAN_REPAIR_EXTENSIONS = 4
+
+
+def repair_cycle_limit(state):
+    """Automatic repair budget plus explicitly human-authorized extensions."""
+    used = max(0, min(MAX_HUMAN_REPAIR_EXTENSIONS, int((state or {}).get("human_repair_extensions") or 0)))
+    return MAX_REPAIR_CYCLE + used
+
+
 # 阻断级问题（F-5）：这些必须修完才能交付；提示级问题才允许"带已知问题交付"由人放行。
 # 判定口径放在 metrics 里与复盘/证据包共用，这里只做别名，避免两份清单各自漂移。
 BLOCKING_REASONS = metrics.BLOCKING_REASONS
@@ -128,19 +141,25 @@ def _tools_context(state):
             "allowed_project_commands": product_checks.available_executables() if state["allow_tests"] else []}
 
 
-def add_product_verification(result, pipeline, cfg, web_product):
+def add_product_verification(result, pipeline, cfg, web_product, profile=None):
     tasks = result["tasks"]
     used_ids = {task["task_id"] for task in tasks}
     index = len(tasks) + 1
     while f"T-{index:02}" in used_ids:
         index += 1
+    local = isinstance(profile, dict) and profile.get("key") == "local-web"
     final_task = {
         "task_id": f"T-{index:02}", "title": "完整产品验收", "module": "交付", "kind": "test",
         "suggested_role": "qa", "estimate_days": 1, "priority": "P0", "status": "ready",
-        "description": "汇总项目测试，验证从干净副本启动和真实业务行为，维护项目检查清单和启动说明。"
-                       + ("使用真实浏览器完成页面、接口与数据联调。" if web_product else ""),
-        "deliverable": "workflow-checks.json、项目验收脚本和 README.md",
-        "acceptance_criteria": ["按启动说明准备并启动应用，关键业务操作通过"],
+        "description": ("汇总项目测试，验证从干净副本启动和真实业务行为，维护项目检查清单和启动说明。"
+                        + ("使用真实浏览器完成页面、接口与数据联调。" if web_product else "")
+                        + ("这是本地成品：必须使用固定 FastAPI/Jinja/HTMX/SQLite 脚手架，"
+                           "保留平台托管的启动器、启动脚本和依赖清单，并保证所有检查可复现。" if local else "")),
+        "deliverable": ("workflow-checks.json、项目验收脚本、README.md 和发布验收材料"
+                        if local else "workflow-checks.json、项目验收脚本和 README.md"),
+        "acceptance_criteria": ["按启动说明准备并启动应用，关键业务操作通过"]
+                              + (["本地发布包可解压、创建环境、初始化数据库并启动",
+                                  "五类必需检查全部通过，浏览器验收不请求外部网络"] if local else []),
         "depends_on": [task["task_id"] for task in tasks],
         "source_refs": [{"req_id": req["req_id"], "section": req.get("section", ""),
                          "line": req.get("line", 0), "quote": req["text"]} for req in result["spec"]["requirements"]],
@@ -154,9 +173,11 @@ def add_product_verification(result, pipeline, cfg, web_product):
 
 
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
-          external_suite=None):
+          external_suite=None, release_profile=None, required_check_kinds=None):
     spec = result["spec"]
     tasks = copy.deepcopy(result["tasks"])
+    for task in tasks:
+        augment_task_scope(task)
     criteria = []
     for task in tasks:
         tid = task["task_id"]
@@ -178,6 +199,8 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             "paused": False, "pause_reason": "", "paused_at": "", "paused_batch": None,
             # 档位（ADR-007 S5）：demo 不要求签收，course 必须人工签收才放行写回与打包
             "gate_profile": gate_profile if gate_profile in GATE_PROFILES else "course",
+            "release_profile": release_profile if isinstance(release_profile, dict) else {"key": "prototype"},
+            "required_check_kinds": list(required_check_kinds or []),
             "signoff": None, "impact_scope": [],
             # 外部卷子（ADR-008）：路径相对工作区根；baseline 首次审查时冻结，blocks 记被拒写入。
             "external_suite": str(external_suite or os.environ.get(EXTERNAL_SUITE_ENV) or "").strip().strip("/"),
@@ -201,6 +224,12 @@ def _context(state, task=None):
               "constraints": spec["constraints"], "acceptance": (spec.get("acceptance") or [])[:20],
               "issues": (state.get("issues") or [])[:10],
               "user_answer": state["answer"], "workspace_files": sorted(state["files"])[:200]}
+    if isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web":
+        result["release_profile"] = {
+            "key": state["release_profile"].get("key"),
+            "stack": state["release_profile"].get("stack") or {},
+            "constraints": state["release_profile"].get("constraints") or [],
+        }
     if task:
         refs = {ref["req_id"] for ref in task.get("source_refs", [])}
         result.update(task=task, requirements=[r for r in spec["requirements"] if r["req_id"] in refs],
@@ -345,11 +374,29 @@ def _worker(state, task, root, client, number):
         raise failure from error
 
 
-def _worker_checks(state, task, root, actions, files=None):
+def _worker_checks(state, task, root, actions, files=None, known_checks=None):
     if not isinstance(actions, list) or len(actions) > MAX_WORKER_CHECKS:
         raise InvalidAcceptanceCheck(f"checks 必须是数组，每个任务最多登记 {MAX_WORKER_CHECKS} 项不同检查")
     checks = []
     tid = task["task_id"]
+    known_by_id = {criterion["id"]: criterion for criterion in (state.get("criteria") or [])
+                   if isinstance(criterion, dict) and criterion.get("id")}
+    # 同一 worker 前几轮新登记的条件还没有落进 state["criteria"]，但已经在其草稿 checks 里。
+    # 后续轮次引用这些自建条件时必须可见，否则会误判成"引用了不存在的条件"。
+    for item in known_checks or []:
+        if not isinstance(item, dict):
+            continue
+        criterion = item.get("criterion")
+        if (isinstance(criterion, dict) and criterion.get("id")
+                and criterion.get("task_id") in (tid, "")):
+            known_by_id.setdefault(criterion["id"], criterion)
+    local_product = (isinstance(state.get("release_profile"), dict)
+                     and state["release_profile"].get("key") == "local-web")
+    local_hint = (
+        "；本地成品脚手架的测试是 pytest 顶层函数，行为验收请改用 project_command，"
+        "path 填 workflow-checks.json、expected 填 unit（或相应命令 ID），"
+        "不要把 pytest 函数登记成 unit_test"
+    ) if local_product else ""
     methods = ("contains", "python_symbol", "json_key", "unit_test", "project_command", "syntax")
     for index, action in enumerate(actions):
         field = f"checks[{index}]"
@@ -372,6 +419,7 @@ def _worker_checks(state, task, root, actions, files=None):
                     or ".".join(parts[:-2]) != _test_module(rel)):
                 raise InvalidAcceptanceCheck(
                     f"{field}.expected 须填写与 path 对应的完整 unittest ID，例如 test_home.HomeTest.test_status"
+                    + (local_hint if check == "unit_test" else "")
                 )
         if check == "project_command":
             if rel != product_checks.MANIFEST:
@@ -395,16 +443,32 @@ def _worker_checks(state, task, root, actions, files=None):
                     ids = _command_ids(source)
                     if expected not in ids:
                         raise ValueError("清单未声明该验收命令，可选 ID：" + "、".join(sorted(ids)))
+                elif check == "python_symbol":
+                    if expected not in _python_symbols(source):
+                        raise ValueError("该文件未声明此符号，可选符号：" +
+                                         "、".join(sorted(_python_symbols(source))[:30]))
+                elif check == "contains":
+                    if expected not in source:
+                        raise ValueError("该文件不包含期望片段")
+                elif check == "json_key":
+                    data = json.loads(source)
+                    if not isinstance(data, dict) or expected not in data:
+                        raise ValueError("该 JSON 不包含期望的顶层键")
             except (OSError, ValueError, SyntaxError) as exc:
-                raise InvalidAcceptanceCheck(f"{field} {rel}：{exc}") from exc
-        known = next((c for c in state["criteria"] if c["id"] == criterion_id and c["task_id"] in (tid, "")), None)
+                hint = local_hint if check == "unit_test" else ""
+                raise InvalidAcceptanceCheck(f"{field} {rel}：{exc}{hint}") from exc
+        known = known_by_id.get(criterion_id) if criterion_id not in (None, "") else None
+        if known is not None and known.get("task_id") not in (tid, ""):
+            known = None
         label = action.get("text")
         if criterion_id not in (None, "") and known is None:
             raise InvalidAcceptanceCheck(f"{field}.id 必须引用本任务或规格已有的验收条件")
         if known is None and (not isinstance(label, str) or not label.strip()):
             raise InvalidAcceptanceCheck(f"{field}.text 必须为新增验收条件提供说明")
         key = known["id"] if known else f"{tid}-EXEC-{hashlib.sha256(label.strip().encode()).hexdigest()[:10]}"
-        checks.append({"criterion": known or _criterion(key, tid, label.strip(), "executor", task.get("source_refs", [])),
+        criterion = known or _criterion(key, tid, label.strip(), "executor", task.get("source_refs", []))
+        known_by_id.setdefault(key, criterion)
+        checks.append({"criterion": criterion,
                        "task_id": tid, "path": rel, "method": check, "expected": expected})
     return checks
 
@@ -489,6 +553,23 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     tid = task["task_id"]
     kind = detect_project_kind(state["spec_text"])
     main = plan_task_file(task, number, kind)
+    local_product = (isinstance(state.get("release_profile"), dict)
+                     and state["release_profile"].get("key") == "local-web")
+    allowed_scope, forbidden_scope = _task_scope(task, state)
+    test_probe = "tests/test_probe.py"
+    tests_allowed = (not allowed_scope or any(
+        pattern.startswith("tests/") or fnmatch.fnmatchcase(test_probe, pattern)
+        for pattern in allowed_scope
+    ))
+    if any(fnmatch.fnmatchcase(test_probe, pattern) for pattern in forbidden_scope):
+        tests_allowed = False
+    if tests_allowed:
+        scope_rule = "只能写本任务允许范围内的文件；范围外的写入会被拒绝。"
+    else:
+        scope_rule = (
+            "只能写本任务允许范围内的文件；测试文件由测试任务负责，本任务不要新建或修改 "
+            "tests/ 下的文件；行为验证使用允许范围内的检查或已有项目命令。"
+        )
     if not client:
         return {main: _template_content(task, main, kind)}, [], []
     if state.get("require_product_checks"):
@@ -500,6 +581,18 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             '命令 ID 保持 unit、smoke、browser，便于其他任务引用。README.md 包含依赖、数据初始化、启动和测试步骤。'
             '用 project_command 验收时，path 填 workflow-checks.json，expected 填命令 ID。'
         )
+        if local_product:
+            verification = (
+                "本地成品模式：只允许使用脚手架和固定的 Python/FastAPI/Jinja2/HTMX/SQLite 技术栈，"
+                "不要引入 React、Node 构建、其他框架、云数据库或外部服务。项目已提供 start.bat、"
+                "launcher.py、requirements.lock、requirements-dev.lock、workflow-checks.json；"
+                "不要改写启动器和依赖清单。保留 workflow-checks.json 中原始六条命令的 id/kind/argv，"
+                "只能追加新检查，不能删除或降级 setup/build/unit/smoke/browser；业务验收通过扩展 "
+                "scripts/smoke.py 和 scripts/browser_check.py 完成。检查命令必须使用 project_python 运行"
+                "项目虚拟环境，setup 先创建 .venv 再安装依赖。所有命令从干净副本可复现；"
+                "smoke 必须覆盖主业务路径并含反向用例，browser 必须使用真实浏览器并拦截外部网络请求。"
+                "README.md 必须包含依赖、数据目录、启动和测试说明。"
+            )
         if tid != state["product_verification_id"]:
             verification += "本任务实现和测试分配给你的功能。引用项目命令前，清单必须已有该命令。"
         else:
@@ -508,6 +601,12 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                 "本任务的 smoke 命令必须覆盖主业务路径（例如 录入 → 查询 → 汇总），"
                 "至少断言两处真实数据变化或接口返回，不得只做“能启动/页面能打开”的浅检查；"
                 "再补一条反向用例（非法输入或越权操作必须被拒绝）。"
+            )
+            verification += (
+                "这是完整产品验收任务，脚手架和前置业务任务已完成：不要重新读取整个项目来重新实现或复验全部源码。"
+                "优先只核对 workflow-checks.json、README.md、scripts/smoke.py、scripts/browser_check.py；"
+                "已有五类命令满足要求时直接登记 project_command 验收并提交。若无需改代码，至少更新 README.md "
+                "的验收记录后 finish，不要反复 read_many。"
             )
     else:
         verification = '测试任务提交 tests/test_*.py 标准库 unittest 用例。行为验收用 unit_test，expected 为完整测试 ID。'
@@ -543,6 +642,18 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             guidance += " 这是提交专用调用，只允许返回 finish 或 blocked。剩余验收检查可放进 finish.checks。"
         elif not files:
             guidance += " 尚无暂存文件，请尽快 write，finish 需要至少一个文件。"
+        if local_product:
+            behavior_rule = (
+                "本地成品脚手架使用 pytest 顶层函数。行为验收请用 project_command，path 填 "
+                "workflow-checks.json、expected 填清单命令 ID（单测用 unit）；不要用 unit_test "
+                "登记 pytest 函数。只有把测试写成 unittest.TestCase 类时才用 unit_test，expected "
+                "填 test_file.Class.method。"
+            )
+        else:
+            behavior_rule = (
+                "行为测试用 unit_test，path 是测试文件，expected 必须是 unittest discover 报告的"
+                "完整方法 ID，例如 tests/test_home.py 和 test_home.HomeTest.test_status。"
+            )
         action = _ask_with_timeout_retry(client, f"执行 Agent {tid}",
                      '用工具完成任务。每次只返回一个 action。不要使用 <tool_call>、<function> 等工具标签或 Markdown 代码块，直接输出 JSON 对象。list；read(path)；'
                      'read_many(paths=[最多 4 个相关文件的路径])；read_spec(requirement_id，'
@@ -559,8 +670,7 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      '写入工具已确认暂存，无需重读确认。'
                      '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
-                     '行为测试用 unit_test，path 是测试文件，expected 必须是 unittest discover 报告的完整方法 ID，'
-                     '例如 tests/test_home.py 和 test_home.HomeTest.test_status。' + verification + guidance,
+                     + scope_rule + behavior_rule + verification + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
                       "suggested_path": main, "tool_history": _worker_history(transcript),
                       "actions_used": len(transcript), "actions_remaining": budget - index,
@@ -572,7 +682,7 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
         if (name == "finish" and files) or (name in ("criterion", "criteria") and not final_turn):
             submitted = [action] if name == "criterion" else action.get("checks", [] if name == "finish" else None)
             try:
-                checks = _worker_checks(state, task, root, submitted, files)
+                checks = _worker_checks(state, task, root, submitted, files, added)
                 if check_error and not checks:
                     raise InvalidAcceptanceCheck(check_error)
                 new_checks = []
@@ -660,13 +770,24 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                     del violations[:-50]
                     scope_blocks += 1
                     if scope_blocks >= SCOPE_BLOCK_LIMIT:
-                        # 契约与目标互斥（F-1）：把"再试一次"换成"交出去重排/裁定"，止损在 2 次以内。
+                        # 连续越界写入：把"再试一次"换成"交出去重排/裁定"，止损在 2 次以内。
                         raise ScopeDeadEnd(
                             f"{tid} 连续 {scope_blocks} 次写入被任务契约拒绝（最近一次 {rel}，"
-                            f"允许范围 {'、'.join(allowed[:3]) or '未声明'}）。本任务目标与允许文件互斥，"
-                            "请裁定是否放开写入路径，或调整该任务的契约后重排。")
+                            f"允许范围 {'、'.join(allowed[:3]) or '未声明'}）。本任务连续尝试写允许范围外的文件；"
+                            "如该文件确属任务目标，请放开写入路径或调整契约，否则请让任务只完成允许范围内的实现。")
                     answer = (f"拒绝写入 {rel}：不在本任务允许范围内（{'、'.join(allowed[:3])}）。"
                               "只写本任务需要的文件；确需越界请用 blocked 说明原因。")
+                elif rel == product_checks.MANIFEST:
+                    try:
+                        product_checks.validate_manifest(
+                            json.loads(value), state.get("web_product"),
+                            required_kinds=state.get("required_check_kinds"),
+                        )
+                    except (ValueError, json.JSONDecodeError) as exc:
+                        answer = f"拒绝写入 {rel}：{exc}"
+                    else:
+                        files[rel] = value
+                        answer = "已暂存"
                 elif budget_error:
                     answer = f"拒绝写入 {rel}：{budget_error}"
                 else:
@@ -1128,6 +1249,28 @@ def _verified_test_id(check, tests):
     return None
 
 
+def _python_symbols(source):
+    """Top-level symbols and Class.attribute/method names for python_symbol checks."""
+    tree = ast.parse(source)
+    names = set()
+
+    def walk_body(body, prefix=""):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(prefix + node.name)
+            elif isinstance(node, ast.ClassDef):
+                full = prefix + node.name
+                names.add(full)
+                walk_body(node.body, full + ".")
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        names.add(prefix + target.id)
+    walk_body(tree.body)
+    return names
+
+
 def _verify_check(root, check, tests, commands=()):
     path = file_path(root, check["path"])
     expected, method = check["expected"], check["method"]
@@ -1157,8 +1300,7 @@ def _verify_check(root, check, tests, commands=()):
     elif method == "json_key":
         case.assertIn(expected, json.loads(path.read_text(encoding="utf-8")))
     else:
-        case.assertIn(expected, {node.name for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-                                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))})
+        case.assertIn(expected, _python_symbols(path.read_text(encoding="utf-8")))
 
 
 def _local_review(state, root):
@@ -1203,7 +1345,7 @@ def _local_review(state, root):
         evidence.append(test_result)
         if not test_result["ok"]:
             issues.append(_issue(test_result["detail"], {tid for name in tests for tid in state["files"][name]}))
-    commands = product_checks.run(root, state["web_product"]) if product and state["allow_tests"] else []
+    commands = product_checks.run(root, state["web_product"], required_kinds=state.get("required_check_kinds")) if product and state["allow_tests"] else []
     evidence.extend(commands)
     # 外部卷子（ADR-008）：题库自带的测试，判分只看退出码；模型说什么都不参与这一步。
     external = _run_external_suite(root, state["external_suite"]) if state.get("external_suite") else None
@@ -1763,6 +1905,7 @@ def _split_repair_tasks(tasks, splits, eligible):
             tasks[part_id] = {**parent, **{key: part[key].strip() for key in fields},
                               "task_id": part_id, "status": "ready", "depends_on": dependencies,
                               "acceptance_criteria": criteria}
+            augment_task_scope(tasks[part_id])
             dependencies = [part_id]
             part_ids.append(part_id)
         created[tid] = part_ids
@@ -1770,13 +1913,24 @@ def _split_repair_tasks(tasks, splits, eligible):
 
 
 def _repair(state, pipeline, cfg, client, recorder):
-    if state["cycle"] >= MAX_REPAIR_CYCLE:
+    limit = repair_cycle_limit(state)
+    if state["cycle"] >= limit:
         # F-4：人工答复会把 repair_until 重置成 cycle+2，等于无限续期。这里给一个与答复次数无关的硬上限。
+        remaining = MAX_HUMAN_REPAIR_EXTENSIONS - int(state.get("human_repair_extensions") or 0)
+        local_product = (isinstance(state.get("release_profile"), dict)
+                         and state["release_profile"].get("key") == "local-web")
+        delivery_hint = ("本地成品模式不能带已知问题交付，必须修复契约并完成全部验收。"
+                         if local_product else "也可以对仅提示级问题选择带已知问题交付。")
         state.update(status="waiting", repair_cap_reached=True,
-                     question=(f"已达返工总轮次上限（{MAX_REPAIR_CYCLE} 轮，不随人工答复重置）。"
-                               "可以带已知问题交付（仅提示级问题），或修改任务契约 / 规格后重新开始一轮。"))
+                     question=(f"已达返工总轮次上限（本次会话累计 {limit} 轮）。"
+                               "普通答复不会重置上限；如需继续，请在“授权写入路径”填写新的写入路径"
+                               "并在答复中明确同意，提交后人工追加一轮返工。"
+                               + (f"本会话还可追加 {remaining} 次。" if remaining > 0
+                                  else "本会话人工追加次数已用完，请修改规格后重新开始一轮。")
+                               + delivery_hint))
         _emit(recorder, "repair.cap", stage="repair", actor="orchestrator", status="warn",
-              data={"cycle": state["cycle"], "limit": MAX_REPAIR_CYCLE})
+              data={"cycle": state["cycle"], "limit": limit,
+                    "human_extensions": int(state.get("human_repair_extensions") or 0)})
         return
     if not client:
         state.update(status="waiting", question="请启用模型继续审查和修复。")
@@ -2047,7 +2201,8 @@ def resume(state):
 
 def requires_signoff(state):
     """该会话是否卡在人工签收门上（course 档 delivered 且尚未签收）。"""
-    return (state.get("status") == "delivered" and state.get("gate_profile", "course") == "course"
+    local = isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web"
+    return (state.get("status") == "delivered" and (local or state.get("gate_profile", "course") == "course")
             and not state.get("signoff"))
 
 
@@ -2150,6 +2305,8 @@ def deliver_with_issues(state, note=""):
     绕过审查的通用按钮。放行后仍受签收门约束（course 档还要人工签收）。
     F-5 起只放行提示级问题，阻断级必须修完，避免"一行契约死局也能被放过去"。
     """
+    if isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web":
+        raise ValueError("本地成品模式不能用“带已知问题交付”替代完成的验收")
     if state.get("status") != "waiting":
         raise ValueError("只有等待人工处理时才能带已知问题交付")
     issues = state.get("issues") or []
@@ -2245,6 +2402,8 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
              plan_client=None, review_client=None, grants=None):
     plan_client = plan_client or client
     review_client = review_client or plan_client
+    for task in state.get("tasks") or []:
+        augment_task_scope(task)
     status = state["status"]
     if status == "delivered":
         return
@@ -2281,9 +2440,22 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         state.pop("acceptance_repaired_cycle", None)
         next_status = "review" if state.pop("waiting_for_tests", False) and allow_tests else "repair"
         answer_text = answer.strip()
+        grant_list = list(grants or []) + _contract_grants(answer_text)
+        if state.get("repair_cap_reached"):
+            if not grant_list:
+                raise ValueError("已达返工轮次上限：请在“授权写入路径”填写新路径，并在答复中明确同意后再提交。")
+            used = int(state.get("human_repair_extensions") or 0)
+            if used >= MAX_HUMAN_REPAIR_EXTENSIONS:
+                raise ValueError("人工追加返工轮次已用完，请重新开始一轮或带已知问题交付。")
+            state["human_repair_extensions"] = used + 1
+            state.pop("repair_cap_reached", None)
+            state.setdefault("human_repair_extension_log", []).append({
+                "cycle": state["cycle"], "count": used + 1, "paths": grant_list,
+                "answer": answer_text,
+            })
         state.setdefault("user_decisions", []).append({"cycle": state["cycle"], "question": state["question"], "answer": answer_text})
         # 显式授权的路径优先；答复文本里的授权语义只作兜底（F-1 正门 / 兜底两条路都留）。
-        grant_paths(state, list(grants or []) + _contract_grants(answer_text))
+        grant_paths(state, grant_list)
         state.update(status=next_status, answer=answer_text, question="", repair_until=state["cycle"] + 2,
                      allow_tests=bool(allow_tests) or state["allow_tests"])
         return

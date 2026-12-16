@@ -31,3 +31,6 @@ _shot*
 _crop*
 _edgetmp*
 _check.js
+
+# 本地验证临时目录（依赖安装/脚手架检查失败时可能残留）
+.tmp-*/

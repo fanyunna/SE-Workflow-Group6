@@ -311,5 +311,46 @@ class TestDiscussionQualityV14(unittest.TestCase):
         self.assertFalse(small["truncated"])
 
 
+class TestDiscussionObservationBoundariesV15(unittest.TestCase):
+    """V1.5：借鉴相邻组的边界纪律，但只做观测层纯新增。"""
+
+    def test_envelope_warnings_and_unknown_type_are_reported(self):
+        events = [
+            {"seq": 1, "type": "discussion.speak", "data": {"role": "商业分析", "topic": "范围"}},
+            {"seq": 2, "type": "discussion.unknown", "data": {"note": "future"}},
+        ]
+        result = validate_discussion_events(events)
+        self.assertTrue(result["ok"])  # 信封缺失与未知类型只告警，不把历史 run 判死
+        self.assertTrue(any("缺少 run_id" in w for w in result["envelope_warnings"]))
+        self.assertTrue(any("缺少 ts" in w for w in result["envelope_warnings"]))
+        self.assertIn("discussion.unknown", result["unknown_discussion_types"])
+
+    def test_decision_effective_vs_recorded_only(self):
+        events = [
+            {"seq": 1, "type": "discussion.consensus", "data": {
+                "mode": "模型收敛", "spec_version": "a" * 64, "need_human_count": 2}},
+            {"seq": 2, "type": "discussion.decision", "data": {
+                "question": "支付？", "answer": "不做"}},
+            {"seq": 3, "type": "discussion.decision", "data": {
+                "question": "埋点？", "answer": "先记下", "accepted": False}},
+        ]
+        gates = discussion_summary(events)["human_gates"]
+        self.assertEqual(gates["status"], "resolved")  # 旧语义：出现过裁决事件
+        self.assertEqual(gates["decision_count"], 2)
+        self.assertEqual(gates["decision_effective_count"], 1)
+        self.assertEqual(gates["decision_recorded_only"], 1)
+        self.assertEqual(gates["effective_status"], "partially_effective")
+
+    def test_defense_details_keep_action_and_ref(self):
+        events = [
+            {"seq": 7, "type": "discussion.defense", "data": {
+                "code": "REVIEW_REJECTED", "detail": "审查打回",
+                "action": "return_to_intake", "phase": "review"}},
+        ]
+        details = discussion_summary(events)["defense"]["details"]
+        self.assertEqual(details[0]["action"], "return_to_intake")
+        self.assertEqual(details[0]["ref"], "seq:7")
+
+
 if __name__ == "__main__":
     unittest.main()
