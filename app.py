@@ -65,6 +65,7 @@ from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
 import spec_edit
 import discussion_obs
+import attention
 import metrics
 import export
 import roles as role_catalog
@@ -558,7 +559,8 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         try:
-            if (path.startswith("/api/project") or path.startswith("/api/workflow-")
+            if (path == "/api/attention" or path.startswith("/api/project")
+                    or path.startswith("/api/workflow-")
                     or path.startswith("/api/sandbox")) and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
             if path == "/api/sandbox/status":
@@ -566,6 +568,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[0-9a-f]{32}", sid or ""):
                     return self._json({"ok": False, "error": "工作流会话编号无效"}, 400)
                 return self._json(sandbox_deploy.status(sid))
+            if path == "/api/attention":
+                # 项目级「等你处理」清单：只读汇总各会话/施工图落盘状态，不改任何东西。
+                project = _read_project((query.get("id") or [""])[0])
+                items = attention.pending(project["id"], Path(PROJECTS) / "_workflow")
+                return self._json({"ok": True, "count": len(items), "items": items})
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -739,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "design": {
                     key: record.get(key) for key in
                     ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at",
-                     "stale", "stale_reason")}})
+                     "approved_rules", "stale", "stale_reason")}})
             if path == "/api/run/discussion-summary":
                 # 作业1（ADR-006）：讨论复盘统计——收敛/交锋/防御/耗时，回放页数据源
                 run_id = (query.get("id") or [""])[0].strip()
@@ -1500,8 +1507,10 @@ def _design_approve(body):
     record["phase"] = "approved"
     record["note"] = str(body.get("note") or "")[:400]
     record["approved_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    record["approved_rules"] = doc_templates.rules_stamp("design")
     _save_design(sid, record)
-    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit}
+    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit,
+            "approved_rules": record["approved_rules"]}
 
 
 def _grant_paths(body):

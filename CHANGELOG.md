@@ -3,6 +3,13 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 新增项目级「等你处理」清单：要你答的、批的、签的、卡住的集中在一处；批准时记下按哪版规矩批的
+
+- **现象**：需要用户处理的事散在三个地方——需求会话的澄清/方案选择/裁决、交付会话的 waiting/paused/待签收、施工图过期或待批准、任务表里的 pending 原因。用户得逐个会话点开找，很容易漏；另外批准只记了「approved」，以后模板或门禁升级，说不清旧规格当时是按哪版放的。
+- **改法**：①新增 `attention.py`，只读汇总 `PROJECTS/_workflow/*/state.json` 与同目录 `design.json`，按项目号筛会话，输出 `{type, type_label, group, title, detail, session_id, session_kind, updated_at}`；覆盖澄清问题、审查退回、方案选择、讨论裁决、写回失败、交付卡住、暂停、待签收、任务待确认，以及施工图过期/待批准/有阻断项；按「卡住流程 > 等你确认 > 可稍后」分组、同档按更新时间倒序；不写文件、不动 `revision`、不推进流程，已批准/已签收会话不出现。②`app.py` 加 `GET /api/attention?id=<项目号>`，返回 `{ok, count, items}`，并把该接口纳入仅本机可访问。③`web/index.html` 在「运行与复盘」页会话列表上方加「等你处理 · N 项」卡片，N 为 0 时显示「都处理完了」；点「去处理」自动切页、选中对应会话并展开详情；页签上同步显示待办数。④`doc_templates.py` 加 `TEMPLATE_VERSIONS` / `GATE_VERSION` / `rules_stamp()`；需求批准（`_finish_review`、`apply_spec_edit` 后重新批准）与设计批准时写入 `approved_rules`，需求会话卡和施工图卡显示「批准依据：需求规格模板 v1 · 门禁清单 v1」，仅留痕、不参与判定。
+- **三个判断**：①**只读聚合，不动状态机**——把散落状态收成一页比新增一套「待办工作流」便宜得多，处理完刷新即消失，也不会和现有 `revision` 冲突；②**先看卡住流程的**——「等你回答/请选择」放最前，「可稍后处理」沉底，避免把健康状态和用户真正要救的火混排；③**规则版本只做记录**——不拿版本号去重新判定旧规格，否则「规则升级」会翻旧账；只回答「当时按哪版批的」。
+- **验收**：新增 `tests/test_attention.py` 14 条（十类条目、已批准/已签收静默、项目隔离、分组排序、前端入口与批准依据文案），注册进流程层；全量 `py -3 -X utf8 run_tests.py` **825 条全部通过**。重启服务（pid 31336）后 `/api/attention?id=677d…` 返回 `count=9/items=9`，非法项目号 400；无头 Edge 实测打开 AI学伴项目 → 运行与复盘页出现 9 项、页签角标 9、点第一条跳到会话 `92ede8…` 并展开详情，零控制台报错。
+
 ## 2026-12 · 讨论产出的需求规格不再带空章：模板 9 章逐章落到主持人字段，空章/空小节成硬门禁并自动补全重试
 
 - **现象**：多体讨论结束、选完方案后拿到的需求规格虽然有 9 章标题，但引言 1.1/1.2/1.3、2.2/2.3、4 非功能需求、5 接口需求、6 数据需求、7.1 约束、7.2 其他、9.1 待确认问题全是「（待补充）」，用户直言「这样讨论出的需求规格还是不完整的呀」。根因有三处：①单条主流程规格由 `idea_to_spec.DRAFT_SYSTEM` 一次调用产出，提示词只要求 `goal/modules/constraints/acceptance/questions/users/platforms`，从未要求 `purpose/scope/terms/scenarios/assumptions/non_functional/interface/data/other`；②`_to_markdown` 也只收了 6 个参数，其余章节硬编码「（待补充）」、「questions」与「需求来源与原话」也没有渲染；③`_review_issues(require_template=True)` 只查「缺章」不查「空章」，`requirements_structure` 的 `empty` 字段算出来却没人用，导致不完整规格一路走到 approved。

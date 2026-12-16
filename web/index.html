@@ -1272,6 +1272,28 @@
   .quality-panel summary{cursor:pointer;font-weight:600}
   .quality-panel .bad{color:var(--danger)}
   .quality-panel .good{color:var(--ok)}
+  /* 项目级「等你处理」清单：只读汇总，点一条直接跳到对应会话 */
+  .attention-card{max-width:1120px;margin:0 auto 14px;overflow-wrap:anywhere}
+  .attention-card h4{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
+  .attention-card .n{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--danger-soft);color:var(--danger)}
+  .attention-empty{color:var(--muted);margin:0}
+  .attention-list{display:grid;gap:8px}
+  .attention-item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;
+    padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+  .attention-item[data-group="blocking"]{border-color:var(--danger);background:var(--danger-soft)}
+  .attention-item[data-group="confirm"]{border-color:var(--warn);background:var(--warn-soft)}
+  .attention-item[data-group="later"]{border-color:var(--line)}
+  .attention-kind{font-size:11px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);
+    color:var(--muted);white-space:nowrap}
+  .attention-item[data-group="blocking"] .attention-kind{color:var(--danger);border-color:var(--danger)}
+  .attention-item[data-group="confirm"] .attention-kind{color:var(--warn);border-color:var(--warn)}
+  .attention-item b{font-size:13px}
+  .attention-item p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+  .attention-item button{white-space:nowrap;font-size:12px;padding:5px 10px;border:1px solid var(--line);
+    border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+  .attention-item button:hover{border-color:var(--accent);color:var(--accent)}
+  .approved-rules{font-size:12px;color:var(--muted)}
+  .tab .n.attention{background:var(--danger-soft);color:var(--danger);font-weight:600}
 </style>
 </head>
 <body>
@@ -1330,7 +1352,7 @@
       <button type="button" class="tab" data-pane="tasks">任务分解 <span class="n" id="nTask"></span></button>
       <button type="button" class="tab" data-pane="plan">编排与可视化 <span class="n" id="nPlan"></span></button>
       <button type="button" class="tab" data-pane="quality">自动化验证</button>
-      <button type="button" class="tab" data-pane="runs">运行与复盘</button>
+      <button type="button" class="tab" data-pane="runs">运行与复盘 <span class="n attention" id="nAttention" hidden></span></button>
       <button type="button" class="tab" data-pane="benchmark">基准评测</button>
       <button type="button" class="tab" data-pane="workspace" disabled>任务文件与对话</button>
     </div>
@@ -1446,6 +1468,7 @@
         </section>
       </div>
       <div class="pane" id="pane-runs">
+        <div class="card attention-card" id="attentionPanel" hidden aria-live="polite"></div>
         <div class="card" id="projectWorkflowHistory" hidden></div>
         <div class="card runs-card">
           <h4>运行记录<span class="sub">每次「想法→规格」或「分解→编排→执行」都会留下可回放的观测数据</span></h4>
@@ -1728,6 +1751,12 @@ function defectLedgerMarkup(ledger) {
     '</details>';
 }
 
+function approvedRulesMarkup(rules) {
+  if (!rules || typeof rules !== "object") return "";
+  const text = [rules.template, rules.gate].filter(Boolean).join(" · ");
+  return text ? '<p class="approved-rules">批准依据：' + esc(text) + '</p>' : "";
+}
+
 function workflowMarkup(session) {
   const s = session.state;
   const phase = s.phase || s.status;
@@ -1998,7 +2027,8 @@ function workflowMarkup(session) {
     (session.publish_error ? '<p>' + esc(session.publish_error) +
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
-      session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') + details +
+      session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') +
+    approvedRulesMarkup(s.approved_rules) + details +
     choiceBlock + (escalation ? controls : '<div class="idea-actions">' + controls +
       (session.kind === "delivery" && phase === "delivered"
         ? '<span class="hint" data-sandbox-status role="status"></span>' : '') + '</div>') +
@@ -2181,6 +2211,7 @@ function designMarkup(design) {
   return '<p><b>设计规格（施工图）</b>　' + badge + '　<span class="hint">' + esc(mode) + ' · ' + esc(cover) + '</span></p>' +
     staleHint + fallback + blocking + warnings +
     (design.note ? '<p class="hint">评审意见：' + esc(design.note) + '</p>' : '') +
+    approvedRulesMarkup(design.approved_rules) +
     '<details><summary>查看施工图</summary><pre style="white-space:pre-wrap">' + esc(design.markdown || "") + '</pre></details>' +
     '<div class="idea-actions">' + actions + '</div>';
 }
@@ -2203,8 +2234,9 @@ async function approveDesign(sid, container) {
   const note = container.querySelector("[data-design-note]")?.value || "";
   const host = container.querySelector("[data-design-block]");
   try {
-    await api("/api/design-approve", {requirements_id: sid, note: note});
-    designStates[sid] = {...(designStates[sid] || {}), phase: "approved", note: note};
+    const result = await api("/api/design-approve", {requirements_id: sid, note: note});
+    designStates[sid] = {...(designStates[sid] || {}), phase: "approved", note: note,
+      approved_rules: result.approved_rules};
   } catch (e) {
     const box = container.querySelector("[data-workflow-error]");
     if (box) box.textContent = e.message;
@@ -4961,6 +4993,7 @@ function renderPlanDiff(diff) {
 let lastDraftRunId = "", draftReceivedAt = 0, lastReview = null;
 
 async function loadRuns() {
+  loadAttention();
   loadWorkflowHistory();
   const sel = $("#runSelect");
   if (!sel) return;
@@ -4979,6 +5012,58 @@ async function loadRuns() {
         esc(when + " · " + label + " · " + dur + " · " + (r.template || "")) + "</option>";
     }).join("");
   } catch (e) { /* 列表失败不影响主流程 */ }
+}
+
+/* 等你处理：项目级只读清单。入口在运行与复盘页的会话列表上方，点一条直接定位会话。 */
+async function loadAttention() {
+  const box = $("#attentionPanel");
+  const badge = $("#nAttention");
+  const pid = state.project?.id;
+  box.hidden = !pid;
+  if (badge) { badge.hidden = !pid; badge.textContent = ""; }
+  if (!pid) { box.replaceChildren(); return; }
+  try {
+    const data = await api("/api/attention?id=" + encodeURIComponent(pid));
+    if (pid !== state.project?.id) return;
+    const items = data.items || [];
+    if (badge && items.length) { badge.textContent = items.length; badge.hidden = false; }
+    if (!items.length) {
+      box.innerHTML = '<h4>等你处理 <span class="n">0 项</span></h4><p class="attention-empty">都处理完了。</p>';
+      return;
+    }
+    box.innerHTML = '<h4>等你处理 <span class="n">' + items.length + ' 项</span></h4><div class="attention-list">' +
+      items.map((item, index) => '<div class="attention-item" data-group="' + esc(item.group) + '">' +
+        '<span class="attention-kind">' + esc(item.type_label || item.type) + '</span>' +
+        '<div><b>' + esc(item.title) + '</b>' +
+        (item.detail ? '<p>' + esc(item.detail) + '</p>' : '') +
+        '<p>' + esc(item.session_kind === "delivery" ? "执行与交付" : "需求分析") + ' · ' +
+        esc(formatLocalTime(item.updated_at)) + '</p></div>' +
+        '<button type="button" data-attention-index="' + index + '">去处理 →</button></div>').join("") + '</div>';
+    box.querySelectorAll("[data-attention-index]").forEach(button => {
+      button.onclick = () => focusAttentionItem(items[Number(button.dataset.attentionIndex)]);
+    });
+  } catch (error) {
+    if (pid === state.project?.id) {
+      box.innerHTML = '<h4>等你处理</h4><p class="attention-empty">暂时读不到清单：' + esc(error.message) + '</p>';
+    }
+  }
+}
+
+function focusAttentionItem(item) {
+  switchTab("runs");
+  const jump = () => {
+    const box = $("#projectWorkflowHistory");
+    if (!box) return;
+    const select = box.querySelector("[data-session-id]");
+    if (select && [...select.options].some(option => option.value === item.session_id)) {
+      select.value = item.session_id;
+      box.querySelector("[data-show-session]")?.click();
+    }
+    const detail = box.querySelector("[data-session-detail]");
+    if (detail) detail.scrollIntoView({behavior: "smooth", block: "center"});
+    logEvent("info", "attention", "去处理", (item.type_label || item.type) + "：" + item.title);
+  };
+  loadWorkflowHistory().then(jump, jump);
 }
 
 async function loadWorkflowHistory() {

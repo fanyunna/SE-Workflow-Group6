@@ -191,6 +191,7 @@ def choose_proposal(state, name):
     # 与流程二共用同一冻结口径（strip 后哈希）：同一份规格在两条流程里版本号一致，
     # 下游才能用冻结清单复核「交付的到底是不是审批过的那一版」。
     state["spec_version"] = discussion_obs.spec_fingerprint(state["draft"])
+    state["approved_rules"] = doc_templates.rules_stamp("requirements")
     state["phase"] = "approved"
 
 
@@ -521,6 +522,7 @@ def _finish_review(state):
         # 与流程二共用同一冻结口径（strip 后哈希）：同一份规格在两条流程里版本号一致，
         # 下游才能用冻结清单复核「交付的到底是不是审批过的那一版」。
         state["spec_version"] = discussion_obs.spec_fingerprint(state["draft"])
+        state["approved_rules"] = doc_templates.rules_stamp("requirements")
         state["phase"] = "approved"
 
 

@@ -23,6 +23,19 @@ DESIGN_DOC_TITLE = "产品设计规格书"
 
 PLACEHOLDER = "（待补充）"
 
+# 模板与确定性门禁的版本：改章节结构或检查项时手动 +1。
+# 批准时把这两个数写进记录（rules_stamp），以后规则升级被问到「为什么当时放行了」有据可查；
+# 只留痕，不参与任何判定。
+TEMPLATE_VERSIONS = {"requirements": 1, "design": 1}
+GATE_VERSION = 1
+
+
+def rules_stamp(kind: str) -> Dict[str, str]:
+    """批准时记下的规则版本。kind 为 requirements（需求规格）或 design（施工图）。"""
+    label = "需求规格模板" if kind == "requirements" else "设计规格模板"
+    return {"template": f"{label} v{TEMPLATE_VERSIONS.get(kind, 1)}",
+            "gate": f"门禁清单 v{GATE_VERSION}"}
+
 # 需求规格说明书：用户给定的目录（推荐结构）——
 # 引言 / 总体描述 / 功能需求 / 非功能需求 / 接口需求 / 数据需求 / 其他需求 / 验收标准 / 附录
 REQ_CHAPTERS: Tuple[str, ...] = (
