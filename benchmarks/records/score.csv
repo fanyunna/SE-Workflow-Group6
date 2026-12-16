@@ -1,0 +1,3 @@
+﻿run_id,benchmark,task_id,attempt,model,gate_profile,spec_version,requirements_total,requirements_covered,tasks_total,tasks_done,unittest_pass,external_pass,deploy_ok,repair_cycles,human_interventions,wall_clock_s,gate_result,note
+e2edev-check-E2ESD_Bench_07-1,e2edev,E2ESD_Bench_07#1,0,,,,4,,,,,6/6,,,,,self-check,0 额度自检：原项目 6/6，清空页面 0/6，抽掉 script.js 6/6；未跑模型
+nl2repo-check-schema,nl2repo,schema,0,,,,,,,,,118/118,,,,,self-check,0 额度自检：参考实现过、空工作区挂；未跑模型，delivered 未验

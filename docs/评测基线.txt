@@ -1,0 +1,105 @@
+评测基线（Step 0）—— 冻结于 2026-12-15 10:24
+================================================================
+用途：此后所有跑分/评测数据都以本文件为参照。下面任何一项变化，之前的分数
+      都不可比，必须新建一份基线（复制本文件，改文件名即可），不要在原文上改。
+
+【仓库快照】
+  分支          hw2-orchestration
+  HEAD          258b9dc2eb78f8207c0bd365c1136d4d3fd566ac
+  工作树        干净（本基线冻结后开始 S1 改动）
+  解释器        3.13.3 (MSC v.1943 64 bit)
+  运行入口      py -3 run_tests.py
+
+【测试基线：676 条 / 36 个模块 / 六层】
+  解析层    59 条    test_spec_parser 34 · test_idea_to_spec 12 · test_generalization 6 · test_idea_choices 7
+  讨论层   208 条    test_discussion 78 · test_roles 34 · test_requirements_ledger 22 · test_clarify_choices 19
+                     test_experts 18 · test_discussion_obs 13 · test_discussion_workflow_obs 9
+                     test_workflow_point_answer 8 · test_decision_answer 7
+  设计层    28 条    test_design_spec 28
+  规划层    78 条    test_pm_agent 27 · test_traceability 24 · test_dynamic_flow 20 · test_templates 7
+  执行层    98 条    test_defect_ledger 38 · test_executor 21 · test_replay_defects 11
+                     test_export_gate 8 · test_web_ledger 8 · test_local_workspace 7 · test_versioning 5
+  流程层   205 条    test_workflow_sessions 46 · test_flow2_contract_closure 25 · test_pipeline 24
+                     test_flow2_guardrails 24 · test_flow2_gate_profile 22 · test_flow2_context_metrics 17
+                     test_delivery_interaction 13 · test_runs 12 · test_flow2_evidence_contract 10
+                     test_single_flow 9 · test_observability 3
+  合计     676 条
+
+  一致性校验（两条都要过，否则就是"绿着但没跑"重演）：
+    1) 各层相加 59+208+28+78+98+205 = 676          ✅ 与 --list 合计一致
+    2) LAYERS 注册模块数 4+9+1+4+7+11 = 36         ✅ 与 tests/test_*.py 文件数 36 一致
+
+【模型通道（.env，跑分时必须钉死）】
+  DEEPSEEK_BASE_URL      https://dashscope.aliyuncs.com/compatible-mode/v1
+  DEEPSEEK_MODEL         qwen4-max            ← 执行
+  DEEPSEEK_PLAN_MODEL    qwen4-max            ← 规划
+  DEEPSEEK_REVIEW_MODEL  qwen3-coder-flash    ← 审查（与执行异构，故意不同）
+
+【关键判定常量（delivery_workflow.py）】
+  GATE_PROFILES            ("demo", "course")     档位：demo 免签收 / course 必须人工签收
+  STRICT_SCOPE             默认开启                SE_WORKFLOW_STRICT_SCOPE=0 可关（仅排障用）
+  OSCILLATION_TO_HUMAN     True                    关了又开 / 同文件一关一开 → 转人工
+  HUMAN_CHECK_METHOD       "human_confirmed"
+  SCOPE_BLOCK_LIMIT        2                       契约拒写熔断
+  AUTHORIZATION_BLOCK_LIMIT 2                      未授权命令熔断
+  MAX_REPAIR_CYCLE         6                       返工总轮次硬上限
+  TESTS_PREFIX             "tests/"
+  EXTERNAL_SUITE_ENV       "SE_WORKFLOW_EXTERNAL_SUITE"   ← S1 新增，外部卷子目录
+
+【环境依赖现状（影响评测，务必记录）】
+  pytest    9.2.0（--user 装在 Roaming\Python\Python313\Scripts）  → 外部卷子通道走 pytest
+  behave    1.3.3（同上，带进 six 1.17.0——**这条依赖就是 six 实例假过的原因**）
+  selenium  4.55.0
+  chromedriver 158.0.8127.91（不在 PATH，跑 S4 前设 CHROMEDRIVER_DIR 指目录）
+  Chrome    158.0.8127.108
+  注意：豆包工作模式的 shell 带 PYTHONNOUSERSITE=1，而流程二子进程走 command_environment()
+        白名单、不继承它 → 同一台机器两套 sys.path。适配器探环境必须用白名单那套。
+
+【复现命令】
+  py -3 run_tests.py --list                   列出各层条数（用于校验上面两张表）
+  py -3 run_tests.py                          全量（约 30s，自动带 SE_WORKFLOW_OFFLINE=1）
+  py -3 run_tests.py --layer 流程层            只跑流程层
+
+【记录规则】
+  - 跑分表里必须带：模型三名、档位、HEAD、跑分日期。缺一项的数不可比。
+  - 离线模式（SE_WORKFLOW_OFFLINE=1）的审查永远 0 问题，那是规则兜底，不是"质量好"。
+  - 报数只报 run_tests.py 的合计，不要报 unittest discover 的数字（会漏模块）。
+
+【增量记录（基线之后发生的变化，不改上面的冻结数字）】
+  2026-12-15  S1  外部卷子通道落码（external_suite / 只读基线 / 拒写 / 退出码判分）
+                  → 新增 tests/test_flow2_external_suite.py 16 条，已注册进流程层
+                  → 全量 676 → 692 条，676 条原有用例 0 失败
+  2026-12-15  S2  玩具题库 benchmarks/toys（calc / money / todo），每个带 reference + naive
+                  → run_toys.py 自检：参考实现全过、笨实现全拦
+  2026-12-15  S2b 补第 4 个玩具 webpage（Web 形态），卷子起真服务 + 发真 HTTP 请求
+                  → 覆盖 web_product / browser 那条路径（E2EDev 全是 Web 项目，前三个玩具都是 CLI）
+                  → run_toys.py：4 个玩具全过；webpage 卷子 9 条用例，naive 挂 2 条（POST 后不可见）
+                  → 单测条数不变（卷子不进 tests/，由 run_toys.py 驱动）
+  2026-12-15  S3  接 NL2Repo-Bench 一个真实例（benchmarks/adapters/nl2repo.py）
+                  → schema：参考实现 118/118、空工作区收集 0 条 → 有效实例
+                  → six：宿主 user-site 装着 six，空工作区 198 条全过 → 判"无法判定"，退出码 3
+                  → 结论：本地没有干净沙箱，判负这一面靠"环境守卫"，不靠运气
+  2026-12-15  S4  接 E2EDev 一条需求（benchmarks/adapters/e2edev.py）
+                  → E2ESD_Bench_07 需求 1：原始实现 6/6 通过、清空页面 0/6 拦住 → 有效实例
+                  → 该需求 6 个场景只验界面结构，抽掉 script.js 仍 6/6，故负控用"清空页面"
+                  → Selenium Manager 必须 SE_OFFLINE=true，否则被代理挂死（90s 超时）
+  2026-12-15  S3/S4 附带：benchmarks/records/score.csv 建表（19 列）并各记一行 self-check
+                  → 新增 tests/test_benchmark_adapters.py 20 条，已注册进流程层
+  2026-12-16  S3/S4 修补：缺执行器不再报成"卷子不成立"
+                  → arena.missing_modules() 前置查 pytest / behave / selenium，缺则打印缺件并返回 2
+                  → 新增 benchmarks/requirements.txt（pytest / behave / selenium，只服务 benchmarks/）
+                  → 干净 venv（只装 pytest）实测：schema 118/118 对 0；six 198/198 对 0
+                     → six 之前的"无法判定"确认是本机 user-site 污染，干净环境里同样有效
+                  → tests/test_benchmark_adapters.py 20 → 24 条；全量 712 → 716 条
+  2026-12-16  S4 修补：驱动不再要求"和写文档的人同版本"
+                  → 新增 benchmarks/adapters/driver.py：读本机 Chrome 版本 → 复用现成驱动 /
+                    缓存 / 从 npmmirror chrome-for-testing 镜像下同主版本 → 塞进 PATH
+                  → 缓存 %LOCALAPPDATA%\se-benchmark-drivers\<版本>，SE_DRIVER_CACHE 可换，
+                    SE_DRIVER_OFFLINE=1 禁止下载（版本对不上直接判 2）
+                  → 实测：空缓存自动下 158.0.8127.107（本机 Chrome 158.0.8127.108），
+                    第一次 原始实现 1/1 对 清空页面 0/1，第二次"现成的…主版本一致"不再下载
+                  → e2edev.check() 把"缺 behave/selenium"提到驱动之前（缺件不该先下 11 MB）
+                  → tests/test_benchmark_adapters.py 24 → 30 条（新增 DriverTest 6 条）
+                  → 全量 716 → 722 条，0 失败 / 54.35s
+  注：上面「36 个模块 / 36 个文件」是冻结时的数字；当前已变 38 个文件 722 条，
+      再要跑分请复制本文件另存一份新基线，不要改本文件的冻结段。

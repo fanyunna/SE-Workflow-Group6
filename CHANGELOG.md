@@ -3,6 +3,45 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12 · 驱动版本不再靠人手对齐：谁跑就按谁的 Chrome 现取一份
+
+- **现象**：README 写着「chromedriver 必须和本机 Chrome 主版本一致，用 `CHROMEDRIVER_DIR` 指目录」。这句话对写它的人成立，对 clone 的人不成立——Chrome 是自动更新的，我这边 158，别人可能是 15x/14x，driver 一旦对不上，`webdriver.Chrome()` 直接报 `This version of ChromeDriver only supports Chrome version N`，而报错发生在**搭台阶段**，很容易被读成"卷子不成立"。原来 `prepare_driver()` 只做一件事：把 `CHROMEDRIVER_DIR` 塞进 `PATH`，版本对不对完全不看。
+- **改法**：新增 `benchmarks/adapters/driver.py`，`ensure_driver()` 四步：①`CHROMEDRIVER_DIR`/`PATH` 上有驱动且主版本对得上 → 直接用；②缓存里有匹配版本 → 直接用（不联网）；③都匹配不上 → 从 npmmirror `chrome-for-testing` 镜像（覆盖 113+，更老的走 `binary/chromedriver`，覆盖到 114）下对应版本的 11 MB zip，解到缓存并前置 `PATH`；④仍不行 → `(None, 为什么)`，`e2edev.check()` 打印原因并返回 2。缓存默认 `%LOCALAPPDATA%\se-benchmark-drivers\<版本>`，`SE_DRIVER_CACHE` 可换；`SE_DRIVER_OFFLINE=1` 禁止下载。`prepare_driver()` 相应改成返回 `(路径, 说明)`，并把"缺 behave/selenium"的检查提到驱动之前——缺执行器就没必要去下 11 MB。
+- **两个判断**：①**Selenium Manager 不能直接放回来**：它本身也联网，在这台机器上被代理挂死 90 秒（S4 第一版就死在这）；我们要的是"关掉它 + 自己按版本取"，而不是二选一。②**下载要按主版本挑、不按精确版本挑**：Chrome 更新到 `.108`，镜像上只有 `.107` 的 driver，主版本一致就能用；要求精确版本等于把可用性赌在"镜像刚好有那一版"上。
+- **验收**：清空 `SE_DRIVER_CACHE`、不设 `CHROMEDRIVER_DIR` 跑 S4 → 打印「驱动：刚从镜像下载的 chromedriver 158.0.8127.107（对应 Chrome 158.0.8127.108）」并跑出 **原始实现 1/1、清空页面 0/1**，退出码 0；再跑一次 → 「现成的 chromedriver … 主版本一致」，不再下载；`SE_DRIVER_OFFLINE=1` + 空缓存 → 「驱动：拿不到 —— 版本对不上且禁止下载…」，退出码 **2**；`tests/test_benchmark_adapters.py` 24 → **30 条**（替换 1 条旧断言，新增 `DriverTest` 6 条：版本解析、主版本挑选、匹配复用、离线拒绝、错版本触发下载）；`py -3 run_tests.py` **722 条全绿 / 0 失败 / 54.35s**。
+
+## 2026-12 · 缺执行器就说缺执行器：别把「没装 behave」报成「卷子不行」
+
+- **现象**：把仓库内容搬到只装了 `pytest` 的干净 venv 里跑 S4，六条场景全部"拦住"，最后打印"结论：不成立——原项目没过，或清空页面后照样过"。**这句话是假的**：真实原因只有一条——`No module named behave`。看的人会立刻去怀疑卷子、去翻题面，而实际只需要装个包。同类的还有缺 `pytest` 时的 S3：会静默退回 `unittest` 发现，收集不到用例，同样表现为"参考实现没过"。
+- **改法**：`arena.missing_modules()` 用 `importlib.util.find_spec` 查执行器是否在；`nl2repo.check()` 查 `pytest`、`e2edev.check()` 查 `behave`/`selenium`，缺就直接打印「缺依赖：… / 先装：… / 结论：**跑不起来**——缺的是执行器，不是卷子没判别力」并返回 **2**（与"判定失败"的 1 分开）。同时补 `benchmarks/requirements.txt`（pytest / behave / selenium），README 的退出码表把 2 的含义补齐。
+- **两个判断**：①**前提不满足不能和结论否定共用一个退出码**——一个是环境问题、一个是题目问题，混在一起，后面做 S5 批量跑分时就分不清"这道题模型没做出来"和"这台机器没装东西"；②**先查再跑**，不用"跑完看输出里有没有 No module named"兜底：那种兜底要先把浏览器拉起来、白等一轮超时，而且输出格式一改就失效。
+- **验收**：干净 venv（只装 pytest）里跑 S4 → 输出「缺依赖：behave、selenium」、退出码 **2**；同一个 venv 里跑 S3 两个实例 → `schema` 118/118 对 0 条、`six` **198/198 对 0 条**（证明 `six` 之前的"无法判定"纯粹是本机 user-site 污染，干净环境里它也是有效实例）；`tests/test_benchmark_adapters.py` 20 → **24 条**（新增 4 条钉住"缺件短路"），`py -3 run_tests.py` **716 条全绿**。
+
+## 2026-12 · 接上两个真题库：一个真实例能判负，另一个当场判出「假过」
+
+- **现象**：S1 修好了通道、S2 造了四个玩具，但玩具题是我们自己出的，卷子松紧全凭自己判断。要证明"外部卷子真能判出好坏"，得接一个别人出的题：NL2Repo-Bench（S3）和 E2EDev（S4）。接的过程里连撞四个真坑，每一个都会让"通过"变成假话：
+  1. **环境自带答案**：`six` 实例的"空工作区"跑出 198 条全过——因为 `behave` 的依赖里就装着 `six`，宿主 user-site 里有一份，空工作区也能 `import`。判负这一面直接失效。
+  2. **探测本身也被环境骗**：先写的守卫在本地 shell 里探 `import six` 报 `ModuleNotFoundError`，得出"干净"的假结论。真相是豆包工作模式的 shell 带着 `PYTHONNOUSERSITE=1`，而流程二的子进程走 `command_environment()` 白名单、不继承它——同一台机器，两套 `sys.path`。
+  3. **浏览器起不来**：S4 第一个场景挂在 `Given the page is loaded` 整整 90 秒。不是页面慢，是 Selenium 4 的 Manager 起浏览器前要联网查驱动版本，这台机器出网要过代理，查询吊死。
+  4. **收尾把判定一起带崩**：Windows 上 `driver.quit()` 返回时 Chrome 还没退干净，`index.html` 的句柄还挂着，`TemporaryDirectory` 删除抛 `WinError 32`——一场已经跑完的判定，死在收尾。
+- **改法**：①`benchmarks/adapters/` 三个文件：`arena.py`（共用零件：搭台 / 判一次 / 数用例 / 记一行 / 带重试删的临时工作区）、`nl2repo.py`（`start.md`→`spec_text`，`tests/`→`exam/`）、`e2edev.py`（需求→`spec_text`，`.feature`+step→`features/`，一个场景判一次）；②守卫 `contamination()` 用**与通道同一套环境**探"空工作区能不能 import 到目标包"，能就判 `无法判定`（退出码 3），不硬给结论；③`features/environment.py` 里 `os.environ.setdefault("SE_OFFLINE","true")`，并把 `chromedriver` 目录经 `CHROMEDRIVER_DIR` 塞进 PATH；④`arena.release()` 删不掉就等 40×0.25 秒再删，删不干净也不让判定崩；⑤负控改成"把 `index.html` 掏空"，因为实测该需求 6 个场景**抽掉 `script.js` 仍然全过**（它们只验界面结构），拿它判负会得出假结论；⑥`benchmarks/records/score.csv` 按 19 列口径建表，两次自检各记一行；⑦新增 `tests/test_benchmark_adapters.py` 20 条，已注册进 `run_tests.py` 流程层。
+- **四个判断**：①**判不出来就说判不出来**——`six` 保留在仓库里当实证，比删掉它更有用：它证明"本地没有干净沙箱"这件事，也逼出退出码 3 这个语义；②**参考实现必须带题面要求的附属文件**：`schema` 的卷子会 `open('LICENSE-MIT')`，题面目录树里也列了它，不放进 `reference/` 就会误判成"卷子坏了"（实测 2 failed）；③**卷子只读、搭台可改**：`file_path`/`file://` 里写的是作者机器的 `/Users/lingyao/...`，只在落地副本里重写，卷子原文一字不动；④**一个场景判一次**：同一句 `Given` 在 6 份 step 里各定义一次，behave 同时加载会 `AmbiguousStep`，官方脚本也是"一次一场景、整份重写 steps"。
+- **验收**：`nl2repo.py --task benchmarks/external/nl2repo/schema --check` → **参考实现 118/118、空工作区收集 0 条**，退出码 0；`six` → 退出码 **3 并打印污染来源** `…\Roaming\Python\Python313\site-packages\six.py`；`e2edev.py --project benchmarks/external/e2edev/E2ESD_Bench_07 --requirement 1 --check` → **原始实现 6/6、清空页面 0/6**，结论"卷子有判别力"，退出码 0；`benchmarks/records/score.csv` 两行（`self-check`）；`py -3 -m unittest tests.test_benchmark_adapters` 20 条全绿；`py -3 run_tests.py` **712 条全绿 / 0 失败 / 53.30s**（692 + 20）。两个适配器对非 `--check` 的调用一律 `parser.error`：真跑属于 S5，会烧额度。
+
+## 2026-12 · 玩具题库补 Web 形态：卷子开始「起服务、发请求」，不再只会看退出码
+
+- **现象**：S2 的三个玩具（calc / money / todo）全是 CLI，卷子清一色是「跑一条命令 → 看退出码」。而 E2EDev 的 46 个项目全是 Web，流程里 `web_product=True` 那条分支（`product_checks.KINDS` 要求必须有 `browser` 检查）从来没被任何卷子踩过。等于说：通道对 Web 项目有没有判别力，是空白——真接 E2EDev 时第一波失败分不清是"模型写得差"还是"这条路径本身没通"。
+- **改法**：新增第 4 个玩具 `benchmarks/toys/webpage`（`spec.md` + `tests/test_webpage.py` + `reference/app.py` + `naive/app.py`），仍走同一条 `_run_external_suite`，没有另造判分。卷子九条用例：`free_port()` 取空闲端口 → `python app.py <端口>` 起进程 → 轮询到端口通 → 断言页面 `Content-Type` 与标题文字、`/api/items` 的 JSON 字段类型、种子三条、`POST` 返回体、`POST` 后接口可见、`POST` 后页面可见、id 不重复、400、404；`tearDownClass` 里 `terminate` + `wait` 收尾。
+- **三个判断**：①**naive 必须错在"看起来对"的地方**——它在 `POST` 里 `items = list(ITEMS)` 拿副本再 `append`，路由、201、id、title 全对，只是写丢了；这正是 Web 项目最典型的一种翻车（每条链路单独看都对，串起来数据没落地），也是"点一下没反应"的可判分化；②**卷子必须绕开代理**：`build_opener(ProxyHandler({}))`，否则机器上有 `http_proxy` 时连 `127.0.0.1` 也被代理走，失败原因会变成"连不上"，把人引到错误方向；③**起不来要给日志而不是给一句超时**，服务 stdout/stderr 落到工作区 `server.log`，超时断言里带尾巴，否则下次又是靠猜。
+- **验收**：`py -3 benchmarks/toys/run_toys.py` 输出**四行表全绿**（calc / money / todo / webpage 均为"参考实现通过、笨实现拦住"），退出码 0；单独看 `webpage`：参考实现 9 条全过（0.96s）、naive 收集 9 条挂 2 条（`test_05_post_visible_in_api`、`test_06_post_visible_in_page`，报错原文是"POST 返回成功，但接口列表里没有这条"），说明判负命中的是设计里那条，不是起不来；`py -3 run_tests.py` 仍 **692 条全绿**（卷子不进 `tests/`，由 `run_toys.py` 驱动，单测条数不变）。
+
+## 2026-12 · 外部卷子通道：把判分依据从「答题人手里」搬到「只读目录」
+
+- **现象**：`add_product_verification()`（L127）把「写 workflow-checks.json」派给 qa 角色的执行 Agent——写代码的人同时出卷子。更隐蔽的是 `_local_review()`（L1073-1076）有一条降级：底层 `test_result` 通过时，check 失败会被归成 `acceptance_registration`（登记问题，不是代码问题），于是**卷子写得松就能"合规地通过"**。而当时没有任何通道能把「别人的卷子」塞进来按退出码判分。
+- **改法**：①`start()` 增加 `external_suite`（或环境变量 `SE_WORKFLOW_EXTERNAL_SUITE`），state 记 `external_suite / external_baseline / external_blocks`；②新增 `_external_baseline()`：首次冻结 sha256，之后**新增、修改、删除都算动卷**；③`_in_external_suite()` 让写入该目录一律被拒，且**不适用「授权放开」**——放开等于让被考的人改考卷；④`_local_review()` 整卷跑一次，结论只挂退出码；⑤`metrics.BLOCKING_REASONS` 加 `external_suite_failed / external_tampered`。
+- **四个判断**：①**空卷子必须判负**——退出码 0 但一条用例都没收集到时按失败处理，否则"把卷子删空"就是最省力的过关方式；②降级不能用 `unittest discover`：它只递归带 `__init__.py` 的包目录，而卷子是只读的，不能为了让发现器高兴往别人题库里塞文件，改为 `-c` 脚本递归加载；③`_tests_baseline` 只比对已有文件、允许执行期新增，这个宽松**不能**照抄到外部卷子（注释里写清了差别）；④玩具题库每个都必须带 `naive` 实现，没有"必挂"的对照组，就证明不了卷子会判负。
+- **验收**：`py -3 run_tests.py` **692 条全绿**（676 + `test_flow2_external_suite` 16 条）；`py -3 benchmarks/toys/run_toys.py` 输出三行表「calc/money/todo 参考实现全过、笨实现全拦」，退出码 0；故意把 `money` 的 decimal 换成 `round()` 后整卷被判 `external_suite_failed` 且为 blocking。基线快照写在 `docs/评测基线.txt`。
+
 ## 2026-12 · 「我已有设计规格」可以直接导入本地文件，不用再粘一遍
 
 - **现象**：两条入口里，「先说产品想法」是空文本框从零聊；「我已有设计规格」只有一个粘贴框。规格实际早就写在某个 `design.md` 里，用户得先打开文件、全选、复制、切回来、粘贴——粘漏一段，后面分解出来的任务就少一块，而且没人会回头核对。

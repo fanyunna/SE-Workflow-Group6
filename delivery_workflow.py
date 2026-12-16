@@ -66,6 +66,10 @@ MAX_TASK_FILES = 12
 MAX_TASK_LOC = 800
 # 测试基线（ADR-007 D5）：首次审查时冻结 tests/ 的内容，之后只允许新增，不允许修改或删除。
 TESTS_PREFIX = "tests/"
+# 外部卷子（ADR-008）：题库自带、由外部提供的测试目录，置于工作区内、只读。
+# 与 TESTS_PREFIX 的差别在这里：tests/ 只比对"基线里已有的文件"，执行期新增一张更松的测试
+# 不算篡改；外部卷子是判分的唯一锚，连新增一起算动卷，否则答题人随时能补一张松卷进来。
+EXTERNAL_SUITE_ENV = "SE_WORKFLOW_EXTERNAL_SUITE"
 # 上下文预算（ADR-007 S2）：单次注入字符上限，超限按层级丢弃。
 MAX_CONTEXT_CHARS = 24000
 # 首轮注入的规格节选上限；全文仍可用 read_spec 分页读取。
@@ -149,7 +153,8 @@ def add_product_verification(result, pipeline, cfg, web_product):
     return planned
 
 
-def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None):
+def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
+          external_suite=None):
     spec = result["spec"]
     tasks = copy.deepcopy(result["tasks"])
     criteria = []
@@ -174,6 +179,9 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             # 档位（ADR-007 S5）：demo 不要求签收，course 必须人工签收才放行写回与打包
             "gate_profile": gate_profile if gate_profile in GATE_PROFILES else "course",
             "signoff": None, "impact_scope": [],
+            # 外部卷子（ADR-008）：路径相对工作区根；baseline 首次审查时冻结，blocks 记被拒写入。
+            "external_suite": str(external_suite or os.environ.get(EXTERNAL_SUITE_ENV) or "").strip().strip("/"),
+            "external_baseline": None, "external_blocks": [],
             "takeovers": {}, "interactions": []}
 
 
@@ -637,7 +645,15 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                     raise ValueError("文件内容无效")
                 allowed, forbidden = _task_scope(task, state)
                 budget_error = _write_budget_error(files, rel, value)
-                if STRICT_SCOPE and not _in_scope(rel, allowed, forbidden):
+                if _in_external_suite(state, rel):
+                    # 判分依据不能被答题人改（ADR-008）：这里不适用"授权即可放开"，
+                    # 因为放开外部卷子等于让被考的人改考卷，门就白设了。
+                    blocks = state.setdefault("external_blocks", [])
+                    blocks.append({"task_id": tid, "path": rel, "cycle": state.get("cycle", 1)})
+                    del blocks[:-20]
+                    answer = (f"拒绝写入 {rel}：该路径属于外部卷子目录 {state['external_suite']}，"
+                              "由工作流保护。请改被测代码，不要改判分依据。")
+                elif STRICT_SCOPE and not _in_scope(rel, allowed, forbidden):
                     # 越界写入不是"提示一下"：文件不落盘，并计入 scope_violations 供度量（ADR-007 D4）。
                     violations = state.setdefault("scope_violations", [])
                     violations.append({"task_id": tid, "path": rel, "cycle": state.get("cycle", 1)})
@@ -842,6 +858,156 @@ def _tests_baseline(state, root):
     return baseline, tampered
 
 
+def _external_files(root, suite):
+    """列出外部卷子目录下的文件（工作区相对路径 → sha256）。"""
+    base = root / suite
+    if not base.is_dir():
+        return {}
+    found = {}
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        try:
+            found[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            found[rel] = "<missing>"
+    return found
+
+
+def _external_baseline(state, root):
+    """外部卷子只读基线（ADR-008）：新增、修改、删除都算动了卷子。
+
+    与 `_tests_baseline()` 的差别是故意留的：那边只比对基线里已有的文件，执行期新增
+    一张更松的测试并不算篡改。外部卷子是判分的唯一锚，一旦允许"补一张松卷"，
+    "考卷不是答题人出的"这句话就不成立了，所以这里合并两边键集再比。
+    """
+    suite = str(state.get("external_suite") or "").strip()
+    if not suite:
+        return {}, []
+    current = _external_files(root, suite)
+    baseline = state.get("external_baseline")
+    if baseline is None:
+        state["external_baseline"] = current
+        return current, []
+    changed = sorted(name for name in set(baseline) | set(current)
+                     if baseline.get(name) != current.get(name))
+    return baseline, changed
+
+
+def _in_external_suite(state, rel):
+    """路径是否落在外部卷子目录内；这类写入一律拒绝，连新增也不允许。"""
+    suite = str(state.get("external_suite") or "").strip().strip("/")
+    if not suite:
+        return False
+    rel = str(rel or "").strip().replace("\\", "/").strip("/")
+    return rel == suite or rel.startswith(suite + "/")
+
+
+def _exec_external(argv, root):
+    """执行一条卷子命令，返回 (退出码, 输出尾部, 是否超时)。"""
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            proc = subprocess.run(argv, cwd=root, env=product_checks.command_environment(Path(scratch)),
+                                  capture_output=True, encoding="utf-8", errors="replace",
+                                  timeout=product_checks.PROJECT_CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, f"超过 {product_checks.PROJECT_CHECK_TIMEOUT} 秒未跑完", True
+    except (OSError, ValueError) as exc:
+        return None, str(exc), False
+    return proc.returncode, ((proc.stdout or "") + (proc.stderr or ""))[-4000:], False
+
+
+def _run_external_suite(root, suite):
+    """跑外部卷子，结论只看退出码（ADR-008）。
+
+    优先 pytest；`.feature` 走 behave；本机没装 pytest 时退回 unittest 发现。
+    两条规则是硬的：
+    - **一条用例都没收集到，算失败**。空卷子退出码是 0，若按退出码放行，
+      "把卷子删空"就成了最省力的通过方式。
+    - 未安装执行器要单独提示，别把 ImportError 混进"测试失败"，否则复盘分不清
+      "题没过"和"机器没装工具"。
+    """
+    found = _external_files(root, suite)
+    if not found:
+        return {"kind": "external", "suite": suite, "ok": False, "returncode": None, "files": 0,
+                "command": "", "detail": "外部卷子目录为空或不存在"}
+    features = [name for name in found if name.endswith(".feature")]
+    if features:
+        return _suite_evidence(suite, len(found), [sys.executable, "-X", "utf8", "-m", "behave", suite],
+                               *_exec_external([sys.executable, "-X", "utf8", "-m", "behave", suite], root))
+    primary = [sys.executable, "-X", "utf8", "-m", "pytest", suite, "-q", "-p", "no:cacheprovider"]
+    code, tail, timed_out = _exec_external(primary, root)
+    evidence = _suite_evidence(suite, len(found), primary, code, tail, timed_out)
+    if evidence["ok"] or not re.search(r"No module named '?pytest'?", evidence["detail"]):
+        return evidence
+    # 没装 pytest 时的降级：递归加载卷子里的 test_*.py。
+    # 不用 `unittest discover`，因为它只递归带 __init__.py 的包目录——而卷子是只读的，
+    # 我们不能为了让发现器高兴就往别人的题库里塞文件。
+    fallback = [sys.executable, "-X", "utf8", "-c", _FALLBACK_LOADER, suite]
+    code, tail, timed_out = _exec_external(fallback, root)
+    evidence = _suite_evidence(suite, len(found), fallback, code, tail, timed_out)
+    evidence["command"] = f"python -m unittest（递归加载 {suite}）"
+    evidence["detail"] = "（本机未安装 pytest，已退回 unittest 加载）\n" + evidence["detail"]
+    return evidence
+
+
+_FALLBACK_LOADER = """import importlib.util, pathlib, sys, unittest
+suite = pathlib.Path(sys.argv[1])
+if not suite.is_absolute():
+    suite = pathlib.Path.cwd() / suite
+cases = []
+for order, path in enumerate(sorted(suite.rglob("test_*.py"))):
+    name = "exam_%d_%s" % (order, path.stem)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        print("加载失败 %s: %s" % (path, exc))
+        sys.exit(1)
+    cases.append(unittest.TestLoader().loadTestsFromModule(module))
+if not cases:
+    print("Ran 0 tests")
+    sys.exit(1)
+result = unittest.TextTestRunner(verbosity=1).run(unittest.TestSuite(cases))
+sys.exit(0 if result.wasSuccessful() else 1)
+"""
+
+
+def _suite_evidence(suite, files, argv, code, tail, timed_out):
+    """把一次卷子执行归一成证据，并施加"没收集到用例就算失败"这条硬规则。"""
+    detail = tail or "外部卷子无输出"
+    if "No module named" in detail:
+        runner = "behave" if any(arg == "behave" for arg in argv) else "pytest"
+        detail = f"未安装 {runner}，无法执行外部卷子。\n" + detail
+        return {"kind": "external", "suite": suite, "ok": False, "returncode": code, "files": files,
+                "command": " ".join(argv[1:]), "collected": 0, "detail": detail}
+    collected = _collected_cases(detail)
+    if code == 0 and collected == 0:
+        detail = "外部卷子没有收集到任何用例，按失败处理（空卷子不能算通过）。\n" + detail
+        return {"kind": "external", "suite": suite, "ok": False, "returncode": code, "files": files,
+                "command": " ".join(argv[1:]), "collected": 0, "detail": detail}
+    return {"kind": "external", "suite": suite, "ok": code == 0, "returncode": code, "files": files,
+            "command": " ".join(argv[1:]), "collected": collected, "detail": detail}
+
+
+def _collected_cases(detail):
+    """从输出里数用例条数；数不出来返回 -1（当作"未知"，不据此判空）。
+
+    只看输出、不看命令行：降级加载器是个 `-c` 脚本，靠 argv 猜执行器猜不出来。
+    """
+    ran = re.findall(r"Ran (\d+) test", detail)
+    if ran:
+        return int(ran[-1])
+    scenarios = re.findall(r"(\d+) scenario", detail)
+    if scenarios:
+        return int(scenarios[-1])
+    passed = re.findall(r"(\d+) (?:passed|failed)", detail)
+    return sum(int(value) for value in passed) if passed else -1
+
+
 def _review_finding(finding, default_path):
     """把一条审查意见规范成 (message, path, line, repro)，兼容旧版纯字符串输出。"""
     if isinstance(finding, str):
@@ -998,6 +1164,13 @@ def _verify_check(root, check, tests, commands=()):
 def _local_review(state, root):
     issues, evidence = [], []
     _, tampered = _tests_baseline(state, root)
+    _, external_changed = _external_baseline(state, root)
+    if external_changed:
+        # 外部卷子是判分的锚，被改动后所有"通过"都不再可信（ADR-008），比 tests/ 更严：
+        # 连新增文件也算动卷。
+        issues.append({**_issue("外部卷子在交付过程中被改动或新增：" + "、".join(sorted(external_changed)[:5]),
+                               {task["task_id"] for task in state["tasks"]}, str(state.get("external_suite") or "")),
+                       "reason": "external_tampered"})
     if tampered:
         # 测试是验收的锚，锚被改过之后所有"通过"都不再可信（ADR-007 D5）。
         owners = {tid for name in tampered for tid in state["files"].get(name, [])}
@@ -1032,6 +1205,15 @@ def _local_review(state, root):
             issues.append(_issue(test_result["detail"], {tid for name in tests for tid in state["files"][name]}))
     commands = product_checks.run(root, state["web_product"]) if product and state["allow_tests"] else []
     evidence.extend(commands)
+    # 外部卷子（ADR-008）：题库自带的测试，判分只看退出码；模型说什么都不参与这一步。
+    external = _run_external_suite(root, state["external_suite"]) if state.get("external_suite") else None
+    if external:
+        evidence.append(external)
+        if not external["ok"]:
+            issues.append({**_issue(f"外部卷子未通过（{external['command'] or '未执行'}）：{external['detail'][-1200:]}",
+                                   {task["task_id"] for task in state["tasks"] if task["task_id"] in state["done"]},
+                                   str(external["suite"])),
+                           "reason": "external_suite_failed"})
     verification_tests = {**test_result, "syntax": [item for item in evidence if item.get("kind") == "syntax"]}
     for command in commands:
         if not command["ok"]:

@@ -38,7 +38,8 @@ LAYERS: dict[str, list[str]] = {
     "流程层": ["test_pipeline", "test_workflow_sessions", "test_runs", "test_observability",
                "test_single_flow", "test_delivery_interaction", "test_flow2_context_metrics",
                "test_flow2_contract_closure", "test_flow2_evidence_contract",
-               "test_flow2_gate_profile", "test_flow2_guardrails"],
+               "test_flow2_gate_profile", "test_flow2_guardrails", "test_flow2_external_suite",
+               "test_benchmark_adapters"],
 }
 
 SLOW_LAYER = "流程层"
