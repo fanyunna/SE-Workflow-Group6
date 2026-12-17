@@ -75,7 +75,7 @@
   /* ---------- content ---------- */
   .content{display:flex; flex-direction:column; min-width:0; min-height:0}
   .workflow-main{display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0}
-  .workflow-main > .workflow-config, .workflow-main > .trace-bar, .workflow-main > .tabs, .content > .logbar{flex:none}
+  .workflow-main > .workflow-config, .workflow-main > .trace-bar, .workflow-main > .tabs, .workspace-rail > .logbar{flex:none}
   .tabs{display:flex; gap:2px; padding:8px 20px 0; background:var(--panel); border-bottom:1px solid var(--line)}
   .tab{
     padding:8px 16px; font-size:13px; cursor:pointer; color:var(--muted);
@@ -1214,20 +1214,36 @@
   }
   button.loghead:focus-visible{outline-offset:-3px}
   .logbar.collapsed .logbody{display:none}
+  .workspace-rail{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fff;border-top:1px solid var(--line)}
+  .conversation-panel{min-height:0;min-width:0}
+  .conversation-panel[open]{display:flex;flex-direction:column}
+  .conversation-panel summary{padding:14px 16px;cursor:pointer;font-weight:700;border-bottom:1px solid var(--line)}
+  .conversation-panel summary small{margin-left:6px;color:var(--muted);font-weight:400}
+  .conversation-scroll{padding:14px 16px;overflow:auto;min-height:0;max-height:31vh;overflow-wrap:anywhere}
+  .conversation-scroll h4,.conversation-scroll p{margin:0 0 8px}
+  #catRevisionChat{list-style:none;padding:0;display:grid;gap:9px;margin:12px 0}
+  #catRevisionChat li{background:#f2f4f8;padding:9px 11px;border-radius:10px;margin-right:16px}
+  #catRevisionChat li.from-user{background:var(--accent-soft);margin-right:0;margin-left:16px}
+  #catRevisionChat li b{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
+  #catRevisionForm{padding:10px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;border-top:1px solid var(--line)}
+  #catRevisionForm label{grid-column:1/-1;font-size:12px}
+  #catRevisionForm .flow-auto{display:flex;align-items:center;gap:6px;color:var(--muted)}
+  #catRevisionForm .flow-auto input{width:auto}
+  #catRevisionForm textarea{width:100%;min-width:0;min-height:62px;max-height:160px;resize:vertical;font:inherit}
+  #catRevisionForm button{align-self:end}
+  #catRevisionDiff{padding:10px 0}
+  #catRevisionDiff th,#catRevisionDiff td{width:50%;vertical-align:top;overflow-wrap:anywhere}
+  #catRevisionDiff button{margin-top:6px}
+  .workspace-rail .logbar{max-height:140px}
+  .workspace-rail .logbar.collapsed{max-height:44px}
+  .workspace-rail .logbody .ev{grid-template-columns:auto minmax(0,1fr);gap:1px 8px}
+  .workspace-rail .logbody .ev .m{grid-column:1/-1;overflow-wrap:anywhere}
   @media(min-width:1100px){
     .content{flex-direction:row}
-    .content > .logbar{
-      flex:0 0 auto;width:clamp(250px,22vw,340px);min-height:0;max-height:none;
-      border-top:0;border-left:1px solid var(--line);box-shadow:none;transition:none
-    }
-    .content > .logbar.collapsed{width:145px;max-height:none}
-    button.loghead{padding:12px 14px;border-bottom:1px solid var(--line)}
-    .logbody{flex:1;min-height:0;padding:8px 12px}
-    .logbody .ev{
-      grid-template-columns:auto minmax(0,1fr);gap:1px 10px;
-      padding:7px 0;border-bottom:1px solid var(--line)
-    }
-    .logbody .ev .m{grid-column:1 / -1;overflow-wrap:anywhere}
+    .workspace-rail{width:clamp(290px,25vw,385px);flex:none;border-top:0;border-left:1px solid var(--line)}
+    .conversation-panel[open]{flex:1}
+    .conversation-scroll{flex:1;max-height:none}
+    .workspace-rail .logbar{margin-top:auto;max-height:24vh;box-shadow:none}
   }
   @media(max-width:760px){
     .app-sidebar{grid-template-columns:auto auto minmax(0,1fr)}
@@ -1422,6 +1438,7 @@
       </div>
 
       <div class="pane" id="pane-tasks">
+        <p class="banner warn" id="specRevisionTaskNotice" hidden>当前任务计划基于旧版规格，待复核。请按新版规格重新分解。</p>
         <div class="empty" id="taskEmpty">任务分解结果会显示在这里，可直接改角色、人日、优先级和依赖。</div>
         <div id="taskBody" style="display:none"></div>
       </div>
@@ -1450,6 +1467,8 @@
         <section class="card quality-panel">
           <h2>自动化验证</h2>
           <div class="controls"><button id="qualityRefresh">刷新证据</button><button id="qualityPlan">返回编排与审查</button></div>
+          <p class="banner warn" id="specRevisionQualityNotice" hidden>已有验收证据对应旧版计划，请按新版规格重新验收。</p>
+          <details id="specRevisionTestCases" hidden><summary>项目验收用例修订</summary><pre style="white-space:pre-wrap"></pre></details>
           <div id="qualityReport" aria-live="polite"></div>
         </section>
       </div>
@@ -1488,9 +1507,32 @@
     </div>
     <div class="file-preview" id="filePreview"><div class="file-preview-card"><div class="file-preview-head"><span id="previewName">文件</span><button id="closePreviewBtn">关闭</button></div><pre id="previewContent"></pre></div></div>
     </div>
+    <div class="workspace-rail">
+    <details class="conversation-panel" id="catRevisionPanel" open>
+          <summary>流程助手 <small>提问 · 改规格 · 自动重排</small></summary>
+          <div class="conversation-scroll">
+          <p id="catRevisionCurrent"></p>
+          <ol id="catRevisionChat" aria-label="修改对话" aria-live="polite"></ol>
+          <div id="catRevisionDiff" hidden>
+            <pre id="specRevisionDiffText" aria-label="规格差异" style="white-space:pre-wrap"></pre>
+            <button type="button" class="primary" id="catRevisionConfirm">确认新版</button>
+            <button type="button" id="catRevisionDiscard">放弃草案</button>
+          </div>
+          <p id="catRevisionStatus" role="status"></p>
+
+          </div>
+          <form id="catRevisionForm" aria-label="提出需求修改">
+            <label for="catRevisionInput">和 WF 聊聊当前项目</label>
+            <label class="flow-auto"><input type="checkbox" id="catRevisionAuto" checked> 确认后自动重排任务、刷新待办</label>
+            <textarea id="catRevisionInput" rows="2" maxlength="6000" required
+              placeholder="问：有哪些需求？改：把 R-003 改成只支持微信支付。增：新增需求：导出 PDF 保留页码。Shift + Enter 换行。"></textarea>
+            <button type="submit" class="primary">发送</button>
+          </form>
+    </details>
     <div class="logbar collapsed" id="logbar">
       <button class="loghead" id="loghead" type="button" aria-expanded="false" aria-controls="logBody"><b>事件流</b><span id="logCount">0 条</span><span id="logToggleIcon" style="margin-left:auto" aria-hidden="true">▸</span></button>
       <div class="logbody" id="logBody"></div>
+    </div>
     </div>
   </div>
 </main>
@@ -2057,6 +2099,7 @@ async function saveWorkflowSpecEdit(session, container) {
 }
 
 function showWorkflowSession(container, session) {
+  renderSpecConversation();
   if (session.kind === "delivery" && $("#pane-quality").classList.contains("on")) renderQuality(session.state);
   container.hidden = false;
   container.innerHTML = workflowMarkup(session);
@@ -4054,7 +4097,7 @@ function taskRow(t) {
   const refs = (t.source_refs || []).map(r => r.req_id).join(",") || "—";
   const roleOpts = ["pm","backend","frontend","qa","devops","design"]
     .map(r => `<option value="${r}" ${t.suggested_role === r ? "selected" : ""}>${{pm:"PM",backend:"后端",frontend:"前端",qa:"测试",devops:"运维",design:"设计"}[r]}</option>`).join("");
-  return `<tr class="${impactClass}">
+  return `<tr class="${impactClass}" data-revision-task="${esc(t.task_id)}">
     <td class="src">${esc(t.task_id)}<br><span class="tag ${t.origin}">${t.origin === "llm" ? "LLM" : t.origin === "human" ? "人工" : "规则"}</span></td>
     <td><span class="kdot" style="background:${KIND_COLOR[t.kind] || "#888"}" title="${KIND_ZH[t.kind] || t.kind}"></span><b>${esc(t.title)}</b>
       <span class="dim">${esc(t.deliverable || "缺交付物")}</span></td>
@@ -4063,7 +4106,8 @@ function taskRow(t) {
       ${["P0","P1","P2"].map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></td>
     <td><input type="number" step="0.5" min="0.5" max="2" style="width:58px" data-edit="estimate_days" data-id="${t.task_id}" value="${t.estimate_days}"></td>
     <td><input type="text" style="width:138px" data-edit="depends_on" data-id="${t.task_id}" value="${esc((t.depends_on || []).join(","))}" placeholder="T-01,T-02"></td>
-    <td><span class="tag ${t.status}">${STATUS_ZH[t.status] || t.status}</span></td>
+    <td><span class="tag ${t.status}">${STATUS_ZH[t.status] || t.status}</span>
+      <span class="tag pending" data-revision-badge${state.revisionTaskIds?.has(t.task_id) ? "" : " hidden"}>待复核</span></td>
     <td class="src" style="max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(refs)}">${esc(refs)}</td>
     <td><button class="ghost" data-del="${t.task_id}" title="删除任务">×</button></td>
   </tr>`;
@@ -5882,6 +5926,8 @@ function switchTab(name) {
   $("#workflowNav").classList.toggle("on", name !== "workspace");
   if (name === "runs") loadRuns();
   if (name === "quality") loadQuality();
+  renderSpecConversation();
+  updateSpecRevisionNotice();
   if (name === "benchmark") loadBenchmark();
 }
 
@@ -6719,6 +6765,7 @@ async function openProject(id, {showWorkflow = false} = {}) {
     renderProjectList(); renderProject(); renderEntryScope();
     restoreWorkflow(data.workflow);
     restoreEntry(data.entry);
+    await restoreSpecConversation();
     if (showWorkflow) switchTab(state.plan ? "plan" : "spec");
     loadRuns();
     // 兜底：任务还没有参会专家（老流程建的空任务）时，进来的第一件事就是选人。
@@ -6861,6 +6908,232 @@ async function sendProjectMessage() {
     input.value = message;
   } finally { state.chatBusy = false; updateChatButton(); }
 }
+let specConversationDraft = null;
+let specConversationBusy = false;
+const specConversations = new Map();
+let specConversationImpact = null;
+
+function specConversationHistory(id) {
+  if (!specConversations.has(id)) {
+    try {
+      const saved = JSON.parse(localStorage.getItem("wf-spec-conversation:" + id) || "[]");
+      specConversations.set(id, Array.isArray(saved) ? saved : []);
+    } catch { specConversations.set(id, []); }
+  }
+  return specConversations.get(id);
+}
+
+function renderSpecConversation() {
+  const id = localStorage.getItem(workflowKey("requirements"));
+  const active = specConversationDraft?.id === id ? specConversationDraft : null;
+  $("#catRevisionCurrent").textContent = id ? "修改当前项目的需求规格" : "请先在规格页生成需求规格。";
+  $("#catRevisionChat").innerHTML = (id ? specConversationHistory(id) : []).map(([speaker, message]) =>
+    "<li" + (speaker === "你" ? ' class="from-user"' : "") + "><b>" + esc(speaker) + "</b> " + esc(message) + "</li>").join("");
+  $("#catRevisionDiff").hidden = !active;
+  $("#specRevisionDiffText").textContent = active ? active.label +
+    (active.locations?.length ? "\n模型定位\n" + active.locations.join("\n") + "\n" : "\n") + active.diff +
+    "\n\n影响范围\n" + formatRevisionImpact(active.impact) : "";
+  $("#catRevisionForm").querySelector("button").disabled = !id || specConversationBusy;
+  $("#catRevisionConfirm").disabled = specConversationBusy;
+}
+
+function formatRevisionImpact(impact) {
+  const tasks = (impact?.tasks || []).map(task => task.id + " · " + task.title);
+  const tests = (impact?.tests || []).map(test => test.title);
+  return [
+    "待复核任务：" + (tasks.length ? "\n" + tasks.join("\n") : "未定位到关联任务"),
+    "待复测用例：" + (tests.length ? "\n" + tests.join("\n") : "未定位到关联用例")
+  ].join("\n");
+}
+
+async function restoreSpecConversation() {
+  const key = workflowKey("requirements");
+  let id = localStorage.getItem(key);
+  const projectId = state.project?.id;
+  const field = $("#specText");
+  const original = field.value;
+  specConversationImpact = null;
+  showConversationTestCases("");
+  updateSpecRevisionNotice();
+  try {
+    if (!id && projectId) {
+      const history = await api("/api/workflow-history?id=" + encodeURIComponent(projectId));
+      if (workflowKey("requirements") !== key) return;
+      const requirements = (history.sessions || []).filter(item => item.kind === "requirements");
+      id = requirements.find(item => item.status === "approved")?.id || requirements[0]?.id;
+      if (id && !localStorage.getItem(key)) localStorage.setItem(key, id);
+      id = localStorage.getItem(key);
+      renderSpecConversation();
+    }
+    if (!id) return;
+    const session = await api("/api/workflow-session?id=" + encodeURIComponent(id));
+    if (workflowKey("requirements") !== key) return;
+    if (session.conversation_preview && specConversationDraft?.id !== id) {
+      specConversationDraft = {...session.conversation_preview, id};
+      renderSpecConversation();
+    }
+    specConversationImpact = session.state?.conversation_impact || null;
+    showConversationTestCases(session.state?.conversation_test_cases);
+    updateSpecRevisionNotice();
+    if (field.value !== original || (original.trim() && original.trim() !== state.plannedSpecText) || !session.state?.user_edited) return;
+    field.value = session.state.draft;
+    if (session.state.phase === "approved") approvedRequirements = {id, text:session.state.draft.trim()};
+    updateSpecRevisionNotice();
+  } catch {
+    // 已失效的会话由需求页处理，保留当前输入。
+  }
+}
+
+$("#catRevisionForm").onsubmit = async event => {
+  event.preventDefault();
+  if (specConversationBusy) return;
+  const input = $("#catRevisionInput");
+  const answer = input.value.trim();
+  const key = workflowKey("requirements");
+  const id = localStorage.getItem(key);
+  if (!answer || !id) return;
+  const chat = specConversationHistory(id);
+  const history = chat.slice(-12).map(([speaker, content]) => ({
+    role:speaker === "你" ? "user" : "assistant", content
+  }));
+  chat.push(["你", answer]);
+  const previous = specConversationDraft?.id === id ? specConversationDraft : null;
+  const status = $("#catRevisionStatus");
+  specConversationBusy = true;
+  status.textContent = "正在生成草案…";
+  renderSpecConversation();
+  try {
+    const session = await api("/api/workflow-session?id=" + encodeURIComponent(id));
+    if (previous && previous.revision !== session.revision) {
+      specConversationDraft = null;
+      throw new Error("规格已更新，请根据最新版重新提出修改。");
+    }
+    const data = await api("/api/workflow-session", {id, revision:session.revision, action:"draft-spec-edit",
+      answer, history, previous_token:previous?.token, page:$(".tab.on")?.dataset.pane});
+    if (data.stale) throw new Error("规格已更新，请重试。");
+    if (workflowKey("requirements") !== key || localStorage.getItem(key) !== id) return;
+    input.value = "";
+    if (data.diff) specConversationDraft = {...data, id};
+    chat.push(["WF", data.reply || data.question || (data.diff ? "定位到「" + data.label + "」。请核对差异和影响范围。"
+      : "这次没有生成可确认的修改。请补充期望的结果。")]);
+    try { localStorage.setItem("wf-spec-conversation:" + id, JSON.stringify(chat.slice(-30))); } catch {}
+    status.textContent = "";
+  } catch (error) {
+    if (workflowKey("requirements") === key) status.textContent = error.message;
+  } finally {
+    specConversationBusy = false;
+    renderSpecConversation();
+  }
+};
+
+$("#catRevisionInput").addEventListener("keydown", event => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!specConversationBusy) $("#catRevisionForm").requestSubmit();
+});
+
+$("#catRevisionConfirm").onclick = async () => {
+  const draft = specConversationDraft;
+  const key = workflowKey("requirements");
+  if (specConversationBusy || !draft || draft.id !== localStorage.getItem(key)) return;
+  const status = $("#catRevisionStatus");
+  specConversationBusy = true;
+  renderSpecConversation();
+  try {
+    const updated = await api("/api/workflow-session", {id:draft.id, revision:draft.revision, action:"confirm-conversation-edit", token:draft.token});
+    if (updated.stale) throw new Error("规格已更新，请重新生成草案。");
+    specConversationDraft = null;
+    if (workflowKey("requirements") !== key || localStorage.getItem(key) !== draft.id) return;
+    const input = $("#specText");
+    let downstream = "";
+    if (draft.target === "requirements") {
+      input.value = updated.state.draft;
+      approvedRequirements = updated.state.phase === "approved" ? {id:updated.id,text:updated.state.draft.trim()} : null;
+      const changes = updated.edit?.changes || {};
+      if (updated.edit?.manual) specManual = updated.edit.manual.slice();
+      if ((changes.removed || []).length && state.tasks.length) {
+        state.tasks.forEach(task => {
+          task.source_refs = (task.source_refs || []).filter(ref => !changes.removed.includes(ref.req_id));
+        });
+      }
+      // 对话改完的 Markdown 必须重新解析，重排才拿得到新编号/新需求。
+      try {
+        const parsed = await api("/api/spec/parse", {spec_text: updated.state.draft});
+        if (parsed.ok && parsed.spec) { state.spec = parsed.spec; renderSpec(); updateCounts(); }
+      } catch { /* 解析失败不吞掉已经保存的规格，用户仍可在规格页重试 */ }
+      if ($("#catRevisionAuto")?.checked && state.tasks.length) {
+        await rePlan();
+        loadAttention();
+        downstream = "；已自动重排任务并刷新待办";
+      } else {
+        downstream = "；如需同步任务，请点规格页的「按当前规格重新分解任务」";
+      }
+    } else if (draft.target === "tasks" && state.project) {
+      const project = await api("/api/project?id=" + encodeURIComponent(state.project.id));
+      if (workflowKey("requirements") !== key) return;
+      const savedTask = project.workflow?.result?.tasks?.find(task => task.task_id === draft.task_id);
+      const localTask = state.tasks.find(task => task.task_id === draft.task_id);
+      if (localTask && savedTask) localTask.description = savedTask.description;
+      renderTasks();
+    }
+    specConversationImpact = updated.state.conversation_impact;
+    showConversationTestCases(updated.state.conversation_test_cases);
+    const requirements = $("#requirementsSession");
+    if (!requirements.hidden) showWorkflowSession(requirements, updated);
+    $("#deliverySession")?.setAttribute("hidden", "");
+    updateSpecRevisionNotice();
+    status.textContent = updated.publish_error || ("已保存「" + draft.label + "」。请查看待复核任务和待复测用例" + downstream + "。");
+  } catch (error) {
+    if (workflowKey("requirements") === key) status.textContent = error.message;
+  } finally {
+    specConversationBusy = false;
+    renderSpecConversation();
+  }
+};
+
+function showConversationTestCases(text) {
+  const panel = $("#specRevisionTestCases");
+  panel.hidden = !text;
+  panel.querySelector("pre").textContent = text || "";
+}
+
+function updateSpecRevisionNotice() {
+  const stale = Boolean(state.plan && state.plannedSpecText && state.plannedSpecText !== $("#specText").value.trim());
+  const taskNotice = $("#specRevisionTaskNotice");
+  const qualityNotice = $("#specRevisionQualityNotice");
+  const tasks = specConversationImpact?.tasks || [];
+  const tests = specConversationImpact?.tests || [];
+  state.revisionTaskIds = new Set(tasks.map(task => task.id));
+  for (const row of document.querySelectorAll("[data-revision-task]")) {
+    row.querySelector("[data-revision-badge]").hidden = !state.revisionTaskIds.has(row.dataset.revisionTask);
+  }
+  taskNotice.hidden = !stale && !tasks.length;
+  qualityNotice.hidden = !stale && !tests.length;
+  taskNotice.textContent = tasks.length ? "待复核 · " + tasks.map(t => t.id + " " + t.title).join("、")
+    : "当前计划基于旧版规格，请按新版重新分解。";
+  qualityNotice.replaceChildren();
+  if (tests.length) {
+    const list = document.createElement("ul");
+    for (const test of tests) {
+      const row = document.createElement("li");
+      row.textContent = "待复测 · " + test.title;
+      list.append(row);
+    }
+    qualityNotice.append(list);
+  } else {
+    qualityNotice.textContent = "已有验收证据对应旧版计划，请按新版规格重新验收。";
+  }
+}
+
+$("#catRevisionDiscard").onclick = () => {
+  if (specConversationBusy) return;
+  specConversationDraft = null;
+  $("#catRevisionStatus").textContent = "已放弃草案。";
+  renderSpecConversation();
+};
+renderSpecConversation();
+restoreSpecConversation();
+if (matchMedia("(max-width: 1099px)").matches) $("#catRevisionPanel").open = false;
 </script>
 <div class="role-modal" id="roleModal" hidden>
   <div class="role-dialog" role="dialog" aria-modal="true" aria-labelledby="roleDialogTitle">

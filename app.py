@@ -66,6 +66,7 @@ from spec_parser import parse_spec
 import spec_edit
 import discussion_obs
 import attention
+import chat_offline
 import metrics
 import export
 import roles as role_catalog
@@ -1137,6 +1138,14 @@ class Handler(BaseHTTPRequestHandler):
                 blocking = [q.to_dict() for q in parsed.questions if q.severity == "blocking"]
                 return self._json({"ok": True, "draft_markdown": markdown, "preview": parsed.to_dict(), "can_confirm": not blocking, "blocking_questions": blocking})
 
+            if path == "/api/spec/parse":
+                # 对话确认改动后，把新 Markdown 重新解析成结构化规格，供自动重排使用。
+                try:
+                    parsed = parse_spec(str(body.get("spec_text") or ""))
+                    return self._json({"ok": True, "spec": parsed.to_dict()})
+                except Exception as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
             if path == "/api/spec/edit":
                 """需求规格的人工编辑：把页面上改的内容落到结构化规格上。
 
@@ -1598,7 +1607,11 @@ def _session_view(session):
             warnings.append(f"可执行验收占比 {int(rate * 100)}%，低于 {int(VERIFY_RATE_FLOOR * 100)}%："
                             "多数验收只有文字结论，没有可复现命令支撑")
         state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
-    return {"ok": True, **{key: value for key, value in session.items() if key != "baseline"}, "state": state}
+    result = {"ok": True, **{key: value for key, value in session.items() if key not in {"baseline", "conversation_draft"}}, "state": state}
+    draft = session.get("conversation_draft")
+    if draft and draft.get("revision") == session["revision"]:
+        result["conversation_preview"] = {key: value for key, value in draft.items() if key not in {"draft", "original"}}
+    return result
 
 
 def _workflow_history(pid):
@@ -1636,6 +1649,13 @@ def _approved_spec(sid, spec_text, pid, workspace=None):
         if not approved.get("publication") or not file.is_file() or file.read_text(encoding="utf-8").strip() != spec_text:
             raise ValueError("工作区没有这版已审查规格。请先写回规格，或读取磁盘上的当前版本重新编排")
     return approved["state"]["draft"]
+
+
+def revision_impact(state, impact):
+    """Preserve unresolved items across confirmed conversation edits."""
+    previous = state.get("conversation_impact") or {}
+    return {kind: list({row["id"]: row for row in [*previous.get(kind, []), *impact[kind]]}.values())
+            for kind in ("tasks", "tests")}
 
 
 def _workflow_session(body):
@@ -1758,6 +1778,189 @@ def _workflow_session(body):
             _emit_run(rec, "workflow.step", stage=session["kind"],
                       data={"phase": "takeover", "revision": session["revision"]})
             return {**_session_view(session), "takeover": summary}
+        if action == "draft-spec-edit":
+            if session["kind"] != "requirements" or not state.get("draft"):
+                raise ValueError("请先生成需求规格")
+            if not answer or len(answer) > 6000:
+                raise ValueError("请输入不超过 6000 字的消息")
+            import workflow_revision as revision
+            pending = session.get("conversation_draft") or {}
+            following = body.get("previous_token") == pending.get("token") and bool(pending)
+            project = _read_project(session["project_id"]) if session.get("project_id") else {}
+            tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+            design = _read_design(sid)
+            client = DeepSeekClient(_LLM_CFG) if _LLM_CFG.available else None
+            plan = {}
+            history = body.get("history")
+            history = [{"role": entry["role"], "content": entry["content"][:2000]}
+                       for entry in history[-12:] if isinstance(entry, dict)
+                       and entry.get("role") in {"user", "assistant"} and isinstance(entry.get("content"), str)
+                       ] if isinstance(history, list) else []
+            # 本地确定性路径优先：写明 R-xxx / 章节 / 明确动作的请求不用等模型，
+            # 既能秒回，也避免模型把「改成」理解成别的意思。看不懂的再交给模型。
+            pending_items = attention.pending(session.get("project_id"), Path(PROJECTS) / "_workflow") \
+                if session.get("project_id") else []
+            base = pending["draft"] if following and pending.get("target") == "requirements" else state["draft"]
+            if revision.is_advice_question(answer):
+                if not client:
+                    return {"action": "reply", "revision": session["revision"],
+                            "reply": chat_offline.answer(answer, base, tasks, pending_items, design)[:6000]}
+            else:
+                quick = chat_offline.try_answer(answer, base, tasks, pending_items, design)
+                if quick:
+                    return {"action": "reply", "revision": session["revision"], "reply": quick[:6000]}
+                offline = chat_offline.plan_edit(answer, base, body.get("page"))
+                if isinstance(offline, dict):
+                    if offline.get("action") == "reply":
+                        return {"action": "reply", "revision": session["revision"],
+                                "reply": str(offline.get("reply") or "")[:6000]}
+                    plan = offline
+            if client and not plan:
+                try:
+                    if revision.is_advice_question(answer):
+                        reply = revision.answer_question(client, answer, state["draft"], history, pending if following else {})
+                        if reply:
+                            return {"action": "reply", "reply": reply[:6000], "revision": session["revision"]}
+                        raise ValueError("模型没有返回回答，请重试")
+                    proposed = revision.plan_edit(client, answer, body.get("page"), state["draft"],
+                        (design or {}).get("markdown", ""), tasks, state.get("conversation_test_cases", ""),
+                        pending.get("target") if following else None, history,
+                        {key: pending[key] for key in ("target", "diff") if key in pending} if following else None)
+                    if isinstance(proposed, dict):
+                        plan = proposed
+                except LLMError as exc:
+                    if revision.is_advice_question(answer):
+                        raise ValueError("模型未能回答：" + str(exc)) from exc
+            if isinstance(plan.get("question"), str) and plan["question"].strip():
+                return {"action": "reply", "reply": plan["question"][:600], "revision": session["revision"]}
+            if plan.get("action") == "reply" and isinstance(plan.get("reply"), str) and plan["reply"].strip():
+                return {"action": "reply", "reply": plan["reply"][:6000], "revision": session["revision"]}
+            target = plan.get("target")
+            if not isinstance(target, str) or target not in revision.LABELS:
+                target = revision.target_for(answer, body.get("page"), pending.get("target") if following else None)
+            locations = plan.get("locations")
+            locations = [item[:500] for item in locations[:12] if isinstance(item, str)] if isinstance(locations, list) else []
+            task_id = ""
+            if target == "design":
+                if not design or design.get("stale"):
+                    raise ValueError("请先生成与当前需求对应的设计规格")
+                original = design["markdown"]
+            elif target == "tasks":
+                if re.search(r"拆分|合并|新增|删除|依赖", answer):
+                    raise ValueError("对话目前支持修改任务说明。拆分、删除和改变依赖请在任务分解页处理。")
+                match = re.search(r"\bT-?\d+\b", answer, re.I)
+                task_id = match[0].upper() if match else str(plan.get("task_id") or (pending.get("task_id") if following else "") or "").upper()
+                task = next((item for item in tasks if item["task_id"].replace("-", "").upper() == task_id.replace("-", "")), None)
+                if not task:
+                    raise ValueError("请在对话中写明需要修改的任务编号，例如 T-07")
+                task_id = task["task_id"]
+                original = task.get("description") or task["title"]
+            elif target == "tests":
+                original = state.get("conversation_test_cases") or ""
+            else:
+                original = state["draft"]
+            current = pending["draft"] if following and pending["target"] == target and pending.get("task_id") == task_id else original
+            if len(current) > 100_000:
+                raise ValueError("规格内容过长")
+            instructions = {
+                "requirements": "编辑需求规格，保留未涉及的需求和编号，同步修改直接受影响的验收条件。",
+                "design": "编辑设计规格，遵守当前需求规格并保留未涉及的章节和编号。",
+                "tasks": "修改指定开发任务的说明，只返回完整任务说明。任务编号、依赖和验收条件由工作流管理。",
+                "tests": "编辑项目验收用例清单。每个用例写明名称、操作和预期结果，保留未涉及的用例。",
+            }
+            draft = None
+            if not client and target == "requirements":
+                draft = plan.get("draft") if isinstance(plan.get("draft"), str) else None
+                if draft is None:
+                    draft = revision.document_format_edit(current, answer)
+            if draft is None and not client:
+                if target != "requirements":
+                    return {"action": "reply", "revision": session["revision"],
+                            "reply": "没有配置模型时，对话修改先支持需求规格；设计规格、任务说明和测试用例请在对应页面手动修改。"}
+                return {"action": "reply", "revision": session["revision"],
+                        "reply": chat_offline.answer(answer, current, tasks,
+                                                     attention.pending(session.get("project_id"),
+                                                                       Path(PROJECTS) / "_workflow"),
+                                                     design)[:6000]}
+            try:
+                if draft is None:
+                    messages = [
+                        {"role": "system", "content": instructions[target] + "核对并同步正文中所有与变更有关的重复和冲突表述。只返回修改后的完整正文。"},
+                        {"role": "user", "content": json.dumps({"artifact": current, "requirements": state["draft"] if target != "requirements" else "", "requested_change": answer, "locations": locations}, ensure_ascii=False)},
+                    ]
+                    draft = client.chat(messages).strip()
+                    if draft == current.strip():
+                        messages.append({"role": "user", "content": "上一轮没有修改。请逐项核对原文是否已满足修改要求。若存在缺漏或冲突，修改所有对应段落后返回完整正文。"})
+                        draft = client.chat(messages).strip()
+            except LLMError as exc:
+                raise ValueError("无法生成修订草案：" + str(exc)) from exc
+            fence = re.fullmatch(r"```(?:markdown|md)?\s*\n(.*)\n```", draft, re.S | re.I)
+            if fence:
+                draft = fence[1].strip()
+            if not draft or len(draft) > 100_000:
+                raise ValueError("修改草案为空或过长")
+            if target == "requirements":
+                candidate = dict(state, user_edits=list(state.get("user_edits") or []))
+                requirements_workflow.apply_spec_edit(candidate, draft)
+                draft = candidate["draft"]
+            impact = revision.impact_for(target, original, draft, tasks)
+            task_ids = plan.get("task_ids")
+            if isinstance(task_ids, list) and target in {"requirements", "design"}:
+                known = {item["id"] for item in impact["tasks"]}
+                linked = [task for task in tasks if task["task_id"] in task_ids and task["task_id"] not in known]
+                impact["tasks"].extend({"id": task["task_id"], "title": task["title"]} for task in linked)
+                impact["tests"].extend({"id": task["task_id"] + ":" + str(index), "title": criterion}
+                                       for task in linked for index, criterion in enumerate(task.get("acceptance_criteria", []), 1))
+            if target == "tasks":
+                impact = {"tasks": [{"id": task_id, "title": task["title"]}],
+                          "tests": [{"id": task_id + ":" + str(i), "title": text}
+                                    for i, text in enumerate(task.get("acceptance_criteria", []), 1)]}
+            elif target == "tests":
+                impact["tests"] = [{"id": "acceptance-list", "title": "修订后的项目验收用例"}]
+            diff = revision.difference(original, draft)
+            if not diff:
+                return {"action": "reply", "reply": plan.get("reply") or "我核对了当前内容，这次没有需要应用的差异。",
+                        "revision": session["revision"]}
+            preview = {"token": uuid.uuid4().hex, "target": target, "label": revision.LABELS[target],
+                       "task_id": task_id, "draft": draft, "original": original, "diff": diff,
+                       "impact": impact, "locations": locations, "revision": session["revision"],
+                       "reply": plan.get("reply") if isinstance(plan.get("reply"), str) else ""}
+            session["conversation_draft"] = preview
+            _write_json(str(path / "state.json"), session)
+            return {key: value for key, value in preview.items() if key not in {"draft", "original"}}
+        if action == "confirm-conversation-edit":
+            pending = session.get("conversation_draft") or {}
+            if not pending or pending["token"] != body.get("token") or pending["revision"] != session["revision"] or not pending["diff"]:
+                raise ValueError("草案已过期，请重新生成")
+            target = pending["target"]
+            if target == "requirements":
+                body = {**body, "draft": pending["draft"]}
+                action = "edit-spec"
+            else:
+                if target == "design":
+                    design = _read_design(sid)
+                    if not design or design["markdown"] != pending["original"] or design.get("stale"):
+                        raise ValueError("设计规格已更新，请重新生成草案")
+                    audit = design_spec.review(state["draft"], pending["draft"])
+                    design.update(markdown=pending["draft"], audit=audit, phase="review" if audit["ok"] else "draft")
+                    _save_design(sid, design)
+                elif target == "tasks":
+                    with _WORKSPACE_LOCK:
+                        project = _read_project(session["project_id"])
+                        result = ((project.get("workflow") or {}).get("result") or {})
+                        task = next((item for item in result.get("tasks", []) if item["task_id"] == pending["task_id"]), None)
+                        if not task or (task.get("description") or task["title"]) != pending["original"]:
+                            raise ValueError("任务已更新，请重新生成草案")
+                        task["description"] = pending["draft"]
+                        _save_project(project)
+                else:
+                    state["conversation_test_cases"] = pending["draft"]
+                state["conversation_impact"] = revision_impact(state, pending["impact"])
+                session.pop("conversation_draft", None)
+                session["revision"] += 1
+                session["updated_at"] = _now()
+                _write_json(str(path / "state.json"), session)
+                return {**_session_view(session), "edited_target": target}
         if action == "edit-spec":
             # 需求规格（效果图）的人工修改：这里是「已生成的需求规格」的正门——
             # 用户发现写歪了、漏了、多了，直接改正文，而不是回到最前面重新生成。
@@ -1765,6 +1968,9 @@ def _workflow_session(body):
                 raise ValueError("仅需求会话支持修改需求规格")
             old_draft = str(state.get("draft") or "")
             result = requirements_workflow.apply_spec_edit(state, body.get("draft"))
+            if body.get("token"):
+                state["conversation_impact"] = revision_impact(state, session["conversation_draft"]["impact"])
+            session.pop("conversation_draft", None)
             if state.get("phase") == "approved" and session.get("workspace_path") and session.get("publication"):
                 # 已批准时规格会写回工作区：改了正文也要同步，但用户手工动过的文件不覆盖。
                 try:
