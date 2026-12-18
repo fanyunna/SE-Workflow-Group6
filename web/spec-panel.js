@@ -48,6 +48,8 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       .spec-review button[data-level=error] {color:#9b3020;background:#fff1ec}
       .spec-review button[data-level=warning] {color:#805114;background:#fff7df}
       .spec-review button:hover {border-color:#348497}
+      .spec-review nav button[aria-pressed=true] {border-color:#155b60;box-shadow:inset 4px 0 #155b60;font-weight:700}
+      .spec-review nav button[data-level=ok][aria-pressed=true],.spec-review [data-full][aria-pressed=true] {background:#155b60;color:white}
       .spec-review [data-issues] {max-height:24vh;overflow:auto;display:grid;gap:4px;margin-bottom:10px}
       .spec-review textarea {width:100%;height:39vh;min-height:180px;font:14px/1.7 Consolas,monospace;color:#193347;background:white;padding:12px;resize:vertical}
       .spec-review [role=status] {color:#974328;white-space:pre-wrap}
@@ -77,7 +79,15 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   footer.innerHTML = '<button data-full>全文</button><button class="primary" data-save>保存修改</button><span class="hint" data-mode></span>';
   let range = null, saved = text, saving = false;
   box.readOnly = false;
-  if (!projectId && !session) el("[data-mode]").textContent="未关联项目，仅保留在本页";
+  if (!projectId && !session) footer.insertAdjacentHTML("beforeend",'<span class="hint">未关联项目，仅保留在本页</span>');
+  function syncSelection() {
+    el("[data-mode]").textContent = range ? "编辑 · "+range.name : "编辑 · 全文";
+    el("[data-full]").setAttribute("aria-pressed", String(!range));
+    el("nav").querySelectorAll("button").forEach((button,i) => {
+      button.setAttribute("aria-pressed", String(range?.name === report.chapters[i].name));
+    });
+  }
+  syncSelection();
   function collect() {
     if (range) text = range.prefix + box.value + range.suffix;
     else text = box.value;
@@ -89,10 +99,24 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   dialog.oncancel = e => { if(saving || (dirty() && !confirm("放弃未保存的修改？"))) e.preventDefault(); };
   function showChapter(c, line) {
     collect();
+    // 全文没有章节名。非标题行也没有名称，不能用 undefined 查找切片起点。
+    if (!c) {
+      range = null;
+      box.value = text;
+      syncSelection();
+      if (line) locate(line);
+      else {
+        box.focus();
+        box.setSelectionRange(0, 0);
+        box.scrollTop = 0;
+        box.scrollLeft = 0;
+      }
+      return;
+    }
     const lines = text.split("\n");
     const headings = lines.map(s => s.match(/^##\s+(?:[\d.、．]+\s+)?(.+?)\s*$/)?.[1]);
-    let start = headings.indexOf(c?.name);
-    if (c && start === -1 && !report.legacy) {
+    let start = headings.indexOf(c.name);
+    if (start === -1 && !report.legacy) {
       const later = report.chapters.slice(report.chapters.indexOf(c)+1).map(x=>x.name);
       start = headings.findIndex(h => later.includes(h));
       if (start < 0) start = lines.length;
@@ -104,11 +128,11 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     if (start >= 0) {
       let end = lines.findIndex((s,i) => i>start && /^#{1,2}\s/.test(s));
       if (end < 0) end = lines.length;
-      range = {prefix:start ? lines.slice(0,start).join("\n")+"\n" : "",
+      range = {name:c.name, prefix:start ? lines.slice(0,start).join("\n")+"\n" : "",
         suffix:end < lines.length ? "\n"+lines.slice(end).join("\n") : ""};
       box.value = lines.slice(start,end).join("\n");
     } else box.value = text;
-    el("[data-mode]").textContent = range ? "编辑 · "+c.name : "编辑 · 全文";
+    syncSelection();
     locate(Math.max(1, (line || start+1) - Math.max(0,start)));
   }
   box.oninput = () => { collect(); el("[data-summary]").textContent = "正文已修改，请重新检测"; };
@@ -211,6 +235,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       el("nav").innerHTML = report.chapters.map((c,i) => '<button data-level="'+c.status+'">'+
         (i+1)+'. '+esc(c.name)+'　'+labels[c.status]+'</button>').join("");
       el("nav").querySelectorAll("button").forEach((b,i) => b.onclick = () => showChapter(report.chapters[i]));
+      syncSelection();
       el("[data-issues]").innerHTML = report.issues.map(i => '<button data-level="'+i.level+'">'+esc(detail(i))+'</button>').join("");
       el("[data-issues]").querySelectorAll("button").forEach((b,i) => b.onclick = () => jump(i));
       return true;
@@ -270,7 +295,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
         box.value=chosen();
         history.close();
         await el("[data-save]").onclick();
-        if (dialog.open) {box.value=text=saved;range=null;}
+        if (dialog.open) {box.value=text=saved;range=null;syncSelection();}
       };
       history.querySelector("[data-back]").onclick=()=>history.close();
       history.onclose=()=>history.remove();

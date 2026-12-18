@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from base64 import b64decode
@@ -17,6 +19,64 @@ from tests.test_doc_templates import OLD_FORMAT, REQ_TEMPLATE
 from spec_quality import inspect_spec
 from spec_parser import parse_spec
 from requirements_workflow import apply_spec_edit
+
+
+class PanelNavigationTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "需要 Node.js 运行前端交互测试")
+    def test_full_text_after_chapter_edits(self):
+        # 运行真实面板的事件处理器，用最小 DOM 替身隔离网络和浏览器。
+        script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const {text, report} = JSON.parse(fs.readFileSync(0, "utf8"));
+const elements = new Map();
+const element = () => ({
+  setAttribute(k,v){this[k]=v}, focus(){}, setSelectionRange(start,end){this.selection=[start,end]},
+  querySelectorAll(){return []}, insertAdjacentHTML(){}, showModal(){this.open=true}
+});
+function el(key) {
+  if (!elements.has(key)) elements.set(key,element());
+  return elements.get(key);
+}
+const dialog = Object.assign(element(),{querySelector:el});
+const nav = report.chapters.map(element);
+el("nav").querySelectorAll = () => el("nav").innerHTML ? nav : [];
+const context = vm.createContext({
+  document:{createElement:()=>dialog, body:{append(){}}}, window:{addEventListener(){}},
+  $:()=>({value:text}), state:{}, esc:String, getComputedStyle:()=>({lineHeight:"24px"}),
+  api:async()=>({report})
+});
+vm.runInContext(fs.readFileSync("web/spec-panel.js","utf8"),context);
+(async()=>{
+  await context.openSpecPanel();
+  const box=el("textarea"), full=el("[data-full]");
+  assert.equal(full["aria-pressed"],"true");
+  let expected=text;
+  for (const n of [0,4,8]) {
+    nav[n].onclick();
+    assert.equal(nav[n]["aria-pressed"],"true");
+    assert.equal(full["aria-pressed"],"false");
+    const original=box.value;
+    assert.ok(original.startsWith("## "+(n+1)+" "));
+    box.value=original+" 修改"+n;
+    box.oninput();
+    expected=expected.replace(original,box.value);
+    box.scrollTop=200;
+    full.onclick();
+    full.onclick();
+    assert.equal(box.value,expected);
+    assert.equal(el("[data-mode]").textContent,"编辑 · 全文");
+    assert.equal(box.scrollTop,0);
+    assert.equal(full["aria-pressed"],"true");
+    assert.ok(nav.every(b=>b["aria-pressed"]==="false"));
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result = subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1],
+                                input=json.dumps(dict(text=REQ_TEMPLATE, report=inspect_spec(REQ_TEMPLATE))),
+                                capture_output=True, encoding="utf8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class ReportTest(unittest.TestCase):
