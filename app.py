@@ -346,6 +346,30 @@ def _check_local_spec(spec_text: str, profile) -> None:
         raise ValueError("本地成品模式不支持这些需求：" + _format_local_blockers(violations))
 
 
+def _auto_external_suite(project: dict, spec_text: str, project_dir):
+    """配置没写卷子时，按规格指纹查登记表自动挂（同一份规格永远同一份卷子）。
+
+    返回 (来源路径, 工作区内目标目录)，没有就返回 ("", "")。
+    登记表在 benchmarks/external/index.json，由 `attach_suite.py --register` 维护：
+    人认定一次"这道题的卷子是哪一份"，之后所有同规格的项目零人工挂上。
+    查不到、或卷子目录被移走，一律返回空——宁可没有卷子（审查按无卷子判），
+    也不能挂一个猜出来的卷子去盖章。
+    """
+    try:
+        adapters = Path(__file__).resolve().parent / "benchmarks" / "adapters"
+        if str(adapters) not in sys.path:
+            sys.path.insert(0, str(adapters))
+        import attach_suite
+        result = attach_suite.attach(
+            {"entry": {"spec_text": spec_text}, "name": project.get("name")},
+            attach_suite.load_index(), project_dir=project_dir)
+        if result.get("status") != "attached":
+            return "", ""
+        return result.get("path", ""), str(result.get("instance") or "") or Path(result["path"]).parent.name
+    except Exception:
+        return "", ""
+
+
 def apply_decision_answer(entry: dict, index: str, answer: str):
     """把用户对待定决策点的答复写进讨论与规格（原地改 entry）。
 
@@ -1578,6 +1602,23 @@ def _session_view(session):
             state["can_deliver_with_issues"] = not blocking
         if state.get("known_issues"):
             state["known_issue_count"] = len(state["known_issues"])
+        # 带提示交付（S5e）：降级不能是"看不见的放过"。这里把"这次是带着哪些提示交的"
+        # 和"卷子到底覆盖了多少验收条件"一起给到前端，复盘能直接指着看。
+        if state.get("soft_issues"):
+            # 不截断：截断等于"带着 N 条提示交付"里有一半看不见，复盘时无法逐条核。
+            # 前端用可滚动容器承载，长度问题交给展示层解决，不在这里丢信息。
+            state["soft_issue_count"] = len(state["soft_issues"])
+            state["soft_issues"] = list(state["soft_issues"])
+        for round_info in reversed(session["state"].get("history") or []):
+            coverage = next((entry for entry in round_info.get("evidence") or []
+                             if entry.get("kind") == "external_coverage"), None)
+            if coverage:
+                state["external_coverage"] = {
+                    "ok": coverage.get("ok"), "collected": coverage.get("collected"),
+                    "criteria": coverage.get("criteria"), "ratio": coverage.get("ratio"),
+                    "min_ratio": coverage.get("min_ratio"),
+                }
+                break
         # 可预测性指标（ADR-007 D8）与"需要你决策"的差异视图（S3/L2 汇总层）。
         summary = metrics.flow_summary(session["state"])
         state["metrics"] = summary
@@ -1751,15 +1792,38 @@ def _workflow_session(body):
                             result, _PIPELINE, ocfg, web_product, profile=local_profile)
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "无法生成任务计划")
+                # 外部卷子（配置传）：项目配置（project.json）里两个字段
+                #   "external_suite": "exam"                                     ← 工作区内的目标目录
+                #   "external_suite_source": "benchmarks/external/nl2repo/schema/tests"  ← 卷子来源
+                # 只给来源时，用来源目录名当目标。来源给了就必须搬进工作区：审查找的是
+                # 工作区相对路径，卷子留在仓库里只会得到"目录为空"然后判失败。
+                suite_source = str(project.get("external_suite_source") or "").strip()
+                suite_target = str(project.get("external_suite") or "").strip().strip("/")
+                if not suite_source:
+                    # 自动挂卷子：project.json 没配时查规格指纹登记表；查不到就是没有卷子，
+                    # 不猜、不模糊匹配（猜错会让审查拿错卷子盖章，比不判更贵）。
+                    suite_source, auto_target = _auto_external_suite(project, spec_text, path)
+                    if suite_source:
+                        project["external_suite_source"] = suite_source
+                        suite_target = suite_target or auto_target
+                if not suite_target and suite_source:
+                    suite_target = Path(suite_source.replace("\\", "/")).name
                 state = delivery_workflow.start(
                     spec_text, result, allow_tests=body.get("allow_tests") is True,
                     require_product_checks=bool(workspace), web_product=web_product,
                     gate_profile="course" if local_profile else body.get("gate_profile"),
+                    external_suite=suite_target or None,
                     release_profile=local_profiles.profile_snapshot(local_profile) if local_profile else None,
                     required_check_kinds=(local_profile or {}).get("required_checks") if local_profile else None,
                 )
                 root = path / "workspace"
                 root.mkdir(parents=True)
+                if suite_source:
+                    staged, note = delivery_workflow.stage_external_suite(root, suite_source, suite_target)
+                    if not staged:
+                        raise ValueError(note)
+                    state["external_suite"] = staged
+                    state.setdefault("external_notes", []).append(note)
                 if local_profile:
                     try:
                         product_name = str(result["spec"].get("product") or project.get("name") or "本地应用")

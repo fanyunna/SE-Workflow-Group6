@@ -5,9 +5,11 @@
 | 项 | 值 |
 |---|---|
 | 上游仓库 | `https://github.com/SCUNLP/E2EDev` |
-| 分支 | `main`（未锁 commit，原因同上：本机不能 clone） |
+| **锁定 commit** | `d280dd144fbff30c237af26c1a76948e2f8857fa`（该 commit 日期 2025-10-16，早于抓取日，即抓取时 main 的 HEAD 就是它） |
+| 复核方式 | 把 raw 地址里的 `main` 换成上面这个 sha，路径接 `E2EDev_data/E2ESD_Bench_07/...` |
 | 数据集目录 | `E2EDev_data/E2ESD_Bench_XX/`（本项目只取 `E2ESD_Bench_07`） |
 | 许可证 | 上游用于研究评测；本目录只放一个项目的切片，不再分发整仓 |
+| 内容指纹 | 与 NL2Repo 共用 `../MANIFEST.sha256`，校验：`py -3 benchmarks/external/verify_manifest.py` |
 
 ## 取了什么
 

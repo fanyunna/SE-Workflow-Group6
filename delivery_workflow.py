@@ -69,6 +69,25 @@ def repair_cycle_limit(state):
 BLOCKING_REASONS = metrics.BLOCKING_REASONS
 # 人工接管任务时登记的证据方法：文件必须真实存在，语义由接管人负责，复盘可区分人与模型。
 HUMAN_CHECK_METHOD = "human_confirmed"
+# 字面匹配类检查（要求源码里原样出现某段写法/某个键名）只证明"写法一致"，不证明行为。
+# S5 真跑取证：模型写了带 docstring 的等价实现（如 round_money()),字面 contains 判负,
+# 结果外部卷子 5/5 全过却永远交不出去。口径：外部卷子真跑通过时,这类检查降为提示,
+# 只留痕不阻断;卷子没过时保持原样,判据不被架空。
+LITERAL_CHECK_METHODS = {"contains", "python_symbol", "json_key"}
+# 平台自己记录、不单独构成返工理由的 issue 原因。_review 的客观硬筛要放过它们,
+# 否则"提示"会在硬筛那一关又被当成阻断。
+# self_test_conflict：模型自写单测红、外部卷子绿——自写测试是"自己给自己出题",
+# 写错题不该推翻别人的卷子（ADR-008 原则 1）。
+SOFT_ISSUE_REASONS = {"acceptance_registration", "acceptance_literal_mismatch", "self_test_conflict"}
+# 提示级里仍不能"带着交付"的两类：它们不是"意见对不上"，而是"证据链本身没闭合"。
+# acceptance_registration＝验收矩阵没登记全，review_required＝这轮根本没做独立审查。
+# 前两层降级的目的只是"不让提示驱动返工"，不等于"可以不算数就交出去"。
+_UNDELIVERABLE_REASONS = {"acceptance_registration", "review_required"}
+# 卷子覆盖兜底（ADR-008 原则 1 的代价控制）：卷子通过才给"否决无据意见"的权力，
+# 但卷子本身可能只测了 5–6 条。这里用最粗也算得出来的口径——收集到的用例数 / 验收条件数，
+# 低于这个比例时**降级不生效**，意见退回旧行为（算硬，该返工返工、该问人问人）。
+# 目的不是把题判死，而是拦住"拿两条断言去放过十条验收条件"。
+EXTERNAL_COVERAGE_MIN_RATIO = 0.6
 # 交付档位（ADR-007 S5）：demo=跑通即可、跳过签收；course=必须人工签收才写回与允许打包。
 # 不再设 serious：它此前与 course 行为完全相同，只是标签不同，留着会让"更严格"变成假承诺。
 GATE_PROFILES = ("demo", "course")
@@ -83,6 +102,12 @@ TESTS_PREFIX = "tests/"
 # 与 TESTS_PREFIX 的差别在这里：tests/ 只比对"基线里已有的文件"，执行期新增一张更松的测试
 # 不算篡改；外部卷子是判分的唯一锚，连新增一起算动卷，否则答题人随时能补一张松卷进来。
 EXTERNAL_SUITE_ENV = "SE_WORKFLOW_EXTERNAL_SUITE"
+# 跑卷子时不该被算进"卷子内容"的目录：执行器自己会往里写缓存（pyc、pytest 缓存），
+# 不排除的话，跑一次卷子就把自己判成"动了卷子"（external_tampered）。
+EXTERNAL_IGNORE = ("__pycache__", ".pytest_cache", ".behave", ".git", ".mypy_cache")
+# 卷子目录不能叫 tests：那是「测试不可变」基线管的目录，两层写保护叠在一起，
+# 模型连自己的测试都写不进去，直接变成 F-1 那种"契约拒写无收敛路径"的死锁。
+EXTERNAL_RESERVED = ("tests",)
 # 上下文预算（ADR-007 S2）：单次注入字符上限，超限按层级丢弃。
 MAX_CONTEXT_CHARS = 24000
 # 首轮注入的规格节选上限；全文仍可用 read_spec 分页读取。
@@ -172,6 +197,31 @@ def add_product_verification(result, pipeline, cfg, web_product, profile=None):
     return planned
 
 
+def _check_external_suite(suite, release_key):
+    """外部卷子的入口校验：不管从参数、环境变量还是 project 配置进来，都必须过这一道。
+
+    这两条都是"跑起来才发现"的死局，所以放在 start() 里，而不是只放在 stage_external_suite：
+      ① 卷子落在 tests/：那是「测试不可变」基线管的目录，_in_external_suite 的拒写又不适用授权放开，
+         模型连自己的测试都写不进去，直接变成 F-1 那种"契约拒写无收敛路径"。
+      ② 本地成品 + 外部卷子同开：脚手架的 app/templates/index.html 是 Jinja 模板（{% extends %}），
+         E2EDev 卷子用 file:// 断言静态结构必然 0/6；本地成品的 unit 检查是 `python -m pytest -q`
+         在工作区根跑，会把卷子的 test_*.py 一起收集，题没做出来时 unit 永远红。
+         两套判定口径混在一个分数里没有意义，所以宁可在这里就拒。
+    """
+    if not suite:
+        return
+    # Windows 上 tests\ 和 tests/ 是同一个目录、Tests 和 tests 也是同一个目录，
+    # 比较前统一分隔符并转小写，否则改个斜杠或大小写就绕过去了。
+    head = suite.replace("\\", "/").strip("/").split("/")[0].lower()
+    if head in EXTERNAL_RESERVED:
+        raise ValueError("外部卷子不能放在 %s/：那是「测试不可变」基线的地盘，两层写保护叠起来"
+                         "模型会一条测试都写不了。换个名字（exam/、features/）" % head)
+    if release_key == "local-web":
+        raise ValueError("本地成品模式不能同时挂外部卷子：脚手架 index.html 是 Jinja 模板，"
+                         "file:// 断言必然假失败；本地成品的 unit 检查还会把卷子 test_*.py 一起收集。"
+                         "跑分用原型模式，验收用本地成品，二选一")
+
+
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
           external_suite=None, release_profile=None, required_check_kinds=None):
     spec = result["spec"]
@@ -188,6 +238,9 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
     # 冻结清单与流程一共用同一口径（discussion_obs.freeze_manifest）：strip 后哈希 + 字数 + 依赖引用，
     # 这样流程一产出的清单能被流程二直接复核，不会出现"两边各算一套哈希、互判漂移"（P0）。
     freeze = discussion_obs.freeze_manifest(spec_text, source="workflow-start")
+    release = release_profile if isinstance(release_profile, dict) else {"key": "prototype"}
+    suite = str(external_suite or os.environ.get(EXTERNAL_SUITE_ENV) or "").replace("\\", "/").strip().strip("/")
+    _check_external_suite(suite, release.get("key"))
     return {"status": "execute", "spec_text": spec_text, "spec_version": freeze["sha256"],
             "spec_freeze": freeze,
             "spec": spec, "tasks": tasks, "plan": result["plan"], "criteria": criteria, "checks": {},
@@ -199,11 +252,11 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             "paused": False, "pause_reason": "", "paused_at": "", "paused_batch": None,
             # 档位（ADR-007 S5）：demo 不要求签收，course 必须人工签收才放行写回与打包
             "gate_profile": gate_profile if gate_profile in GATE_PROFILES else "course",
-            "release_profile": release_profile if isinstance(release_profile, dict) else {"key": "prototype"},
+            "release_profile": release,
             "required_check_kinds": list(required_check_kinds or []),
             "signoff": None, "impact_scope": [],
             # 外部卷子（ADR-008）：路径相对工作区根；baseline 首次审查时冻结，blocks 记被拒写入。
-            "external_suite": str(external_suite or os.environ.get(EXTERNAL_SUITE_ENV) or "").strip().strip("/"),
+            "external_suite": suite,
             "external_baseline": None, "external_blocks": [],
             "takeovers": {}, "interactions": []}
 
@@ -979,6 +1032,41 @@ def _tests_baseline(state, root):
     return baseline, tampered
 
 
+def stage_external_suite(root, source, target=None):
+    """把配置里的卷子源目录搬进工作区，返回 (工作区相对目录名, 说明)。
+
+    为什么必须搬：`external_suite` 是**工作区相对路径**，审查时找的是 `root / suite`。
+    而题库通常躺在仓库里（`benchmarks/external/...`），不搬进来，第一次审查只会得到
+    "外部卷子目录为空或不存在"然后判失败——那是最容易被读成"题做不出来"的假失败。
+
+    规矩三条：目标必须在工作区内（不许 `..` 跳出去）；目标已存在就不覆盖（重开会话
+    不该把上次的卷子再盖一遍）；缓存目录不搬（否则搬进来的 pyc 立刻算"动卷"）。
+    """
+    root = Path(root).resolve()
+    name = str(target or "").replace("\\", "/").strip("/")
+    if not name:
+        name = Path(str(source or "").replace("\\", "/")).name
+    if not name or name in (".", "..") or ".." in name.split("/") or ":" in name:
+        return None, "外部卷子目标目录不合法：%r（必须是工作区内的相对路径）" % (target,)
+    head = name.split("/")[0].lower()
+    if head in EXTERNAL_RESERVED:
+        return None, ("外部卷子目标目录不能叫 %s/：那是「测试不可变」基线的地盘，"
+                      "两层写保护叠起来模型会一条测试都写不了。换个名字（exam/、features/）" % head)
+    dest = (root / name).resolve()
+    if not str(dest).startswith(str(root) + os.sep):
+        return None, "外部卷子目标目录越出工作区：%r" % (target,)
+    source = Path(str(source or "").replace("\\", "/"))
+    if not source.is_absolute():
+        source = Path(__file__).resolve().parent / source
+    if not source.is_dir():
+        return None, "外部卷子源目录不存在：%s" % source
+    if dest.is_dir() and any(dest.iterdir()):
+        return name, "工作区里已有 %s，未覆盖（要换卷子请先删掉这个目录）" % name
+    shutil.copytree(source, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*EXTERNAL_IGNORE))
+    count = sum(1 for path in dest.rglob("*") if path.is_file())
+    return name, "已把卷子 %s 搬进工作区 %s/（%d 个文件）" % (source, name, count)
+
+
 def _external_files(root, suite):
     """列出外部卷子目录下的文件（工作区相对路径 → sha256）。"""
     base = root / suite
@@ -987,6 +1075,8 @@ def _external_files(root, suite):
     found = {}
     for path in sorted(base.rglob("*")):
         if not path.is_file():
+            continue
+        if any(part in EXTERNAL_IGNORE for part in path.relative_to(base).parts):
             continue
         rel = path.relative_to(root).as_posix()
         try:
@@ -1029,7 +1119,11 @@ def _exec_external(argv, root):
     """执行一条卷子命令，返回 (退出码, 输出尾部, 是否超时)。"""
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            proc = subprocess.run(argv, cwd=root, env=product_checks.command_environment(Path(scratch)),
+            environment = {**product_checks.command_environment(Path(scratch)),
+                           # 别在只读卷子里写 pyc：跑一次就在卷子里多出文件，
+                           # 下次基线比对会读成"动了卷子"。执行侧先掐掉，比对侧还有兜底。
+                           "PYTHONDONTWRITEBYTECODE": "1"}
+            proc = subprocess.run(argv, cwd=root, env=environment,
                                   capture_output=True, encoding="utf-8", errors="replace",
                                   timeout=product_checks.PROJECT_CHECK_TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -1159,6 +1253,100 @@ def _admissible_findings(findings, default_path):
             continue
         admitted.append((message, path, line, repro))
     return admitted, dropped
+
+
+def _keep_ungrounded(approved, external_ok):
+    """没有复现依据的审查意见，要不要保留？（ADR-008 原则 1）
+
+    两种情况留、一种情况丢：
+
+    - 模型**没有**明确说"不批准" → 本来就没有决策信号，丢掉；
+    - 模型明确不批准，**且外部卷子没给出通过结论** → 留着。此时"不批准"是唯一信号，
+      丢掉等于静默放行（ADR-007 D6 的原意就是这个）；
+    - 模型明确不批准，但**外部卷子已经通过** → 丢掉。卷子是真跑出来的结论，
+      "看着不像符合规格"是读代码猜的。让后者否决前者，等于把更硬的判据降级成噪音。
+
+    这条不是放宽：卷子没通过时行为完全不变；卷子通过时，无据意见仍会进
+    `review.dropped` 事件留痕，只是不再驱动返工。
+    """
+    return approved is not True and not external_ok
+
+
+# 能真正跑起来的复现依据长什么样：命令、解释器、测试编号。
+# 只写"第 104 行""todo.py 里没验证"这种位置指向的，不算复现——它证明的是
+# "读到这里觉得不对"，不是"运行到这里会失败"。
+_EXECUTABLE_REPRO = re.compile(
+    r"(^|[\s`$>])(py|python|pytest|unittest|behave|npm|npx|node|cmd|powershell|pwsh|bash|sh|curl)\b"
+    r"|::|test_[A-Za-z0-9_]",
+    re.IGNORECASE,
+)
+
+
+def _repro_executable(repro):
+    """审查意见的 repro 是不是"能跑的命令/测试编号"。
+
+    S5 todo：模型给的 repro 只是"第 104 行"，却按"有 repro"被当成有据意见，
+    一路驱动返工到批次上限。卷子已经真跑通过时，只有能跑起来的复现才算硬信号。
+    """
+    text = str(repro or "").strip()
+    return bool(text) and bool(_EXECUTABLE_REPRO.search(text))
+
+
+def _coverage_verdict(external, state):
+    """卷子过了，但它到底覆盖了多少验收条件？
+
+    只做最粗的比：收集到的用例数 / 规格里的验收条件数。
+    分母取规格的验收条件（`spec.acceptance`）而不是 `state["criteria"]`——后者把
+    规格级与任务级同一条件登记了两遍，直接拿来除会系统性低估覆盖。规格里没写
+    acceptance 时才退回 criteria 条数。数不出来（`collected` 为 -1）时不判负。
+    """
+    spec = state.get("spec") or {}
+    acceptance = [str(item).strip() for item in (spec.get("acceptance") or []) if str(item).strip()]
+    criteria = len(acceptance) or len(state.get("criteria") or [])
+    raw = (external or {}).get("collected")
+    collected = int(raw) if isinstance(raw, int) else (-1 if raw is None else int(raw))
+    if not external or not external.get("ok"):
+        return {"ok": False, "collected": collected, "criteria": criteria, "ratio": None,
+                "min_ratio": EXTERNAL_COVERAGE_MIN_RATIO}
+    if collected < 0 or criteria <= 0:
+        return {"ok": True, "collected": collected, "criteria": criteria, "ratio": None,
+                "min_ratio": EXTERNAL_COVERAGE_MIN_RATIO}
+    ratio = round(collected / criteria, 2)
+    return {"ok": ratio >= EXTERNAL_COVERAGE_MIN_RATIO, "collected": collected,
+            "criteria": criteria, "ratio": ratio, "min_ratio": EXTERNAL_COVERAGE_MIN_RATIO}
+
+
+def _evidence_allows_veto(evidence):
+    """这份证据里的外部卷子，够不够格给"无据意见"发否决权？
+
+    三个条件叠起来才算：卷子跑过、退出码 0、覆盖够（没有覆盖记录时按旧行为放行，
+    避免升级老会话时凭一条缺失记录就把所有题判死）。
+    """
+    entries = list(evidence or [])
+    external = next((entry for entry in entries if entry.get("kind") == "external"), None)
+    if not external or not external.get("ok"):
+        return False
+    coverage = next((entry for entry in entries if entry.get("kind") == "external_coverage"), None)
+    return bool(coverage.get("ok")) if coverage else True
+
+
+def _is_hard_issue(issue, external_ok):
+    """这条 issue 该不该挡在交付口、该不该驱动返工。
+
+    - `reason` 在 `SOFT_ISSUE_REASONS`：平台记录的提示，永远不硬；
+    - 卷子没过：除提示外全部算硬（与改前一致，不静默放行）；
+    - 卷子已通过：只有"能跑起来的复现"才算硬。模型只给"第 104 行"这种位置指向，
+      证明的是读代码的印象，不足以推翻真跑通过的卷子（ADR-008 原则 1）；
+      客观检查失败（语法/单测/命令）没有 repro 字段，照旧算硬。
+    """
+    if issue.get("reason") in SOFT_ISSUE_REASONS:
+        return False
+    if not external_ok:
+        return True
+    opinion = bool(issue.get("repro")) or bool(issue.get("ungrounded"))
+    if not opinion:
+        return True
+    return _repro_executable(issue.get("repro"))
 
 
 def _workspace_digest(root, state):
@@ -1303,7 +1491,7 @@ def _verify_check(root, check, tests, commands=()):
         case.assertIn(expected, _python_symbols(path.read_text(encoding="utf-8")))
 
 
-def _local_review(state, root):
+def _local_review(state, root, recorder=None):
     issues, evidence = [], []
     _, tampered = _tests_baseline(state, root)
     _, external_changed = _external_baseline(state, root)
@@ -1343,8 +1531,6 @@ def _local_review(state, root):
     }
     if needs_unittest:
         evidence.append(test_result)
-        if not test_result["ok"]:
-            issues.append(_issue(test_result["detail"], {tid for name in tests for tid in state["files"][name]}))
     commands = product_checks.run(root, state["web_product"], required_kinds=state.get("required_check_kinds")) if product and state["allow_tests"] else []
     evidence.extend(commands)
     # 外部卷子（ADR-008）：题库自带的测试，判分只看退出码；模型说什么都不参与这一步。
@@ -1356,6 +1542,29 @@ def _local_review(state, root):
                                    {task["task_id"] for task in state["tasks"] if task["task_id"] in state["done"]},
                                    str(external["suite"])),
                            "reason": "external_suite_failed"})
+    external_ok = bool(external and external.get("ok"))
+    coverage = _coverage_verdict(external, state)
+    evidence.append({"kind": "external_coverage", **coverage})
+    # 降级只认"卷子真过 + 覆盖够"。只过不覆盖等于拿两条断言去放过十条验收条件，
+    # 那种情况下意见退回旧行为（算硬），并由 review.coverage_short 留痕。
+    soften_ok = external_ok and coverage["ok"]
+    if external_ok and not coverage["ok"]:
+        _emit(recorder, "review.coverage_short", stage="review", actor="platform", status="warn",
+              data=coverage)
+    softened = 0
+    if needs_unittest and not test_result["ok"]:
+        owners = {tid for name in tests for tid in state["files"][name]}
+        if soften_ok:
+            # S5 money：模型自己写的 test_below_half_unit_truncates 期待"截断"，
+            # 规格要求 HALF_UP 舍入，于是自写单测红、外部卷子 5/5 绿。
+            # 自写测试是学生自己出的题，写错题不该推翻别人的卷子（ADR-008 原则 1）。
+            # 代价是"卷子没覆盖到的真 bug 会被放过"，所以失败用例名照样留在 issue 里供复核。
+            softened += 1
+            issues.append({**_issue(f"（提示，不阻断）自写单测未通过，外部卷子已通过：{test_result['detail'][-800:]}",
+                                   owners),
+                           "reason": "self_test_conflict"})
+        else:
+            issues.append(_issue(test_result["detail"], owners))
     verification_tests = {**test_result, "syntax": [item for item in evidence if item.get("kind") == "syntax"]}
     for command in commands:
         if not command["ok"]:
@@ -1378,7 +1587,11 @@ def _local_review(state, root):
                              "detail": "该条件依赖的测试文件在交付过程中被修改，验收结论不可采信"})
             continue
         if not checks:
-            issues.append({**_issue("缺少可运行的逐项验收证据",
+            # 只报"缺少证据"等于让人猜是哪条没登记（S5 money 就是被这句话卡住的）。
+            # 文案里带上条件 ID 与条件原文，人一眼能看出缺的是哪一条。
+            label = str(criterion.get("text") or "").strip()
+            where = f"{key}「{label}」" if label else key
+            issues.append({**_issue(f"缺少可运行的逐项验收证据：{where}",
                                     [criterion["task_id"]] if criterion["task_id"] else [], criterion=key),
                            "reason": "acceptance_registration"})
         for check in checks:
@@ -1390,15 +1603,35 @@ def _local_review(state, root):
                     entry["matched_test_id"] = test_id
                 evidence.append({**entry, "ok": True, "detail": "检查通过"})
             except (AssertionError, OSError, ValueError, SyntaxError, TypeError) as exc:
-                criterion["verified"] = False
                 detail = str(exc)[:1500]
                 evidence.append({**entry, "ok": False, "detail": detail})
+                literal = check["method"] in LITERAL_CHECK_METHODS
+                if literal and soften_ok:
+                    # 卷子已经真跑通过：这是可执行的真值,等价写法不该被判负。
+                    # 保留 verified=True 与证据留痕,只把这条记成提示,不进返工。
+                    softened += 1
+                    issues.append({**_issue(f"（提示,不阻断）字面检查未命中：{detail}", [check["task_id"]],
+                                            check["path"], key),
+                                   "reason": "acceptance_literal_mismatch"})
+                    continue
+                if check["method"] == "unit_test" and soften_ok and not test_result["ok"]:
+                    # 同一条原则落到 unit_test：自写单测与外部卷子结论冲突时，卷子算数。
+                    softened += 1
+                    issues.append({**_issue(f"（提示,不阻断）自写单测未通过，外部卷子已通过：{detail}",
+                                            [check["task_id"]], check["path"], key),
+                                   "reason": "self_test_conflict"})
+                    continue
+                criterion["verified"] = False
                 issue = _issue(detail, [check["task_id"]], check["path"], key)
                 if ((check["method"] == "unit_test" and test_result["ok"])
                         or (check["method"] == "project_command" and all(r["ok"] for r in commands))
-                        or check["method"] in {"contains", "python_symbol", "json_key"}):
+                        or literal):
                     issue["reason"] = "acceptance_registration"
                 issues.append(issue)
+    if softened:
+        _emit(recorder, "review.literal_softened", stage="review", actor="platform", status="warn",
+              data={"count": softened, "external_suite": (external or {}).get("suite", ""),
+                    "note": "外部卷子已通过,字面匹配未命中降为提示"})
     if product:
         linked = {ref["req_id"] for c in state["criteria"] if c["verified"]
                   and any(check["method"] in {"unit_test", "project_command", HUMAN_CHECK_METHOD}
@@ -1622,8 +1855,8 @@ def _repair_acceptance(state, client, root):
         state.update(status="acceptance", issues=[], question="")
 
 
-def _review_checkpoint(state, root):
-    issues, evidence = _local_review(state, root)
+def _review_checkpoint(state, root, recorder=None):
+    issues, evidence = _local_review(state, root, recorder)
     pending = []
     for name, owners in state["files"].items():
         if not owners:
@@ -1681,10 +1914,12 @@ def _review(state, root, client, recorder=None):
     checkpoint = state.get("review_checkpoint")
     if (not checkpoint or checkpoint["cycle"] != state["cycle"]
             or checkpoint["plan_version"] != state["plan"]["version"]):
-        checkpoint = state["review_checkpoint"] = _review_checkpoint(state, root)
+        checkpoint = state["review_checkpoint"] = _review_checkpoint(state, root, recorder)
     pending, issues = checkpoint["pending"], checkpoint["issues"]
+    external_ok = _evidence_allows_veto(checkpoint["evidence"])
+    hard = [issue for issue in issues if _is_hard_issue(issue, external_ok)]
     if state.get("require_product_checks") and not checkpoint["completed"]:
-        hard_keys = {issue["criterion"] for issue in issues if issue.get("reason") != "acceptance_registration"}
+        hard_keys = {issue["criterion"] for issue in issues if _is_hard_issue(issue, external_ok)}
         registration = [issue for issue in issues if issue.get("reason") == "acceptance_registration"
                         and issue["criterion"] not in hard_keys]
         if registration and state.get("acceptance_repaired_cycle") != state["cycle"] and client:
@@ -1696,14 +1931,16 @@ def _review(state, root, client, recorder=None):
         if registration:
             state.pop("review_checkpoint")
             return issues, checkpoint["evidence"]
-    hard = [issue for issue in issues if issue.get("reason") != "acceptance_registration"]
     if hard:
         # 客观硬失败（语法/单测/命令实际失败、交付物缺失、需求未覆盖）已足以阻断，
         # 不再消耗模型做主观复核，直接返回这些硬问题进入返工。
         state.pop("review_checkpoint")
         return issues, checkpoint["evidence"]
     if not client:
-        issues.append(_issue("离线模板产物需要独立代码审查，启用模型后可继续"))
+        # 没有审查模型 = 这一轮根本没做独立审查。它不是"提示"，不能用"只剩提示就交付"放行，
+        # 所以单独给 reason，由 advance 当作阻断（离线模式仍然不许无审查交付）。
+        issues.append({**_issue("离线模板产物需要独立代码审查，启用模型后可继续"),
+                       "reason": "review_required"})
     elif pending:
         item = pending[0]
         context, instruction = _review_context(state, checkpoint, item, root)
@@ -1736,9 +1973,11 @@ def _review(state, root, client, recorder=None):
             return None
         name = item.get("path", "")
         admitted, dropped = _admissible_findings(findings, name)
-        if dropped and reviewed.get("approved") is not True:
+        external_ok = _evidence_allows_veto(checkpoint["evidence"])
+        if dropped and _keep_ungrounded(reviewed.get("approved"), external_ok):
             # 明确的"不批准"是决策信号，不能因为缺复现依据就静默放行；
             # 这类意见保留并标记 ungrounded，用于返工与统计，而不是当成噪音丢掉。
+            # 但外部卷子已经通过时不再保留：那是真跑出来的结论，优先于读代码的印象。
             admitted.extend((text, name, 0, "") for text in dropped)
             dropped = []
         known = {_issue_fingerprint(issue) for issue in issues}
@@ -1997,7 +2236,12 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
     rewrites = result.get("updates", [])
     if not isinstance(rewrites, list):
         raise ValueError("修复编排更新必须是数组")
-    direct = set(choices) | issue_tasks
+    # 最小重做集：只认"证据指向的任务"和"被真正改写的任务"。
+    # S5 取证：编排器只凭印象把 choices 列得很宽，一次返工就把 done 从 9 清到 3，
+    # 等于一处小错整个项目重跑。choices 里没有 issue 依据、也没给 updates 的任务
+    # 不参与重跑，只记事件留痕。
+    direct = set(issue_tasks)
+    extra_choices = set(choices) - issue_tasks
     for update in rewrites:
         if not isinstance(update, dict) or not isinstance(update.get("task_id"), str) or update["task_id"] not in tasks:
             raise ValueError("修复编排引用了不存在的任务")
@@ -2020,8 +2264,11 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
                 req = requirements[rid]
                 refs.append({"req_id": rid, "section": req.get("section", ""), "line": req.get("line", 0), "quote": req["text"]})
         direct.add(tid)
-    if only_tool_limits and direct - exhausted:
-        unrelated = "、".join(sorted(direct - exhausted))
+    # 工具超限只能重做超限的任务。choices 里额外点的（尤其是已完成的前置任务）
+    # 仍要当错误输入拒掉：这类"顺手指派"会把已完成任务一起重跑。
+    out_of_scope = (set(choices) | direct) - exhausted
+    if only_tool_limits and out_of_scope:
+        unrelated = "、".join(sorted(out_of_scope))
         raise ValueError(f"仅可返工工具调用超限的任务，移除无关任务 {unrelated}")
     if not direct:
         state.update(status="waiting", question="请说明哪些任务应修复，或补充对应的需求与验收信息。")
@@ -2031,6 +2278,10 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         missing = "、".join(sorted(exhausted - splits.keys()))
         raise ValueError(f"编排器未能为 {missing} 生成独立子任务")
     impacted = direct | {tid for ids in splits.values() for tid in ids}
+    # reset = 真正要重做的任务；impacted = 影响面（含下游），只用于告诉编排器改动的波及范围。
+    # done 只按 reset 清，不按影响面清：下游任务若被编排器判为需要跟进，
+    # 会通过 updates 进入 reset；只"顺带列进来"的不重做。
+    reset = set(impacted)
     # 影响域回退（ADR-007 S4）：默认只带一层下游，连续两轮无进展才退回全量传递闭包。
     # 全量闭包的代价是"一处小错，整个项目重跑"，既烧额度又掩盖真实影响面。
     if state.get("stall_rounds", 0) >= REVIEW_STALL_LIMIT:
@@ -2044,13 +2295,17 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         impacted |= _direct_downstream(impacted, tasks.values())
         scope_mode = "direct"
     state.setdefault("impact_scope", []).append(
-        {"cycle": state["cycle"], "mode": scope_mode, "tasks": sorted(impacted)})
-    done = sorted(set(state["done"]) - impacted)
+        {"cycle": state["cycle"], "mode": scope_mode, "tasks": sorted(impacted), "reset": sorted(reset)})
+    done = sorted(set(state["done"]) - reset)
+    if extra_choices:
+        _emit(recorder, "repair.extra_choices", stage="repair", actor="orchestrator", status="warn",
+              data={"tasks": sorted(extra_choices),
+                    "note": "编排器只列了任务名、没给失败依据或改写指导，未纳入重跑"})
     if state["plan"].get("blocked"):
         replanned = pipeline.reorchestrate({**state, "tasks": list(tasks.values())}, cfg)
     else:
         replanned = pipeline.dynamic_replan({**state, "tasks": list(tasks.values()), "done_task_ids": done,
-                                            "failed_task_ids": sorted(impacted), "cause": "code_review"}, cfg, recorder=recorder)
+                                            "failed_task_ids": sorted(reset), "cause": "code_review"}, cfg, recorder=recorder)
     if not replanned.get("ok"):
         raise ValueError(str(replanned.get("error") or "无法重新编排任务"))
     blocked = replanned["plan"].get("blocked", [])
@@ -2484,9 +2739,32 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
               status="warn" if issues else "ok",
               data={"cycle": state["cycle"], "issues": len(issues),
                     "blocking": len([issue for issue in issues if metrics.issue_severity(issue) == "blocking"])})
-        if not issues:
+        # 阻断口径与 `_review` 里同一套（`_is_hard_issue`）：卷子没过 = 全硬；卷子过了 =
+        # 只认可执行复现。用 severity 重判会造出两套标准，反而把无 repro 的意见整类放过。
+        external_ok = _evidence_allows_veto(evidence)
+        blocking = [issue for issue in issues
+                    if _is_hard_issue(issue, external_ok) or issue.get("reason") in _UNDELIVERABLE_REASONS]
+        soft = [issue for issue in issues if issue not in blocking]
+        if soft:
+            # 提示级问题不阻断交付，但必须留痕：复盘要能回答"这次是带着什么提示交出去的"。
+            state["soft_issues"] = [
+                {"message": _normalize_message(issue.get("message", "")),
+                 "tasks": list(issue.get("task_ids") or []),
+                 "reason": issue.get("reason") or "review_opinion",
+                 "path": issue.get("path", "")}
+                for issue in soft[:20]
+            ]
+            _emit(recorder, "review.soft_kept", stage="review", actor="platform", status="warn",
+                  data={"cycle": state["cycle"], "count": len(soft),
+                        "reasons": sorted({issue.get("reason") or "review_opinion" for issue in soft})})
+        if not blocking:
+            # 只剩提示级：交付。S5 之前这里写的是 `if not issues`，于是"降级成提示"的意见
+            # 依然让流程永远进不了 delivered——返工次数被省了，东西还是交不出去。
+            _emit(recorder, "review.soft_delivered", stage="review", actor="platform", status="warn",
+                  data={"cycle": state["cycle"], "count": len(soft)})
             state.update(status="delivered", issues=[], review_digest="", review_keys=[], stall_rounds=0)
             return
+        issues = blocking
         digest = _workspace_digest(root, state)
         keys = [list(k) for k in sorted(_issue_fingerprint(issue) for issue in issues)]
         unchanged = digest == state.get("review_digest") and keys == state.get("review_keys")

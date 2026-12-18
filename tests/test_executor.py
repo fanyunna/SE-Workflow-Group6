@@ -244,5 +244,53 @@ class TestExecuteRetryAndFailure(unittest.TestCase):
         self.assertTrue(res["ok"])
 
 
+class TestJsonSalvage(unittest.TestCase):
+    """模型回包 JSON 坏掉时的处理：先本地修（零 token），修不好才定向重发。"""
+
+    def test_repairs_truncated_object_without_extra_call(self):
+        from llm import _repair_truncated
+        obj = _repair_truncated('{"action": "write", "path": "a.py", "content": "pri')
+        self.assertIsInstance(obj, dict)
+        self.assertEqual(obj.get("action"), "write")
+
+    def test_repairs_trailing_comma(self):
+        from llm import _repair_truncated
+        obj = _repair_truncated('{"action": "read", "path": "a.py",')
+        self.assertEqual(obj.get("path"), "a.py")
+
+    def test_missing_comma_is_patched_without_losing_fields(self):
+        """少个逗号时必须补逗号，不能靠"删掉后面的内容"蒙过去（那样动作会少 path）。"""
+        from llm import _repair_truncated
+        good = '{"action": "write", "path": "money.py", "content": "%s"}' % ("x" * 380)
+        cut = good.index(', "content"')
+        broken = good[:cut] + good[cut + 1:]
+        fixed = _repair_truncated(broken)
+        self.assertIsInstance(fixed, dict)
+        self.assertEqual(fixed.get("path"), "money.py")
+        self.assertEqual(len(fixed.get("content", "")), 380)
+
+    def test_hopeless_input_is_not_patched_into_half_an_action(self):
+        """修不好就明说修不好：不许产出"看着能解析、其实少了字段"的半截动作。"""
+        from llm import _NO_REPAIR, _repair_truncated
+        self.assertIs(_repair_truncated('{"action": "write", "path": '), _NO_REPAIR)
+
+    def test_repairs_when_tail_is_garbage(self):
+        from llm import _repair_truncated
+        obj = _repair_truncated('{"action": "list"} 以上是本次操作说明')
+        self.assertEqual(obj.get("action"), "list")
+
+    def test_unrepairable_returns_sentinel(self):
+        from llm import _NO_REPAIR, _repair_truncated
+        self.assertIs(_repair_truncated("这段完全没有 JSON"), _NO_REPAIR)
+
+    def test_second_turn_only_excerpts_error_area(self):
+        """重发时回贴的原文必须是片段，不是整段（避免无意义烧 token）。"""
+        from llm import _error_excerpt
+        text = "x" * 5000 + '{"a": 1,}'
+        excerpt = _error_excerpt(text, "JSON 解析失败：Expecting ',' delimiter: line 1 column 5003 (char 5002)")
+        self.assertLess(len(excerpt), 400)
+        self.assertIn("第 5003 字符附近", excerpt)
+
+
 if __name__ == "__main__":
     unittest.main()

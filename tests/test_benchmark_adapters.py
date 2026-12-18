@@ -302,5 +302,79 @@ class DriverTest(unittest.TestCase):
                 os.environ["PATH"] = old_path
 
 
+class AttachSuiteTest(unittest.TestCase):
+    """自动挂卷子：人配一次（登记），之后同规格自动命中；查不到就报，不猜。"""
+
+    SPEC = "# 产品：账目小工具\n## 目标\n把记录写进 JSON 并读回。"
+
+    @staticmethod
+    def _project(spec=None, suite_source=""):
+        project = {"name": "账目小工具", "entry": {"spec_text": spec if spec is not None else AttachSuiteTest.SPEC}}
+        if suite_source:
+            project["external_suite_source"] = suite_source
+        return project
+
+    def test_fingerprint_ignores_blank_lines_but_not_content(self):
+        import attach_suite as attach_mod
+        base = self._project()
+        spaced = self._project("# 产品：账目小工具\n\n\n## 目标\n  把记录写进 JSON 并读回。  \n")
+        changed = self._project("# 产品：账目小工具\n## 目标\n把记录写进 JSON 并读回来。")
+        self.assertEqual(attach_mod.spec_fingerprint(base), attach_mod.spec_fingerprint(spaced))
+        self.assertNotEqual(attach_mod.spec_fingerprint(base), attach_mod.spec_fingerprint(changed))
+
+    def test_unregistered_spec_is_reported_not_guessed(self):
+        import attach_suite as attach_mod
+        with tempfile.TemporaryDirectory() as scratch:
+            result = attach_mod.attach(self._project(), {"version": 1, "specs": {}},
+                                       project_dir=Path(scratch))
+        self.assertEqual(result["status"], "unregistered")
+        self.assertEqual(len(result["fingerprint"]), 12)
+
+    def test_register_then_attach_same_spec(self):
+        import attach_suite as attach_mod
+        with tempfile.TemporaryDirectory() as scratch:
+            index_path = Path(scratch) / "index.json"
+            source = "benchmarks/toys/money/tests"
+            registered = attach_mod.register(self._project(suite_source=source),
+                                             instance="money", index_path=index_path)
+            self.assertEqual(registered["status"], "registered")
+
+            fresh = self._project()  # 新项目、同一份规格
+            result = attach_mod.attach(fresh, attach_mod.load_index(index_path), project_dir=Path(scratch))
+            self.assertEqual(result["status"], "attached")
+            self.assertEqual(fresh["external_suite_source"], source)
+            self.assertEqual(fresh["external_suite"], "money")
+
+    def test_manual_config_is_never_overwritten(self):
+        import attach_suite as attach_mod
+        project = self._project(suite_source="benchmarks/external/nl2repo/schema/tests")
+        result = attach_mod.attach(project, {"version": 1, "specs": {}}, project_dir=None)
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(project["external_suite_source"], "benchmarks/external/nl2repo/schema/tests")
+
+    def test_registered_suite_that_vanished_is_reported(self):
+        import attach_suite as attach_mod
+        fingerprint = attach_mod.spec_fingerprint(self._project())
+        index = {"version": 1, "specs": {fingerprint: {"suite_source": "benchmarks/external/ghost/tests"}}}
+        result = attach_mod.attach(self._project(), index)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["reason"], "suite_missing")
+
+    def test_register_refuses_without_configured_suite(self):
+        import attach_suite as attach_mod
+        with tempfile.TemporaryDirectory() as scratch:
+            result = attach_mod.register(self._project(), index_path=Path(scratch) / "index.json")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["reason"], "no_suite_configured")
+
+    def test_discover_suites_finds_toys_and_external(self):
+        import attach_suite as attach_mod
+        suites = attach_mod.discover_suites()
+        paths = {suite["path"] for suite in suites}
+        self.assertIn("benchmarks/toys/money/tests", paths)
+        self.assertTrue(any("nl2repo" in path for path in paths))
+        self.assertTrue(all(suite["cases"] > 0 for suite in suites))
+
+
 if __name__ == "__main__":
     unittest.main()

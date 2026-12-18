@@ -1907,6 +1907,22 @@ function workflowMarkup(session) {
                    : (s.can_signoff ? '　<b style="color:#b26a00">待人工签收</b>' : '')) + '</p>' : '') +
       (s.known_issue_count ? '<p style="color:#b03a2e">带 ' + s.known_issue_count +
         ' 条已知问题交付（人工放行，可在复盘里逐条追溯）</p>' : '') +
+      (s.soft_issue_count ? '<div style="background:#fff7e8;border:1px solid #f0d9a8;border-radius:6px;padding:8px 10px;margin:8px 0">' +
+        '<p style="margin:0 0 4px"><b>带 ' + s.soft_issue_count + ' 条提示交付</b>：外部卷子已通过，' +
+        '这些意见没给出可执行复现，只留痕不阻断（原样保留，可回查）</p>' +
+        '<ul style="margin:0;padding-left:18px;max-height:220px;overflow-y:auto">' +
+          (s.soft_issues || []).map(i => '<li>' +
+            esc([(i.tasks || []).join("、"), i.path, i.message].filter(Boolean).join(" · ")) +
+            ' <span style="color:#8a7a55">（' + esc(i.reason || "review_opinion") + '）</span></li>').join("") +
+        '</ul></div>' : '') +
+      (s.external_coverage ? '<p style="color:' + (s.external_coverage.ok ? '#7b879b' : '#b26a00') + '">' +
+        '外部卷子覆盖 ' + (s.external_coverage.collected == null || s.external_coverage.collected < 0
+          ? '未知' : s.external_coverage.collected) + ' / ' + (s.external_coverage.criteria || 0) +
+        ' 条验收条件' +
+        (s.external_coverage.ratio == null ? '' :
+          '（' + Math.round(s.external_coverage.ratio * 100) + '%，下限 ' +
+          Math.round((s.external_coverage.min_ratio || 0) * 100) + '%）') +
+        (s.external_coverage.ok ? '' : '：覆盖不足，卷子不给"无据意见"降级，仍按阻断处理') + '</p>' : '') +
       (s.blocking_issue_count ? '<p style="color:#b03a2e">当前有 ' + s.blocking_issue_count +
         ' 条阻断级问题（契约/篡改测试/规格漂移），必须先修复，不能带问题交付</p>' : '') +
       (s.metrics ? '<p style="color:#7b879b">返工 ' + s.metrics.repair_rounds + ' 轮　越界写入 ' +

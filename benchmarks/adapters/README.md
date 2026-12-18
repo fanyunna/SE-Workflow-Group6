@@ -49,6 +49,21 @@ S3 只需要 `pytest`；S4 需要 `behave` + `selenium` + 与本机 Chrome **主
 `Given the page is loaded` 直到超时（Selenium Manager 联网查驱动版本，被代理挂死）。
 现在是「Manager 关掉 + 我们自己按版本取驱动」，两件事互不冲突。
 
+## 和本地成品模式（local-web）不能混着用
+
+`main` 之后多了一条"本地 Web 成品"通道（`local_product/`，`release_profile` + 五类检查
+`setup/build/unit/smoke/browser`）。外部卷子在**所有路径上都会跑**，但跑分时**不要开本地成品模式**：
+
+| 冲突 | 现象 | 做法 |
+|---|---|---|
+| `index.html` 是 Jinja 模板 | 本地成品脚手架 `app/templates/index.html` 首行是 `{% extends "base.html" %}`；E2EDev 卷子用 `file://` 打开 `index.html` 断言静态结构 → **必然 0/6**，还以为是模型写坏了 | 跑分用原型模式 |
+| 卷子目录落在 `tests/` | 与「测试不可变」基线重叠，两层写保护 → 模型一条测试都写不了（F-1 死锁）。`delivery_workflow.EXTERNAL_RESERVED` 已直接拒绝 | 目标目录用 `exam/`、`features/` |
+| 两套"可交付"判定 | 本地成品要求五类检查全过、签收前不许写用户目录；卷子只看退出码 | 跑分看卷子，验收看五类检查，别互相替 |
+| `unit` 检查顺带跑卷子 | 脚手架 `unit` 是 `python -m pytest -q`，在工作区根跑，会把搬进来的 `exam/test_*.py` 一起收集；题没做出来时 `unit` 永远红 | 同上，别同开 |
+
+配置传的口子（`project.json`）：`external_suite` 是工作区内**目标目录**，`external_suite_source`
+是卷子来源（仓库相对或绝对），建会话时搬进来、目标已存在不覆盖。卷子只读、拒写、**不适用授权放开**。
+
 ## 命令
 
 ```powershell
