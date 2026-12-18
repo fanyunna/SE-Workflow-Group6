@@ -20,6 +20,102 @@ from tests.test_doc_templates import OLD_FORMAT, REQ_TEMPLATE
 from spec_quality import inspect_spec
 from spec_parser import parse_spec
 from requirements_workflow import apply_spec_edit
+from spec_risk import choose_baseline
+
+# 解析器样例在附录故意放了错误的 3.9，正常检测样例使用正确编号。
+CLEAN = REQ_TEMPLATE.replace("### 3.9", "### 9.4")
+DELETED = CLEAN[:CLEAN.index("### 3.1")] + CLEAN[CLEAN.index("### 3.2"):]
+
+
+class RiskTest(unittest.TestCase):
+    def check(self, draft, saved=CLEAN):
+        return inspect_spec(draft, baseline=choose_baseline(draft, saved, []))
+
+    def test_removed_section(self):
+        for draft in (DELETED, DELETED.replace("3.2", "3.1")):
+            report = self.check(draft)
+            self.assertEqual(report["risk_count"], 1)
+            self.assertEqual(report["risks"][0]["rule_id"], "QC-12")
+            self.assertEqual(report["change_summary"]["removed"], 2)
+            self.assertEqual([x["count"] for x in report["rule_results"][11:14]], [1, 1, 1])
+            self.assertEqual(report["errors"], 0)
+            self.assertEqual(report["warnings"], int(draft == DELETED))
+            self.assertEqual(self.check(draft)["risks"], report["risks"])
+        self.assertFalse(self.check(CLEAN)["risks"])
+
+    def test_priority(self):
+        for p, level in [("[P0]", "高风险"), ("[P1]", "中风险"), ("[P2]", "低风险"), ("", "待确认")]:
+            saved = CLEAN.replace("[P0] R-001", p + " R-001")
+            new = "\n".join(line for line in saved.splitlines() if "R-001 用户" not in line)
+            risk, = self.check(new, saved)["risks"]
+            self.assertEqual(risk["level"], level)
+            self.assertEqual(risk["rule_id"], "QC-13" if p == "[P0]" else "QC-14")
+
+    def test_numbering(self):
+        for doc in [REQ_TEMPLATE, CLEAN.replace("3.2", "3.1"), CLEAN.replace("3.2", "3.3"),
+                    CLEAN.replace("3.2", "3.0"), CLEAN.replace("3.2", "4.1")]:
+            self.assertTrue(any(i["rule_id"] == "QC-11" for i in inspect_spec(doc)["issues"]))
+
+    def test_move_rename_whitespace(self):
+        for doc in (CLEAN.replace("3.1 点餐", "3.1 选餐"), CLEAN.replace("### 3.2 支付", ""),
+                    CLEAN.replace("\n\n", "\n")):
+            self.assertEqual(self.check(doc)["risks"], [])
+
+    def test_saved_baseline(self):
+        snapshots = [{"text": CLEAN}, {"text": DELETED}]
+        base = choose_baseline(DELETED, DELETED, snapshots)
+        self.assertEqual(base["source"], "历史版本 V1")
+        self.assertEqual(inspect_spec(DELETED, baseline=base)["risk_count"], 1)
+        self.assertEqual(choose_baseline(CLEAN, DELETED, snapshots)["text"], DELETED)
+        self.assertIsNone(choose_baseline(CLEAN, CLEAN, []))
+        self.assertEqual(choose_baseline(DELETED.rstrip("\n"), DELETED, snapshots)["text"], CLEAN)
+
+    def test_unreliable_id(self):
+        old = CLEAN.replace("R-001 用户", "用户")
+        self.assertTrue(all(r["level"] == "待确认" for r in self.check(DELETED, old)["risks"]
+                            if not r["items"][0]["id"]))
+        self.assertFalse(any(r["rule_id"] == "QC-12" for r in self.check(DELETED, old)["risks"]))
+
+
+class TraceQualityTest(unittest.TestCase):
+    def test_acceptance_ids(self):
+        doc = CLEAN.replace("下单后", "针对R-001、R-002和R-999，下单后")
+        result = inspect_spec(doc)
+        warning, = result["issues"]
+        self.assertEqual((warning["rule_id"], warning["req_id"]), ("QC-15", "R-999"))
+        self.assertEqual(result["errors"], 0)
+        self.assertEqual(inspect_spec(DELETED.replace("下单后", "针对R-001下单后"))["warnings"], 2)
+
+    def test_coverage(self):
+        result = inspect_spec(CLEAN, upstream=["快速点餐；能备注口味", "未知来源", "快速点餐"])
+        self.assertEqual(result["coverage"]["pending"], 1)
+        self.assertEqual([i["ids"] for i in result["coverage"]["rows"]], [["R-001"], ["R-002"], []])
+        self.assertEqual(result["rule_results"][-1]["status"], "pending")
+        self.assertEqual(inspect_spec(CLEAN)["rule_results"][-1]["status"], "skipped")
+        self.assertEqual(inspect_spec(CLEAN, upstream=["快速点餐"])["rule_results"][-1]["status"], "ok")
+
+    def test_risk_export(self):
+        result = inspect_spec(DELETED, baseline=choose_baseline(DELETED, CLEAN, []),
+                              upstream=["快速点餐", "要能开发票"])
+        out = spec_report.formats(result)
+        with ZipFile(BytesIO(b64decode(out["docx"]))) as z:
+            word = "".join(ElementTree.fromstring(z.read("word/document.xml")).itertext())
+        for text in [out["markdown"], word, json.dumps(out["document"], ensure_ascii=False)]:
+            for phrase in ["功能模块被删除：点餐", "QC-16", "高风险", "R-002", "上游需求关联核对",
+                           "已关联", "待确认", "需求变更风险分析", result["baseline"]["version"]]:
+                self.assertIn(phrase, text)
+
+    def test_empty_subsection_still_blocks(self):
+        doc = DELETED.replace("### 3.2", "### 3.1 点餐\n### 3.2")
+        result = inspect_spec(doc, baseline=choose_baseline(doc, CLEAN, []))
+        self.assertTrue(any(i["rule_id"] == "QC-03" for i in result["issues"]))
+        self.assertIn("未通过", result["conclusion"])
+
+    def test_legacy_no_history(self):
+        r = inspect_spec(OLD_FORMAT, False)
+        self.assertFalse(r["comparison_available"])
+        self.assertFalse(r["risks"])
+        self.assertTrue(all(x["status"] == "skipped" for x in r["rule_results"][10:14]))
 
 
 class VisualComparisonTest(unittest.TestCase):
@@ -116,6 +212,11 @@ const context = vm.createContext({
 });
 vm.runInContext(fs.readFileSync("web/spec-panel.js","utf8"),context);
 (async()=>{
+  const a={...report,issues:[{rule_id:"QC-15",req_id:"R-001"}]};
+  const b={...report,issues:[{rule_id:"QC-15",req_id:"R-002"}]};
+  assert.equal(context.qualityChanges(a,b).added,1);
+  assert.equal(context.qualityChanges(a,b).resolved,1);
+  assert.match(context.recheckFeedback(a,a),/均未发生变化/);
   await context.openSpecPanel();
   const box=el("textarea"), full=el("[data-full]");
   assert.equal(full["aria-pressed"],"true");
@@ -148,13 +249,14 @@ vm.runInContext(fs.readFileSync("web/spec-panel.js","utf8"),context);
 
 class ReportTest(unittest.TestCase):
     def test_complete_report(self):
-        report = inspect_spec(REQ_TEMPLATE)
+        report = inspect_spec(CLEAN)
         self.assertEqual(report["metadata"]["project_name"], "食堂点餐")
         self.assertEqual(report["conclusion"], "自动检查通过")
-        self.assertEqual(len(report["rule_results"]), 10)
-        self.assertTrue(all(q["status"] == "ok" for q in report["rule_results"]))
+        self.assertEqual(len(report["rule_results"]), 16)
+        self.assertTrue(all(q["status"] == "ok" for q in report["rule_results"][:11]))
+        self.assertTrue(all(q["status"] == "skipped" for q in report["rule_results"][11:14]))
         doc = spec_report.build_report(report)
-        self.assertEqual(len(doc["sections"]), 6)
+        self.assertEqual(len(doc["sections"]), 7)
         self.assertEqual(len(doc["sections"][1][1][0]["rows"]), 9)
         self.assertIn("未发现阻断", spec_report.markdown(doc))
 
@@ -186,7 +288,7 @@ class ReportTest(unittest.TestCase):
         self.assertNotEqual(r["version"], inspect_spec(REQ_TEMPLATE)["version"])
 
     def test_blockers_and_location(self):
-        text = REQ_TEMPLATE.replace("R-003", "R-002").replace("对接微信支付统一下单接口", "TODO")
+        text = CLEAN.replace("R-003", "R-002").replace("对接微信支付统一下单接口", "TODO")
         report = inspect_spec(text)
         self.assertEqual(report["errors"], 2)
         self.assertEqual(sum(c["issue_count"] for c in report["chapters"]), 2)
@@ -201,7 +303,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(r["rule_results"][1]["status"], "error")
 
     def test_same_snapshot_in_exports(self):
-        r = inspect_spec(REQ_TEMPLATE.replace("下单后 5 分钟内出餐", "系统正常运行"), True, "食堂 | <A>")
+        r = inspect_spec(CLEAN.replace("下单后 5 分钟内出餐", "系统正常运行"), True, "食堂 | <A>")
         formats = spec_report.formats(r)
         self.assertIn(r"食堂 \| &lt;A&gt;", formats["markdown"])
         with ZipFile(BytesIO(b64decode(formats["docx"]))) as z:
@@ -210,7 +312,7 @@ class ReportTest(unittest.TestCase):
             body = "".join(root.itertext())
             self.assertIn("食堂 | <A>", body)
             for value in (r["metadata"]["checked_at"], r["version"], r["conclusion"],
-                          "QC-09", "WARN-001", "系统正常运行", "6. 综合检查结论"):
+                          "QC-09", "WARN-001", "系统正常运行", "6. 需求变更风险分析", "7. 综合检查结论"):
                 self.assertIn(value, body)
                 self.assertIn(value, formats["markdown"])
 
@@ -294,7 +396,7 @@ class SpecQualityTest(unittest.TestCase):
         self.assertTrue(any(i["reason"] == "无效占位语" for i in report["issues"]))
 
     def test_advice(self):
-        text = REQ_TEMPLATE.replace("下单后 5 分钟内出餐", "系统能够正常运行").replace(
+        text = CLEAN.replace("下单后 5 分钟内出餐", "系统能够正常运行").replace(
             "高峰时段下单响应小于 2 秒", "系统响应速度要快").replace("对接微信支付统一下单接口", "系统响应速度要快")
         report = inspect_spec(text)
         self.assertEqual((report["warnings"], report["errors"]), (4, 0))

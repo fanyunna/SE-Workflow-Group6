@@ -11,7 +11,9 @@ TYPES = {"functional": "功能需求", "non_functional": "非功能需求", "int
          "data": "数据需求", "other": "其他需求", "constraint": "约束", "acceptance": "验收标准"}
 PRIORITIES = {"P0": "P0 核心需求", "P1": "P1 重要需求", "P2": "P2 一般需求"}
 STATUS = {"ok": "通过", "warning": "建议优化", "error": "未通过", "skipped": "未执行", "legacy": "旧版兼容"}
-SEVERITY = {"error": "阻断", "warning": "建议"}
+STATUS["risk"] = "存在变更风险"
+STATUS["pending"] = "待确认"
+SEVERITY = {"error": "阻断", "warning": "建议", "risk": "风险提醒", "pending": "待确认"}
 
 
 def table(headers, rows, **extra):
@@ -27,12 +29,43 @@ def distribution(name, counts, labels):
     return table([name, "数量", "占比"], rows, chart=True)
 
 
+def risk_blocks(r):
+    if not r["comparison_available"]:
+        return [dict(text="变更风险检查未执行，缺少可比较的保存版本。")]
+    baseline = r["baseline"]
+    summary = r["change_summary"]
+    a, b = summary["before"], summary["current"]
+    rows = []
+
+    def add(label, x, y):
+        rows.append([label, x, y, f"{y-x:+d}" if x != y else "—"])
+
+    add("功能模块", a["modules"], b["modules"])
+    add("需求总数", a["total"], b["total"])
+    for group, labels in (("types", TYPES), ("priorities", PRIORITIES)):
+        for key, name in labels.items():
+            add(name, a[group].get(key, 0), b[group].get(key, 0))
+    blocks = [dict(text=f'比较基准为{baseline["source"]} · {baseline["version"]}，确认删除 {summary["removed"]} 条需求。'),
+              table(["变化项目", "基准版本", "当前版本", "变化量"], rows)]
+    if not r["risks"]:
+        blocks.append(dict(text="未发现需求删除风险。"))
+    for risk in r["risks"]:
+        blocks.append(table(["原编号", "优先级", "所属模块", "原文"],
+                            [[i["id"] or "无稳定编号", i["priority"], i["module"], i["original"]]
+                             for i in risk["items"]],
+                            heading=f'{risk["rule_id"]} · {risk["level"]} · {risk["reason"]}'))
+        blocks.append(dict(text=risk["advice"]))
+    blocks.append(dict(text="整模块删除合并为一项风险，规则明细同时列出涉及的需求。风险仅供复核，不影响保存和审批。"))
+    return blocks
+
+
 def build_report(report):
     r = report
     meta, stats = r["metadata"], r["statistics"]
-    overview = table(["章节完整度", "需求总数", "阻断问题", "优化建议"],
+    overview = table(["章节完整度", "需求总数", "阻断问题", "优化建议", "变更风险"],
                      [[f'{r["complete"]}/9（{r["complete"]/9:.0%}）' if not r["legacy"] else "旧版免检",
-                       r["total"], r["errors"], r["warnings"]]], cards=True)
+                       r["total"], r["errors"], r["warnings"],
+                       r["risk_count"] if r["comparison_available"] else "未执行"]], cards=True)
     chapters = table(["编号", "章节名称", "内容完整性", "问题数", "检查结果"], [
         [f"{n:02d}", c["name"], c["integrity"], c["issue_count"],
          "旧版兼容" if r["legacy"] and not c["issue_count"] else STATUS[c["status"]]]
@@ -56,6 +89,14 @@ def build_report(report):
             heading=title, issue=index, level=level))
     if not details:
         details.append({"text": "本次已执行的规则未发现阻断问题或优化建议。"})
+    coverage = r["coverage"]
+    if coverage["available"]:
+        details.append(table(["上游原话", "关联规格需求", "状态"],
+                             [[row["source"], "、".join(row["ids"]) or "—", row["status"]]
+                              for row in coverage["rows"]], heading="上游需求关联核对"))
+        details.append(dict(text="仅核对明确的原话或正文一致的条目。待确认不代表需求缺失。"))
+    else:
+        details.append(dict(text="上游需求关联检查未执行，缺少可验证的来源。"))
     skipped = [q["rule_id"] for q in r["rule_results"] if q["status"] == "skipped"]
     notes = [dict(text=r["conclusion"])]
     if r["legacy"]:
@@ -75,7 +116,8 @@ def build_report(report):
                         dict(text="类型和优先级按全部已解析需求统计。模块占比仅统计功能需求。")]],
                     ["4. 质量规则检查明细", [rules]],
                     ["5. 问题详情与修改建议", details],
-                    ["6. 综合检查结论", notes]])
+                    ["6. 需求变更风险分析", risk_blocks(r)],
+                    ["7. 综合检查结论", notes]])
 
 
 def markdown(doc):
@@ -94,7 +136,7 @@ def markdown(doc):
                 lines.append(b["text"])
                 continue
             if "heading" in b:
-                lines.extend(["### " + b["heading"], ""])
+                lines.extend(["### " + escape(b["heading"], quote=False), ""])
             lines.extend([row(b["headers"]), row(["---"] * len(b["headers"]))])
             lines.extend(row(v) for v in b["rows"])
     return "\n".join(lines) + "\n"

@@ -5,6 +5,7 @@ import hashlib
 import re
 
 import doc_templates as templates
+import spec_risk
 from spec_parser import parse_spec
 
 
@@ -19,10 +20,16 @@ RULES = {
     "QC-08": ("验收标准存在性检查", "error"),
     "QC-09": ("验收标准明确性检查", "warning"),
     "QC-10": ("基础需求解析检查", "error"),
+    "QC-11": ("子章节编号规范检查", "warning"),
+    "QC-12": ("功能模块缺失检查", "risk"),
+    "QC-13": ("核心需求删除检查", "risk"),
+    "QC-14": ("一般需求删除检查", "risk"),
+    "QC-15": ("验收标准引用一致性检查", "warning"),
+    "QC-16": ("上游需求关联覆盖检查", "pending"),
 }
 
 
-def inspect_spec(text, require_template=True, project_name=""):
+def inspect_spec(text, require_template=True, project_name="", *, baseline=None, upstream=()):
     if not isinstance(text, str) or len(text) > 100_000:
         raise ValueError("请输入不超过 100000 字的规格正文")
     spec = parse_spec(text)
@@ -96,6 +103,11 @@ def inspect_spec(text, require_template=True, project_name=""):
             issue("QC-10", q.question, "补充必要信息", "总体描述" if q.target == "任务目标" else "功能需求")
     if not spec.acceptance:
         issue("QC-08", "规格须有明确的验收条件", "填写可验证的验收标准", "验收标准")
+    numbered = require_template and spec_risk.numbering(source, issue)
+    items = spec_risk.inventory(text, spec)
+    references = spec_risk.check_references(source, positions, items, issue)
+    coverage = spec_risk.coverage(spec, items, upstream)
+    analysis = spec_risk.analyze(spec, items, baseline)
     errors = sum(i["level"] == "error" for i in issues)
     incomplete = set(structure["missing"] + structure["empty"])
     incomplete.update(s.split(" · ")[0] for s in structure["empty_subs"])
@@ -108,6 +120,12 @@ def inspect_spec(text, require_template=True, project_name=""):
             if match and not re.match(r"R-\d{3,}\s+", match[2]):
                 lines[r.line-1] = f"{match[1]}{r.req_id} {match[2]}"
     counts = Counter(i["rule_id"] for i in issues)
+    counts.update(r["rule_id"] for r in analysis["risks"])
+    # 模块删除只计一个风险事件，规则明细仍需说明涉及的核心和一般需求。
+    for risk in analysis["risks"]:
+        if risk["rule_id"] == "QC-12":
+            counts.update("QC-13" if item["priority"] == "P0" else "QC-14" for item in risk["items"])
+    counts["QC-16"] = coverage["pending"]
     chapter_counts = Counter(i["chapter"] for i in issues)
     for c in chapters:
         name = c["name"]
@@ -115,6 +133,14 @@ def inspect_spec(text, require_template=True, project_name=""):
         c["integrity"] = ("未检查" if not require_template else "缺失" if name in structure["missing"]
                           else "空章" if name in structure["empty"] else "空小节" if name in incomplete else "完整")
     skipped = set()
+    if not references:
+        skipped.add("QC-15")
+    if not coverage["available"]:
+        skipped.add("QC-16")
+    if not numbered:
+        skipped.add("QC-11")
+    if not analysis["comparison_available"]:
+        skipped.update(("QC-12", "QC-13", "QC-14"))
     if not require_template:
         skipped.update(("QC-01", "QC-02", "QC-03", "QC-04"))
     if not spec.requirements:
@@ -134,9 +160,13 @@ def inspect_spec(text, require_template=True, project_name=""):
                       modules=dict(Counter(r.module or "通用" for r in spec.requirements if r.kind == "functional")))
     status = "error" if errors else "warning" if issues else "ok"
     conclusion = {"error": "自动检查未通过，需要修改", "warning": "自动检查通过，建议优化", "ok": "自动检查通过"}[status]
+    if not errors and analysis["risks"]:
+        conclusion = "规则检查通过，存在变更风险，建议人工确认"
+    if coverage["pending"]:
+        conclusion += " · 上游关联待确认"
     if not require_template:
         conclusion = "旧版兼容模式 · " + conclusion
-    return dict(metadata=metadata, statistics=statistics, rule_results=rules, conclusion=conclusion,
+    return dict(**analysis, coverage=coverage, metadata=metadata, statistics=statistics, rule_results=rules, conclusion=conclusion,
                 export_text="\n".join(lines), version=version, chapters=chapters,
                 complete=len(chapters)-len(incomplete), total=len(spec.requirements),
                 errors=errors, warnings=len(issues)-errors, issues=issues, legacy=not require_template)

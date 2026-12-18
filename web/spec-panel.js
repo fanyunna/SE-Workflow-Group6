@@ -107,6 +107,53 @@ function renderSpecComparison(root, result, version, unsaved) {
   refresh();
 }
 
+function qualityChanges(before, after) {
+  function keys(r) {
+    return [
+      ...r.coverage.rows.filter(x=>!x.ids.length).map(x=>["QC-16",x.source]),
+      ...r.issues.map(i=>[i.rule_id,i.req_id,i.chapter,i.reason,i.original_text]),
+      ...r.risks.map(i=>[i.rule_id,i.level,i.reason,i.items.map(x=>[x.id,x.priority,x.text])])
+    ].map(k=>JSON.stringify(k));
+  }
+  // 保留同类问题的出现次数，忽略插入空行带来的行号偏移。
+  const remaining=new Map();
+  for (const key of keys(before)) remaining.set(key,(remaining.get(key)||0)+1);
+  let added=0;
+  for (const key of keys(after)) {
+    if (remaining.get(key)) remaining.set(key,remaining.get(key)-1);
+    else added++;
+  }
+  return {added, resolved:[...remaining.values()].reduce((a,b)=>a+b,0)};
+}
+
+function recheckFeedback(before, after) {
+  const time=esc(after.metadata.checked_at);
+  if (!before) return "首次检测完成 · "+time;
+  const {added,resolved}=qualityChanges(before,after);
+  const metrics=r=>[r.legacy?"免检":r.complete+"/9",r.total,r.change_summary.current.modules,
+    r.errors,r.warnings,r.comparison_available?r.risk_count:"未执行"];
+  const from=metrics(before), to=metrics(after);
+  const same=before.version===after.version && !added && !resolved && from.every((x,i)=>x===to[i]);
+  const message=same?"正文及检测结果均未发生变化":`新增 ${added} 项，解决 ${resolved} 项（含风险和待确认项）`;
+  const cards=["章节完整度","需求总数","功能模块","阻断问题","优化建议","风险提醒"].map((title,i)=>
+    `<div>${title}<br><b>${from[i]} → ${to[i]}</b></div>`).join("");
+  return `<b>重新检测完成</b> · ${time}　${message}${same?"":'<div class="qc-delta">'+cards+'</div>'}`;
+}
+
+function riskFeedback(r) {
+  const pending=r.coverage.pending?`<div>上游原话有 ${r.coverage.pending} 项关联待确认，请在质量报告第五部分核对。</div>`:"";
+  if (!r.comparison_available) return "变更风险检查未执行 · 暂无可比较的保存版本"+pending;
+  const list=r.risks.map(risk=>{
+    const counts=new Map();
+    risk.items.forEach(i=>counts.set(i.priority,(counts.get(i.priority)||0)+1));
+    const breakdown=Array.from(counts,([k,n])=>esc(k)+" "+n+" 条").join("，");
+    return `<div class="qc-risk" data-severity="${esc(risk.level)}"><b>${esc(risk.level)} · ${esc(risk.reason)}</b>
+      （${breakdown}） ${esc(risk.advice)}</div>`;
+  }).join("");
+  return `<span>比较基准 · ${esc(r.baseline.source)} · ${esc(r.baseline.version)}　变更风险 ${r.risk_count} 项（不阻断审批）</span>
+    <button data-risk-diff>查看变化详情</button>${list}${pending}`;
+}
+
 async function openCurrentSpec(exportMarkdown) {
   const text = $("#specText").value.trim();
   if (approvedRequirements?.text === text) {
@@ -152,10 +199,19 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       .spec-review [data-issues] {max-height:24vh;overflow:auto;display:grid;gap:4px;margin-bottom:10px}
       .spec-review textarea {width:100%;height:39vh;min-height:180px;font:14px/1.7 Consolas,monospace;color:#193347;background:white;padding:12px;resize:vertical}
       .spec-review [role=status] {color:#974328;white-space:pre-wrap}
+      .spec-review [data-feedback],.spec-review [data-risks] {font-size:13px;line-height:1.7;padding:8px 12px;margin-top:8px;border-radius:8px;background:#f1f6fa;overflow-wrap:anywhere}
+      .spec-review [data-risks] {max-height:19vh;overflow:auto}
+      .spec-review .qc-delta {display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:6px;margin-top:6px}
+      .spec-review .qc-delta div {background:white;padding:5px 10px;border-radius:6px}
+      .spec-review .qc-risk {margin-top:4px;padding:6px 10px;color:#815000;background:#fff5d7;border-left:3px solid #bf861d}
+      .spec-review .qc-risk[data-severity=高风险] {background:#fff0ec;color:#9a3321;border-color:#bb3926}
+      .spec-review .qc-risk[data-severity=中风险] {background:#ffefdf;color:#934918;border-color:#c85c11}
       @media(max-width:650px){.spec-review .review-grid {grid-template-columns:1fr}.spec-review nav {display:grid;grid-template-columns:repeat(3,1fr)}}
     </style>
     <header><strong>需求规格质量检查</strong><button data-editor aria-pressed="true">章节编辑</button>
     <button data-report aria-pressed="false">质量报告</button><button data-check>重新检测</button><button data-close>关闭</button></header>
+    <div data-feedback hidden aria-live="polite"></div>
+    <div data-risks hidden></div>
     <div data-report-view hidden>
       <div class="qr-tools">导出质量报告
         <button data-format="md">Markdown</button><button data-format="docx">Word</button>
@@ -234,7 +290,11 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     syncSelection();
     locate(Math.max(1, (line || start+1) - Math.max(0,start)));
   }
-  box.oninput = () => { collect(); el("[data-summary]").textContent = "正文已修改，请重新检测"; };
+  box.oninput = () => {
+    collect();
+    el("[data-feedback]").hidden=el("[data-risks]").hidden=true;
+    el("[data-summary]").textContent = "正文已修改，请重新检测";
+  };
   el("[data-full]").onclick = () => showChapter(null);
   let restoreIndex = null;
   el("[data-save]").onclick = async () => {
@@ -312,7 +372,24 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     setView(false);
     showChapter(report.chapters.find(c=>c.name===item.chapter),item.line);
   }
-  async function check(includeReport=false) {
+  el("[data-risks]").onclick=async e=>{
+    if (!e.target.closest("[data-risk-diff]") || !report?.baseline) return;
+    if (checkedText!==collect()) {status.textContent="正文已修改，请重新检测";return;}
+    const base=report.baseline, after=checkedText;
+    const view=document.createElement("dialog");
+    view.className="spec-review";
+    view.innerHTML='<style>'+specComparisonCSS+'</style><header><strong>变化详情</strong><button>返回</button></header><div class="version-body">正在对比…</div>';
+    dialog.append(view);
+    view.querySelector("button").onclick=()=>view.close();
+    view.onclose=()=>view.remove();
+    view.showModal();
+    const root=view.querySelector(".version-body");
+    try {
+      const result=await api("/api/spec/compare",{before:base.text,after});
+      if (view.open) renderSpecComparison(root,result,base.source+" · "+base.version,after!==saved);
+    } catch(err) {root.textContent=err.message;}
+  };
+  async function check(includeReport=false, manual=false) {
     const request = ++generation;
     const hasScratch = scratchVersions.at(-1)?.text === saved;
     el("[data-history]").hidden = !(session || projectId || hasScratch);
@@ -320,13 +397,27 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     status.textContent = "";
     try {
       const checked = text;
+      const context = session ? {id:session.id} : projectId ? {project_id:projectId} :
+        {saved_text:saved,previous_text:hasScratch?scratchVersions.at(-2)?.text:null};
       const data = await api("/api/spec/quality", {spec_text:checked,
+        ...context,include_baseline:true,
         project_name:session && session.project_id !== projectId ? "" : state.project?.name,
         include_report:includeReport, require_template:session ? !!session.state.template_required : true});
       if (request !== generation || !dialog.open) return false;
       if (checked !== collect()) {status.textContent="正文已变化，请重新检测";return false;}
+      if (!data.report?.change_summary || (includeReport && !data.report.formats))
+        throw new Error("质量报告服务版本过旧，请重启项目服务并刷新页面。");
+      const previous=report;
       checkedText = checked;
       report = data.report;
+      const feedback=el("[data-feedback]");
+      if (manual) {
+        feedback.innerHTML=recheckFeedback(previous,report);
+        feedback.hidden=false;
+        dialog.scrollTop=0;
+      } else if (previous?.version!==report.version) feedback.hidden=true;
+      el("[data-risks]").innerHTML=riskFeedback(report);
+      el("[data-risks]").hidden=false;
       if (includeReport) el(".quality-sheet").innerHTML = qualitySheet(report);
       el("[data-summary]").textContent = (report.legacy ? "旧格式兼容模式 · " : "") +
         "章节完整度 "+report.complete+"/9　需求 "+report.total+" 条　阻断 "+report.errors+" 项　建议 "+report.warnings+" 项";
@@ -340,7 +431,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       return true;
     } catch(e) { status.textContent = e.message; return false; }
   }
-  el("[data-check]").onclick = () => check(!el("[data-report-view]").hidden);
+  el("[data-check]").onclick = () => check(!el("[data-report-view]").hidden,true);
   el("[data-report]").onclick = async () => {
     if ((report?.formats && checkedText===collect()) || await check(true)) setView(true);
   };
@@ -451,7 +542,7 @@ const qualitySheetCSS = `
 .quality-sheet [data-tone=error] {color:#a13023;background:#fff0eb}
 .quality-sheet [data-tone=warning] {color:#89530c;background:#fff6d8}
 .quality-sheet [data-tone=ok] {color:#08694a;background:#e8f6ef}
-.quality-sheet .qr-cards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.quality-sheet .qr-cards {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
 .quality-sheet .qr-cards div {border:1px solid #d9e5eb;border-radius:10px;padding:12px}
 .quality-sheet .qr-cards b {display:block;font-size:20px}
 .quality-sheet table {width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 12px;font-size:13px}
@@ -477,17 +568,18 @@ const qualitySheetCSS = `
 
 function qualitySheet(report) {
   const doc = report.formats.document;
-  const tone = report.errors ? "error" : report.warnings ? "warning" : "ok";
+  const tone = report.errors ? "error" : report.warnings || report.risk_count || report.coverage.pending ? "warning" : "ok";
   function block(b) {
     if (b.text) return '<p>'+esc(b.text)+'</p>';
     if (b.cards) return '<div class="qr-cards">'+b.headers.map((label,i)=>
       '<div>'+esc(label)+'<b>'+esc(b.rows[0][i])+'</b></div>').join("")+'</div>';
-    const heading = b.chart ? '<h4>'+esc(b.headers[0])+'分布</h4>' : '';
+    const heading = b.chart ? '<h4>'+esc(b.headers[0])+'分布</h4>' :
+      b.heading ? '<h4>'+esc(b.heading)+'</h4>' : '';
     const head = b.headers.map(label=>'<th scope="col">'+esc(label)+'</th>').join("");
     const rows = b.rows.map((row,n)=>'<tr>'+row.map((v,j)=>{
       const percent = b.chart && j===2 && n<b.rows.length-1 ? parseFloat(v) : 0;
       const bar = percent ? '<i style="width:'+Math.min(100,percent)+'%"></i>' : '';
-      const color = j===4 && ({'通过':'ok','未通过':'error','建议优化':'warning'})[v];
+      const color = j===4 && ({'通过':'ok','未通过':'error','建议优化':'warning','存在变更风险':'warning','待确认':'warning'})[v];
       return '<td'+(color ? ' data-tone="'+color+'"' : '')+'>'+esc(v)+bar+'</td>';
     }).join("")+'</tr>').join("");
     const table = '<table class="'+(b.chart?'qr-chart':'')+'"><thead><tr>'+head+

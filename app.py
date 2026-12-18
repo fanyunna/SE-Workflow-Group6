@@ -1496,8 +1496,36 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/spec/quality":
                 try:
-                    report = spec_quality.inspect_spec(body.get("spec_text"), body.get("require_template", True),
-                                                       body.get("project_name"))
+                    from spec_risk import choose_baseline
+                    text = body.get("spec_text")
+                    upstream = []
+                    if body.get("id") or body.get("project_id"):
+                        if not self._local_request():
+                            return self._json({"ok": False, "error": "请从本机页面检查历史版本"}, 403)
+                        if body.get("id"):
+                            owner = _read_session_for_sandbox(body["id"])
+                            state = owner["state"]
+                            saved = state.get("draft")
+                            upstream = [state.get("idea")]
+                            for key in ("answers", "user_decisions"):
+                                upstream.extend(a.get("answer") for a in state.get(key) or [] if isinstance(a, dict))
+                        else:
+                            pid = _project_id(body["project_id"])
+                            owner = _read_project(pid)
+                            upstream = _user_words(pid)
+                            saved = (owner.get("entry") or {}).get("spec_text")
+                        versions = owner.get("spec_versions", [])
+                    else:
+                        saved = body.get("saved_text")
+                        previous = body.get("previous_text")
+                        versions = [{"text": previous}] if isinstance(previous, str) else []
+                    baseline = choose_baseline(text, saved, versions)
+                    if baseline and not (body.get("id") or body.get("project_id")):
+                        baseline["source"] = "本页保存稿" if baseline["text"] == saved else "本页上一版本"
+                    report = spec_quality.inspect_spec(text, body.get("require_template", True),
+                                                       body.get("project_name"), baseline=baseline, upstream=upstream)
+                    if baseline and body.get("include_baseline"):
+                        report["baseline"]["text"] = baseline["text"]
                     if body.get("include_report"):
                         import spec_report
                         report["formats"] = spec_report.formats(report)
