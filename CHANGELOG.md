@@ -3,6 +3,21 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-18 · 需求规格 V2.1.1 · 修复全文显示
+
+- 修复点击「全文」只剩标题、底部仍显示章节名的问题。原逻辑将没有章节名的行当成切片起点，随后读取空对象导致异常。现在先合并当前编辑，再显示完整正文并回到顶部。
+- 修改 web/spec-panel.js，增加全文和当前章节的选中状态，重新检测后保持高亮。修改 tests/test_spec_quality.py，增加真实前端事件处理器的切换回归测试。
+- 验收：967 项测试全部通过。独立 Edge 测试会话中，从第一、第五、第九章连续两次点击全文，全文与原稿一致。第五章未保存的修改在切换后保留，检查、保存、版本对比与恢复、Markdown 和 Word 下载及打印预览通过。
+- 建议提交 `fix(spec): 修复全文模式内容截断及章节切换状态异常`。
+
+## 2026-12-18 · 需求规格 V2.1 · 质量检查报告
+
+- 解决零问题时只导出标题和统计行的问题。报告始终展示质量概览、九章状态、需求统计、十条规则、问题详情与综合结论。旧会话标明未执行的检查，审批判定保持不变。
+- 章节编辑与质量报告分开显示。点击问题定位原文，编辑后重新检测。预览、Markdown、Word、打印与另存 PDF 共用一份带时间和正文版本标识的检查结果。
+- 新增 spec_report.py。修改 spec_quality.py、spec_document.py、web/spec-panel.js、tests/test_spec_quality.py。共享 app.py 仅扩展 /api/spec/quality，按需返回报告导出内容。
+- 验收：原有 959 项加 7 项报告测试，966 项全部通过。Edge 验证零问题、阻断、仅建议、点击定位、重新检查和移动端宽度。校对下载的 Markdown、Word 与打印页的版本标识，36 条零问题样例生成 3 页 PDF。Word 已检查 XML 并用 python-docx 重读，未用桌面 Word 逐页检查。
+- 建议提交 `feat(spec): 升级需求规格质量检查报告，支持统计分析、规则明细、在线预览与多格式导出`。
+
 ## 2026-12-18（第十四条）· 运行环境口径收紧：明确要求 Python 3.10+，3.8/3.9 不再声称支持
 
 - **起因**：Python 3.9 下跑全量是 7 failures + 10 errors，其中一批是 `TypeError: write_text() got an unexpected keyword argument 'newline'`（`Path.write_text(newline=)` 是 3.10 才加的参数，出现在 `local_product/scaffolds/local-web` 的 `scaffold.py` 与 `app.py` 的会话写入里）。代码里一直有「本机服务解释器是 3.8」的兼容注释，等于默许在 3.8/3.9 上跑，但实际跑不完交付。结论：**不修 3.8/3.9 兼容，改为不支持**——门槛写清楚，比半支持更诚实。
@@ -13,7 +28,7 @@
 - **验收**：`python -m py_compile app.py local_workspace.py` 通过；全量 `python -X utf8 -m unittest discover -s tests`（`SE_WORKFLOW_OFFLINE=1`）**1111 条 / 0 失败 / 80.7s**；Python 3.9.13 启动实测拒绝并 exit 2。
 - **未做（等 PR 之后）**：browser 检查（Playwright Chromium 314MB 首次下载未完成）、清单命令 browser 无通过记录、R-011「微信公众号服务通知推送」无实现——三条都不影响 CI 与本次 PR。
 
-
+## 2026-12-18（第十三条）· CI 只在 runner 上红的那几条：8.3 短名把同一个目录判成两个
 
 - **起因**：`hw2-orchestration` 推上去后 GitHub Actions（`windows-latest` × Python 3.10/3.13）稳定红 4 条（`test_project_rebind` 3 条 + `test_workflow_sessions.test_delete_project_archives_platform_data_and_preserves_workspace`），本地同一份代码全绿。本地复现办法：用目录联接造 `temp_link → real_temp`，再把 `TEMP/TMP/HOME/USERPROFILE` 指过去，等价于 runner 的 `C:\Users\RUNNER~1\AppData\Local\Temp`。复现后 traceback 显示两边只差 `temp_link` 与 `real_temp`。
 - **根因**：`local_workspace.directory()` 返回 `Path(...).resolve()` 之后的**真实**路径，`/api/projects`、`/api/project/workspace`（首绑与换绑）都把它原样写进 `project.json`；而测试断言的是**用户传进来的那个字符串**。runner 的临时目录是 8.3 短名，`resolve()` 会展开成 `runneradmin`，于是存档路径、请求路径、断言路径三个字符串互不相等 → 必红。同一根因的另一半：换绑接口判「目录没变」用的是 `os.path.abspath()`（不展开短名/联接），只改写法也会被判成换绑。
@@ -21,7 +36,7 @@
 - **验收**：模拟 CI 环境（junction + 临时 TEMP/HOME）`python -X utf8 -m unittest discover -s tests` → **1111 条 / 0 失败 / 63.7s**（修前同环境 4 条失败）；本机正常环境 **1111 条 / 0 失败 / 62.5s**。本轮代码只动 `app.py`（+29 −5），不动任何测试文件——问题在产品，改测试等于放松验收。
 - **前两轮同源修复（已提交）**：`394289f` workflow 装 `pytest/behave/selenium` 并把失败用例清单回放到日志尾部（原先只有「缺依赖」提示，看不出哪条红）；`e672c29` `_bound_root()` 先 `resolve()` 再比，否则兜底校验自己就把合法目录判成「工作区路径已指向其他目录」。
 
-
+## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据
 
 - **起因**：`git merge main` 后用真实会话核对，发现四处「界面说一套、磁盘是另一套」。① `POST /api/project/external-suite` 只把 `external_suite` 字符串写进 project/session，**从不调 `stage_external_suite()`**——会话里写着 `ordering-contract`，工作区里只有旧的 `exam/`，审查按「卷子不存在」判失败，而界面显示「已挂载」。② `_external_suite_status()` 只要有 target 就报 `attached`，不校验目录是否真在。③ 挂卷按钮绕过 `_check_external_suite()`（拒 `tests/`、拒 local-web）两条硬校验，要等审查轮才炸。④ 规格第 8 章已改结构化验收表，但 `start()` 的 SPEC-AC 仍读被 `render_line()` 拍平的 `spec["acceptance"]`，「验证方式/优先级」两列丢失。
 - **挂卷接口改成真搬**：`app.py` 里先 `validate_external_suite()`（无效直接 400 且不写 project），再 `stage_external_suite(..., replace=True)` 落盘，旧目录名与新名不同则 `shutil.rmtree` 并回传 `removed_previous`；`external_baseline` 置空、`external_notes` 保留末 10 条；成功之后才 `_save_project()`。`stage_external_suite()` 新增 `replace` 参数（默认 False，不破坏开会话时的既有语义）。

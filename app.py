@@ -1494,7 +1494,11 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == "/api/spec/quality":
                 try:
-                    report = spec_quality.inspect_spec(body.get("spec_text"), body.get("require_template", True))
+                    report = spec_quality.inspect_spec(body.get("spec_text"), body.get("require_template", True),
+                                                       body.get("project_name"))
+                    if body.get("include_report"):
+                        import spec_report
+                        report["formats"] = spec_report.formats(report)
                     return self._json({"ok": True, "report": report})
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)

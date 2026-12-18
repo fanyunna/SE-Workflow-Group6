@@ -31,6 +31,12 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   dialog.className = "spec-review";
   dialog.innerHTML = `
     <style>
+      ${qualitySheetCSS}
+      .spec-review [hidden] {display:none!important}
+      .spec-review header {min-height:0;height:auto;box-shadow:none;padding-bottom:12px}
+      .spec-review header button[aria-pressed] {transition:none;background:white;color:#244759}
+      .spec-review header button[aria-pressed=true] {background:#155b60;color:white;border-color:#155b60}
+      .spec-review .qr-tools {display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;position:sticky;top:0;background:white;z-index:2}
       .spec-review {width:min(1080px,96vw);padding:22px;border:1px solid #c6d4dd;border-radius:16px;color:#193347;background:white;margin:auto;max-height:92vh}
       .spec-review::backdrop {background:#0e223866}
       .spec-review header,.spec-review footer {display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:none;padding:0;position:static}
@@ -42,12 +48,22 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       .spec-review button[data-level=error] {color:#9b3020;background:#fff1ec}
       .spec-review button[data-level=warning] {color:#805114;background:#fff7df}
       .spec-review button:hover {border-color:#348497}
+      .spec-review nav button[aria-pressed=true] {border-color:#155b60;box-shadow:inset 4px 0 #155b60;font-weight:700}
+      .spec-review nav button[data-level=ok][aria-pressed=true],.spec-review [data-full][aria-pressed=true] {background:#155b60;color:white}
       .spec-review [data-issues] {max-height:24vh;overflow:auto;display:grid;gap:4px;margin-bottom:10px}
       .spec-review textarea {width:100%;height:39vh;min-height:180px;font:14px/1.7 Consolas,monospace;color:#193347;background:white;padding:12px;resize:vertical}
       .spec-review [role=status] {color:#974328;white-space:pre-wrap}
       @media(max-width:650px){.spec-review .review-grid {grid-template-columns:1fr}.spec-review nav {display:grid;grid-template-columns:repeat(3,1fr)}}
     </style>
-    <header><strong>需求规格质量报告</strong><button data-check>重新检测</button><button data-report>导出报告</button><button data-close>关闭</button></header>
+    <header><strong>需求规格质量检查</strong><button data-editor aria-pressed="true">章节编辑</button>
+    <button data-report aria-pressed="false">质量报告</button><button data-check>重新检测</button><button data-close>关闭</button></header>
+    <div data-report-view hidden>
+      <div class="qr-tools">导出质量报告
+        <button data-format="md">Markdown</button><button data-format="docx">Word</button>
+        <button data-format="print">打印 / PDF</button><button data-return>返回编辑</button>
+      </div>
+      <article class="quality-sheet"></article>
+    </div>
     <div data-summary>正在检查…</div>
     <div class="review-grid"><nav aria-label="章节目录"></nav><div>
       <div data-issues></div><textarea aria-label="规格正文" readonly></textarea>
@@ -63,7 +79,15 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   footer.innerHTML = '<button data-full>全文</button><button class="primary" data-save>保存修改</button><span class="hint" data-mode></span>';
   let range = null, saved = text, saving = false;
   box.readOnly = false;
-  if (!projectId && !session) el("[data-mode]").textContent="未关联项目，仅保留在本页";
+  if (!projectId && !session) footer.insertAdjacentHTML("beforeend",'<span class="hint">未关联项目，仅保留在本页</span>');
+  function syncSelection() {
+    el("[data-mode]").textContent = range ? "编辑 · "+range.name : "编辑 · 全文";
+    el("[data-full]").setAttribute("aria-pressed", String(!range));
+    el("nav").querySelectorAll("button").forEach((button,i) => {
+      button.setAttribute("aria-pressed", String(range?.name === report.chapters[i].name));
+    });
+  }
+  syncSelection();
   function collect() {
     if (range) text = range.prefix + box.value + range.suffix;
     else text = box.value;
@@ -75,10 +99,24 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   dialog.oncancel = e => { if(saving || (dirty() && !confirm("放弃未保存的修改？"))) e.preventDefault(); };
   function showChapter(c, line) {
     collect();
+    // 全文没有章节名。非标题行也没有名称，不能用 undefined 查找切片起点。
+    if (!c) {
+      range = null;
+      box.value = text;
+      syncSelection();
+      if (line) locate(line);
+      else {
+        box.focus();
+        box.setSelectionRange(0, 0);
+        box.scrollTop = 0;
+        box.scrollLeft = 0;
+      }
+      return;
+    }
     const lines = text.split("\n");
     const headings = lines.map(s => s.match(/^##\s+(?:[\d.、．]+\s+)?(.+?)\s*$/)?.[1]);
-    let start = headings.indexOf(c?.name);
-    if (c && start === -1 && !report.legacy) {
+    let start = headings.indexOf(c.name);
+    if (start === -1 && !report.legacy) {
       const later = report.chapters.slice(report.chapters.indexOf(c)+1).map(x=>x.name);
       start = headings.findIndex(h => later.includes(h));
       if (start < 0) start = lines.length;
@@ -90,11 +128,11 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     if (start >= 0) {
       let end = lines.findIndex((s,i) => i>start && /^#{1,2}\s/.test(s));
       if (end < 0) end = lines.length;
-      range = {prefix:start ? lines.slice(0,start).join("\n")+"\n" : "",
+      range = {name:c.name, prefix:start ? lines.slice(0,start).join("\n")+"\n" : "",
         suffix:end < lines.length ? "\n"+lines.slice(end).join("\n") : ""};
       box.value = lines.slice(start,end).join("\n");
     } else box.value = text;
-    el("[data-mode]").textContent = range ? "编辑 · "+c.name : "编辑 · 全文";
+    syncSelection();
     locate(Math.max(1, (line || start+1) - Math.max(0,start)));
   }
   box.oninput = () => { collect(); el("[data-summary]").textContent = "正文已修改，请重新检测"; };
@@ -157,38 +195,74 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   }
   const detail = i => [i.level === "error" ? "✕ 阻断" : "△ 建议", i.chapter, i.req_id,
     i.line && "第"+i.line+"行", i.reason, i.advice].filter(Boolean).join(" · ");
-  async function check() {
+  let checkedText = null, generation = 0;
+  function setView(preview) {
+    status.textContent = "";
+    el("[data-report-view]").hidden = !preview;
+    el("[data-summary]").hidden = el(".review-grid").hidden = footer.hidden = preview;
+    el("[data-report]").setAttribute("aria-pressed",String(preview));
+    el("[data-editor]").setAttribute("aria-pressed",String(!preview));
+    dialog.scrollTop = 0;
+  }
+  function jump(index) {
+    if (collect() !== checkedText) {
+      status.textContent = "正文已修改，请重新检测后定位。";
+      return;
+    }
+    const item = report.issues[index];
+    setView(false);
+    showChapter(report.chapters.find(c=>c.name===item.chapter),item.line);
+  }
+  async function check(includeReport=false) {
+    const request = ++generation;
     const hasScratch = scratchVersions.at(-1)?.text === saved;
     el("[data-history]").hidden = !(session || projectId || hasScratch);
     collect();
     status.textContent = "";
     try {
       const checked = text;
-      const data = await api("/api/spec/quality", {spec_text:checked, require_template:session ? !!session.state.template_required : true});
+      const data = await api("/api/spec/quality", {spec_text:checked,
+        project_name:session && session.project_id !== projectId ? "" : state.project?.name,
+        include_report:includeReport, require_template:session ? !!session.state.template_required : true});
+      if (request !== generation || !dialog.open) return false;
       if (checked !== collect()) {status.textContent="正文已变化，请重新检测";return false;}
+      checkedText = checked;
       report = data.report;
+      if (includeReport) el(".quality-sheet").innerHTML = qualitySheet(report);
       el("[data-summary]").textContent = (report.legacy ? "旧格式兼容模式 · " : "") +
         "章节完整度 "+report.complete+"/9　需求 "+report.total+" 条　阻断 "+report.errors+" 项　建议 "+report.warnings+" 项";
       const labels = {ok:"✓ 正常", warning:"△ 建议", error:"✕ 错误", legacy:"— 旧版"};
       el("nav").innerHTML = report.chapters.map((c,i) => '<button data-level="'+c.status+'">'+
         (i+1)+'. '+esc(c.name)+'　'+labels[c.status]+'</button>').join("");
       el("nav").querySelectorAll("button").forEach((b,i) => b.onclick = () => showChapter(report.chapters[i]));
+      syncSelection();
       el("[data-issues]").innerHTML = report.issues.map(i => '<button data-level="'+i.level+'">'+esc(detail(i))+'</button>').join("");
-      el("[data-issues]").querySelectorAll("button").forEach((b,i) => b.onclick = () => { const item=report.issues[i]; showChapter(report.chapters.find(c=>c.name===item.chapter),item.line); });
+      el("[data-issues]").querySelectorAll("button").forEach((b,i) => b.onclick = () => jump(i));
       return true;
     } catch(e) { status.textContent = e.message; return false; }
   }
-  el("[data-check]").onclick = check;
+  el("[data-check]").onclick = () => check(!el("[data-report-view]").hidden);
   el("[data-report]").onclick = async () => {
-    if (!await check()) return;
-    if (report) downloadTextFile("需求规格质量报告.md", "# 需求规格质量报告\n\n"+el("[data-summary]").textContent+
-      "\n\n"+report.issues.map(i => "- "+detail(i)).join("\n"));
+    if ((report?.formats && checkedText===collect()) || await check(true)) setView(true);
   };
+  el("[data-editor]").onclick = el("[data-return]").onclick = () => setView(false);
+  el(".quality-sheet").onclick = e => {
+    const button=e.target.closest("[data-jump]");
+    if (button) jump(Number(button.dataset.jump));
+  };
+  dialog.querySelectorAll("[data-format]").forEach(b => b.onclick = () => {
+    if (checkedText!==collect() || !report?.formats) {
+      status.textContent="正文已变化，请重新检测后导出。";
+      return;
+    }
+    try { exportQualityReport(report,b.dataset.format); }
+    catch(e) { status.textContent=e.message; }
+  });
   el("[data-close]").onclick = () => { if (!saving && (!dirty() || confirm("放弃未保存的修改？"))) dialog.close(); };
   dialog.onclose = () => {window.removeEventListener("beforeunload",leave);dialog.remove();};
   footer.insertAdjacentHTML("beforeend", `
     <button data-history hidden>版本记录</button>
-    <button data-file="md">Markdown</button><button data-file="docx">Word</button>
+    <span class="hint">导出规格正文</span><button data-file="md">Markdown</button><button data-file="docx">Word</button>
     <button data-file="print">打印 / PDF</button>`);
   el("[data-history]").onclick = async () => {
     try {
@@ -221,7 +295,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
         box.value=chosen();
         history.close();
         await el("[data-save]").onclick();
-        if (dialog.open) {box.value=text=saved;range=null;}
+        if (dialog.open) {box.value=text=saved;range=null;syncSelection();}
       };
       history.querySelector("[data-back]").onclick=()=>history.close();
       history.onclose=()=>history.remove();
@@ -252,6 +326,87 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     } catch(e) { status.textContent=e.message; }
   });
   await check();
+}
+
+// 报告预览与打印共用结构，动态内容只按文本插入。
+const qualitySheetCSS = `
+.quality-sheet {color:#213d50;font:14px/1.6 "Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+.quality-sheet h2 {font-size:20px;margin:18px 0 8px}
+.quality-sheet h3 {font-size:16px;margin:24px 0 10px;border-left:4px solid #257479;padding-left:10px}
+.quality-sheet h4 {font-size:14px;margin:14px 0 6px}
+.quality-sheet .qr-meta {display:flex;gap:6px 24px;flex-wrap:wrap;color:#496273}
+.quality-sheet .qr-result {border-radius:6px;background:#e8f6ef;color:#106749;font-weight:bold;padding:10px 14px;margin-top:10px}
+.quality-sheet [data-tone=error] {color:#a13023;background:#fff0eb}
+.quality-sheet [data-tone=warning] {color:#89530c;background:#fff6d8}
+.quality-sheet [data-tone=ok] {color:#08694a;background:#e8f6ef}
+.quality-sheet .qr-cards {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.quality-sheet .qr-cards div {border:1px solid #d9e5eb;border-radius:10px;padding:12px}
+.quality-sheet .qr-cards b {display:block;font-size:20px}
+.quality-sheet table {width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 12px;font-size:13px}
+.quality-sheet th,.quality-sheet td {border:1px solid #d8e3e9;padding:7px 10px;white-space:normal;text-align:left;position:static;overflow-wrap:anywhere;color:inherit}
+.quality-sheet th {background:#edf4f7;font-weight:600}
+.quality-sheet tr:nth-child(even) {background:#f8fbfc}
+.quality-sheet .qr-chart td:not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
+.quality-sheet .qr-chart i {display:block;height:5px;background:#258386;border-radius:4px;margin-top:4px}
+.quality-sheet .qr-issue {border-radius:8px;padding:8px 12px;margin:12px 0}
+.quality-sheet .qr-issue h4 {margin:0 0 8px}
+.quality-sheet .qr-issue table {background:white;color:#213d50}
+.quality-sheet .qr-issue th:first-child {width:24%}
+.quality-sheet .qr-issue button {margin-left:12px}
+@media(max-width:650px){.quality-sheet .qr-cards{grid-template-columns:1fr 1fr}.quality-sheet td,.quality-sheet th{padding:5px 3px;font-size:12px}}
+@media print {
+  @page {size:A4;margin:17mm;@bottom-center{content:counter(page)}}
+  .quality-sheet {print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .quality-sheet button {display:none}
+  .quality-sheet h2,.quality-sheet h3,.quality-sheet h4 {break-after:avoid}
+  .quality-sheet tr,.quality-sheet .qr-issue,.qr-cards {break-inside:avoid}
+  .quality-sheet thead {display:table-header-group}
+}`;
+
+function qualitySheet(report) {
+  const doc = report.formats.document;
+  const tone = report.errors ? "error" : report.warnings ? "warning" : "ok";
+  function block(b) {
+    if (b.text) return '<p>'+esc(b.text)+'</p>';
+    if (b.cards) return '<div class="qr-cards">'+b.headers.map((label,i)=>
+      '<div>'+esc(label)+'<b>'+esc(b.rows[0][i])+'</b></div>').join("")+'</div>';
+    const heading = b.chart ? '<h4>'+esc(b.headers[0])+'分布</h4>' : '';
+    const head = b.headers.map(label=>'<th scope="col">'+esc(label)+'</th>').join("");
+    const rows = b.rows.map((row,n)=>'<tr>'+row.map((v,j)=>{
+      const percent = b.chart && j===2 && n<b.rows.length-1 ? parseFloat(v) : 0;
+      const bar = percent ? '<i style="width:'+Math.min(100,percent)+'%"></i>' : '';
+      const color = j===4 && ({'通过':'ok','未通过':'error','建议优化':'warning'})[v];
+      return '<td'+(color ? ' data-tone="'+color+'"' : '')+'>'+esc(v)+bar+'</td>';
+    }).join("")+'</tr>').join("");
+    const table = '<table class="'+(b.chart?'qr-chart':'')+'"><thead><tr>'+head+
+      '</tr></thead><tbody>'+rows+'</tbody></table>';
+    if (b.issue===undefined) return heading+table;
+    return '<div class="qr-issue" data-tone="'+esc(b.level)+'"><h4>'+esc(b.heading)+
+      '<button data-jump="'+b.issue+'">定位原文</button></h4>'+table+'</div>';
+  }
+  return '<h2>'+esc(doc.title)+'</h2><div class="qr-meta">'+doc.info.slice(0,-1).map(([k,v])=>
+    '<span>'+esc(k)+'　'+esc(v)+'</span>').join("")+'</div><div class="qr-result" data-tone="'+tone+'">'+
+    esc(report.conclusion)+'</div>'+doc.sections.map(([title,blocks])=>'<h3>'+esc(title)+'</h3>'+
+    blocks.map(block).join("")).join("");
+}
+
+function exportQualityReport(report, format) {
+  const name = "需求规格质量报告_"+mdSafeName(report.metadata.project_name.slice(0,45),"spec")+"_"+report.version;
+  if (format==="md") return downloadTextFile(name+".md",report.formats.markdown);
+  if (format==="docx") {
+    const bytes=Uint8Array.from(atob(report.formats.docx), c=>c.charCodeAt(0));
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}));
+    link.download=name+".docx";link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    return;
+  }
+  const win=window.open("","_blank");
+  if(!win) throw new Error("请允许本页打开打印窗口");
+  win.document.write('<!doctype html><meta charset="utf-8"><title>'+esc(name)+'</title><style>'+
+    qualitySheetCSS+'</style><main class="quality-sheet">'+qualitySheet(report)+'</main>');
+  win.document.close();
+  win.focus();win.print();
 }
 
 function printSpecDocument(text, version) {

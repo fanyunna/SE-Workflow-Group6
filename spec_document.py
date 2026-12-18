@@ -57,6 +57,10 @@ def word_document(text, version):
             body.append(paragraph(line[4:], "Heading2"))
         elif line.strip():
             body.append(paragraph(line))
+    return package_document(body)
+
+
+def package_document(body):
     document = f'''<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{"".join(body)}
       <w:sectPr><w:footerReference w:type="default" r:id="f"/>
       <w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:bottom="1440"
