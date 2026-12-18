@@ -376,6 +376,46 @@ def _auto_external_suite(project: dict, spec_text: str, project_dir):
         return "", ""
 
 
+def _external_suite_status(session: dict, state: dict) -> dict:
+    """没挂卷子时，说清是哪一种没挂。
+
+    以前外部卷子为空，前端只显示一行「未知 / N 条验收条件」，人看不出
+    是"这个项目本来就没有卷子"、"有卷子但目录被移走"、还是"这份规格从没登记过"，
+    于是自然要问：卷子的意义何在？三种情况的处置完全不同，必须分开说。
+    """
+    target = str(state.get("external_suite") or "").strip()
+    if target:
+        return {"state": "attached", "target": target,
+                "hint": "外部卷子已挂载：%s（判分只看卷子退出码）" % target}
+    pid = str(session.get("project_id") or "")
+    project_dir = Path(_project_dir(pid)) if pid else None
+    if project_dir is None or not (project_dir / "project.json").is_file():
+        return {"state": "none", "hint": "本项目没有外部卷子；审查按「无卷子」判，不会拿猜出来的卷子盖章"}
+    try:
+        adapters = Path(__file__).resolve().parent / "benchmarks" / "adapters"
+        if str(adapters) not in sys.path:
+            sys.path.insert(0, str(adapters))
+        import attach_suite
+        project = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
+        fingerprint = attach_suite.spec_fingerprint(project, project_dir=project_dir)
+        if not fingerprint:
+            return {"state": "no_spec",
+                    "hint": "取不到规格正文，算不出规格指纹，所以没法自动挂卷子"}
+        entry = (attach_suite.load_index().get("specs") or {}).get(fingerprint) or {}
+        if not entry:
+            return {"state": "unregistered", "fingerprint": fingerprint,
+                    "hint": "这份规格还没登记过卷子（指纹 %s）；给项目指定一份独立测试目录并登记后，"
+                            "同规格的项目以后会自动挂上" % fingerprint}
+        source = str(entry.get("suite_source") or "").strip()
+        if not source or not (attach_suite.REPO / source).exists():
+            return {"state": "broken", "fingerprint": fingerprint,
+                    "hint": "登记表里有这份规格，但卷子目录不见了：%s" % (source or "（空）")}
+        return {"state": "registered", "fingerprint": fingerprint,
+                "hint": "已登记卷子 %s，重新进入编排时会自动挂上" % source}
+    except Exception as exc:  # 卷子状态不该把会话视图带崩
+        return {"state": "unknown", "hint": "无法判断卷子状态：%s" % str(exc)[:120]}
+
+
 def apply_decision_answer(entry: dict, index: str, answer: str):
     """把用户对待定决策点的答复写进讨论与规格（原地改 entry）。
 
@@ -666,6 +706,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/project/common-dirs":
                 # 新建任务时的一键填入目录，避免每次都从系统弹窗的桌面开始翻。
                 return self._json({"ok": True, "dirs": local_workspace.common_directories()})
+            if path == "/api/external-suites":
+                # 列出题库里可挂的卷子：界面直接列出来点选，不让人手打路径。
+                # 卷子仍然来自独立目录（不是平台按规格生成），这里只负责「有哪些可选」。
+                pid = (query.get("project_id") or [""])[0]
+                project = _read_project(pid) if pid else {}
+                adapters = Path(__file__).resolve().parent / "benchmarks" / "adapters"
+                if str(adapters) not in sys.path:
+                    sys.path.insert(0, str(adapters))
+                import attach_suite
+                return self._json({
+                    "ok": True,
+                    "suites": attach_suite.discover_suites(),
+                    "current": {"source": (project or {}).get("external_suite_source") or "",
+                                "target": (project or {}).get("external_suite") or ""},
+                })
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -989,17 +1044,84 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/project/workspace":
                 with _WORKSPACE_LOCK:
                     project = _read_project(body.get("project_id"))
-                    if project.get("workspace_path"):
-                        raise ValueError("任务已经绑定工作区")
                     root = _register_workspace(body, project["id"])
                     if project.get("release_profile") == local_profiles.LOCAL_WEB:
                         _require_local_workspace(local_profiles.get_profile(local_profiles.LOCAL_WEB), root)
+                    bound = str(project.get("workspace_path") or "")
+                    if bound:
+                        # 已绑定 = 换绑。工作区选错了（绑到杂项目录、目录太大、换机器）本来就得能改，
+                        # 否则只能去改 project.json。
+                        # 旧工作区里属于本任务的产物要跟着走：只搬登记过的（baseline 里的已交付文件
+                        # + 规格落盘），不搬用户自己的东西；目标已存在同名文件一律不覆盖。
+                        if os.path.normcase(os.path.abspath(bound)) == os.path.normcase(str(root)):
+                            return self._json({"ok": True, "project": _project_view(project), "unchanged": True})
+                        carried = _carry_artifacts(Path(bound), root,
+                                                   list(project.get("baseline") or {}) + [local_workspace.SPEC_PATH])
+                        project["workspace_path"] = str(root)
+                        # baseline 重建为新目录里实际存在的那些文件，否则之后每次交付都会误判「文件被外部改过」
+                        project["baseline"] = carried["baseline"]
+                        project["workspace_previous"] = bound
+                        project["workspace_rebound_at"] = _now()
+                        project["updated_at"] = _now()
+                        _save_project(project)
+                        return self._json({"ok": True, "project": _project_view(project),
+                                           "rebound": True, "previous": bound,
+                                           "moved": carried["moved"], "skipped": carried["skipped"],
+                                           "conflicts": carried["conflicts"]})
                     previous = Path(_project_dir(project["id"])) / "files"
                     files = [file.name for file in previous.iterdir() if file.is_file()] if previous.is_dir() else []
                     local_workspace.publish(root, previous, {}, files)
                     project.update(workspace_path=str(root), updated_at=_now())
                     _save_project(project)
                 return self._json({"ok": True, "project": _project_view(project)})
+
+            if path == "/api/project/external-suite":
+                # 给项目挂外部卷子：指定一份独立测试目录，可顺手登记到指纹索引。
+                # 登记之后，同规格的项目再进来就自动挂上了（人认一次，之后自动）。
+                project = _read_project(body.get("project_id"))
+                pid = project["id"]
+                project_dir = Path(_project_dir(pid))
+                adapters = Path(__file__).resolve().parent / "benchmarks" / "adapters"
+                if str(adapters) not in sys.path:
+                    sys.path.insert(0, str(adapters))
+                import attach_suite
+                source = str(body.get("suite_source") or "").replace("\\", "/").strip().strip("/")
+                if source:
+                    repo = Path(__file__).resolve().parent
+                    src = Path(source)
+                    if not src.is_absolute():
+                        src = repo / source
+                    if not src.is_dir():
+                        return self._json({"ok": False, "error": "卷子目录不存在：%s" % source}, 400)
+                    if not any(item.is_file() for item in src.rglob("*")):
+                        return self._json({"ok": False, "error": "卷子目录里没有任何文件：%s" % source}, 400)
+                    target = str(body.get("suite_target") or "").strip()
+                    if not target:
+                        # 填 .../<任务名>/tests 时用任务名当卷子名，避免界面上显示成「已挂上 tests」
+                        target = src.parent.name if src.name in ("tests", "test") else src.name
+                    project["external_suite_source"] = source
+                    project["external_suite"] = target
+                    project["updated_at"] = _now()
+                    _save_project(project)
+                fingerprint = attach_suite.spec_fingerprint(project, project_dir=str(project_dir))
+                result = {"ok": True, "spec_fingerprint": fingerprint,
+                          "suite_source": project.get("external_suite_source") or "",
+                          "suite_target": project.get("external_suite") or ""}
+                if body.get("register"):
+                    result["register"] = attach_suite.register(project, project_dir=str(project_dir))
+                applied = project.get("external_suite") if project.get("external_suite_source") else ""
+                result["external_suite_status"] = _external_suite_status(
+                    {"project_id": pid}, {"external_suite": applied})
+                # 已经开着的编排会话也顺手接上，否则用户得等下一轮才生效。
+                sid = str(body.get("session_id") or "").strip()
+                if sid and applied:
+                    with _session_lock(sid):
+                        session = _read_session_for_sandbox(sid)
+                        if session.get("project_id") == pid:
+                            session.setdefault("state", {})["external_suite"] = applied
+                            _write_json(str(_session_path(sid) / "state.json"), session)
+                            result["session_applied"] = sid
+                return self._json(result)
 
             if path == "/api/project/delete":
                 pid = _project_id(body.get("project_id"))
@@ -1773,9 +1895,19 @@ def _session_view(session):
             # 前端用可滚动容器承载，长度问题交给展示层解决，不在这里丢信息。
             state["soft_issue_count"] = len(state["soft_issues"])
             state["soft_issues"] = list(state["soft_issues"])
+        # 没配外部卷子的会话，历史里可能还留着旧版本写下的「覆盖不足」记录
+        # （旧代码不管有没有卷子都追加一条，`_coverage_verdict(None)` 还给 ok=False）。
+        # 那行字会一直挂在卡片下面，让人以为「卷子覆盖不足所以被阻断」，
+        # 其实这个项目根本没用卷子 —— 这是它把返工拖到批次上限的直接原因。
+        # 判据用记录本身的形状：没跑过卷子的记录一定是 collected=-1 且 ok=False；
+        # 真跑通但数不出用例数的是 collected=-1 且 ok=True，那种要照常显示。
+        # 卷子状态（为什么有/没有卷子）单独给一条，前端据此决定怎么说话。
+        state["external_suite_status"] = _external_suite_status(session, state)
         for round_info in reversed(session["state"].get("history") or []):
             coverage = next((entry for entry in round_info.get("evidence") or []
-                             if entry.get("kind") == "external_coverage"), None)
+                             if entry.get("kind") == "external_coverage"
+                             and not (entry.get("collected") == -1 and entry.get("ok") is False)),
+                            None)
             if coverage:
                 state["external_coverage"] = {
                     "ok": coverage.get("ok"), "collected": coverage.get("collected"),
@@ -2333,6 +2465,14 @@ def _workflow_session(body):
             # 用户发现写歪了、漏了、多了，直接改正文，而不是回到最前面重新生成。
             if session["kind"] != "requirements":
                 raise ValueError("仅需求会话支持修改需求规格")
+            # 乐观锁：前端带着它看到的 revision 来改。中间被推进过（比如上一轮请求
+            # 刚返回、草稿被重算）就不能闷头写回去，否则用户刚改的字被无声覆盖。
+            try:
+                sent_revision = int(body.get("revision")) if body.get("revision") is not None else None
+            except (TypeError, ValueError):
+                sent_revision = None
+            if sent_revision is not None and sent_revision != session["revision"]:
+                raise ValueError("会话已被推进（第 %d 版），请刷新后再改规格，避免覆盖新内容" % session["revision"])
             old_draft = str(state.get("draft") or "")
             result = requirements_workflow.apply_spec_edit(state, body.get("draft"))
             if body.get("token"):
@@ -2524,6 +2664,39 @@ def _register_workspace(body, pid):
         if local_workspace.within(candidate, other) or local_workspace.within(other, candidate):
             raise ValueError("该目录与另一个任务的工作区重叠")
     return root or local_workspace.directory(body.get("workspace_path"), create=True)
+
+
+def _carry_artifacts(old_root, new_root, names):
+    """换绑工作区时，把本任务已交付的产物搬到新工作区。
+
+    names 是相对路径清单（baseline 里登记过的已交付文件 + 规格落盘路径）。
+    只搬这些：新工作区是用户自己的文件夹，平台没有理由往里搬别的。
+    目标已有同名文件时不覆盖——内容一致就当已就位，不一致就报冲突让人自己看。
+    """
+    moved, skipped, conflicts, baseline = [], [], [], {}
+    for rel in sorted({str(item) for item in names if str(item or "").strip()}):
+        try:
+            source = local_workspace.file_path(old_root, rel)
+            target = local_workspace.file_path(new_root, rel)
+        except ValueError:
+            conflicts.append(rel)
+            continue
+        if not source.is_file():
+            continue                      # 旧工作区本来就没有这份（例如从没交付过），不算失败
+        here = local_workspace.digest(source)
+        there = local_workspace.digest(target)
+        if there is not None:
+            if there == here:
+                baseline[rel] = there
+                skipped.append(rel)
+            else:
+                conflicts.append(rel)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), str(target))
+        baseline[rel] = local_workspace.digest(target) or here
+        moved.append(rel)
+    return {"moved": moved, "skipped": skipped, "conflicts": conflicts, "baseline": baseline}
 
 
 def _bound_root(project):

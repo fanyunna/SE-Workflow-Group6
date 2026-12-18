@@ -18,6 +18,7 @@ import datetime
 import json
 import re
 
+import acceptance_items
 import discussion as ledger
 import discussion_obs
 import doc_templates
@@ -132,7 +133,15 @@ def attach_debate(state, debate):
         "mode": debate.get("mode") or "",
         "warning": debate.get("warning") or "",
     }
-    state["draft"] = str(debate.get("draft_markdown") or "")
+    incoming = str(debate.get("draft_markdown") or "")
+    # 降级草稿是空壳：模型没回来时离线模板只剩骨架（功能章只有「待补充」占位语）。
+    # 用户已经手工把正文补齐过（user_edited），这时再拿空壳覆盖他，等于「写好了白写」——
+    # 保留用户正文，只更新这一轮的讨论与方案。
+    downgraded = bool(debate.get("warning")) or "降级" in str(debate.get("mode") or "")
+    kept = bool(state.get("user_edited")) and downgraded and bool(str(state.get("draft") or "").strip())
+    if not kept:
+        state["draft"] = incoming
+    state["draft_kept"] = kept
     state["template_required"] = True
     state["debate_rounds"] = debate.get("debate_rounds") or []
     _ensure_acceptance(state)
@@ -1043,6 +1052,9 @@ def _review_issues(text, require_template=False):
     problems = [q.question for q in parsed.questions if q.severity == "blocking"]
     if not parsed.acceptance:
         problems.append("规格须有明确的验收条件")
+    # 第 8 章结构化验收：表格模式必须每行可判定（编号/动作/期望齐全、编号不重复），
+    # 否则到命题那一步只能靠猜。老格式（自然语言列表）不报错——旧存档不能被新规则判死。
+    problems.extend(acceptance_items.problems(text))
     if require_template:
         # 新模板的确定性门禁：九章缺一章、或某章只剩「（待补充）」占位语，都不算合格文档。
         # 离线/兜底路径由 doc_templates.offline_doc_sections 与 KIND_NOTE_TEXTS 显式补齐，
@@ -1057,7 +1069,7 @@ def _review_issues(text, require_template=False):
         if structure.get("empty_subs"):
             problems.append("规格须按《需求规格说明书》模板写，以下小节还是空的（只有占位语）："
                             + "、".join(structure["empty_subs"]))
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 def _draft(state, client):

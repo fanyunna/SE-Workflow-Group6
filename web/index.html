@@ -1591,6 +1591,10 @@
       <button type="button" class="tab" data-pane="benchmark">基准评测</button>
       <button type="button" class="tab" data-pane="workspace" disabled>任务文件与对话</button>
     </div>
+    <!-- 项目级「外部卷子」条：固定在页签上方，任何页签都看得见。
+         以前只挂在流程二会话卡片里，人在「编排与可视化」这一屏根本找不到入口。 -->
+    <div class="suite-bar" id="projectSuiteBar" hidden
+         style="align-self:flex-start;width:100%;box-sizing:border-box;padding:6px 12px;border-top:1px solid #eaeef2;border-bottom:1px solid #eaeef2;background:#fafbfc;font-size:13px"></div>
 
     <div class="panes">
       <div class="pane on" id="pane-spec">
@@ -2418,9 +2422,18 @@ function workflowMarkup(session) {
       })() + '</div>';
   } else {
     const dvLabel = {decision:"待决策", issue:"问题", warning:"警告", unverified:"未验证"};
+    // 这 36 条里绝大多数是「未验证 / 警告」，是质量分不是待办。原先一律写成
+    // 「需要你处理的 N 条 + 处理入口在本卡片下方」，而 execute 阶段下方根本没有输入框，
+    // 只有「继续执行」按钮 —— 人照着找，找不到，以为界面坏了。
+    const dvKinds = new Set(((s.diff_view && s.diff_view.rows) || []).map(r => r.kind));
+    const dvNeedsYou = dvKinds.has("decision") || dvKinds.has("issue");
+    const dvHint = dvNeedsYou
+      ? (waiting ? "阻塞流程或需要你拍板的事项，处理入口在本卡片下方"
+                 : "阻塞流程或需要你拍板的事项；系统会带着这些继续推进，处理入口在下方按钮")
+      : "都是未验证 / 警告这类质量提示，不需要逐条处理；补齐可执行检查后条数会自动下降";
     details = (s.diff_view && s.diff_view.total
-        ? '<div class="dv-card"><div class="dv-head"><b>需要你处理的 ' + s.diff_view.total + ' 条</b>' +
-          '<span>阻塞流程或需要你拍板的事项，处理入口在本卡片下方</span></div><ul class="dv-list">' +
+        ? '<div class="dv-card"><div class="dv-head"><b>' + (dvNeedsYou ? '需要你处理的 ' : '质量提示 ') + s.diff_view.total + ' 条</b>' +
+          '<span>' + dvHint + '</span></div><ul class="dv-list">' +
           s.diff_view.rows.map(r => '<li><span class="dv-tag ' + esc(r.kind) + '">' +
             esc(dvLabel[r.kind] || r.kind) + '</span>' +
             (r.task ? '<code class="dv-task">' + esc(r.task) + '</code>' : '') +
@@ -2451,6 +2464,7 @@ function workflowMarkup(session) {
           '（' + Math.round(s.external_coverage.ratio * 100) + '%，下限 ' +
           Math.round((s.external_coverage.min_ratio || 0) * 100) + '%）') +
         (s.external_coverage.ok ? '' : '：覆盖不足，卷子不给"无据意见"降级，仍按阻断处理') + '</p>' : '') +
+      // 挂卷子的入口固定在卡片顶部（suiteBar），这里只报覆盖情况，避免同一行出现两个按钮。
       (s.blocking_issue_count ? '<p style="color:#525252">当前有 ' + s.blocking_issue_count +
         ' 条阻断级问题（契约/篡改测试/规格漂移），必须先修复，不能带问题交付</p>' : '') +
       (s.metrics ? '<p style="color:#868686">返工 ' + s.metrics.repair_rounds + ' 轮　越界写入 ' +
@@ -2497,7 +2511,20 @@ function workflowMarkup(session) {
     ? '<p class="hint">发布包下载后：解压 → 双击 <code>start.bat</code> → 首次联网安装依赖并打开本机页面。之后运行时不访问外部网络；发布包不包含数据库、虚拟环境或用户数据。' +
       (s.release && s.release.ok ? ' 本发布包已生成并通过启动自检。' : '') + '</p>'
     : '';
-  return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") + localNotice +
+  // 卷子行放在卡片顶部的固定位置，不塞进轮次详情里：
+  // 详情按 phase 分支渲染，等待态看不到，人就会问「挂卷子的按钮在哪」。
+  // 也不能只认 external_suite_status：有些视图（历史列表、需求会话）后端不注入这个字段，
+  // 一缺就整行消失，等于按钮又不见了。有 project_id 就给出入口。
+  const suiteKnown = !!s.external_suite_status;
+  const suiteTarget = suiteKnown ? s.external_suite_status.target : (s.external_suite || "");
+  const suiteHint = suiteKnown ? s.external_suite_status.hint
+    : (suiteTarget ? "外部卷子：" + suiteTarget : "外部卷子：未挂");
+  const suiteBar = (session.project_id || suiteKnown)
+    ? '<p class="suite-bar" style="color:' + (suiteTarget ? "#7b879b" : "#8a6d3b") + '">' +
+      esc(suiteHint) + ' <button type="button" class="ghost" data-workflow-action="mount-suite">' +
+      (suiteTarget ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></p>'
+    : '';
+  return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") + localNotice + suiteBar +
     '<h4>' + esc(workflowLabels[phase] || phase) + (phase === "proposal_pick" ? "" : ' · 第 ' + s.cycle + ' 轮') + '</h4>' + (s.question && !guide ? '<p>' + esc(s.question) + '</p>' : '') +
     (session.publish_error ? '<p>' + esc(session.publish_error) +
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
@@ -2583,7 +2610,7 @@ function showWorkflowSession(container, session) {
     refreshDeliverySandbox(session, container);
   }
   syncDesignPaneFor(session, container);
-  container.onclick = event => {
+  container.onclick = async event => {
     if (event.target.closest("[data-workflow-release]")) { downloadLocalRelease(container, session); return; }
     // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
     const roundCard = event.target.closest(".round-card[data-round]");
@@ -2658,21 +2685,91 @@ function showWorkflowSession(container, session) {
     }
     if (action === "spec-edit-save") { saveWorkflowSpecEdit(session, container); return; }
     if (action === "handoff") {
-      // 第二道门在前端也拦一次：不是不信任服务端，而是别让人点完才看到一句报错。
-      const design = designStates[session.id];
-      if (!design || design.phase !== "approved") {
-        const box = container.querySelector("[data-workflow-error]");
-        if (box) box.textContent = design
-          ? "设计规格（施工图）还没评审通过，不能送入编排。"
-          : "还没有设计规格（施工图）。先点「生成施工图」，补齐阻断项后评审通过。";
+      // 第二道门在前端也拦一次：不是不信任服务端，而是别让人点完只看到一行字。
+      // 缓存可能是空的——没进过设计页时 designStates 根本不会被填——所以先实时问一次服务端，
+      // 免得施工图明明已经通过还被判「还没有设计规格」。
+      let design = designStates[session.id];
+      if (!design) {
+        try {
+          const data = await api("/api/design-spec?id=" + encodeURIComponent(session.id));
+          design = data.design || null;
+        } catch (_) { design = null; }
+        designStates[session.id] = design;
+      }
+      if (design && design.phase === "approved") {
+        approvedRequirements = {id:session.id, text:session.state.draft.trim()};
+        specOrigin = "draft";
+        specManual = [];
+        $("#specText").value = session.state.draft;
+        setEntryMode("spec");
+        run();
         return;
       }
-      approvedRequirements = {id:session.id, text:session.state.draft.trim()};
-      specOrigin = "draft";
-      specManual = [];
-      $("#specText").value = session.state.draft;
-      setEntryMode("spec");
-      run();
+      // 没有施工图 / 还没通过：直接把人带到设计页，而不是原地写一行字让人自己找。
+      try { localStorage.setItem(workflowKey("requirements"), session.id); } catch (_) {}
+      designTargetId = session.id;
+      switchTab("design");
+      await refreshDesignPane();
+      const box = container.querySelector("[data-workflow-error]");
+      if (box) box.textContent = design
+        ? (design.phase === "stale"
+            ? "施工图已过期（需求规格改过），已切到「设计规格」页，重新生成后再评审。"
+            : "施工图还没评审通过，已切到「设计规格」页，补齐阻断项后点「评审通过」。")
+        : "还没有施工图，已切到「设计规格」页，点「生成施工图」。";
+      return;
+    }
+    if (action === "mount-suite") {
+      // 卷子必须独立于实现者，不能由平台按规格自己生成（自己出卷自己考，等于不考）。
+      // 但也不用让人手打路径：把题库里能挂的卷子列出来，点「挂这个」即可。
+      const box = container.querySelector("[data-workflow-error]");
+      const mountBtn = event.target.closest("[data-workflow-action]");
+      try {
+        const data = await api("/api/external-suites?project_id=" + encodeURIComponent(session.project_id || ""));
+        const rows = (data.suites || []).map(item =>
+          '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-top:1px solid #eaeef2">' +
+            '<code style="flex:1 1 300px;word-break:break-all">' + esc(item.path) + '</code>' +
+            '<span style="color:#57606a;font-size:12px">' + esc(item.name) + ' · ' +
+              esc(item.kind) + ' · ' + Number(item.cases || 0) + ' 个用例文件</span>' +
+            '<button type="button" data-suite-path="' + esc(item.path) + '">挂这个</button>' +
+          '</div>').join("");
+        const panel = document.createElement("div");
+        panel.setAttribute("data-suite-picker", "1");
+        panel.style.cssText = "margin:10px 0;padding:10px 12px;border:1px solid #d0d7de;border-radius:6px;background:#fff";
+        panel.innerHTML =
+          '<div style="font-weight:600;margin-bottom:6px">选一份卷子挂到这个项目</div>' +
+          (rows || '<div style="color:#57606a">题库里没有可用卷子：按 benchmarks/suites/_template/README.md 复制一份再回来。</div>') +
+          '<div style="color:#57606a;font-size:12px;margin-top:6px">当前已挂：' +
+            esc((data.current && data.current.target) || "未挂") +
+            ((data.current && data.current.source) ? "（" + esc(data.current.source) + "）" : "") + '</div>';
+        const old = container.querySelector("[data-suite-picker]");
+        if (old) old.remove();
+        // 按钮在段落里，面板得插到段落之后，塞进 <p> 里会变成非法嵌套。
+        const anchor = mountBtn ? (mountBtn.closest("p") || mountBtn) : null;
+        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(panel, anchor.nextSibling);
+        else container.appendChild(panel);
+      } catch (err) {
+        if (box) box.textContent = "读取卷子清单失败：" + (err.message || err);
+      }
+      return;
+    }
+    const suitePickBtn = event.target.closest("[data-suite-path]");
+    if (suitePickBtn) {
+      const box = container.querySelector("[data-workflow-error]");
+      const source = suitePickBtn.getAttribute("data-suite-path") || "";
+      try {
+        const res = await api("/api/project/external-suite", {
+          project_id: session.project_id, session_id: session.id,
+          suite_source: source, register: true
+        });
+        if (box) box.textContent = "已挂上 " + (res.suite_target || source) +
+          (res.session_applied ? "，本轮编排下次审查就会跑这份卷子。" : "。");
+        const old = container.querySelector("[data-suite-picker]");
+        if (old) old.remove();
+        await driveWorkflow(session.kind, container, session);
+      } catch (err) {
+        if (box) box.textContent = "挂载失败：" + (err.message || err);
+      }
+      return;
     }
     if (event.target.closest("[data-design-export]")) { exportDesign(session.id); return; }
     if (event.target.closest("[data-design-template]")) { downloadDocTemplate("design"); return; }
@@ -2773,9 +2870,19 @@ async function refreshDesignPane() {
 }
 
 async function designHandoff(sid) {
-  const design = designStates[sid];
+  if (!sid) { switchTab("design"); return; }
+  let design = designStates[sid];
+  if (!design) {
+    try {
+      const data = await api("/api/design-spec?id=" + encodeURIComponent(sid));
+      design = data.design || null;
+    } catch (_) { design = null; }
+    designStates[sid] = design;
+  }
   if (!design || design.phase !== "approved") {
-    alert("设计规格还没评审通过，不能送入编排。");
+    switchTab("design");
+    await refreshDesignPane();
+    alert(design ? "施工图还没评审通过，补齐阻断项后点「评审通过」。" : "还没有施工图，先点「生成施工图」。");
     return;
   }
   try {
@@ -6646,7 +6753,24 @@ $("#showCreateProjectBtn").onclick = () => {
 $("#workflowNav").onclick = () => { switchTab("spec"); $("#workflowNav").classList.add("on"); };
 $("#editRolesBtn").onclick = () => openExpertLibrary();
 $("#createProjectBtn").onclick = createProject;
-$("#bindWorkspaceBtn").onclick = () => createProject(true);
+$("#bindWorkspaceBtn").onclick = () => {
+  if (!state.project) return;
+  const current = state.project.workspace_path || "";
+  const box = $("#workspacePath");
+  const typed = box.value.trim();
+  if (current && (!typed || typed === current)) {
+    // 第一次点：进入「换绑准备」态——把当前目录填进去，等人改成新目录
+    const panel = $("#sidebarProjectCreate");
+    if (panel && !panel.classList.contains("on")) { panel.classList.add("on"); loadWorkspaceShortcuts(); }
+    box.value = current;
+    box.focus();
+    box.select && box.select();
+    logEvent("info", "project", "工作区", "已填入当前目录，改成新目录后再点「换绑工作区」提交。");
+    return;
+  }
+  if (current && typed !== current && !confirm("把工作区从\n" + current + "\n换绑到\n" + typed + "\n\n已交付的文件不会自动搬到新目录，确定换绑？")) return;
+  createProject(true);
+};
 let workspaceCommonDirs = null;
 function shortPathLabel(path) {
   const parts = String(path).replace(/\\/g, "/").split("/").filter(Boolean);
@@ -6877,7 +7001,9 @@ function renderEntryScope() {
   const box = $("#entryScope");
   if (!box) return;
   $("#readWorkspaceSpec").hidden = !state.project?.workspace_path || isLocalProduct();
-  $("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path);
+  $("#bindWorkspaceBtn").hidden = !state.project;
+  // 已绑定也要能改：目录绑错了（选到杂项目录、太大、换机器）不该只能去改 project.json
+  $("#bindWorkspaceBtn").textContent = state.project?.workspace_path ? "换绑工作区" : "绑定当前任务";
   if (state.project) {
     box.className = "entry-scope";
     box.innerHTML = "<b>当前任务：" + esc(state.project.name) + "</b><span class=\"scope-tip\">" +
@@ -7462,6 +7588,17 @@ async function createProject(bindExisting = false) {
     const data = bindExisting
       ? await api("/api/project/workspace", {project_id:state.project.id, ...options})
       : await api("/api/projects", {name, roles: roster, ...options});
+    if (data && data.rebound) {
+      const moved = (data.moved || []).length;
+      const skipped = (data.skipped || []).length;
+      const conflicts = data.conflicts || [];
+      let note = "已换绑到 " + workspacePath + "。";
+      if (moved) note += "旧工作区的 " + moved + " 个产物文件已搬过来。";
+      if (skipped) note += skipped + " 个文件新目录里已有一致的，跳过。";
+      if (conflicts.length) note += "新目录里已存在且内容不同、没有覆盖：" + conflicts.join("、");
+      logEvent("info", "project", "工作区", note);
+      if (conflicts.length) alert(note);
+    }
     try { localStorage.setItem("wf-last-workspace", workspacePath); } catch (_) {}
     input.value = ""; path.value = ""; $("#createWorkspace").checked = false;
     if ($("#releaseProfile")) { $("#releaseProfile").value = "prototype"; updateReleaseProfileHint(); }
@@ -7471,6 +7608,86 @@ async function createProject(bindExisting = false) {
   } catch (e) { alert(e.message); }
   finally { btn.disabled = false; $("#bindWorkspaceBtn").disabled = false; }
 }
+/* ---------- 项目级「外部卷子」条与点选面板 ----------
+   卷子不是平台按规格生成的（那是自己出卷自己考），而是题库里已有的独立测试目录。
+   这里只做两件事：把当前项目挂的是哪份说清楚；给出「换一份」的清单，点一下即挂。 */
+function renderProjectSuiteBar(project) {
+  const bar = $("#projectSuiteBar");
+  if (!bar) return;
+  const target = project && project.external_suite ? String(project.external_suite) : "";
+  const source = project && project.external_suite_source ? String(project.external_suite_source) : "";
+  bar.dataset.projectId = project ? String(project.id || "") : "";
+  bar.hidden = false;
+  bar.innerHTML = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+    '<span style="color:' + (target ? "#7b879b" : "#8a6d3b") + '">' +
+    (target
+      ? '外部卷子：<b>' + esc(target) + '</b>' + (source ? '（' + esc(source) + '）' : '')
+      : "外部卷子：未挂（判分只看卷子，没有卷子就只能靠人看）") + '</span>' +
+    '<button type="button" class="ghost" data-project-suite-mount>' +
+    (target ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></div>' +
+    '<div data-project-suite-slot></div>';
+}
+
+async function openProjectSuitePicker(bar) {
+  if (!bar) return;
+  const old = bar.querySelector("[data-suite-picker]");
+  if (old) { old.remove(); return; }
+  const slot = bar.querySelector("[data-project-suite-slot]");
+  if (!slot) return;
+  const projectId = bar.dataset.projectId || (state.project && state.project.id) || "";
+  slot.textContent = "读取卷子清单…";
+  try {
+    const data = await api("/api/external-suites?project_id=" + encodeURIComponent(projectId));
+    const rows = (data.suites || []).map(item =>
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:4px 0">' +
+        '<code style="word-break:break-all">' + esc(item.path) + '</code>' +
+        '<span style="color:#57606a">' + esc(item.name) + ' · ' + esc(item.kind) + ' · ' +
+          Number(item.cases || 0) + ' 个用例文件</span>' +
+        '<button type="button" data-project-suite-path="' + esc(item.path) + '">挂这个</button>' +
+      '</div>').join("");
+    slot.innerHTML = '<div data-suite-picker style="margin-top:6px;max-height:220px;overflow:auto;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff">' +
+      '<div style="font-weight:600;margin-bottom:4px">选一份卷子挂到这个项目</div>' +
+      (rows || '<div style="color:#57606a">题库里没有可用卷子：按 benchmarks/suites/_template/README.md 复制一份再回来。</div>') +
+      (data.current && data.current.target
+        ? '<div style="color:#57606a;margin-top:6px">当前已挂：' + esc(data.current.target) +
+          (data.current.source ? '（' + esc(data.current.source) + '）' : '') + '</div>' : '') +
+      '</div>';
+  } catch (err) {
+    slot.textContent = "读取卷子清单失败：" + (err.message || err);
+  }
+}
+
+async function mountProjectSuite(path) {
+  const bar = $("#projectSuiteBar");
+  if (!bar || !path) return;
+  const slot = bar.querySelector("[data-project-suite-slot]");
+  if (slot) slot.textContent = "正在挂 " + path + "…";
+  try {
+    const res = await api("/api/project/external-suite", {
+      project_id: (state.project && state.project.id) || "",
+      suite_source: path,
+      register: true
+    });
+    if (state.project && state.project.id) {
+      state.project = await api("/api/project?id=" + encodeURIComponent(state.project.id));
+      renderProjectSuiteBar(state.project);
+      const fresh = bar.querySelector("[data-project-suite-slot]");
+      if (fresh) fresh.textContent = "已挂上 " + (res.suite_target || path) + "；下一次编排轮次生效。";
+    }
+  } catch (err) {
+    const box = bar.querySelector("[data-project-suite-slot]");
+    if (box) box.textContent = "挂载失败：" + (err.message || err);
+  }
+}
+
+// 事件委托挂在 document 上：这条在页签栏外层，重建项目时不会被替换掉。
+document.addEventListener("click", event => {
+  const mount = event.target.closest("[data-project-suite-mount]");
+  if (mount) { openProjectSuitePicker(mount.closest("#projectSuiteBar")); return; }
+  const pick = event.target.closest("[data-project-suite-path]");
+  if (pick) mountProjectSuite(pick.getAttribute("data-project-suite-path") || "");
+});
+
 async function openProject(id, {showWorkflow = false} = {}) {
   try {
     // 切项目前先把当前项目的草稿落盘，避免“上一份输入被后一个项目盖掉”
@@ -7506,7 +7723,7 @@ async function openProject(id, {showWorkflow = false} = {}) {
     renderRoleList();
     renderRosterBar();
     $('.tab[data-pane="workspace"]').disabled = false;
-    renderProjectList(); renderProject(); renderEntryScope();
+    renderProjectList(); renderProject(); renderProjectSuiteBar(data); renderEntryScope();
     restoreWorkflow(data.workflow);
     restoreEntry(data.entry);
     await restoreSpecConversation();

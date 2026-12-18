@@ -39,8 +39,36 @@ SUITE_MARKER = ("tests", "exam")
 
 # ---------------------------------------------------------------- 规格指纹
 
+def _workflow_spec_text(project_dir):
+    """需求会话里存着的规格正文（`projects/_workflow/<session>/state.json` 的 `state.draft`）。
+
+    前端生成/贴进来的规格落在这里，project.json 里通常没有 `entry.spec_text`。
+    原先只认 project.json 和 `spec*.md`，于是「按指纹自动挂卷子」对新项目永远返回
+    no_spec —— 看起来像"这个项目根本没配卷子"，其实是连指纹都算不出来，
+    自动挂载这道能力从来没被触发过。
+    """
+    root = Path(str(project_dir or ""))
+    pid = root.name
+    if not pid:
+        return ""
+    for state_path in sorted((REPO / "projects" / "_workflow").glob("*/state.json")):
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if str(data.get("project_id") or "") != pid:
+            continue
+        if str(data.get("kind") or "") != "requirements":
+            continue
+        text = str((data.get("state") or {}).get("draft") or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def spec_text_of(project, project_dir=None):
-    """取规格正文：优先 `entry.spec_text`（前端贴规格的落点），其次 `spec*.md`。"""
+    """取规格正文：优先 `entry.spec_text`（前端贴规格的落点），其次 `spec*.md`，
+    最后回落需求会话里的草稿。"""
     for holder in ("entry", "workflow"):
         block = project.get(holder)
         if isinstance(block, dict):
@@ -52,6 +80,7 @@ def spec_text_of(project, project_dir=None):
             text = path.read_text(encoding="utf-8", errors="ignore").strip()
             if text:
                 return text
+        return _workflow_spec_text(project_dir)
     return ""
 
 
@@ -79,10 +108,14 @@ def _suite_files(path):
 def discover_suites():
     """扫题库，返回可挂的卷子清单（题名、相对路径、类型、粗估用例数）。"""
     suites = []
-    for root in (REPO / "benchmarks" / "external", REPO / "benchmarks" / "toys"):
+    for root in (REPO / "benchmarks" / "external", REPO / "benchmarks" / "toys",
+                 REPO / "benchmarks" / "suites"):
         if not root.is_dir():
             continue
         for candidate in sorted(path for path in root.rglob("*") if path.is_dir()):
+            rel_parts = candidate.relative_to(root).parts
+            if any(part.startswith("_") for part in rel_parts):
+                continue  # _template 之类的脚手架不当作可挂卷子
             if candidate.name not in SUITE_MARKER and not candidate.name.endswith("_tests"):
                 continue
             if not candidate.is_dir() or candidate == INDEX_PATH.parent:

@@ -570,6 +570,36 @@ class ExternalCoverageGuardTest(unittest.TestCase):
         self.assertEqual(state["status"], "repair")
 
 
+class NoExternalSuiteCoverageTest(unittest.TestCase):
+    """没配卷子时不能留「覆盖不足」记录。
+
+    原先 `_local_review` 无条件追加 external_coverage，而 `_coverage_verdict(None)`
+    返回 ok=False，于是**所有**普通项目（课程作业、原型）都被判
+    「外部卷子覆盖 未知 → 仍按阻断处理」，`soften_ok` 恒为 False，
+    「无据意见」永不降级，返工一路空转到批次上限。dc 的点餐链就是这么卡住的。
+    """
+
+    def test_no_coverage_record_without_suite(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        state = dw.start("# 规格原文", minimal_result(), allow_tests=False)
+        self.assertFalse(state.get("external_suite"))
+        _, evidence = dw._local_review(state, root)
+        self.assertNotIn("external_coverage", [e.get("kind") for e in evidence])
+
+    def test_coverage_record_still_written_when_suite_configured(self):
+        # 反向守住：真配了卷子就还要判覆盖，别把这道门一起拆了
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "exam").mkdir()
+        (root / "exam" / "test_ok.py").write_text("def test_one():\n    assert True\n",
+                                                  encoding="utf-8")
+        state = dw.start("# 规格原文", minimal_result(), allow_tests=False)
+        state["external_suite"] = "exam"
+        _, evidence = dw._local_review(state, root)
+        self.assertIn("external_coverage", [e.get("kind") for e in evidence])
+
+
 class AcceptanceRegistrationLabelTest(unittest.TestCase):
     """缺证据的提示必须说清是哪一条，别让人猜（S5 money 就卡在这句话上）。"""
 

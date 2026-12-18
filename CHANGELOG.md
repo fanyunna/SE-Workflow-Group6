@@ -3,6 +3,84 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-18（第十一条）· 规格第 8 章改结构化验收表，挂卷子改成「列出来点一下」（未提交）
+
+- **起因（用户原话）**：「卷子 5 条只覆盖 3 类验收条件，金额那条只验了规则可读，没验满减先减、打包费后加的实际结果」+「人不会写卷子，三步操作太麻烦」。选了方案 A（治本）：把验收标准从「一句自然语言」改成「编号 / 前置条件 / 动作 / 期望结果 / 验证方式 / 优先级」六列表格，让每条验收自带可判定结果；同时把挂卷子从手打路径改成列清单点选。
+- **新增 `acceptance_items.py`**：`parse(markdown)` → `{mode: table|bullets|none, items[], problems[], columns[]}`；`problems()` 只对表格模式报错（编号/动作/期望为空、仍是「（待填写）」占位、编号重复），老格式（`- [P1] …` 自然语言）不报错——旧存档不能被新规则判死。
+- **`doc_templates.py` 四处**：① 生成提示词第 8 章改表格并写明「列不可删、期望结果必须是外部可观察的状态/字段值/金额/消息」；② 空白模板第 8 章给表格骨架（占位行 `AC-1 | （待填写）…`）；③ 顶部填写说明加一条；④ `requirements_structure()` 对第 8 章加特判：**只有表头没有数据行也算空章**（否则「覆盖 0 条」照样过结构检查）。
+- **向下接通**：`contracts.DesignSpec` 新增 `acceptance_items` 字段（`to_dict` 一并输出）；`spec_parser.parse_spec()` 在流式解析之后用结构化结果覆盖——流式解析会把表格按竖线切成碎片（一份 5 条验收能变 20 条假条目）；`requirements_workflow._review_issues()` 并入 `acceptance_items.problems()` 并去重。
+- **挂卷子按钮（`app.py` + `web/index.html`）**：新增 `GET /api/external-suites?project_id=`，返回 `discover_suites()` 的清单与项目当前已挂项；前端点「给这个项目挂一份卷子 / 换一份卷子」后，在按钮下方直接列出「路径 + 名称 + 类型 + 用例文件数 + 挂这个」，点一下即挂（不再 `prompt()` 手打路径）。卷子行同时从「轮次详情」挪到卡片顶部固定位置：详情按 phase 分支渲染，等待态根本看不到，这就是「挂卷子的按钮在哪」的直接原因。
+- **实测**：`GET /api/external-suites` 真调用返回 7 份卷子（nl2repo/schema、nl2repo/six、toys×4、suites/ordering-contract），`current={source: benchmarks/suites/ordering-contract/tests, target: ordering-contract}`；`POST /api/project/external-suite` 重挂实测 `ok=true, session_applied=6f3b90ff…, fingerprint=6601199d9142`。表格解析实测：2 行表格 → 2 条条目（字段齐全）；只有表头 → 结构检查判「验收标准」空；占位行 → 报「动作/期望结果为空」；编号重复 → 报重复；老格式 3 条 → 不报格式问题。
+- **测试**：新增 `tests/test_acceptance_items.py` 10 条（表格解析、表头判空、占位拦截、重复编号、渲染成一行、`parse_spec` 覆盖碎片、老格式兼容、评审门禁双向、空白模板是表格），已加进 `run_tests.py` 流程层。全量 `run_tests.py`（`SE_WORKFLOW_OFFLINE=1`）**1073 条 / 失败 0 / 91.27s**（上轮 1063，本轮 +10）。
+
+## 2026-12-18（第十条）· 卷子补齐到规格 5 条验收全覆盖，顺带抓出「退款模块整体没注册但系统报健康」（未提交）
+
+- **起因（用户原话）**：「卷子既然是已经有的，为什么这次还有这么多条验收没进卷子」。先纠正上一轮措辞：「已有」说的是**形态**——卷子是一份现成目录，平台不会按规格生成（那是自己出卷自己考）；不是说仓库里躺着一份内容完备的点餐卷子。仓库现有 6 份卷子断言的是 todo / money / webpage / calc / schema / six 的行为，对点餐题一条都用不上。这 7 条是照规格第 8 章新写的，写到哪算哪，所以还剩 3 条没进去。
+- **补齐**：新增 3 条，卷子共 **10 条**，覆盖规格第 8 章全部 5 条验收——
+  1. 下单 + 支付 → 2. `test_paid_order_is_accepted_then_completed_with_pickup_code`（接单→备餐→完成，必须有取餐号且通知顾客）→ 3. `test_pickup_passes_with_pickup_code_and_phone_tail_only`（尾号+取餐号核验通过、错尾号不得通过）→ 4. `test_cancel_request_and_merchant_approve_marks_order_refunded`（顾客申请 + 店家确认 = 已退款且原路退回）→ 5. 金额 2 条（满减先减、打包费后加 + 边界）。
+- **用到的契约**（都在沙箱工作区里核对过）：`POST /api/v1/orders/<id>/pay`、`server.payment.gateway.build_notify_payload()`（该函数注释即写明「沙箱联调 / 自动化验收使用」）+ `POST /api/v1/payments/wechat/notify`；`POST /api/v1/admin/orders/<id>/{accept,complete}`、`GET /api/v1/admin/orders/<id>/verify-pickup?phone_tail=&pickup_code=`；`POST /api/v1/orders/<id>/cancel`、`POST /api/v1/admin/orders/<id>/confirm-cancel`。
+- **店家身份**：规格只写了「店家在后台点接单」，没定义店家怎么登录；卷子用项目自带的 `create_access_token(uid, phone, "merchant")` 签一个店家 token，并在代码注释里注明「若补了公开店家登录入口，应改走该入口」。
+- **首跑结果：9 passed / 1 failed**，失败是 `/api/v1/orders/<id>/cancel` 返回 **404 资源不存在**。
+- **根因（实现缺陷，不是卷子问题）**：`server/refund/__init__.py` 从 `server.refund.service` 导入 `reject_cancel`，但 service 里**没有这个函数** → `server.refund` 包 import 失败 → `create_app()` 的 `register_blueprints()` 在 `except ImportError: continue` 处**静默跳过**整个退款蓝图 → 顾客申请取消、店家确认取消、退款回调**全部 404**，而 `/health` 仍返回 `healthy`。也就是说这条业务在交付里根本不存在，之前所有绿灯都没有覆盖到它。
+- **修法**：① `server/refund/service.py` 补 `reject_cancel(order_id, ...)`（转调 `confirm_cancel(action='reject')`）并挂到 `RefundService`；② `server/app.py::register_blueprints()` 不再吞异常，失败写入 `app.config['BLUEPRINT_FAILURES']`，`/health` 新增 `data.blueprints.{registered,failed}`，有失败时 `status` 记为 `degraded`（HTTP 仍 200，避免打断既有探活口径）。
+- **验收**：卷子在沙箱工作区实跑 **10 passed in 1.72s**；`/health` 显示 `registered=[auth, menu, timeslot, order, payment, fulfillment, refund, promotion]`、`failed=[]`、`status=healthy`。
+- **判负实测（防走过场）**：把 `refund/service.py` 的 `amount = _round2(row['total_amount'])` 变异成 `amount = 0.0`，复制工作区到 `D:\Temp\ws-mutant2` 跑同一份卷子 → **1 failed / 9 passed**，失败信息为「店家确认取消应成功，实际 400（退款金额必须大于 0）」。临时副本已删除。
+- **边界说明**：金额边界用例若在菜单里搜不到「门槛 − 打包费 ~ 门槛」区间的菜品组合会 `skip`，不会假绿；接单/取餐/退款三条依赖完整状态机，因此会连带验证支付回调。
+- **补「新任务没有现成卷子」的自助路径**：新增 `benchmarks/suites/_template/`（`README.md` + `tests/test_acceptance.py`）。模板只给骨架不给判定——每个用例都是 `pytest.fail("未填写…")`，不填断言不可能通过，因此不构成「平台自己出卷」。`discover_suites()` 跳过任意以 `_` 开头的路径段，模板不会被当成可挂卷子列出（实测 `count=7`，`template listed? False`）；模板在工作区实跑 **3 failed**（不是 error、更不是通过）。
+
+## 2026-12-18（第九条）· 外部卷子「为什么一直没挂上」修根因并给出一键挂载，`serves` 不再按顿号切，模型切到 DeepSeek（未提交）
+
+- **症状（用户原话）**：「这个项目为什么根本没有配外部卷子，我希望的是每个项目都自动配上外部卷子，不然卷子的意义何在」。
+- **根因**：自动挂载靠「规格指纹 → 题库索引」查表，而 `attach_suite.spec_text_of()` 只认 `project.json` 里的 `entry/workflow.spec_text` 和项目目录下的 `spec*.md`。但这个平台把规格正文存在**需求会话**里（`projects/_workflow/<sid>/state.json` 的 `state.draft`），`project.json` 里根本没有。于是指纹恒为 `""` → `attach()` 返回 `unmatched / no_spec`。**自动挂载这道能力从来没被触发过**，不是「题库里没有对应卷子」，而是连指纹都算不出来。
+- **修法**：① `spec_text_of()` 增加回落 `_workflow_spec_text(project_dir)`：按目录名当 project_id 扫 `projects/_workflow/*/state.json`，取 `kind == requirements` 且 `project_id` 匹配的那条的 `state.draft`。② `app.py` 新增 `_external_suite_status()`，把「没卷子」拆成 `attached / none / no_spec / unregistered / broken / registered` 六态 + 一句可操作 hint，挂进会话视图；前端没覆盖记录时显示这句话（不再只剩「未知」）。③ 新增 `POST /api/project/external-suite`：指定独立测试目录即可挂载，可选 `register` 登记指纹、带 `session_id` 时顺手把正在跑的编排会话接上。④ 前端在卷子状态旁给「给这个项目挂一份卷子」按钮。
+- **设计取舍（写进答复里对用户说明过）**：卷子必须独立于实现者——由平台按规格自动生成卷子＝自己出卷自己考，会把「覆盖判定」变成走过场。所以做的是「人挂一次 → 指纹登记 → 同规格永久自动」。
+- **实配（dc / 点餐程序）**：新增独立卷子 `benchmarks/suites/ordering-contract/tests/test_public_contract.py`，**7 条黑盒契约**：健康检查、菜单定价输入、取餐时段、未登录下单必须拒绝、错误验证码不得登录成功、**下单金额「满减先减、打包费后加」且档位按小计选**、**边界：小计差一个打包费到门槛时不得因打包费多减**（自动在菜单里搜索落在「门槛 − 打包费 ~ 门槛」区间的菜品组合，本仓搜到 16+8+5=29 对门槛 30）。工作区沙箱实跑 **7 passed**；指纹 `6601199d9142` 已登记进 `benchmarks/external/index.json`，项目 `external_suite_source/target` 与执行会话 `state.external_suite=exam` 均已挂上。
+- **卷子判负实测（防走过场）**：把 `promotion/service.py` 的档位判定改成 `match_discount(subtotal + packing_fee, ...)`（即「打包费先加后减」），复制到 `D:\Temp\ws-mutant` 跑同一份卷子，结果 **1 failed / 6 passed**，失败信息精确到「小计 29.00 未达门槛 30.00，却产生了满减 —— 打包费被算进了门槛」。说明这份卷子不是全过就完事。
+- **`serves` 顿号切分**：`design_spec._parse_modules()` 除少数几个字段外一律按 `[、,，;；/]` 切分，于是「承接需求：下单、支付与退款」被切成两条，而需求模块名本身带顿号。新增 `_serves_hits()`（整串归一相等 → 需求名子串命中 → 双向包含兜底），`serves` 字段保留整串不切，`audit()` 判据 1/2 改用它。`tests/test_design_spec.py` +4 条 `ServesSplitTest`，34 passed。
+- **模型切换**：`.env` 由阿里云百炼 qwen 换成 DeepSeek（`DEEPSEEK_BASE_URL=https://api.deepseek.com`，`deepseek-chat` ×3）；实测真实调用返回「可用」（`D:\Temp\model_check.txt`）。旧千问 key 已由用户删除，代码里不再引用。
+- **验收**：相关子集 `tests/test_design_spec.py + test_flow2_external_suite.py + test_local_workspace.py + test_project_rebind.py + test_web_export.py + test_workflow_sessions.py + test_delivery_interaction.py` → **215 passed / 13 subtests**；全量见下条记录。
+
+## 2026-12-18（第八条）· 没配卷子不再判「覆盖不足」，`.js` 不再全被判语法错，卡片标题分清「待你处理」与「质量提示」（未提交）
+
+- **症状**：dc 的点餐链跑到「执行任务·第 5 轮」时，卡片写着「需要你处理的 36 条」，下方还有一行「外部卷子覆盖 **未知** / 5 条验收条件：覆盖不足，卷子不给"无据意见"降级，**仍按阻断处理**」，返工已经 4 轮，点继续也只是接着空转；用户找不到可以写意见的窗口。
+- **根因一（阻断）**：`_local_review()` 里 `external = _run_external_suite(...) if state["external_suite"] else None`，但紧接着**无条件** `evidence.append({"kind": "external_coverage", **_coverage_verdict(external, state)})`。没配卷子时 `_coverage_verdict(None, state)` 走「卷子没跑」分支返回 `ok=False, collected=-1`，于是 `soften_ok = external_ok and coverage["ok"]` 恒为 False —— 「无据意见」永不降级，审查意见永远不会被卷子否决，返工一路空转到批次上限。课程作业/原型这类**本来就不配卷子**的项目，全都被这一条判死。
+- **根因二（噪音）**：`_shell("syntax", ...)` 用 `node --check -` 检查 `.js`。stdin 没有扩展名，Node 一律按 CommonJS 解析，带 `import/export` 的前端模块全被判 `Unexpected token 'export'`，还附一条 `Warning: Failed to load the ES module: [stdin]`。`quality_checks.syntax_error()` 是另一份同样的实现，两处一起错。
+- **根因三（文案骗人）**：卡片副文案硬写「处理入口在本卡片下方」，但 `status=execute` 阶段下方只有「继续执行」按钮，输入框（`escalatePanel`）只在 `phase==="decision"` 才渲染。硬按着这句话去找，只能得出「界面坏了」。
+- **修法**：① 只有真跑过卷子才追加 `external_coverage`；没配就记 `{ok: True, enabled: False}`，不参与降级判定，也不在证据包里留「覆盖不足」。② `.js` 改成落临时文件、按 `.mjs` 与 `.cjs` 各检一次，任一种能过即通过，并把 ES module 环境警告从报错文本里滤掉；`quality_checks` 与 `delivery_workflow._shell` 同步改。③ 卡片按实际条目种类分标题：含 `decision/issue` 才叫「需要你处理的 N 条」，纯 `warning/unverified` 叫「质量提示 N 条」；`execute` 阶段的说明改成「系统会带着这些继续推进，处理入口在下方按钮」。
+- **验收**：`tests/test_flow2_external_suite.py` +2 条（没配卷子不产生覆盖记录、配了卷子仍判覆盖）；`test_quality_checks.py` + `test_flow2_external_suite.py` 61 passed / 1 skipped。真实会话 `6f3b90ff…` 用沙箱工作区复算 `_local_review`：`external_coverage` 由 1 条变 0 条，问题数 53 → 50，node 假语法错清零。
+
+## 2026-12-18（第七条）· 放行 `.github/` 目录段，CI 配置不再被判「路径无效」（工作区，未提交）
+
+- **症状**：dc 的点餐链在 T-17（部署与 CI）连挂 3 轮，事件流里只有一句 `工作区文件路径无效`。同一任务的拆分任务 T-17-S1（Dockerfile / deploy / nginx）和 T-17-S2（deploy/.env.example）都成功，唯独本体写不进 `.github/workflows/ci.yml`。
+- **根因**：`local_workspace.file_path()` 把「以点开头的路径段」一律当隐藏路径拒绝，白名单 `PUBLIC_DOTFILES` 只列了点文件，没有 `.github` 这个**目录**。而 T-17 的契约 deliverable 就写着 `.github/workflows/ci.yml`，`files_allowed` 也写着 `.github/workflows/**` —— 契约要求与路径白名单直接冲突，且报错文案不含具体路径，看不出是被安全策略挡的。
+- **修法**：新增 `PUBLIC_DOT_DIRS = {".github"}` 与 `_is_public_dotpart(part, is_last)`：目录段查 `PUBLIC_DOT_DIRS`，文件段仍查 `PUBLIC_DOTFILES`。同时 `tracked_files()` 放行 `.github` 目录 —— 否则 write 能过但 snapshot / publish 扫不到，等于写了一个平台看不见的文件。
+- **风险边界**：`.git`、`.env`、`.ssh`、`.github/.env` 仍全部拒绝（有用例钉住）；`.github` 下只应按规范放 workflow，不放密钥。
+- **顺带**：`file_path()` 的报错改为带上具体路径（`工作区文件路径无效：.github/workflows/ci.yml`）。此前只有一句「工作区文件路径无效」，执行失败记录里 `path` 还是空的，人和模型都看不出是哪个文件被挡，只能反复重试同一件事 —— T-17 连挂 3 轮就是这么来的。
+- **验收**：`tests/test_local_workspace.py` 13 条 + 4 subtests 通过（新增「.github workflow 路径放行」「tracked_files 扫到 .github 且不扫 .git」，原「拒绝 .github/workflows/ci.yml」用例按新行为改写）；实测 `fnmatch(".github/workflows/ci.yml", ".github/workflows/**") == True`，临时目录跑通 `snapshot → publish` 写回 `.github/workflows/ci.yml`。
+
+## 2026-12-18（第六条）· 换绑带走产物 + 没有施工图时直接把人带到设计页（工作区，未提交）
+
+- **换绑迁移产物**：`_carry_artifacts(old_root, new_root, names)` —— 换绑时把 `baseline` 登记过的已交付文件 + 规格落盘（`docs/design-spec.md`）搬到新工作区。只搬登记过的：平台自己的存档（`projects/<id>/files`）不往用户目录塞；目标存在同名文件且内容不同**不覆盖**，作为 `conflicts` 返回给前端，由人自己看。`baseline` 按搬迁后实际存在的文件重建哈希（不重建的话，之后每次交付都会误判「文件被外部改过」）。前端在换绑后用 `logEvent` 说明搬了几个、跳过几个，有冲突则弹窗。
+- **「通过施工图评审后送入编排」不再原地写一行字**：`web/index.html` 的 `handoff` 分支改为——先实时问一次 `/api/design-spec`（`designStates` 只有进过设计页才被填，空缓存会把已通过的施工图误判成「没有」）；通过则直接送入编排；没有/未通过/已过期则 `switchTab("design")` + `refreshDesignPane()` 把人带到设计页，并写明当前状态。`designHandoff()` 同步改成同样的行为，不再只弹一句「不能送入编排」。事件处理器相应改为 `async`。
+- **验收**：`tests/test_project_rebind.py` 7 条（新增「搬走产物并重建 baseline」「目标冲突不覆盖」，原「不搬旧产物」改为「不搬平台存档」），全量 **1055 条 / 0 失败**。
+- **现场处理**：dc 项目已由用户换绑到 `D:\Desktop\点餐程序2`；把 `D:\Desktop\计科2401\docs\design-spec.md` 移到 `D:\Desktop\点餐程序2\docs\design-spec.md` 并登记进 `baseline`（旧 `docs` 空目录已删）。
+
+## 2026-12-18（第五条）· 工作区可换绑（工作区，未提交）
+
+- **问题**：后端 `POST /api/project/workspace` 里一句 `if project.get("workspace_path"): raise ValueError("任务已经绑定工作区")`，前端又把它藏起来（`$("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path)`）。结果「绑到杂项目录」「目录超过 100 MB 上限」「换机器路径不存在」这三种真实情况，界面上一条路都没有，只能手改 `project.json`。
+- **修复**：①后端允许换绑——只改指向，**不把旧产物搬进新目录**（那是用户的文件夹），同时清空 `baseline`（旧目录的哈希对新目录无意义，留着会让之后每次交付都误判「文件被外部改过」），并记 `workspace_previous` / `workspace_rebound_at`；同路径重复提交返回 `unchanged` 不写盘。②前端按钮不再隐藏，文案随状态在「绑定当前任务 / 换绑工作区」之间切换；点第一次把当前目录填进输入框等人改成新目录，点第二次弹确认后提交。
+- **验收**：`tests/test_project_rebind.py` 5 条（首次绑定不变 / 换绑清 baseline / 同路径 no-op / 换绑不搬旧产物 / 与别的任务目录重叠仍拒），已注册进 `run_tests.py` 流程层；全量 **1053 条 / 0 失败**。
+- **现场处理（用户目录，可逆）**：`D:\Desktop\计科2401` 原来 187 文件 / 143.76 MB，超过快照上限 100 MB 导致「开始新的执行」被拒。把 4 个 C++ 作业工程（`1.4`、`10.11练习`、`11.13`、`12.14`）移到 `D:\Desktop\计科2401_C++作业\`；之前临时挪走的 7 个大件（rar/mp4/pptx/zip×2/两个实验 docx）已原样移回。现为 24 文件 / 121.60 MB —— 仍超限，由用户自行换绑到更小的项目目录。
+
+## 2026-12-18（第四条）· 施工图评审修一条误判：支撑模块不再被当成范围膨胀（工作区，未提交）
+
+- **问题**：点餐程序施工图被自己的门禁判「有阻断项·不可施工」，阻断理由「这些模块不在需求规格里，属于范围膨胀：顾客登录与短信通知（支撑能力）」。可这张图里该模块已写明「承接需求：取餐时段与取餐凭证、下单、支付与退款……源自需求 3.3 登录与短信条目，非新增业务模块」——写实的图反而被挡。
+- **根因**（`design_spec.audit` 判据 2）：`extra` 用 `_matches(设计模块名, 需求模块名)` 判「它承接了某个需求」，比的是**模块名**。支撑模块（登录/短信/通知这类横切能力）名字天然不等于任何需求模块名，永远匹配不上；原代码还把 `serves_all`（全模块汇总）塞进这个判断，等于要求「顾客登录与短信通知」这几个字出现在某个需求模块名里。
+- **修复**：改为按模块逐个判——名字对得上 → 不算膨胀；名字对不上、但该模块「承接需求」的**每一条**都指向真实存在的需求模块 → 认定为支撑模块，不算膨胀；承接为空、或承接了需求规格里没有的东西 → 仍然阻断。`want_modules` 为空时行为不变（不判膨胀）。
+- **验证（实测对照，不靠自述）**：同一份需求正文 + 同一份施工图，旧判据算出 `extra=['顾客登录与短信通知（支撑能力）']`，新判据 `blocking=[]`；反面用例（`serves=["会员体系"]`，需求里没有）仍被 `scope_creep` 拦住。`tests/test_design_spec.py` 新增 2 条用例（支撑模块豁免 / 假支撑仍拦）。
+- **回归**：`py -3 run_tests.py` **1048 条 / 0 失败 / 65.5s**（`SE_WORKFLOW_OFFLINE=1`）。
+- **现场处理**：`projects/_workflow/e957996457d94b96ab44e1564dc05886/design.json` 用修复后的判据重算 `audit`——`markdown` 一字未改、`requirements_digest` 未变、`phase` 仍留 `draft`（评审通过由人点，不代点）。服务重启后 `GET /api/design-spec` 返回 `audit.ok=true` / `blocking=[]` / `stale=null`。
+
 ## 2026-12-18（第三条）· 合并 main：评测线与队友新功能合流（工作区，合并中）
 
 - **5 处冲突全部按"两边都要"解决**，不删任何一方的功能与测试：

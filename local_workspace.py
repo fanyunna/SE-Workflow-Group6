@@ -23,10 +23,22 @@ WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)
 # 一起写回用户目录；其余以点开头的文件/目录仍视为隐藏，避免把 .env、.git 之类带出去。
 PUBLIC_DOTFILES = {".env.example", ".env.sample", ".env.template", ".gitignore",
                    ".gitattributes", ".editorconfig", ".dockerignore"}
+# 允许作为「目录段」出现的点目录。CI 流水线就写在 .github/workflows/ 下，
+# 任务契约里写 deliverable 时也是这么写的；不放行的话，合法的 CI 配置会被
+# 当成隐藏路径一律拒绝，任务反复失败还只回一句「工作区文件路径无效」。
+# 只放行目录段，点文件仍按 PUBLIC_DOTFILES 白名单，.git / .env 照旧拒绝。
+PUBLIC_DOT_DIRS = {".github"}
 
 
 def _is_public_dotfile(name):
     return name.lower() in PUBLIC_DOTFILES
+
+
+def _is_public_dotpart(part, is_last):
+    """点开头的路径段是否允许：目录段看 PUBLIC_DOT_DIRS，文件段看 PUBLIC_DOTFILES。"""
+    if not part.startswith("."):
+        return True
+    return _is_public_dotfile(part) if is_last else part.lower() in PUBLIC_DOT_DIRS
 
 
 def _initial_directory(value):
@@ -142,14 +154,18 @@ def within(path, root):
 
 
 def file_path(root, name):
+    # 报错必须带上是哪个路径：原先只回一句「工作区文件路径无效」，
+    # 执行失败记录里 path 也是空的，人和模型都不知道是哪个文件被挡了，
+    # 只能反复重试同一件事（T-17 就这么连挂 3 轮）。
     if not isinstance(name, str) or "\\" in name:
-        raise ValueError("工作区文件路径无效")
+        raise ValueError(f"工作区文件路径无效：{name}")
     parts = name.split("/")
-    if any(not part or (part.startswith(".") and not _is_public_dotfile(part))
+    if any(not part or not _is_public_dotpart(part, index == len(parts) - 1)
            or part.endswith((" ", "."))
            or part.lower().split(".")[0] in WINDOWS_DEVICES
-           or any(c in part for c in ':*?"<>|\x00') for part in parts) or parts[-1].lower().endswith(PRIVATE_SUFFIXES):
-        raise ValueError("工作区文件路径无效")
+           or any(c in part for c in ':*?"<>|\x00')
+           for index, part in enumerate(parts)) or parts[-1].lower().endswith(PRIVATE_SUFFIXES):
+        raise ValueError(f"工作区文件路径无效：{name}")
     path = root
     for part in parts:
         path /= part
@@ -163,7 +179,9 @@ def file_path(root, name):
 def tracked_files(root):
     for parent, dirs, files in os.walk(root):
         base = Path(parent)
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.lower() not in IGNORED_DIRS
+        dirs[:] = sorted(d for d in dirs
+                         if (not d.startswith(".") or d.lower() in PUBLIC_DOT_DIRS)
+                         and d.lower() not in IGNORED_DIRS
                          and not (base / d).is_symlink()
                          and not getattr(base / d, "is_junction", lambda: False)())
         for name in sorted(files):

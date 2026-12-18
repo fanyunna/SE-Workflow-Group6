@@ -166,6 +166,11 @@ def _parse_modules(block: str) -> List[Dict[str, Any]]:
                 current["features"].append(value)
             elif field == "duty":
                 current["duty"] = current["duty"] or value
+            elif field == "serves":
+                # 「承接需求」不能按顿号切：顿号可能就长在需求名里
+                # （「下单、支付与退款」是一个模块，不是两个）。原样收下整串，
+                # 到 audit() 有了需求清单再按名字认领（_serves_hits）。
+                current["serves"].append(value)
             else:
                 parts = [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()]
                 current[field].extend(parts or [value])
@@ -302,6 +307,32 @@ def _matches(left: str, right: str) -> bool:
     return a == b or a in b or b in a
 
 
+def _serves_hits(served: str, wants: List[str]) -> List[str]:
+    """一行「承接需求」实际指向哪几个需求模块。
+
+    顿号在这个字段里是双重身份：既分隔多个需求，也可能本身就是需求名的一部分
+    （「下单、支付与退款」是一个模块名，不是两个）。解析阶段手里没有需求清单，
+    按标点切分必然会把一个名字切成两半；这里有了清单，改按名字认领：
+    整串先对名字，能对上就认这一个；对不上再看串里出现了哪些真实需求名。
+    返回空 = 这一行承接了需求规格里不存在的东西。
+    """
+    text = str(served or "").strip()
+    if not text:
+        return []
+    norm = _norm(text)
+    if not norm:
+        return []
+    whole = [want for want in wants if _norm(want) == norm]
+    if whole:
+        return whole
+    hits = [want for want in wants if _norm(want) and _norm(want) in norm]
+    if hits:
+        return hits
+    # 兜底沿用旧的宽松口径（双向包含）：「顾客登录与短信通知（支撑能力）」这类
+    # 带解释的写法，只要挂着一个真实需求名就算承接。
+    return [want for want in wants if _matches(text, want)]
+
+
 def _real_interface(text: Any) -> bool:
     """接口里除了「待补/草案」还剩东西吗？
 
@@ -330,17 +361,38 @@ def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
     warnings: List[Dict[str, str]] = []
 
     # 1) 漏做：需求模块没人承接
+    # 用 _serves_hits 把每条「承接需求」认领成真实的需求模块名，再判漏没漏。
+    # 直接拿原串去双向子串比，会把「承接了下单」当成承接了「下单、支付与退款」，
+    # 半截承接也能盖章。
+    served_modules = {hit for served in serves_all for hit in _serves_hits(served, want_modules)}
     missing = [name for name in want_modules
-               if not any(_matches(name, served) for served in serves_all)
+               if name not in served_modules
                and not any(_matches(name, got) for got in got_modules)]
     if missing:
         blocking.append({"code": "req_no_module",
                          "detail": "这些需求模块在施工图里没有模块承接：" + "、".join(missing[:8])})
 
     # 2) 多做：设计里冒出需求规格没有的模块
-    extra = [name for name in got_modules
-             if want_modules and not any(_matches(name, want) for want in want_modules)
-             and not any(_matches(name, served) for served in serves_all)]
+    #
+    # 支撑模块（登录、短信、通知、鉴权这类横切能力）的模块名天然不等于任何需求模块名，
+    # 它靠自己那行「承接需求」声明来历。原先拿模块名去比全局 serves 汇总，
+    # 等于要求「顾客登录与短信通知」这个字符串出现在某个需求模块名里——合法支撑模块永远过不去，
+    # 于是越写实的施工图越被自己的门禁挡死。这里改成按模块逐个判：
+    # 名字对得上 → 不算膨胀；名字对不上但「承接需求」全部落在真实需求模块上 → 算支撑模块，不算膨胀；
+    # 承接为空、或承接了需求规格里根本没有的东西 → 仍然阻断。
+    extra: List[str] = []
+    if want_modules:
+        for module in design.get("modules") or []:
+            name = module.get("name") or ""
+            if any(_matches(name, want) for want in want_modules):
+                continue
+            serves = [str(item).strip() for item in module.get("serves") or [] if str(item).strip()]
+            # 每条「承接需求」都要能认领到真实需求模块，否则算承接了不存在的东西。
+            # _serves_hits 会先按整串对名字（「下单、支付与退款」不会被当两个），
+            # 认不到才退回旧的宽松口径，避免把带解释的支撑模块写法判死。
+            if serves and all(_serves_hits(served, want_modules) for served in serves):
+                continue
+            extra.append(name)
     if extra:
         blocking.append({"code": "scope_creep",
                          "detail": "这些模块不在需求规格里，属于范围膨胀：" + "、".join(extra[:8])})

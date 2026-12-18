@@ -4,8 +4,34 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _node_error(content):
+    """跑一次 node --check，返回 stderr（空串表示通过）。
+
+    不能再用 `node --check -`：stdin 没有扩展名，Node 一律按 CommonJS 解析，
+    于是每个带 `import/export` 的前端模块都被判 `Unexpected token 'export'`，
+    再加一条 `Failed to load the ES module: [stdin]` 警告。dc 的点餐链里
+    每条 .js 都这么记了一条假错误，白占「未验证/警告」的位置。
+    改成落到临时文件、按 .mjs 和 .cjs 各检一次：任一种能过就算语法没错。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        last = ""
+        for suffix in (".mjs", ".cjs"):
+            probe = Path(tmp) / ("probe" + suffix)
+            probe.write_text(content, encoding="utf-8", newline="")
+            result = subprocess.run(["node", "--check", str(probe)], capture_output=True,
+                                    encoding="utf-8", errors="replace", timeout=8)
+            if not result.returncode:
+                return ""
+            last = result.stderr or result.stdout or ""
+        # 去掉 Node 加载模块时的环境警告，只留真正的语法报错
+        lines = [ln for ln in last.splitlines()
+                 if "Failed to load the ES module" not in ln and "trace-warnings" not in ln]
+        return "\n".join(lines) or last
 
 
 def syntax_error(path, content):
@@ -15,10 +41,9 @@ def syntax_error(path, content):
         elif path.endswith(".js"):
             if not shutil.which("node"):
                 return "未安装 Node.js，无法检查 JavaScript"
-            result = subprocess.run(["node", "--check", "-"], input=content, capture_output=True,
-                                    encoding="utf-8", errors="replace", timeout=8)
-            if result.returncode:
-                return result.stderr[:450]
+            detail = _node_error(content)
+            if detail:
+                return detail[:450]
     except (SyntaxError, ValueError, OSError, subprocess.TimeoutExpired) as error:
         return str(error)[:450]
     return ""

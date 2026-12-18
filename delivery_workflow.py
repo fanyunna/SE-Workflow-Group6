@@ -417,9 +417,11 @@ def diff_view(state, limit=12, warnings=None):
 
 
 def _path(root, value):
+    # 两条错误都要带上具体路径：执行失败记录里只有一句「路径无效」时，
+    # 人和模型都只能反复重试同一件事（T-17 就这么连挂 3 轮）。
     rel = _safe_relpath(value)
     if not rel:
-        raise ValueError("无效的工作区路径")
+        raise ValueError(f"无效的工作区路径：{value}")
     return rel, file_path(root, rel)
 
 
@@ -435,7 +437,24 @@ def _shell(check, source, suffix):
         node = shutil.which("node")
         if not node:
             return {"ok": False, "detail": "Node.js 不可用，无法检查 JavaScript"}
-        args = [node, "--check", "-"]
+        # 不再用 `node --check -`：stdin 没有扩展名，Node 一律按 CommonJS 解析，
+        # 带 import/export 的前端模块会被判 `Unexpected token 'export'`，
+        # 再附一条 `Failed to load the ES module` 警告 —— 每个 .js 都白记一条假语法错误，
+        # 全堆进「未验证/警告」（dc 的点餐链里 65 条 syntax 就混着这种）。
+        # 改成落临时文件、按 .mjs 与 .cjs 各检一次，任一种能过就算语法没错。
+        with tempfile.TemporaryDirectory() as probe_dir:
+            last = ""
+            for ext in (".mjs", ".cjs"):
+                probe = Path(probe_dir) / ("probe" + ext)
+                probe.write_text(source, encoding="utf-8", newline="")
+                proc = subprocess.run([node, "--check", str(probe)], capture_output=True,
+                                      timeout=SYNTAX_CHECK_TIMEOUT)
+                if proc.returncode == 0:
+                    return {"ok": True, "detail": "语法检查通过"}
+                last = (proc.stderr or proc.stdout).decode("utf-8", errors="replace")
+            lines = [line for line in last.splitlines()
+                     if "Failed to load the ES module" not in line and "trace-warnings" not in line]
+            return {"ok": False, "detail": ("\n".join(lines) or last)[-1500:]}
     elif suffix == ".json":
         args = [sys.executable, "-I", "-S", "-c", "import json,sys; json.loads(sys.stdin.buffer.read().decode('utf-8'))"]
     else:
@@ -1689,8 +1708,17 @@ def _local_review(state, root, recorder=None):
                                    str(external["suite"])),
                            "reason": "external_suite_failed"})
     external_ok = bool(external and external.get("ok"))
-    coverage = _coverage_verdict(external, state)
-    evidence.append({"kind": "external_coverage", **coverage})
+    if external:
+        coverage = _coverage_verdict(external, state)
+        evidence.append({"kind": "external_coverage", **coverage})
+    else:
+        # 没配外部卷子 = 这套判分锚根本没启用，不能留一条「覆盖不足」记录。
+        # 原先无条件追加，而 `_coverage_verdict(None)` 返回 ok=False，
+        # 于是**所有**普通项目（课程作业、原型）都会被判「外部卷子覆盖 未知 → 仍按阻断处理」，
+        # 「无据意见」永不降级，返工一路空转到批次上限 —— 看起来像模型做不出来，
+        # 其实是门禁按一条不存在的卷子在判。
+        coverage = {"ok": True, "enabled": False, "collected": None, "criteria": 0,
+                    "ratio": None, "min_ratio": EXTERNAL_COVERAGE_MIN_RATIO}
     # 降级只认"卷子真过 + 覆盖够"。只过不覆盖等于拿两条断言去放过十条验收条件，
     # 那种情况下意见退回旧行为（算硬），并由 review.coverage_short 留痕。
     soften_ok = external_ok and coverage["ok"]

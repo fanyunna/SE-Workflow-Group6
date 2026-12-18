@@ -19,6 +19,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from contracts import DesignSpec, Module, Question, Requirement
+import acceptance_items
 
 SECTION_KEYS = {
     "non_functional": ("非功能要求", "非功能需求", "非功能", "性能与安全", "质量要求", "non-functional"),
@@ -247,6 +248,14 @@ def parse_spec(text: str) -> DesignSpec:
         spec, notes = _parse_json(stripped, raw)
     else:
         spec, notes = _parse_markdown(raw)
+    # 第 8 章的表格由 acceptance_items 统一解析：流式解析会把表格行按竖线切成碎片，
+    # 一份 5 条验收能变成 20 条假条目。这里用结构化结果覆盖，并保留条目字段。
+    structured = acceptance_items.parse(raw)
+    if structured["mode"] == "table" and structured["items"]:
+        spec.acceptance = [acceptance_items.render_line(item) for item in structured["items"]]
+        spec.acceptance_items = structured["items"]
+    elif structured["mode"] == "bullets":
+        spec.acceptance_items = []
     # 全量指纹：只取前 400 字时，后半段改动（新增模块）不会改变 spec_id，
     # 靠它判断「规格是否变了」会漏判。规格文本最长几千字，全量 hash 无成本。
     spec.spec_id = "SPEC-" + hashlib.md5((spec.product + "|" + raw).encode("utf-8")).hexdigest()[:8].upper()

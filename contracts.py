@@ -132,6 +132,8 @@ class DesignSpec:
     requirements: List[Requirement] = field(default_factory=list)
     constraints: List[str] = field(default_factory=list)
     acceptance: List[str] = field(default_factory=list)
+    # 第 8 章结构化验收（编号/前置/动作/期望/验证/优先级）。老规格只有 acceptance 文本时为空。
+    acceptance_items: List[Dict[str, str]] = field(default_factory=list)
     questions: List[Question] = field(default_factory=list)
     source_format: str = "markdown"
     raw_chars: int = 0
@@ -151,6 +153,7 @@ class DesignSpec:
             "requirements": [r.to_dict() for r in self.requirements],
             "constraints": list(self.constraints),
             "acceptance": list(self.acceptance),
+            "acceptance_items": [dict(item) for item in self.acceptance_items],
             "questions": [q.to_dict() for q in self.questions],
             "doc_sections": dict(self.doc_sections),
         }
