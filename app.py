@@ -2778,7 +2778,12 @@ def _bound_root(project):
     if not stored:
         return None
     root = local_workspace.directory(stored)
-    if root != Path(stored):
+    # 两边都必须先解析再比：directory() 返回 resolve() 后的真实路径，而 stored 可能是
+    # 8.3 短名形式（GitHub runner 的 C:\Users\RUNNER~1\AppData\Local\Temp\... 就是），
+    # 直接和原字符串比会把同一个目录判成两个，抛「工作区路径已指向其他目录」，
+    # 于是发布、换绑、删项目全部连带失败。normcase 用来吃掉盘符大小写差异。
+    expected = os.path.normcase(str(Path(stored.strip()).resolve()))
+    if os.path.normcase(str(root)) != expected:
         raise ValueError("工作区路径已指向其他目录")
     return root
 
