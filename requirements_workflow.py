@@ -18,6 +18,7 @@ import datetime
 import json
 import re
 
+import acceptance_items
 import discussion as ledger
 import discussion_obs
 import doc_templates
@@ -132,7 +133,15 @@ def attach_debate(state, debate):
         "mode": debate.get("mode") or "",
         "warning": debate.get("warning") or "",
     }
-    state["draft"] = str(debate.get("draft_markdown") or "")
+    incoming = str(debate.get("draft_markdown") or "")
+    # 降级草稿是空壳：模型没回来时离线模板只剩骨架（功能章只有「待补充」占位语）。
+    # 用户已经手工把正文补齐过（user_edited），这时再拿空壳覆盖他，等于「写好了白写」——
+    # 保留用户正文，只更新这一轮的讨论与方案。
+    downgraded = bool(debate.get("warning")) or "降级" in str(debate.get("mode") or "")
+    kept = bool(state.get("user_edited")) and downgraded and bool(str(state.get("draft") or "").strip())
+    if not kept:
+        state["draft"] = incoming
+    state["draft_kept"] = kept
     state["template_required"] = True
     state["debate_rounds"] = debate.get("debate_rounds") or []
     _ensure_acceptance(state)
@@ -1046,7 +1055,11 @@ def _review_issues(text, require_template=False):
         if item["level"] == "error":
             location = f"{item['chapter']} 第{item['line']}行：" if item["line"] else ""
             errors.append(location + item["reason"])
-    return errors
+    # main 的 spec_quality 只管「有没有验收条件」，不管第 8 章表格每行是否可判定。
+    # 命题阶段靠这张表，行里缺编号/动作/期望就没法判，所以把结构化验收补回来；
+    # 老格式（自然语言列表）由 acceptance_items.problems 自己放行，不会误杀旧存档。
+    errors.extend(acceptance_items.problems(text))
+    return list(dict.fromkeys(errors))
 
 
 def _draft(state, client):

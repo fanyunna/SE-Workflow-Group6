@@ -429,5 +429,54 @@ class WebSpecEditContractTest(unittest.TestCase):
         self.assertIn("canApprove", fn)
 
 
+class DegradedDebateKeepsUserDraftTest(unittest.TestCase):
+    """模型没回来时的空壳草稿不能盖掉用户已经补好的正文。
+
+    现场：澄清答完 → 提案阶段模型超时 → 退回「快速模板」，功能章只有占位语；
+    用户手工把第 3 章补齐后，只要再过一次提案/选方案，attach_debate 原来会
+    用空壳整篇覆盖，用户看到的就是「写好了又变回去」。
+    """
+
+    SKELETON = ("# 需求规格说明书 · 点餐\n## 3 功能需求\n### 3.1 待补充功能\n\n"
+                "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）\n"
+                "## 8 验收标准\n\n（待补充）\n")
+
+    def _state(self):
+        return {"idea": "点餐小程序", "answers": [], "draft": SAMPLE,
+                "user_edited": True, "phase": "proposals", "ledger": []}
+
+    def test_degraded_draft_does_not_overwrite_user_text(self):
+        state = self._state()
+        requirements_workflow.attach_debate(state, {
+            "mode": "快速模板（模型降级）",
+            "warning": "模型生成失败，已退回快速模板：模型请求超时",
+            "draft_markdown": self.SKELETON,
+            "proposals": [{"name": "方案 A"}, {"name": "方案 B"}],
+        })
+        self.assertTrue(state["draft_kept"])
+        self.assertEqual(state["draft"], SAMPLE)
+        self.assertTrue(parse_spec(state["draft"]).requirements)
+        self.assertEqual(state["phase"], "proposal_pick")
+
+    def test_normal_model_draft_still_replaces(self):
+        state = self._state()
+        requirements_workflow.attach_debate(state, {
+            "mode": "模型", "draft_markdown": self.SKELETON,
+            "proposals": [{"name": "方案 A"}],
+        })
+        self.assertFalse(state["draft_kept"])
+        self.assertEqual(state["draft"], self.SKELETON)
+
+    def test_degraded_draft_still_fills_when_user_never_edited(self):
+        state = self._state()
+        state["user_edited"] = False
+        requirements_workflow.attach_debate(state, {
+            "mode": "快速模板（模型降级）", "warning": "超时",
+            "draft_markdown": self.SKELETON, "proposals": [{"name": "方案 A"}],
+        })
+        self.assertFalse(state["draft_kept"])
+        self.assertEqual(state["draft"], self.SKELETON)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import metrics
 
@@ -133,12 +133,16 @@ def _new_item(issue: Dict[str, Any], cycle: int) -> Dict[str, Any]:
     }
 
 
-def build(history: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+def build(history: Sequence[Dict[str, Any]], resolutions: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """从历轮审查快照投影出缺陷台账。
 
     `history` 元素形如 `{"cycle": n, "issues": [...], "evidence": [...]}`，即
     `delivery_workflow` 里 `state["history"]` 的原样内容。缺字段一律按空处理——
     台账是旁路观测，不能因为老会话少一个键就把交付流程拖死。
+
+    `resolutions` 是**逐条核销**的结果（`state["defect_resolutions"]`）。台账本身只是
+    投影，不承载"人已经核对过"这件事；把它单独传进来而不是改写 history，
+    是为了不伪造一轮并不存在的审查记录——审计链比好看的数字重要。
     """
     items: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
@@ -194,12 +198,56 @@ def build(history: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             churn.append({"cycle": cycle, "path": path,
                           "closed_key": closed_paths[path], "opened_key": opened_paths[path]})
 
-    return {
+    ledger = {
         "items": [items[k] for k in order],
         "cycles": cycles,
         "churn": churn,
         **_summarize([items[k] for k in order], churn),
     }
+    apply_resolutions(ledger, resolutions)
+    return ledger
+
+
+def apply_resolutions(ledger: Dict[str, Any], resolutions: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """把逐条核销结论叠到台账上（就地修改并返回）。
+
+    三条护栏，缺一条这套东西就会变成"把没修的标成修好了"：
+    1. 只关 `open` 的条目；已经关过的不动，保留第一次结案的证据；
+    2. 核销之后又出现过（`reopened_at` 里有更晚的轮次）或最后出现轮次晚于核销轮次，一律不认；
+    3. 结案强度原样保留 `verified` / `unverified`，`verified` 只能来自真实复跑通过的检查，
+       没有证据的一律 `unverified`，并把"为什么算关"写进 `why` 给人复核。
+    """
+    if not isinstance(resolutions, dict) or not resolutions:
+        return ledger
+    for item in (ledger or {}).get("items") or []:
+        entry = resolutions.get(item.get("key"))
+        if not isinstance(entry, dict) or item.get("status") != STATUS_OPEN:
+            continue
+        applied = int(entry.get("applied_cycle") or 0)
+        if applied and int(item.get("last_seen_cycle") or 0) > applied:
+            continue
+        if any(int(c) > applied for c in (item.get("reopened_at") or [])):
+            continue
+        strength = str(entry.get("strength") or "")
+        if strength not in (CLOSURE_VERIFIED, CLOSURE_UNVERIFIED):
+            strength = CLOSURE_UNVERIFIED
+        closed_cycle = applied or int(item.get("last_seen_cycle") or 0)
+        item["status"] = STATUS_CLOSED
+        item["status_label"] = "已关（逐条核销）"
+        item["closed_cycle"] = closed_cycle
+        item["closure"] = {
+            "strength": strength,
+            "matched_by": str(entry.get("matched_by") or "manual"),
+            "cycle": closed_cycle,
+            "why": str(entry.get("why") or "")[:300],
+            "check": entry.get("check") or {},
+        }
+        item["closures"].append({"cycle": closed_cycle, "strength": strength,
+                                 "matched_by": item["closure"]["matched_by"]})
+        item["resolution"] = {"by": str(entry.get("by") or "逐条核销")[:80],
+                              "at": str(entry.get("at") or "")[:40]}
+    ledger.update(_summarize(ledger.get("items") or [], ledger.get("churn") or []))
+    return ledger
 
 
 def _summarize(items: List[Dict[str, Any]], churn: List[Dict[str, Any]]) -> Dict[str, Any]:
