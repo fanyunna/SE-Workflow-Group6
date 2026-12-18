@@ -3,15 +3,25 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import shutil
 
 from config import LLMConfig
 from executor import execute
 from workflow_benchmark import evaluate
-from quality_checks import browser_checks
+from quality_checks import browser_checks, report
 
 
 class QualityChecksTest(unittest.TestCase):
-    @unittest.skipUnless(os.getenv("WF_BROWSER_TEST") == "1", "需要 Playwright 和 Edge")
+    def test_browser_check_reports_unverified_without_node(self):
+        if shutil.which("node"):
+            self.skipTest("本机有 Node.js，改由真实浏览器用例覆盖")
+        results = browser_checks("<h1>x</h1>")
+        self.assertEqual(len(results), 1)
+        self.assertIsNone(results[0]["ok"], "检查器不可用必须是未验证，不能假装通过或失败")
+        self.assertIn("浏览器环境", results[0]["name"])
+
+    @unittest.skipUnless(shutil.which("node") and os.getenv("WF_BROWSER_TEST") == "1",
+                         "需要 Node.js、Playwright 和 Edge")
     def test_browser_detects_broken_delete(self):
         html = """<h1>Tasks</h1><input id=item><button id=save>Save</button><div id=records></div>
         <script>
@@ -33,6 +43,35 @@ class QualityChecksTest(unittest.TestCase):
         for page in [html, html.replace("localStorage.clear()", "void 0")]:
             results = browser_checks(page, "Sample 123", "Tasks")
             self.assertEqual([c["ok"] for c in results], [True] * 4 + [page == html], results)
+
+    def test_business_acceptance_without_evidence_is_incomplete(self):
+        with TemporaryDirectory() as root:
+            result = execute([], {}, "# 规格", root, client=None)
+            item = next(c for c in result["checks"] if c["name"] == "业务验收")
+            self.assertIs(item["ok"], False)
+            self.assertIn("未绑定", item["detail"])
+
+    def test_business_acceptance_uses_bound_evidence(self):
+        with TemporaryDirectory() as root:
+            passing = report([], {}, [], root, "web", "# 规格",
+                             evidence=[{"name": "unit", "ok": True, "detail": "3 passed"}])
+            item = next(c for c in passing if c["name"] == "业务验收")
+            self.assertIs(item["ok"], True)
+            self.assertIn("unit", item["detail"])
+
+            failing = report([], {}, [], root, "web", "# 规格",
+                             evidence=[{"name": "unit", "ok": True},
+                                       {"name": "browser", "ok": False}])
+            item = next(c for c in failing if c["name"] == "业务验收")
+            self.assertIs(item["ok"], False)
+            self.assertIn("browser", item["detail"])
+
+    def test_execute_passes_evidence_to_report(self):
+        with TemporaryDirectory() as root:
+            result = execute([], {}, "# 规格", root, client=None,
+                             evidence=[{"name": "smoke", "ok": True}])
+            item = next(c for c in result["checks"] if c["name"] == "业务验收")
+            self.assertIs(item["ok"], True)
 
     def test_syntax_failure_feedback_and_retest(self):
         class Generator:

@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, detect_project_kind, plan_task_file
+from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, _design_block, detect_project_kind, plan_task_file
 from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
@@ -256,7 +256,7 @@ def _check_external_suite(suite, release_key):
 
 
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
-          external_suite=None, release_profile=None, required_check_kinds=None):
+          external_suite=None, release_profile=None, required_check_kinds=None, design=None):
     spec = result["spec"]
     tasks = copy.deepcopy(result["tasks"])
     for task in tasks:
@@ -268,6 +268,24 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
                         for i, text in enumerate(task["acceptance_criteria"], 1))
     criteria.extend(_criterion(f"SPEC-AC{i}", "", text, "spec", [])
                     for i, text in enumerate(spec["acceptance"], 1))
+    # 施工图验收映射是「验证标准单一来源」：有施工图时，把每条映射派生为可引用的验收条件，
+    # Worker 只能引用这些条件登记检查，不能自己另造"算对"的标准。
+    if isinstance(design, dict) and design:
+        for i, row in enumerate(design.get("acceptance_map") or [], 1):
+            if not isinstance(row, dict):
+                continue
+            req = str(row.get("requirement") or "").strip()
+            crit = str(row.get("criteria") or "").strip()
+            if not req and not crit:
+                continue
+            text = f"{req} → {crit}" if req and crit else (req or crit)
+            # 映射到具体模块时绑定到该模块的任务，便于按任务筛选；映射不到就作为全局条件。
+            bound = ""
+            for task in tasks:
+                if req and req in str(task.get("title") or "") + str(task.get("module") or ""):
+                    bound = task["task_id"]
+                    break
+            criteria.append(_criterion(f"DESIGN-AC{i}", bound, text, "design", []))
     # 冻结清单与流程一共用同一口径（discussion_obs.freeze_manifest）：strip 后哈希 + 字数 + 依赖引用，
     # 这样流程一产出的清单能被流程二直接复核，不会出现"两边各算一套哈希、互判漂移"（P0）。
     freeze = discussion_obs.freeze_manifest(spec_text, source="workflow-start")
@@ -277,6 +295,9 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
     return {"status": "execute", "spec_text": spec_text, "spec_version": freeze["sha256"],
             "spec_freeze": freeze,
             "spec": spec, "tasks": tasks, "plan": result["plan"], "criteria": criteria, "checks": {},
+            # 已批准施工图的结构化结论：随交付会话传下去，执行 Agent 写代码时按同一套约束落地。
+            # 只接受非空 dict；不传或旧会话没有该字段时行为与原来完全一致。
+            "design": design if isinstance(design, dict) and design else None,
             "cycle": 1, "batch": 0, "done": [], "issues": [], "history": [], "files": {}, "changes": {},
             "question": "", "answer": "", "allow_tests": allow_tests,
             "require_product_checks": require_product_checks, "web_product": web_product,
@@ -322,6 +343,9 @@ def _context(state, task=None):
                       criteria=[c for c in state["criteria"] if not c["task_id"] or c["task_id"] == task["task_id"]],
                       issues=[issue for issue in state["issues"] if issue.get("reason") != "model_timeout"
                               and (not issue["task_ids"] or task["task_id"] in issue["task_ids"])])
+        if isinstance(state.get("design"), dict) and state["design"]:
+            # 与 execute() 共用同一个约束块生成器，保证两条写码链路的施工图口径一致。
+            result["design_constraints"] = _design_block(state["design"], task)[:6000]
     else:
         result.update(requirements=spec["requirements"], criteria=state["criteria"])
     return result
@@ -499,6 +523,9 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
     tid = task["task_id"]
     known_by_id = {criterion["id"]: criterion for criterion in (state.get("criteria") or [])
                    if isinstance(criterion, dict) and criterion.get("id")}
+    # 已绑定施工图时，验收标准来自设计阶段的验收映射，Worker 不得自己定义"算对"。
+    design_bound = bool(state.get("design")) and any(
+        str(c.get("id") or "").startswith("DESIGN-AC") for c in state.get("criteria") or [])
     # 同一 worker 前几轮新登记的条件还没有落进 state["criteria"]，但已经在其草稿 checks 里。
     # 后续轮次引用这些自建条件时必须可见，否则会误判成"引用了不存在的条件"。
     for item in known_checks or []:
@@ -606,6 +633,16 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
         known = known_by_id.get(criterion_id) if criterion_id not in (None, "") else None
         if known is not None and known.get("task_id") not in (tid, ""):
             known = None
+        if design_bound and known is None:
+            # 施工图已绑定验收映射，Worker 必须引用其中一条（或 plan/spec 派生条件），
+            # 不允许自建 T*-EXEC-* 条件来给自己发"通过"。
+            allowed = [cid for cid, c in known_by_id.items()
+                       if str(c.get("origin")) in {"design", "plan", "spec"}
+                       and c.get("task_id") in (tid, "")]
+            raise InvalidAcceptanceCheck(
+                f"{field}.id 必须引用已批准的验收条件，不能自定义标准。"
+                + ("可选：" + "、".join(allowed[:20]) if allowed else "当前任务没有可引用的验收条件")
+            )
         label = action.get("text")
         if known is None:
             # 能自己纠正的不要卡住问用户：引用不存在的条件 ID 或没给 text 时，
@@ -717,6 +754,11 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             "只能写本任务允许范围内的文件；测试文件由测试任务负责，本任务不要新建或修改 "
             "tests/ 下的文件；行为验证使用允许范围内的检查或已有项目命令。"
         )
+    design_rule = (
+        " 用户上下文里的 design_constraints 来自已批准施工图，是硬约束：接口、数据模型、验收映射必须落实，"
+        "草案/待定标记不得原样写进代码。"
+        if isinstance(state.get("design"), dict) and state["design"] else ""
+    )
     if not client:
         return {main: _template_content(task, main, kind)}, [], []
     if state.get("require_product_checks"):
@@ -823,7 +865,7 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      'previous_rejected_checks 是上轮被拒的原始提交（反例），'
                      'valid_check_targets 列出了暂存文件里真实存在的测试 ID 与清单命令 ID，请直接从中选。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
-                     + scope_rule + behavior_rule + verification + guidance,
+                     + scope_rule + behavior_rule + verification + design_rule + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
                       "suggested_path": main, "tool_history": _worker_history(transcript),
                       "actions_used": len(transcript), "actions_remaining": budget - index,

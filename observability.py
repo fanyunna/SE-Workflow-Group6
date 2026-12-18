@@ -188,7 +188,9 @@ class RunRecorder:
             self.config = meta.get("config") or self.config
             self.label = meta.get("label") or self.label
             self._started_at = meta.get("started_at") or self._started_at
-            self._seq = int(meta.get("event_count") or 0)
+            # 续写以事件文件实际条数为准：run.json 每 20 条才刷新一次，
+            # 中途 attach 时它的 event_count 可能落后，直接采用会让 seq 从 1 重开。
+            self._seq = max(int(meta.get("event_count") or 0), _count_events(self.events_path))
             self._status = "running"
             self._flush_run()
         else:
@@ -293,6 +295,15 @@ class RunRecorder:
 
     def _current_span_id(self) -> str:
         return self._stack[-1].span_id if self._stack else ""
+
+
+def _count_events(path: str) -> int:
+    """数事件文件里已有的条目，用于续写时恢复自增序号。"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return sum(1 for line in f if line.strip())
+    except OSError:
+        return 0
 
 
 def _parse_ts(value: str) -> Optional[float]:

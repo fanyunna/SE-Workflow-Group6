@@ -35,12 +35,14 @@ def _node_error(content):
 
 
 def syntax_error(path, content):
+    """返回错误描述；"" 表示通过，None 表示检查器不可用（跳过，不算语法错误）。"""
     try:
         if path.endswith(".py"):
             compile(content, path, "exec")
         elif path.endswith(".js"):
             if not shutil.which("node"):
-                return "未安装 Node.js，无法检查 JavaScript"
+                # 检查器不可用 = 跳过，不能记成语法错：机器没装 Node 不该让交付挂掉。
+                return None
             detail = _node_error(content)
             if detail:
                 return detail[:450]
@@ -69,7 +71,13 @@ def browser_checks(html, sample=None, label=None):
         return [dict(name="浏览器环境", ok=None, detail=str(error)[:250])]
 
 
-def report(tasks, plan, results, root, kind, spec, browser=False):
+def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None):
+    """生成检查报告。
+
+    evidence 是外部绑定的业务验收结果（列表，元素含 name/ok/detail），
+    由交付链路在真实测试通过后写入。没有证据就明确记为未完成（ok=False），
+    不再用 ok=None 的占位冒充"待核对"，避免无证据的节点被当成可交付。
+    """
     checks = []
     def record(name, ok, detail):
         checks.append(dict(name=name, ok=ok, detail=detail))
@@ -89,10 +97,19 @@ def report(tasks, plan, results, root, kind, spec, browser=False):
         for path in row.get("files", []):
             if path.endswith((".py", ".js")):
                 error = syntax_error(path, Path(root, path).read_text(encoding="utf-8"))
-                record(row["task_id"] + " 语法", not error, path + " " + error)
+                if error is None:
+                    record(row["task_id"] + " 语法", None, path + " 检查器不可用，已跳过语法检查")
+                else:
+                    record(row["task_id"] + " 语法", not error, path + " " + error)
     if entry.is_file() and kind != "python" and browser:
         checks.extend(browser_checks(entry.read_text(encoding="utf-8")))
     else:
         record("应用启动", None, "尚未运行浏览器或应用启动测试")
-    record("业务验收", None, "请在执行交付中绑定项目测试，核对需求验收证据")
+    if isinstance(evidence, list) and evidence:
+        failed = [e.get("name") or e.get("id") or "未命名" for e in evidence if not e.get("ok")]
+        record("业务验收", not failed,
+               "已绑定证据：" + "、".join(str(e.get("name") or e.get("id") or "未命名") for e in evidence)
+               if not failed else "证据未通过：" + "、".join(str(name) for name in failed))
+    else:
+        record("业务验收", False, "未绑定业务验收证据，按未完成处理")
     return checks

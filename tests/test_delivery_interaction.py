@@ -5,6 +5,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import delivery_workflow as dw
 
@@ -131,6 +132,79 @@ class TakeoverTest(unittest.TestCase):
     def test_takeover_rejects_path_traversal(self):
         with self.assertRaises(ValueError):
             dw.takeover(self.state, self.root, "T1", ["../escape.py"])
+
+
+class DesignToDeliveryTest(unittest.TestCase):
+    """施工图结论要沿交付链路传到执行 Agent，和一键执行路径口径一致。"""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.result = minimal_result()
+        self.design = {
+            "product": "账目工具",
+            "runtime": {"form": "web", "stack": "Python/FastAPI"},
+            "modules": [{"name": "账目", "duty": "保存账目",
+                         "interfaces": ["POST /api/entries"], "data": ["Entry(amount)"]}],
+            "models": [{"name": "Entry", "fields": ["amount:int"]}],
+            "acceptance_map": [{"requirement": "R1", "criteria": "保存账目到 JSON 文件"}],
+        }
+
+    def test_design_reaches_task_context(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        context = dw._context(state, self.result["tasks"][0])
+        block = context["design_constraints"]
+        self.assertIn("施工图约束", block)
+        self.assertIn("POST /api/entries", block)
+        self.assertIn("Entry", block)
+        self.assertIn("R1", block)
+
+    def test_no_design_keeps_old_context(self):
+        state = dw.start("# 规格", self.result)
+        self.assertIsNone(state["design"])
+        self.assertNotIn("design_constraints", dw._context(state, self.result["tasks"][0]))
+
+    def test_design_acceptance_conditions_derived(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        design_criteria = [c for c in state["criteria"] if c["origin"] == "design"]
+        self.assertEqual(len(design_criteria), 1)
+        self.assertEqual(design_criteria[0]["id"], "DESIGN-AC1")
+        self.assertIn("R1", design_criteria[0]["text"])
+        self.assertIn("保存账目到 JSON 文件", design_criteria[0]["text"])
+
+    def test_design_bound_worker_cannot_self_define_criterion(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        action = {"check": "contains", "path": "ledger/storage.py", "expected": "def save",
+                  "text": "我自己定的标准"}
+        with self.assertRaises(dw.InvalidAcceptanceCheck) as ctx:
+            dw._worker_checks(state, self.result["tasks"][0], self.root, [action],
+                              files={"ledger/storage.py": "def save(): pass"})
+        self.assertIn("不能自定义标准", str(ctx.exception))
+        self.assertIn("DESIGN-AC1", str(ctx.exception))
+
+    def test_design_bound_worker_can_reference_derived_criterion(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        action = {"check": "contains", "path": "ledger/storage.py", "expected": "def save",
+                  "id": "DESIGN-AC1"}
+        checks = dw._worker_checks(state, self.result["tasks"][0], self.root, [action],
+                                   files={"ledger/storage.py": "def save(): pass"})
+        self.assertEqual(checks[0]["criterion"]["id"], "DESIGN-AC1")
+        self.assertEqual(checks[0]["criterion"]["origin"], "design")
+
+    def test_worker_prompt_requires_design(self):
+        state = dw.start("# 规格", minimal_result(), design=self.design)
+        captured = {}
+
+        def fake_ask(client, role, instruction, context):
+            captured["instruction"] = instruction
+            captured["context"] = context
+            return {"action": "finish", "checks": []}
+
+        # finish 没有暂存文件会被工具预算拦下；这里只验证发出去的 prompt 内容。
+        with patch("delivery_workflow.ask", side_effect=fake_ask):
+            with self.assertRaises(dw.ToolCallLimit):
+                dw._run_worker(state, self.result["tasks"][0], self.root, object(), 1, [], {}, [], 1)
+        self.assertIn("POST /api/entries", captured["context"]["design_constraints"])
+        self.assertIn("已批准施工图", captured["instruction"])
 
 
 class BatchEventTest(unittest.TestCase):

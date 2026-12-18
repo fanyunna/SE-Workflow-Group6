@@ -1506,7 +1506,13 @@ class Handler(BaseHTTPRequestHandler):
                     client=client, recorder=rec,
                     done_ids=body.get("done_task_ids") or [],
                     max_tasks=_int_or_zero(body.get("max_tasks")),
-                    browser=body.get("browser") is True and self._local_request(),
+                    design=_design_of(body),
+                    # 浏览器验收默认请求；非本机请求仍不允许触发，避免公共服务被拖住。
+                    browser=body.get("browser") is not False and self._local_request(),
+                    # 交付链路绑定的真实验收证据没有就留空，报告里会明确记为未完成。
+                    evidence=body.get("evidence") if isinstance(body.get("evidence"), list) else None,
+                    # 上一轮验证失败的证据：传入后注入写码 prompt，做定向返工。
+                    feedback=body.get("feedback") if isinstance(body.get("feedback"), list) else None,
                 )
                 stage.end(tasks=len(tasks), failed=len(result["failed_task_ids"]))
                 _finish_trace(trace, started)
@@ -2144,6 +2150,7 @@ def _workflow_session(body):
                     external_suite=suite_target or None,
                     release_profile=local_profiles.profile_snapshot(local_profile) if local_profile else None,
                     required_check_kinds=(local_profile or {}).get("required_checks") if local_profile else None,
+                    design=(design or {}).get("design") if design else None,
                 )
                 root = path / "workspace"
                 root.mkdir(parents=True)
@@ -2597,6 +2604,22 @@ def _workflow_session(body):
                         file.parent.mkdir(parents=True, exist_ok=True)
                         file.write_text(state["draft"].strip() + "\n", encoding="utf-8", newline="")
                         names = [local_workspace.SPEC_PATH]
+                        # V1.3：冻结讨论结论，下游可用 sha256 复核，漂移不再靠口头状态判断
+                        if rec is not None:
+                            freeze = discussion_obs.freeze_manifest(
+                                state["draft"], spec_version=state.get("spec_version") or "",
+                                issues=len(state.get("history") or []), cycle=state.get("cycle") or 1,
+                            )
+                            rec.save_artifact("spec-freeze.json", freeze)
+                            _emit_run(rec, "artifact.produced", stage="requirements", actor="pm-agent",
+                                      data={"kind": "spec-freeze", "ref": "artifacts/spec-freeze.json",
+                                            "sha256": freeze["sha256"]})
+                            if not discussion_obs.verify_spec_freeze(
+                                file.read_text(encoding="utf-8"), freeze
+                            ):
+                                discussion_obs.emit_defense(
+                                    rec, "SPEC_DRIFT", "冻结哈希与落盘正文不一致", "block", "approved"
+                                )
                     else:
                         staged = path / "workspace"
                         names = sorted({name for name, owners in state["files"].items() if owners}
@@ -2753,6 +2776,27 @@ def _spec_text_of(body: dict) -> str:
         if isinstance(r, dict):
             parts.append(f"- [{r.get('req_id') or ''}] {r.get('text') or ''}")
     return "\n".join(parts)
+
+
+def _design_of(body: dict) -> dict:
+    """执行引擎用的施工图（讨论/设计阶段的结论）。
+
+    优先用前端直接传来的 design dict；否则按 design_id 读已存施工图并解析；
+    都没有就返回空字典——执行器对空 design 保持旧行为，不影响老调用方。
+    """
+    direct = body.get("design")
+    if isinstance(direct, dict) and direct:
+        return direct
+    sid = str(body.get("design_id") or "").strip()
+    if not sid:
+        return {}
+    try:
+        record = _read_design(sid)
+        if record and str(record.get("markdown") or "").strip():
+            return design_spec.parse(str(record["markdown"]))
+    except Exception:  # 施工图读取失败不阻断执行，退回无施工图模式
+        return {}
+    return {}
 
 
 def _write_json(path: str, data: dict) -> None:

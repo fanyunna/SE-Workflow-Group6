@@ -169,6 +169,44 @@ class TestExecutePythonKind(unittest.TestCase):
             self.assertIn("src.01-", main)
 
 
+class TestExecuteReworkFeedback(unittest.TestCase):
+    """上一轮验证失败的证据要注入写码 prompt，支持'测试失败→定向返工'。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, "build")
+        self.task = _task("T1", "首页模块", kind="frontend")
+        self.plan = {"batches": [{"batch_index": 1, "task_ids": ["T1"]}]}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_feedback_injected_into_prompt_and_recorded(self):
+        class RecordingClient(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.prompts = []
+
+            def chat_json(self, system, user):
+                self.prompts.append(user)
+                return super().chat_json(system, user)
+
+        client = RecordingClient()
+        feedback = [{"name": "14_2 BasicStyling", "detail": "判定失败：无样式"}]
+        res = execute([self.task], self.plan, "# 社区平台", self.out,
+                      client=client, feedback=feedback)
+        self.assertTrue(res["ok"])
+        self.assertTrue(any("返工要求" in p and "BasicStyling" in p for p in client.prompts))
+        self.assertEqual(res["rework_feedback"], feedback)
+        m = json.load(open(os.path.join(self.out, "manifest.json"), encoding="utf-8"))
+        self.assertEqual(m["rework_feedback"], feedback)
+
+    def test_no_feedback_keeps_backward_compat(self):
+        res = execute([self.task], self.plan, "# 社区平台", self.out, client=FakeClient())
+        self.assertTrue(res["ok"])
+        self.assertIsNone(res.get("rework_feedback"))
+
+
 class TestExecuteRetryAndFailure(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

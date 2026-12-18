@@ -107,11 +107,98 @@ EXEC_SYSTEM = (
 )
 
 
-def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False) -> str:
+# 明确的「未填占位符」标记：只拦截这些，绝不误伤合法的 Django 模板变量 {{ x }}。
+_UNFILLED = re.compile(
+    r"\{\{\s*dom_placeholders?\b"          # {{ dom_placeholders.Xxx }}
+    r"|\{\{\s*(?:待补|待定|草案|TODO|TBD|请填|此处)\b"
+    r"|\b(?:TODO|TBD|FIXME)\s*[:：]"          # TODO: / TBD:
+    r"|(?:待补|待定|此处应填|请在此填写)",
+    re.IGNORECASE,
+)
+
+
+def _unfilled_markers(files: List[Tuple[str, str]]) -> List[str]:
+    """返回命中未填占位符的「文件:标记」列表；空列表表示干净。"""
+    hits: List[str] = []
+    for rel, content in files:
+        m = _UNFILLED.search(content or "")
+        if m:
+            hits.append(f"{rel}:{m.group(0)[:40]}")
+    return hits
+
+
+def _design_block(design: Optional[Dict[str, Any]], task: Dict[str, Any]) -> str:
+    """把施工图中与本任务相关的模块约束抽出来，注入写码 prompt。
+
+    这是把「讨论/设计阶段的结论」传导到「写代码」的关键：施工图里的模块接口、
+    数据模型、验收映射此前只在分解阶段用过，写码模型一直看不到。按 task.module
+    匹配模块，匹配不到就退回注入整张施工图的结构摘要。design 为空时返回空串，
+    保证旧调用方（不传 design）行为完全不变。
+    """
+    if not isinstance(design, dict) or not design:
+        return ""
+    module = str(task.get("module") or "").strip()
+    modules = [m for m in (design.get("modules") or []) if isinstance(m, dict)]
+    matched = [m for m in modules if str(m.get("name") or "").strip() == module] if module else []
+    targets = matched or modules[:3]
+    lines: List[str] = [
+        "【施工图约束（讨论与设计阶段的结论，写代码必须满足）】",
+        "注意：施工图里标注「草案/待补/待定」的字段只是设计阶段的开放项，"
+        "禁止把这些标记或 {{占位符}} 原样写进最终代码；请用合理默认值把它实现完整。",
+    ]
+    runtime = design.get("runtime") or {}
+    if isinstance(runtime, dict) and runtime:
+        lines.append(f"运行形态：{runtime.get('form') or '待定'}；技术栈：{runtime.get('stack') or '待定'}")
+    for m in targets:
+        lines.append(f"- 模块：{m.get('name') or '未命名'}")
+        duty = str(m.get("duty") or "").strip()
+        if duty:
+            lines.append(f"  职责：{duty}")
+        for it in (m.get("interfaces") or [])[:8]:
+            it_s = str(it).strip()
+            if it_s:
+                lines.append(f"  接口：{it_s}")
+        for d in (m.get("data") or [])[:8]:
+            d_s = str(d).strip()
+            if d_s:
+                lines.append(f"  数据：{d_s}")
+    for model in (design.get("models") or [])[:6]:
+        if isinstance(model, dict):
+            fields = ", ".join(str(f) for f in (model.get("fields") or []))
+            lines.append(f"- 数据模型 {model.get('name') or '未命名'}: {fields}")
+    amap = [a for a in (design.get("acceptance_map") or []) if isinstance(a, dict)]
+    for a in amap[:8]:
+        req = str(a.get("requirement") or "").strip()
+        crit = str(a.get("criteria") or "").strip()
+        if req or crit:
+            lines.append(f"- 验收映射：{req} → {crit}")
+    return "\n".join(lines) + "\n\n"
+
+
+def _feedback_block(feedback: Optional[List[Dict[str, Any]]]) -> str:
+    """把上轮验证失败的证据转成写码 prompt 的返工要求；没有就返回空串。"""
+    if not isinstance(feedback, list) or not feedback:
+        return ""
+    lines = ["【返工要求（上一轮验证未通过，必须逐条修复）】"]
+    for item in feedback:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("id") or "某项验证").strip()
+        detail = str(item.get("detail") or item.get("message") or "未通过").strip()
+        lines.append(f"- {name}：{detail}")
+    lines.append("这些失败来自真实验证，不要只改文案；请修正可验证的行为、DOM、接口或数据。")
+    return "\n".join(lines) + "\n\n"
+
+
+def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> str:
     acs = "\n".join(f"- {a}" for a in (task.get("acceptance_criteria") or [])) or "-（无）"
     peers = "\n".join(existing) or "（暂无，你是最先实现的）"
+    design_block = _design_block(design, task)
+    feedback_block = _feedback_block(feedback)
     return (
         f"项目形态：{kind}。\n\n【项目规格摘要】\n{spec_text[:4000]}\n\n"
+        f"{design_block}"
+        f"{feedback_block}"
         f"【你负责的任务】\n"
         f"编号：{task.get('task_id')}\n标题：{task.get('title')}\n"
         f"角色：{task.get('suggested_role')}\n描述：{task.get('description')}\n"
@@ -172,8 +259,8 @@ def _template_content(task: Dict[str, Any], file_path: str, kind: str) -> str:
 
 # ---------------------------------------------------------------- LLM 生成
 
-def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str]) -> List[Tuple[str, str]]:
-    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing))
+def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[str, str]]:
+    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing, design=design, feedback=feedback))
     files = data.get("files") if isinstance(data, dict) else None
     if not isinstance(files, list) or not files:
         raise ValueError("模型未返回 files 列表")
@@ -318,14 +405,21 @@ def execute(
     recorder: Any = None,
     done_ids: Optional[List[str]] = None,
     max_tasks: int = 0,
+    design: Optional[Dict[str, Any]] = None,
     verify: bool = True,
     browser: bool = False,
+    evidence: Optional[List[Dict[str, Any]]] = None,
+    feedback: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """按计划批次真实执行：逐任务生成文件并落盘。
 
     client 为 None 时走离线模板模式（确定性输出，供演示与测试）。
     max_tasks>0 时限制本次执行的任务数（LLM 模式很慢），超出的任务标记为 deferred，
     不算失败也不算完成，后续可续跑（done_ids 机制）。
+    evidence 是交付链路绑定的业务验收证据；缺省时业务验收按未完成记录，
+    不能靠"未验证"的占位蒙混过关。
+    feedback 是上一轮验证失败的证据；传入后注入每个任务的写码 prompt，
+    让调用方能"测试失败 → 带原因重新生成"做定向返工（验证由调用方执行）。
     """
     os.makedirs(out_dir, exist_ok=True)
     kind = detect_project_kind(spec_text)
@@ -389,7 +483,7 @@ def execute(
                     elif single_file:
                         content = client.chat([
                             {"role": "system", "content": "实现指定任务，直接输出指定主文件的完整内容。"},
-                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True)},
+                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True, design=design, feedback=feedback)},
                         ]).strip()
                         fenced = re.fullmatch(r"```[^\n]*\n(.*?)\n```", content, flags=re.S)
                         if fenced and main_file.rsplit(".", 1)[-1] != "md":
@@ -401,10 +495,16 @@ def execute(
                         prompt = spec_text
                         if error:
                             prompt = "上轮检查失败，请修正并重新提交完整文件：" + error + "\n" + spec_text
-                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files)
+                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design, feedback=feedback)
+                    # 占位符拦截：真实生成的文件里若残留 dom_placeholders/TODO 等未填标记，
+                    # 当作本次生成失败走重试，避免草案占位符泄漏到最终产物。
+                    if client is not None:
+                        bad = _unfilled_markers(files)
+                        if bad:
+                            raise ValueError("生成内容含未填占位符：" + ", ".join(bad[:3]))
                     if verify:
                         for path, content in files:
-                            problem = syntax_error(path, content)
+                            problem = syntax_error(path, content)  # None 表示检查器不可用，按跳过处理
                             if problem:
                                 raise ValueError(path + " 语法检查失败：" + problem)
                     break
@@ -448,7 +548,7 @@ def execute(
     if Path(out_dir, entry).is_file():
         existing_files.append(entry)
 
-    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser) if verify else []
+    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser, evidence) if verify else []
     manifest = {
         "checks": checks,
         "kind": kind,
@@ -460,6 +560,7 @@ def execute(
         "failed_task_ids": failed,
         "retried_task_ids": retried,
         "deferred_task_ids": deferred,
+        "rework_feedback": feedback if isinstance(feedback, list) else None,
     }
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -478,4 +579,5 @@ def execute(
         "deferred_task_ids": deferred,
         "assembled": assembled,
         "mode": manifest["mode"],
+        "rework_feedback": feedback if isinstance(feedback, list) else None,
     }
