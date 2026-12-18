@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import threading
 import time
 import traceback
@@ -50,6 +51,7 @@ from executor import execute as execute_plan
 import delivery_workflow
 import local_workspace
 import requirements_workflow
+import sandbox_deploy
 from idea_to_spec import (
     append_user_answer,
     apply_choice_selections,
@@ -62,7 +64,10 @@ from idea_to_spec import (
 )
 from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
+import spec_edit
 import discussion_obs
+import attention
+import chat_offline
 import metrics
 import export
 import roles as role_catalog
@@ -70,6 +75,11 @@ import experts as expert_library
 import traceability
 import discussion as decision_ledger
 import design_spec
+import doc_templates
+import local_product
+from local_product import profiles as local_profiles
+from local_product import scaffold as local_scaffold
+from local_product import release as local_release
 from observability import RunRecorder, list_all_runs, list_runs, load_run, open_span, read_events
 from templates import get_template, list_templates, template_snapshot
 
@@ -280,6 +290,66 @@ def _template_merged_cfgs(body: dict):
     d_src = {**((tpl or {}).get("decompose") or {}), **(body.get("decompose") or {})}
     o_src = {**((tpl or {}).get("orchestrate") or {}), **(body.get("orchestrate") or {})}
     return tpl, _decompose_cfg(d_src), _orchestrate_cfg(o_src)
+
+
+def _project_local_profile(project: dict):
+    """The immutable local-product delivery profile selected by a project."""
+    project = project if isinstance(project, dict) else {}
+    key = project.get("release_profile") or local_profiles.DEFAULT_PROFILE
+    if key != local_profiles.LOCAL_WEB:
+        return None
+    profile = local_profiles.get_profile(key)
+    if not profile:
+        raise ValueError("本地成品交付配置缺失，不能按原型模式静默继续")
+    return profile
+
+
+def _local_profile_for_state(state: dict):
+    snapshot = (state or {}).get("release_profile")
+    if isinstance(snapshot, dict) and snapshot.get("key") == local_profiles.LOCAL_WEB:
+        return local_profiles.get_profile(local_profiles.LOCAL_WEB) or snapshot
+    return None
+
+
+def _require_local_model(profile, stage: str) -> None:
+    if not profile:
+        return
+    if not _LLM_CFG.available:
+        raise ValueError("本地成品模式需要可用的模型服务，请先配置 DEEPSEEK_API_KEY 后重试")
+    if stage == "delivery":
+        if _RULE_DECOMPOSE or _RULE_EXECUTE:
+            raise ValueError("本地成品模式不能用规则分解或模板执行替代模型生成，请关闭演示开关")
+        if not _PLAN_CFG.available:
+            raise ValueError("本地成品模式需要可用的规划模型服务，请先配置模型后重试")
+
+
+def _require_local_workspace(profile, workspace) -> None:
+    if not profile:
+        return
+    if workspace is None:
+        raise ValueError("本地成品模式必须绑定一个空的工作区目录")
+    if not local_scaffold.is_empty_directory(Path(workspace)):
+        raise ValueError("本地成品模式要求工作区为空目录，请选择或新建空文件夹")
+
+
+def _local_spec_blockers(spec_text: str, profile) -> list:
+    if not profile:
+        return []
+    return local_profiles.spec_violations(spec_text, profile)
+
+
+def _format_local_blockers(violations: list) -> str:
+    items = []
+    for item in violations[:8]:
+        rid = item.get("req_id") or "需求"
+        items.append(f"{rid}（{item.get('term')}）")
+    return "；".join(items) + "。本地成品模式只支持单用户、免登录、无外部服务的本机 Web 应用；请修改这些需求，或改用原型模式。"
+
+
+def _check_local_spec(spec_text: str, profile) -> None:
+    violations = _local_spec_blockers(spec_text, profile)
+    if violations:
+        raise ValueError("本地成品模式不支持这些需求：" + _format_local_blockers(violations))
 
 
 def apply_decision_answer(entry: dict, index: str, answer: str):
@@ -555,8 +625,23 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         try:
-            if (path.startswith("/api/project") or path.startswith("/api/workflow-")) and not self._local_request():
+            if (path == "/api/attention" or path.startswith("/api/project")
+                    or path.startswith("/api/workflow-")
+                    or path.startswith("/api/sandbox")) and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/sandbox/status":
+                sid = (query.get("id") or [""])[0]
+                if not re.fullmatch(r"[0-9a-f]{32}", sid or ""):
+                    return self._json({"ok": False, "error": "工作流会话编号无效"}, 400)
+                return self._json(sandbox_deploy.status(sid))
+            if path == "/api/attention":
+                # 项目级「等你处理」清单：只读汇总各会话/施工图落盘状态，不改任何东西。
+                project = _read_project((query.get("id") or [""])[0])
+                items = attention.pending(project["id"], Path(PROJECTS) / "_workflow")
+                return self._json({"ok": True, "count": len(items), "items": items})
+            if path == "/api/project/common-dirs":
+                # 新建任务时的一键填入目录，避免每次都从系统弹窗的桌面开始翻。
+                return self._json({"ok": True, "dirs": local_workspace.common_directories()})
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -597,10 +682,24 @@ class Handler(BaseHTTPRequestHandler):
                             return self._json({"ok": False, "error": "独立审查通过后才能下载交付物"}, 409)
                         if delivery_workflow.requires_signoff(state):
                             return self._json({"ok": False, "error": "请先完成人工签收，再下载交付物"}, 409)
+                        if _local_profile_for_state(state):
+                            return self._json({
+                                "ok": False,
+                                "error": "本地成品请使用签收后的发布包下载入口，不能用普通交付文件代替发布包",
+                            }, 409)
                         return self._send(200, _delivery_zip(session_path, state), "application/zip",
                                           attachment="delivery-" + sid + ".zip")
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
+            if path == "/api/workflow-release":
+                sid = (query.get("id") or [""])[0]
+                try:
+                    filename, data = _local_release_download(sid)
+                    return self._send(200, data, "application/zip", attachment=filename)
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 409)
             if path == "/api/config":
                 cfg = load_llm_config(ROOT)
                 return self._json(
@@ -610,8 +709,19 @@ class Handler(BaseHTTPRequestHandler):
                         "strategies": [{"key": k, "label": v["label"], "desc": v["desc"]} for k, v in STRATEGIES.items()],
                     }
                 )
+            if path == "/api/benchmark":
+                from workflow_benchmark import CASES
+                sample = os.path.join(ROOT, "benchmark-sample.json")
+                rows = []
+                if os.path.isfile(sample):
+                    with open(sample, encoding="utf-8") as source:
+                        rows = json.load(source)
+                return self._json({"cases": CASES, "model": _LLM_CFG.model, "available": _LLM_CFG.available, "sample": rows})
             if path == "/api/templates":
                 return self._json({"ok": True, "templates": list_templates()})
+            if path == "/api/release-profiles":
+                return self._json({"ok": True, "profiles": local_profiles.list_profiles(),
+                                   "default": local_profiles.DEFAULT_PROFILE})
             if path in ("/api/roles", "/api/experts"):
                 # 专家库是全局的：它要在「新建任务」之前就能选人，所以不能挂在任务存档里。
                 # /api/roles 保留旧路径（前端与测试都在用），两者返回同一份数据。
@@ -702,6 +812,18 @@ class Handler(BaseHTTPRequestHandler):
                 review["events"] = events[-300:]
                 review.update(_run_artifacts(run_id))
                 return self._json(review)
+            if path == "/api/doc-template":
+                # 空白模板与生成/兜底/渲染/评审同源（doc_templates.blank_template）：
+                # 用户在界面上下载到的就是系统要求填写的那一份，不会两处各写各的。
+                try:
+                    kind = (query.get("kind") or ["requirements"])[0]
+                    product = (query.get("product") or [""])[0]
+                    owner = (query.get("owner") or [""])[0]
+                    date = (query.get("date") or [""])[0]
+                    return self._json({"ok": True, **doc_templates.blank_template(
+                        kind, product=product, owner=owner, date=date)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/design-spec":
                 sid = (query.get("id") or [""])[0].strip()
                 record = _read_design(sid) if sid else None
@@ -709,7 +831,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "design": None})
                 return self._json({"ok": True, "design": {
                     key: record.get(key) for key in
-                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at")}})
+                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at",
+                     "approved_rules", "stale", "stale_reason")}})
             if path == "/api/run/discussion-summary":
                 # 作业1（ADR-006）：讨论复盘统计——收敛/交锋/防御/耗时，回放页数据源
                 run_id = (query.get("id") or [""])[0].strip()
@@ -750,8 +873,34 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(e)}, 400)
 
         try:
-            if (path.startswith("/api/project") or path == "/api/workflow-session") and not self._local_request():
+            if (path.startswith("/api/project") or path == "/api/workflow-session"
+                    or path.startswith("/api/sandbox")) and not self._local_request():
                 return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/sandbox/deploy":
+                # 沙盒部署：给已交付的交付会话起临时副本 + 真实进程 + 同源网关。
+                try:
+                    sid = body.get("id")
+                    session = _read_session_for_sandbox(sid)
+                    if session.get("kind") != "delivery" or session["state"].get("status") != "delivered":
+                        return self._json({"ok": False, "error": "交付物审查通过并交付后才能启动沙盒预览"}, 409)
+                    workspace = _session_path(sid) / "workspace"
+                    if not workspace.is_dir():
+                        return self._json({"ok": False, "error": "交付物工作区不存在，无法启动沙盒预览"}, 409)
+                    return self._json(sandbox_deploy.deploy(sid, workspace))
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                except sandbox_deploy.DeployError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 409)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+            if path == "/api/sandbox/stop":
+                try:
+                    sid = body.get("id")
+                    if not isinstance(sid, str) or not re.fullmatch(r"[0-9a-f]{32}", sid):
+                        raise ValueError("工作流会话编号无效")
+                    return self._json(sandbox_deploy.stop(sid))
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
             if path == "/api/experts":
                 # 写盘接口只接受本机来源：专家库是全局的，一个跨站请求就能把
                 # 所有人的模型配置改成别的，而下次讨论会静默按新配置跑。
@@ -774,7 +923,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not _DIRECTORY_PICKER_LOCK.acquire(blocking=False):
                     return self._json({"ok": False, "error": "文件夹选择器已打开"}, 409)
                 try:
-                    return self._json({"ok": True, "path": local_workspace.choose_directory()})
+                    initial = body.get("initial_dir") or body.get("initial") or ""
+                    return self._json({"ok": True, "path": local_workspace.choose_directory(initial)})
                 finally:
                     _DIRECTORY_PICKER_LOCK.release()
             if path == "/api/workflow-session":
@@ -791,16 +941,22 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body.get("name") or "").strip()[:80]
                 if not name:
                     return self._json({"ok": False, "error": "任务名称不能为空"}, 400)
+                release_key = local_profiles.normalize_profile_key(body.get("release_profile"))
+                if release_key == local_profiles.LOCAL_WEB and not str(body.get("workspace_path") or "").strip():
+                    return self._json({"ok": False, "error": "本地成品模式必须先选择一个空的工作区目录"}, 400)
                 with _WORKSPACE_LOCK:
                     pid = uuid.uuid4().hex
                     root = _register_workspace(body, pid) if "workspace_path" in body else None
+                    if release_key == local_profiles.LOCAL_WEB:
+                        _require_local_workspace(local_profiles.get_profile(release_key), root)
                     os.makedirs(os.path.join(_project_dir(pid), "files"), exist_ok=False)
                     now = _now()
                     project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": [],
                                # roles 空 = 还没定参会专家。新建任务可以顺带把「请了谁」带进来
                                # （前端先选人再建任务），没带就是空列表，等用户在页面上补选。
                                # 缺 roles 键会被当成老存档回退默认四专家，所以空也要显式写。
-                               "entry": {"roles": _clean_roster(body.get("roles"))}}
+                               "entry": {"roles": _clean_roster(body.get("roles"))},
+                               "release_profile": release_key}
                     if root:
                         project["workspace_path"] = str(root)
                     _save_project(project)
@@ -812,6 +968,8 @@ class Handler(BaseHTTPRequestHandler):
                     if project.get("workspace_path"):
                         raise ValueError("任务已经绑定工作区")
                     root = _register_workspace(body, project["id"])
+                    if project.get("release_profile") == local_profiles.LOCAL_WEB:
+                        _require_local_workspace(local_profiles.get_profile(local_profiles.LOCAL_WEB), root)
                     previous = Path(_project_dir(project["id"])) / "files"
                     files = [file.name for file in previous.iterdir() if file.is_file()] if previous.is_dir() else []
                     local_workspace.publish(root, previous, {}, files)
@@ -895,12 +1053,41 @@ class Handler(BaseHTTPRequestHandler):
                 text = (body.get("spec_text") or "").strip()
                 if not text:
                     return self._json({"ok": False, "error": "规格内容为空"}, 400)
+                run_pid = str(body.get("project_id") or "")
+                local_profile = None
+                run_project = {}
+                if run_pid:
+                    try:
+                        checked_pid = _project_id(run_pid)
+                        run_project = _read_project(checked_pid)
+                    except (ValueError, FileNotFoundError):
+                        run_project = {}
+                    else:
+                        run_pid = checked_pid
+                        local_profile = _project_local_profile(run_project)
+                if local_profile:
+                    if not body.get("requirements_id"):
+                        return self._json({
+                            "ok": False,
+                            "error": "本地成品模式必须先完成并通过需求规格和设计规格，不能直接解析一段规格",
+                        }, 400)
+                    _require_local_model(local_profile, "delivery")
+                    _check_local_spec(text, local_profile)
+                    _require_local_workspace(local_profile, _bound_root(run_project))
                 design = None
+                approved_source = None
+                run_pid = str(body.get("project_id") or "")
+                # 走作业1→作业2 衔接时规格是讨论流程产出的已批准稿，不是用户自己给的文档，
+                # 不能算「文档出处」；只有用户自带规格（粘贴/导入/读工作区）才算。
+                doc_source = [] if body.get("requirements_id") else _user_documents(run_pid, text)
                 if body.get("requirements_id"):
                     try:
                         text = _approved_spec(body["requirements_id"], text, body.get("project_id") or "")
                         # 第二道门：施工图评审通过，才允许把需求规格交给编排器。
                         design = _approved_design(body["requirements_id"], text)
+                        # 已批准的需求规格单记一档出处：它由工作流起草、用户确认过，
+                        # 既不是逐字原话，也不是用户自带文档；不给这一档会被判引文造假。
+                        approved_source = [text]
                     except ValueError as exc:
                         return self._json({"ok": False, "error": str(exc)}, 400)
                 if body.get("require_complete_spec"):
@@ -912,7 +1099,10 @@ class Handler(BaseHTTPRequestHandler):
                     if blocking:
                         questions = "；".join(q["question"] for q in blocking)
                         return self._json({"ok": False, "error": "规格还缺少必要内容：" + questions, "questions": blocking}, 400)
-                tpl, dcfg, ocfg = _template_merged_cfgs(body)
+                effective_body = {**body, "template": "web-app"} if local_profile else body
+                tpl, dcfg, ocfg = _template_merged_cfgs(effective_body)
+                manual_source = [str(x) for x in (body.get("manual_req_ids") or []) if str(x or "").strip()] \
+                    if isinstance(body.get("manual_req_ids"), list) else []
                 trace = _new_trace("decompose_orchestrate")
                 started = time.time()
                 rec = _start_run(
@@ -927,7 +1117,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 with _LOCK:
                     result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
-                                           user_source=_user_words(str(body.get("project_id") or "")))
+                                           user_source=_user_words(run_pid),
+                                           document_source=doc_source,
+                                           approved_source=approved_source,
+                                           manual_source=manual_source,
+                                           profile=local_profile)
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -938,6 +1132,16 @@ class Handler(BaseHTTPRequestHandler):
                     _finish_run(rec, "ok" if result.get("ok") else "failed")
                     result["run_id"] = rec.run_id
                 return self._json(result)
+
+            if path == "/api/doc-template":
+                try:
+                    return self._json({"ok": True, **doc_templates.blank_template(
+                        body.get("kind") or "requirements",
+                        product=str(body.get("product") or ""),
+                        owner=str(body.get("owner") or ""),
+                        date=str(body.get("date") or ""))})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
 
             if path == "/api/design-spec":
                 try:
@@ -1051,11 +1255,48 @@ class Handler(BaseHTTPRequestHandler):
                 blocking = [q.to_dict() for q in parsed.questions if q.severity == "blocking"]
                 return self._json({"ok": True, "draft_markdown": markdown, "preview": parsed.to_dict(), "can_confirm": not blocking, "blocking_questions": blocking})
 
+            if path == "/api/spec/parse":
+                # 对话确认改动后，把新 Markdown 重新解析成结构化规格，供自动重排使用。
+                try:
+                    parsed = parse_spec(str(body.get("spec_text") or ""))
+                    return self._json({"ok": True, "spec": parsed.to_dict()})
+                except Exception as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/spec/edit":
+                """需求规格的人工编辑：把页面上改的内容落到结构化规格上。
+
+                不重跑整条流水线：只更新规格本身并返回新正文；如果已有任务，由前端
+                接着调用 /api/reorchestrate 走同一套追溯门禁与新版本计划。
+                """
+                manual_ids = body.get("manual_req_ids")
+                if not isinstance(manual_ids, list):
+                    manual_ids = []
+                try:
+                    return self._json({"ok": True, **spec_edit.apply_edits(
+                        body.get("spec"), body.get("edits") or {}, manual_ids)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
+                reo_pid = str(body.get("project_id") or "")
+                manual_source = [str(x) for x in (body.get("manual_req_ids") or []) if str(x or "").strip()] \
+                    if isinstance(body.get("manual_req_ids"), list) else []
+                approved_source = None
+                if body.get("requirements_id"):
+                    session = _read_json_file(str(_session_path(str(body["requirements_id"])) / "state.json"))
+                    st = (session or {}).get("state") or {}
+                    if session and session.get("kind") == "requirements" and st.get("phase") == "approved":
+                        approved_source = [str(st.get("draft") or "")]
+                        if session.get("project_id") != reo_pid:
+                            approved_source = None
                 with _LOCK:
                     result = _PIPELINE.reorchestrate(body, ocfg,
-                                                     user_source=_user_words(str(body.get("project_id") or "")))
+                                                     user_source=_user_words(reo_pid),
+                                                     document_source=_user_documents(reo_pid),
+                                                     approved_source=approved_source,
+                                                     manual_source=manual_source)
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1068,6 +1309,11 @@ class Handler(BaseHTTPRequestHandler):
                     result["run_id"] = run_id
                 return self._json(result)
 
+            if path == "/api/benchmark":
+                if not self._local_request():
+                    return self._json({"error": "请从本地页面启动评测"}, 403)
+                from workflow_benchmark import evaluate
+                return self._json(evaluate(body.get("case"), body.get("group"), _LLM_CFG))
             if path == "/api/execute":
                 """真实执行：按计划逐任务生成代码文件并落盘，产出可运行项目。"""
                 tasks = body.get("tasks") or []
@@ -1093,6 +1339,12 @@ class Handler(BaseHTTPRequestHandler):
                 if pid:
                     if _project_deleted(pid):
                         return self._json({"ok": False, "error": "任务已删除"}, 404)
+                    project = _read_project(pid)
+                    if _project_local_profile(project):
+                        return self._json({
+                            "ok": False,
+                            "error": "本地成品模式必须走交付会话和必需验收，不能使用旧的一键原型生成路径",
+                        }, 400)
                     out_dir = os.path.join(_project_dir(pid), "build")
                 else:
                     out_dir = os.path.join(PROJECTS, "_exec", uuid.uuid4().hex[:10])
@@ -1109,6 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
                     done_ids=body.get("done_task_ids") or [],
                     max_tasks=_int_or_zero(body.get("max_tasks")),
                     design=_design_of(body),
+                    browser=body.get("browser") is True and self._local_request(),
                 )
                 stage.end(tasks=len(tasks), failed=len(result["failed_task_ids"]))
                 _finish_trace(trace, started)
@@ -1273,6 +1526,15 @@ def _session_path(sid):
     return Path(PROJECTS) / "_workflow" / sid
 
 
+def _read_session_for_sandbox(sid):
+    """校验会话编号并读出会话记录；已删除项目或不存在一律按不存在处理。"""
+    path = _session_path(sid)
+    session = _read_json_file(str(path / "state.json"))
+    if not session or _project_deleted(session.get("project_id")):
+        raise FileNotFoundError(str(sid))
+    return session
+
+
 def _session_lock(sid):
     return _SESSION_LOCKS[int(sid[:8], 16) % len(_SESSION_LOCKS)]
 
@@ -1323,18 +1585,37 @@ def _design_generate(body):
         raise ValueError("需求规格尚未审查通过，先过第一道门")
     requirements_text = str(session["state"].get("draft") or "")
     product = parse_spec(requirements_text).product
+    local_profile = _local_profile_for_state(session.get("state") or {})
+    if local_profile:
+        _require_local_model(local_profile, "requirements")
+        _check_local_spec(requirements_text, local_profile)
+        if str(body.get("mode") or "auto") == "template":
+            raise ValueError("本地成品模式必须由模型生成设计规格，不能退回离线骨架")
     mode = str(body.get("mode") or "auto")
+    # 《产品设计规格书》头部的版本号/负责人/日期：默认取当天日期，负责人可空（写「未填写」）。
+    meta = {
+        "version": str(body.get("version") or "V1.0.0"),
+        "owner": str(body.get("owner") or ""),
+        "date": str(body.get("date") or datetime.date.today().isoformat()),
+    }
+    history = body.get("history") if isinstance(body.get("history"), list) else None
     fallback = ""
     generated = {"ok": False, "error": "", "markdown": ""}
     if mode != "template" and _LLM_CFG.available:
         generated = design_spec.generate(
             DeepSeekClient(_LLM_CFG), requirements_text, product=product,
-            source=f"需求规格 {sid[:8]}")
+            source=f"需求规格 {sid[:8]}", meta=meta, history=history, profile=local_profile)
         if not generated.get("ok"):
             # 模型失败不阻断：退回骨架，并在返回里说清降级原因，别让人以为这是模型画的。
             fallback = generated.get("error") or "模型生成失败"
+            if local_profile:
+                raise ValueError("本地成品设计规格生成失败：" + fallback)
     if not generated.get("ok"):
-        generated = {"ok": True, "error": "", "markdown": design_spec.template(requirements_text, product=product),
+        if local_profile:
+            raise ValueError("本地成品模式没有可用的设计规格生成结果")
+        generated = {"ok": True, "error": "",
+                     "markdown": design_spec.template(requirements_text, product=product,
+                                                      meta=meta, history=history, profile=local_profile),
                      "mode": "template"}
     report = design_spec.review(requirements_text, generated["markdown"])
     record = {
@@ -1360,6 +1641,8 @@ def _design_approve(body):
     record = _read_design(sid) if sid else None
     if not record:
         raise FileNotFoundError("还没有生成设计规格")
+    if record.get("stale") or record.get("phase") == "stale":
+        raise ValueError(str(record.get("stale_reason") or "需求规格已修改，旧施工图已作废，请先重新生成"))
     audit = record.get("audit") or {}
     if not audit.get("ok"):
         blocking = [item.get("detail") for item in audit.get("blocking") or []]
@@ -1367,8 +1650,10 @@ def _design_approve(body):
     record["phase"] = "approved"
     record["note"] = str(body.get("note") or "")[:400]
     record["approved_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    record["approved_rules"] = doc_templates.rules_stamp("design")
     _save_design(sid, record)
-    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit}
+    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit,
+            "approved_rules": record["approved_rules"]}
 
 
 def _grant_paths(body):
@@ -1389,12 +1674,13 @@ def _grant_paths(body):
     for item in items:
         if not isinstance(item, str):
             continue
-        rel = item.strip().replace("\\", "/")
+        rel = item.strip().strip("。，,；;、").replace("\\", "/")
         while rel.startswith("./"):
             rel = rel[2:]
         rel = rel.lstrip("/")
         if (not rel or ".." in rel.split("/") or len(rel) > 200
-                or re.match(r"^[A-Za-z]:", rel) or rel.endswith("/")):
+                or ":" in rel or rel.endswith("/")
+                or not ("/" in rel or re.search(r"\.[A-Za-z0-9]{1,8}$", rel))):
             continue
         if rel not in paths:
             paths.append(rel)
@@ -1403,6 +1689,12 @@ def _grant_paths(body):
 
 def _session_view(session):
     state = session["state"]
+    if session["kind"] == "requirements":
+        local_profile = _local_profile_for_state(state)
+        draft = str(state.get("draft") or "")
+        if local_profile and draft.strip():
+            # 视图按当前候选规则重算，避免规则修正后旧会话仍挂着已经失效的拦截项。
+            state["release_blockers"] = _local_spec_blockers(draft, local_profile)
     if session["kind"] == "delivery":
         state = {key: value for key, value in state.items()
                  if key not in {"spec_text", "worker_drafts", "batch_outputs", "review_checkpoint", "acceptance_repair"}}
@@ -1431,6 +1723,13 @@ def _session_view(session):
             state["pause_reason"] = state.get("pause_reason", "")
         elif state["status"] in {"execute", "review", "repair", "acceptance"}:
             state["can_pause"] = True
+        # 自愈类等待（输出被长度上限截断、工具调用耗尽）：系统自己能拆小/重试，
+        # 给前端一个「自动继续处理」入口，不用让人写处理意见。
+        if (state["status"] == "waiting" and not state.get("waiting_for_tests")
+                and state.get("issues")
+                and not state.get("repair_cap_reached")
+                and all(delivery_workflow._self_healing_issue(issue) for issue in state["issues"])):
+            state["can_auto_continue"] = True
         # 签收门（ADR-007 S5）：delivered 但未签收时，前端给"签收"按钮并提示写回被拦截
         if delivery_workflow.requires_signoff(session["state"]):
             state["can_signoff"] = True
@@ -1451,12 +1750,19 @@ def _session_view(session):
         state["evidence"] = metrics.flow_evidence_packet(session["state"], max_items=6)
         warnings = []
         rate = summary.get("criterion_with_exec_check_rate")
-        if rate is not None and rate < VERIFY_RATE_FLOOR:
+        reviewed = bool(state.get("history")) or state.get("status") in {"review", "acceptance", "delivered"}
+        if reviewed and rate is not None and rate < VERIFY_RATE_FLOOR:
             # 验证质量告警（ADR-007 S5 降级版）：验收只靠模型自述时，明确告诉用户结论不可全信
             warnings.append(f"可执行验收占比 {int(rate * 100)}%，低于 {int(VERIFY_RATE_FLOOR * 100)}%："
                             "多数验收只有文字结论，没有可复现命令支撑")
         state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
-    return {"ok": True, **{key: value for key, value in session.items() if key != "baseline"}, "state": state}
+        if state.get("status") == "waiting" or state.get("phase") in {"waiting", "clarification", "decision"}:
+            state["guidance"] = delivery_workflow.waiting_guidance(state)
+    result = {"ok": True, **{key: value for key, value in session.items() if key not in {"baseline", "conversation_draft"}}, "state": state}
+    draft = session.get("conversation_draft")
+    if draft and draft.get("revision") == session["revision"]:
+        result["conversation_preview"] = {key: value for key, value in draft.items() if key not in {"draft", "original"}}
+    return result
 
 
 def _workflow_history(pid):
@@ -1484,16 +1790,91 @@ def _delivery_zip(path, state):
     return stream.getvalue()
 
 
+def _local_release_download(sid: str):
+    """Build, self-check and return the local release for a signed-off session."""
+    path = _session_path(sid)
+    with _session_lock(sid):
+        session = _read_json_file(str(path / "state.json"))
+        if not session or _project_deleted(session.get("project_id")):
+            raise FileNotFoundError(sid)
+        if session.get("kind") != "delivery":
+            raise ValueError("只有交付会话才能生成发布包")
+        state = session["state"]
+        profile = _local_profile_for_state(state)
+        if not profile:
+            raise ValueError("当前会话不是本地成品")
+        if session.get("publish_error"):
+            raise ValueError("工作区写回失败，不能生成发布包")
+        if not session.get("publication"):
+            raise ValueError("产品文件尚未成功写回工作区")
+        reasons = local_release.gate_issues(state)
+        reasons += local_release.protected_issues(path / "workspace", state.get("protected_files") or {})
+        reasons += local_release.platform_check_issues(path / "workspace", state.get("platform_checks") or {})
+        if reasons:
+            raise ValueError("；".join(reasons))
+        release = state.get("release") if isinstance(state.get("release"), dict) else {}
+        filename = f"local-release-{sid[:8]}.zip"
+        archive = path / "release" / filename
+        if (release.get("ok") and archive.is_file()
+                and release.get("sha256") and local_release._digest(archive) == release["sha256"]):
+            return filename, archive.read_bytes()
+        try:
+            product = str((state.get("spec") or {}).get("product") or "本地应用")
+            version = str((state.get("release") or {}).get("version") or "1.0.0")
+            built = local_release.build_package(
+                path / "workspace", archive, product=product, version=version,
+                state=state, profile=profile)
+            checked = local_release.verify_package(archive)
+            if not checked.get("ok"):
+                state["release"] = {
+                    "ok": False, "filename": filename, "time": _now(),
+                    "error": "发布包首次启动自检失败：" + str(checked.get("detail") or "")[-2000:],
+                }
+                _write_json(str(path / "state.json"), session)
+                raise ValueError(state["release"]["error"])
+            state["release"] = {
+                "ok": True, "filename": filename, "sha256": built["sha256"],
+                "size": built["size"], "time": _now(), "verified": True,
+            }
+            _write_json(str(path / "state.json"), session)
+            return filename, archive.read_bytes()
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            archive.unlink(missing_ok=True)
+            raise ValueError("发布包生成失败：" + str(exc)) from exc
+
+
 def _approved_spec(sid, spec_text, pid, workspace=None):
     approved = _read_json_file(str(_session_path(sid) / "state.json"))
     if (not approved or approved["kind"] != "requirements" or approved["project_id"] != pid
             or approved["state"]["phase"] != "approved" or approved["state"]["draft"].strip() != spec_text):
         raise ValueError("设计规格尚未审查通过，或内容已修改")
-    if workspace and approved.get("workspace_path"):
+    local = _local_profile_for_state(approved.get("state") or {})
+    if workspace and approved.get("workspace_path") and not local:
         file = local_workspace.file_path(workspace, local_workspace.SPEC_PATH)
         if not approved.get("publication") or not file.is_file() or file.read_text(encoding="utf-8").strip() != spec_text:
             raise ValueError("工作区没有这版已审查规格。请先写回规格，或读取磁盘上的当前版本重新编排")
     return approved["state"]["draft"]
+
+
+def revision_impact(state, impact):
+    """Preserve unresolved items across confirmed conversation edits."""
+    previous = state.get("conversation_impact") or {}
+    return {kind: list({row["id"]: row for row in [*previous.get(kind, []), *impact[kind]]}.values())
+            for kind in ("tasks", "tests")}
+
+
+def _word_revision_workspace(session):
+    workspace = Path(ROOT, "example5").resolve()
+    return workspace if session.get("workspace_path") and Path(session["workspace_path"]).resolve() == workspace else None
+
+
+def _word_revision_acceptance(workspace):
+    try:
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", str(Path(ROOT, "scripts", "word_acceptance.py")),
+                                 str(workspace)], cwd=workspace, capture_output=True, encoding="utf-8", timeout=25)
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {"ok": False, "error": str(error)[:500]}
 
 
 def _workflow_session(body):
@@ -1514,43 +1895,89 @@ def _workflow_session(body):
             project = _read_project(pid) if pid else {}
             workspace = _bound_root(project)
             requirements_id = body.get("requirements_id") or ""
+            local_profile = _project_local_profile(project)
             baseline = {}
             if kind == "requirements":
+                if local_profile:
+                    _require_local_model(local_profile, "requirements")
+                    _require_local_workspace(local_profile, workspace)
                 state = requirements_workflow.start(str(body.get("idea") or ""), _int_or_zero(body.get("max_rounds", 2)) or 2, proposals=True)
-                if workspace:
+                if local_profile:
+                    state["release_profile"] = local_profiles.profile_snapshot(local_profile)
+                    state["template"] = "web-app"
+                elif workspace:
                     spec_file = local_workspace.file_path(workspace, local_workspace.SPEC_PATH)
                     baseline[local_workspace.SPEC_PATH] = local_workspace.digest(spec_file)
             elif kind == "delivery":
                 spec_text = str(body.get("spec_text") or "").strip()
                 if not spec_text or len(spec_text) > 100_000:
                     raise ValueError("请提交有效的设计规格")
+                if local_profile:
+                    if not requirements_id:
+                        raise ValueError("本地成品模式必须先完成并通过需求规格和设计规格，不能直接粘贴规格")
+                    if not (body.get("allow_tests") is True):
+                        raise ValueError("本地成品模式必须允许运行构建、启动和测试命令，否则无法验收成品")
+                    _require_local_model(local_profile, "delivery")
+                    _require_local_workspace(local_profile, workspace)
                 design = None
+                approved_source = None
                 if requirements_id:
                     spec_text = _approved_spec(requirements_id, spec_text, pid, workspace)
                     # 走作业1→作业2 的衔接就必须过第二道门；直接贴规格的路径不受影响
                     # （那是用户自带施工图的情形，本原型允许独立使用作业2）。
                     design = _approved_design(requirements_id, spec_text)
-                tpl, dcfg, ocfg = _template_merged_cfgs(body)
-                web_product = (tpl or {}).get("key", "web-app") == "web-app"
+                    approved_source = [spec_text]
+                if local_profile:
+                    _check_local_spec(spec_text, local_profile)
+                effective_body = {**body, "template": "web-app"} if local_profile else body
+                tpl, dcfg, ocfg = _template_merged_cfgs(effective_body)
+                web_product = True if local_profile else (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
                     words = _user_words(pid)
+                    doc_source = [] if requirements_id else _user_documents(pid, spec_text)
                     if isinstance(body.get("tasks"), list) and body["tasks"]:
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
                                                         "tasks": body["tasks"], "plan": body.get("plan")}, ocfg,
-                                                       user_source=words)
+                                                       user_source=words, document_source=doc_source,
+                                                       approved_source=approved_source)
                     else:
-                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words)
+                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words,
+                                               document_source=doc_source, approved_source=approved_source,
+                                               profile=local_profile)
                     if workspace and result.get("ok"):
-                        result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
+                        result = delivery_workflow.add_product_verification(
+                            result, _PIPELINE, ocfg, web_product, profile=local_profile)
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "无法生成任务计划")
-                state = delivery_workflow.start(spec_text, result, allow_tests=body.get("allow_tests") is True,
-                                                require_product_checks=bool(workspace),
-                                                web_product=web_product,
-                                                gate_profile=body.get("gate_profile"))
+                state = delivery_workflow.start(
+                    spec_text, result, allow_tests=body.get("allow_tests") is True,
+                    require_product_checks=bool(workspace), web_product=web_product,
+                    gate_profile="course" if local_profile else body.get("gate_profile"),
+                    release_profile=local_profiles.profile_snapshot(local_profile) if local_profile else None,
+                    required_check_kinds=(local_profile or {}).get("required_checks") if local_profile else None,
+                )
                 root = path / "workspace"
                 root.mkdir(parents=True)
-                if workspace:
+                if local_profile:
+                    try:
+                        product_name = str(result["spec"].get("product") or project.get("name") or "本地应用")
+                        copied = local_scaffold.materialize(
+                            root, product_name, project_id=pid, profile=local_profile)
+                        state["files"] = {name: [] for name in copied}
+                        state["platform_files"] = list(copied)
+                        state["protected_files"] = local_release.protected_hashes(root)
+                        state["platform_checks"] = local_release.platform_check_signatures(root)
+                        spec_rel = local_workspace.SPEC_PATH
+                        spec_path = root / spec_rel
+                        spec_path.parent.mkdir(parents=True, exist_ok=True)
+                        spec_path.write_text(spec_text + "\n", encoding="utf-8", newline="")
+                        state["files"].setdefault(spec_rel, [])
+                        state["platform_files"].append(spec_rel)
+                        state["spec_relative"] = spec_rel
+                    except (OSError, ValueError):
+                        shutil.rmtree(path)
+                        raise
+                elif workspace:
                     try:
                         with _WORKSPACE_LOCK:
                             baseline, state["files"] = local_workspace.snapshot(workspace, root)
@@ -1579,7 +2006,7 @@ def _workflow_session(body):
             else:
                 raise ValueError("工作流类型无效")
             if kind == "requirements":
-                state["template"] = body.get("template") or ""
+                state["template"] = "web-app" if local_profile else (body.get("template") or "")
             if _project_deleted(pid):
                 raise FileNotFoundError("任务已删除")
             rec = _start_run(pid, str(body.get("template") or kind), {}, kind)
@@ -1611,8 +2038,297 @@ def _workflow_session(body):
             _emit_run(rec, "workflow.step", stage=session["kind"],
                       data={"phase": "takeover", "revision": session["revision"]})
             return {**_session_view(session), "takeover": summary}
+        if action == "draft-spec-edit":
+            if session["kind"] != "requirements" or not state.get("draft"):
+                raise ValueError("请先生成需求规格")
+            if not answer or len(answer) > 6000:
+                raise ValueError("请输入不超过 6000 字的消息")
+            import workflow_revision as revision
+            pending = session.get("conversation_draft") or {}
+            following = body.get("previous_token") == pending.get("token") and bool(pending)
+            project = _read_project(session["project_id"]) if session.get("project_id") else {}
+            tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+            design = _read_design(sid)
+            client = DeepSeekClient(_LLM_CFG) if _LLM_CFG.available else None
+            plan = {}
+            history = body.get("history")
+            history = [{"role": entry["role"], "content": entry["content"][:2000]}
+                       for entry in history[-12:] if isinstance(entry, dict)
+                       and entry.get("role") in {"user", "assistant"} and isinstance(entry.get("content"), str)
+                       ] if isinstance(history, list) else []
+            # 本地确定性路径优先：写明 R-xxx / 章节 / 明确动作的请求不用等模型，
+            # 既能秒回，也避免模型把「改成」理解成别的意思。看不懂的再交给模型。
+            pending_items = attention.pending(session.get("project_id"), Path(PROJECTS) / "_workflow") \
+                if session.get("project_id") else []
+            base = pending["draft"] if following and pending.get("target") == "requirements" else state["draft"]
+            scope_change = revision.is_document_scope_change(answer)
+            if revision.is_advice_question(answer):
+                if not client:
+                    return {"action": "reply", "revision": session["revision"],
+                            "reply": chat_offline.answer(answer, base, tasks, pending_items, design)[:6000]}
+            elif not scope_change:
+                quick = chat_offline.try_answer(answer, base, tasks, pending_items, design)
+                if quick:
+                    return {"action": "reply", "revision": session["revision"], "reply": quick[:6000]}
+                offline = chat_offline.plan_edit(answer, base, body.get("page"))
+                if isinstance(offline, dict):
+                    if offline.get("action") == "reply":
+                        return {"action": "reply", "revision": session["revision"],
+                                "reply": str(offline.get("reply") or "")[:6000]}
+                    plan = offline
+            if client and not plan:
+                try:
+                    if revision.is_advice_question(answer):
+                        reply = revision.answer_question(client, answer, state["draft"], history, pending if following else {})
+                        if reply:
+                            return {"action": "reply", "reply": reply[:6000], "revision": session["revision"]}
+                        raise ValueError("模型没有返回回答，请重试")
+                    proposed = revision.plan_edit(client, answer, body.get("page"), state["draft"],
+                        (design or {}).get("markdown", ""), tasks, state.get("conversation_test_cases", ""),
+                        pending.get("target") if following else None, history,
+                        {key: pending[key] for key in ("target", "diff") if key in pending} if following else None)
+                    if isinstance(proposed, dict):
+                        plan = proposed
+                except LLMError as exc:
+                    if revision.is_advice_question(answer):
+                        raise ValueError("模型未能回答：" + str(exc)) from exc
+            if not scope_change and isinstance(plan.get("question"), str) and plan["question"].strip():
+                return {"action": "reply", "reply": plan["question"][:600], "revision": session["revision"]}
+            if not scope_change and plan.get("action") == "reply" and isinstance(plan.get("reply"), str) and plan["reply"].strip():
+                return {"action": "reply", "reply": plan["reply"][:6000], "revision": session["revision"]}
+            target = "requirements" if scope_change else plan.get("target")
+            if not isinstance(target, str) or target not in revision.LABELS:
+                target = revision.target_for(answer, body.get("page"), pending.get("target") if following else None)
+            locations = plan.get("locations")
+            locations = [item[:500] for item in locations[:12] if isinstance(item, str)] if isinstance(locations, list) else []
+            task_id = ""
+            if target == "design":
+                if not design or design.get("stale"):
+                    raise ValueError("请先生成与当前需求对应的设计规格")
+                original = design["markdown"]
+            elif target == "tasks":
+                if re.search(r"拆分|合并|新增|删除|依赖", answer):
+                    raise ValueError("对话目前支持修改任务说明。拆分、删除和改变依赖请在任务分解页处理。")
+                match = re.search(r"\bT-?\d+\b", answer, re.I)
+                task_id = match[0].upper() if match else str(plan.get("task_id") or (pending.get("task_id") if following else "") or "").upper()
+                task = next((item for item in tasks if item["task_id"].replace("-", "").upper() == task_id.replace("-", "")), None)
+                if not task:
+                    raise ValueError("请在对话中写明需要修改的任务编号，例如 T-07")
+                task_id = task["task_id"]
+                original = task.get("description") or task["title"]
+            elif target == "tests":
+                original = state.get("conversation_test_cases") or ""
+            else:
+                original = state["draft"]
+            current = pending["draft"] if following and pending["target"] == target and pending.get("task_id") == task_id else original
+            if len(current) > 100_000:
+                raise ValueError("规格内容过长")
+            instructions = {
+                "requirements": "编辑需求规格，保留未涉及的需求和编号，同步修改直接受影响的验收条件。",
+                "design": "编辑设计规格，遵守当前需求规格并保留未涉及的章节和编号。",
+                "tasks": "修改指定开发任务的说明，只返回完整任务说明。任务编号、依赖和验收条件由工作流管理。",
+                "tests": "编辑项目验收用例清单。每个用例写明名称、操作和预期结果，保留未涉及的用例。",
+            }
+            if scope_change:
+                locations = list(dict.fromkeys([*locations, "上传与格式范围", "文本解析与拒绝条件",
+                                               "引用及原文回查", "验收标准与回归样本"]))
+                instructions["requirements"] += (
+                    "这是一条明确的文档支持范围变更。按语义定位条款并同步修改上传格式、文本解析及限制、"
+                    "引用定位与原文回查、验收标准及回归样本。保留现有安全限制和未涉及的要求。"
+                    "用户未指定 Word 的页码或段落策略时，保留现有的定位口径，不擅自决定。"
+                )
+            draft = None
+            if not client and target == "requirements":
+                draft = plan.get("draft") if isinstance(plan.get("draft"), str) else None
+                if draft is None:
+                    draft = revision.document_format_edit(current, answer)
+            if draft is None and not client:
+                if target != "requirements":
+                    return {"action": "reply", "revision": session["revision"],
+                            "reply": "没有配置模型时，对话修改先支持需求规格；设计规格、任务说明和测试用例请在对应页面手动修改。"}
+                return {"action": "reply", "revision": session["revision"],
+                        "reply": chat_offline.answer(answer, current, tasks,
+                                                     attention.pending(session.get("project_id"),
+                                                                       Path(PROJECTS) / "_workflow"),
+                                                     design)[:6000]}
+            try:
+                if draft is None:
+                    messages = [
+                        {"role": "system", "content": instructions[target] + "核对并同步正文中所有与变更有关的重复和冲突表述。只返回修改后的完整正文。"},
+                        {"role": "user", "content": json.dumps({"artifact": current, "requirements": state["draft"] if target != "requirements" else "", "requested_change": answer, "locations": locations}, ensure_ascii=False)},
+                    ]
+                    draft = client.chat(messages).strip()
+                    if draft == current.strip():
+                        messages.append({"role": "user", "content": "上一轮没有修改。请逐项核对原文是否已满足修改要求。若存在缺漏或冲突，修改所有对应段落后返回完整正文。"})
+                        draft = client.chat(messages).strip()
+            except LLMError as exc:
+                raise ValueError("无法生成修订草案：" + str(exc)) from exc
+            fence = re.fullmatch(r"```(?:markdown|md)?\s*\n(.*)\n```", draft, re.S | re.I)
+            if fence:
+                draft = fence[1].strip()
+            if not draft or len(draft) > 100_000:
+                raise ValueError("修改草案为空或过长")
+            if target == "requirements":
+                candidate = dict(state, user_edits=list(state.get("user_edits") or []))
+                requirements_workflow.apply_spec_edit(candidate, draft)
+                draft = candidate["draft"]
+            impact = revision.impact_for(target, original, draft, tasks)
+            task_ids = plan.get("task_ids")
+            if isinstance(task_ids, list) and target in {"requirements", "design"}:
+                known = {item["id"] for item in impact["tasks"]}
+                linked = [task for task in tasks if task["task_id"] in task_ids and task["task_id"] not in known]
+                impact["tasks"].extend({"id": task["task_id"], "title": task["title"]} for task in linked)
+                impact["tests"].extend({"id": task["task_id"] + ":" + str(index), "title": criterion}
+                                       for task in linked for index, criterion in enumerate(task.get("acceptance_criteria", []), 1))
+            if target == "tasks":
+                impact = {"tasks": [{"id": task_id, "title": task["title"]}],
+                          "tests": [{"id": task_id + ":" + str(i), "title": text}
+                                    for i, text in enumerate(task.get("acceptance_criteria", []), 1)]}
+            elif target == "tests":
+                impact["tests"] = [{"id": "acceptance-list", "title": "修订后的项目验收用例"}]
+            diff = revision.difference(original, draft)
+            if not diff:
+                return {"action": "reply", "reply": plan.get("reply") or "我核对了当前内容，这次没有需要应用的差异。",
+                        "revision": session["revision"]}
+            preview = {"token": uuid.uuid4().hex, "target": target, "label": revision.LABELS[target],
+                       "task_id": task_id, "draft": draft, "original": original, "diff": diff,
+                       "impact": impact, "locations": locations, "revision": session["revision"],
+                       "reply": plan.get("reply") if isinstance(plan.get("reply"), str) else ""}
+            session["conversation_draft"] = preview
+            _write_json(str(path / "state.json"), session)
+            return {key: value for key, value in preview.items() if key not in {"draft", "original"}}
+        if action == "confirm-conversation-edit":
+            pending = session.get("conversation_draft") or {}
+            if not pending or pending["token"] != body.get("token") or pending["revision"] != session["revision"] or not pending["diff"]:
+                raise ValueError("草案已过期，请重新生成")
+            target = pending["target"]
+            if target == "requirements":
+                body = {**body, "draft": pending["draft"]}
+                action = "edit-spec"
+            else:
+                if target == "design":
+                    design = _read_design(sid)
+                    if not design or design["markdown"] != pending["original"] or design.get("stale"):
+                        raise ValueError("设计规格已更新，请重新生成草案")
+                    audit = design_spec.review(state["draft"], pending["draft"])
+                    design.update(markdown=pending["draft"], audit=audit, phase="review" if audit["ok"] else "draft")
+                    _save_design(sid, design)
+                elif target == "tasks":
+                    with _WORKSPACE_LOCK:
+                        project = _read_project(session["project_id"])
+                        result = ((project.get("workflow") or {}).get("result") or {})
+                        task = next((item for item in result.get("tasks", []) if item["task_id"] == pending["task_id"]), None)
+                        if not task or (task.get("description") or task["title"]) != pending["original"]:
+                            raise ValueError("任务已更新，请重新生成草案")
+                        task["description"] = pending["draft"]
+                        _save_project(project)
+                else:
+                    state["conversation_test_cases"] = pending["draft"]
+                state["conversation_impact"] = revision_impact(state, pending["impact"])
+                session.pop("conversation_draft", None)
+                session["revision"] += 1
+                session["updated_at"] = _now()
+                _write_json(str(path / "state.json"), session)
+                return {**_session_view(session), "edited_target": target}
+        if action == "confirm-word-linkage":
+            pending = state.get("word_linkage_preview") or {}
+            workspace = _word_revision_workspace(session)
+            if (session["kind"] != "requirements" or not workspace or not pending
+                    or pending["token"] != body.get("token") or pending["revision"] != session["revision"]):
+                raise ValueError("联动草案已过期，请重新确认需求变更")
+            if session.get("publish_error"):
+                raise ValueError("请先解决需求规格写回冲突")
+            with _WORKSPACE_LOCK:
+                project = _read_project(session["project_id"])
+                tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+                by_id = {task["task_id"]: task for task in tasks}
+                design = _read_design(sid) or {}
+                if design.get("markdown", "") != pending["design_before"] or any(
+                    item["id"] not in by_id or (by_id[item["id"]].get("description") or "") != item["before"]
+                    for item in pending["tasks"]
+                ):
+                    raise ValueError("设计或任务已改变，请重新生成联动草案")
+                audit = design_spec.review(state["draft"], pending["design_after"])
+                for item in pending["tasks"]:
+                    by_id[item["id"]]["description"] = item["after"]
+                _save_project(project)
+                design.update(requirements_id=sid, project_id=session["project_id"], markdown=pending["design_after"],
+                              requirements_digest=design_spec.digest(state["draft"]), audit=audit,
+                              stale=False, phase="review" if audit["ok"] else "draft", mode="revision", fallback="")
+                _save_design(sid, design)
+            state["word_linkage_cases"] = pending["cases"]
+            state.pop("word_linkage_preview", None)
+            session["revision"] += 1
+            session["updated_at"] = _now()
+            _write_json(str(path / "state.json"), session)
+            verification = _word_revision_acceptance(workspace)
+            state["word_revision_acceptance"] = {**verification, "revision": session["revision"], "test_ids": pending["test_ids"]}
+            _write_json(str(path / "state.json"), session)
+            return _session_view(session)
+        if action == "edit-spec":
+            # 需求规格（效果图）的人工修改：这里是「已生成的需求规格」的正门——
+            # 用户发现写歪了、漏了、多了，直接改正文，而不是回到最前面重新生成。
+            if session["kind"] != "requirements":
+                raise ValueError("仅需求会话支持修改需求规格")
+            old_draft = str(state.get("draft") or "")
+            result = requirements_workflow.apply_spec_edit(state, body.get("draft"))
+            if body.get("token"):
+                state["conversation_impact"] = revision_impact(state, session["conversation_draft"]["impact"])
+            session.pop("conversation_draft", None)
+            if state.get("phase") == "approved" and session.get("workspace_path") and session.get("publication"):
+                # 已批准时规格会写回工作区：改了正文也要同步，但用户手工动过的文件不覆盖。
+                try:
+                    with _WORKSPACE_LOCK:
+                        if _project_deleted(session.get("project_id")):
+                            raise FileNotFoundError("任务已删除")
+                        root = _bound_root(session)
+                        staged = path / "workspace"
+                        target = staged / local_workspace.SPEC_PATH
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(state["draft"].strip() + "\n", encoding="utf-8", newline="")
+                        disk = root / local_workspace.SPEC_PATH
+                        expected = old_draft.strip() + "\n"
+                        if disk.is_file() and disk.read_text(encoding="utf-8") != expected:
+                            raise ValueError(
+                                "工作区里的 " + local_workspace.SPEC_PATH + " 已被改动过，没有自动覆盖；"
+                                "请先合并或还原这个文件，再重新保存")
+                        current_digest = local_workspace.digest(disk) if disk.is_file() else None
+                        local_workspace.publish(root, staged, {local_workspace.SPEC_PATH: current_digest},
+                                                [local_workspace.SPEC_PATH])
+                        session.setdefault("baseline", {})[local_workspace.SPEC_PATH] = local_workspace.digest(target)
+                        session["publication"] = {"files": [local_workspace.SPEC_PATH], "time": _now()}
+                    session.pop("publish_error", None)
+                except (OSError, ValueError) as exc:
+                    session["publish_error"] = str(exc)
+            # 施工图是按旧正文画的：正文一变，旧施工图立即作废，必须重新生成并通过评审才能送入编排。
+            design = _read_design(sid)
+            if design and design.get("phase") != "stale" and design.get("requirements_digest") != design_spec.digest(state["draft"]):
+                design["phase"] = "stale"
+                design["stale"] = True
+                design["stale_reason"] = "需求规格已修改，旧施工图作废，请重新生成并通过评审"
+                _save_design(sid, design)
+            session["revision"] += 1
+            session["updated_at"] = _now()
+            state.pop("word_linkage_preview", None)
+            if body.get("token") and not session.get("publish_error"):
+                if _word_revision_workspace(session):
+                    import word_revision_linkage
+                    project = _read_project(session["project_id"])
+                    tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+                    preview = word_revision_linkage.preview(old_draft, state["draft"], design, tasks,
+                                                           state.get("word_linkage_cases") or {})
+                    if preview:
+                        state["word_linkage_preview"] = {**preview, "token": uuid.uuid4().hex,
+                                                         "revision": session["revision"]}
+            _write_json(str(path / "state.json"), session)
+            _emit_run(rec, "workflow.step", stage="requirements",
+                      data={"phase": "edit-spec", "revision": session["revision"]})
+            return {**_session_view(session), "edit": result}
         if action in {"pause", "resume"} and session["kind"] != "delivery":
             raise ValueError("仅交付会话支持暂停与继续")
+        local_profile = _local_profile_for_state(state)
+        if local_profile and action not in {"signoff", "pause", "resume"}:
+            _require_local_model(local_profile, "delivery" if session["kind"] == "delivery" else "requirements")
         available = _LLM_CFG.available and (session["kind"] == "requirements" or not _RULE_EXECUTE)
         client = DeepSeekClient(_LLM_CFG) if available else None
         plan_available = _PLAN_CFG.available and not _RULE_EXECUTE
@@ -1628,12 +2344,21 @@ def _workflow_session(body):
             if state.get("phase") == "proposals":
                 project = _read_project(session["project_id"]) if session.get("project_id") else {}
                 role_specs, _unset_roles = _project_roles(project) if project else (None, [])
+                local_profile = _local_profile_for_state(state)
+                details = local_profiles.constraints_text(local_profile) if local_profile else ""
                 debate = build_draft(
-                    requirements_workflow.debate_idea(state), "",
+                    requirements_workflow.debate_idea(state), details,
                     project_id=session.get("project_id") or None,
                     template=get_template(state.get("template")), roles=role_specs)
                 requirements_workflow.attach_debate(state, debate)
+                if local_profile:
+                    state["draft"] = local_profiles.apply_profile_constraints(state.get("draft") or "", local_profile)
+                    blockers = _local_spec_blockers(state.get("draft") or "", local_profile)
+                    state["release_blockers"] = blockers
             phase = state["phase"]
+            local_profile = _local_profile_for_state(state)
+            if local_profile and phase != "proposals":
+                state["release_blockers"] = _local_spec_blockers(state.get("draft") or "", local_profile)
             if phase == "approved" and rec:
                 rec.save_artifact("approved-spec.json", {"version": state["spec_version"], "text": state["draft"]})
         else:
@@ -1654,7 +2379,10 @@ def _workflow_session(body):
             session["publish_blocked"] = "等待人工签收：签收后才写回项目并允许打包下载"
         else:
             session.pop("publish_blocked", None)
-        if phase in {"approved", "delivered"} and not blocked and session.get("workspace_path") and not session.get("publication"):
+        local_state_profile = _local_profile_for_state(state)
+        skip_requirements_publish = (session["kind"] == "requirements" and phase == "approved"
+                                     and bool(local_state_profile))
+        if phase in {"approved", "delivered"} and not blocked and not skip_requirements_publish and session.get("workspace_path") and not session.get("publication"):
             try:
                 with _WORKSPACE_LOCK:
                     if _project_deleted(session.get("project_id")):
@@ -1685,6 +2413,7 @@ def _workflow_session(body):
                     else:
                         staged = path / "workspace"
                         names = sorted({name for name, owners in state["files"].items() if owners}
+                                       | set(state.get("platform_files") or [])
                                        | {state["spec_relative"]})
                     local_workspace.publish(root, staged, session["baseline"], names)
                 session.pop("publish_error", None)
@@ -1915,7 +2644,76 @@ def _user_words(pid: str) -> list:
         for item in decisions:
             if isinstance(item, dict) and isinstance(item.get("reason"), str):
                 words.append(item["reason"])
-    return [word.strip() for word in words if word and word.strip()]
+    # 单条主流程里，用户补充的信息落在需求会话的 answers 里，而不是 entry。
+    # 这些是用户亲手写/亲手选的原话，追溯门禁必须看得到；否则它会把
+    # 规格里引用的真实澄清答复误判成「用户从没这样说过」。
+    workflow_dir = Path(PROJECTS) / "_workflow"
+    if workflow_dir.is_dir():
+        for file in sorted(workflow_dir.glob("*/state.json")):
+            session = _read_json_file(str(file))
+            if (not session or session.get("project_id") != pid
+                    or session.get("kind") != "requirements"):
+                continue
+            state = session.get("state") or {}
+            for item in state.get("answers") or []:
+                if isinstance(item, dict):
+                    answer = item.get("answer")
+                    if isinstance(answer, str) and answer.strip():
+                        words.append(answer)
+            for item in state.get("user_decisions") or []:
+                if isinstance(item, dict):
+                    answer = item.get("answer")
+                    if isinstance(answer, str) and answer.strip():
+                        words.append(answer)
+    # 选择本地成品模式本身就是用户对固定交付约束的确认；这些约束是平台注入的
+    # 权威来源，不是模型自行发明的功能，需参与原话核对。
+    if project.get("release_profile") == local_profiles.LOCAL_WEB:
+        profile = local_profiles.get_profile(local_profiles.LOCAL_WEB)
+        if profile:
+            words.extend(profile.get("constraints") or [])
+    seen, unique = set(), []
+    for word in words:
+        clean = str(word or "").strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            unique.append(clean)
+    return unique
+
+
+# 用户自己提供/指定的规格文档来源。导入本地文件、粘贴、读工作区、选示例都算；
+# 已知的 AI 来源（确认后的讨论草稿）不算。
+_SPEC_DOC_ORIGINS = ("user", "workspace", "example")
+
+
+def _user_documents(pid: str, spec_text: str = "") -> list:
+    """用户自己提供/指定的规格文档原文，供追溯核验「出自文档」这一档。
+
+    走「我已有设计规格」时用户给的是一份文档而不是口语原话，需求里带的是文档的
+    措辞（`｜原话：…` 就是照着文档抄的）；只拿 _user_words 去核对，条条都会被
+    判成引文不实。文档出处单记一档 documented（带行号），不并进 sourced。
+    AI 起草、用户点确认的草稿（spec_origin=draft，或老存档里规格与讨论草稿相同）
+    不收：草稿里的原话标记是模型按提示词补的，把草稿当出处等于让门禁替模型自己
+    签合格证。与 `_user_words` 的分工就在这里。
+    """
+    if not pid:
+        return []
+    try:
+        project = _read_project(pid)
+    except (FileNotFoundError, ValueError, OSError, json.JSONDecodeError):
+        return []
+    entry = project.get("entry") or {}
+    text = str(spec_text or entry.get("spec_text") or "").strip()
+    if not text:
+        return []
+    origin = str(entry.get("spec_origin") or "").strip()
+    if not origin:
+        # 老存档没有来源标记：mode=spec 且规格与讨论草稿不同，才认作用户提供的文档。
+        draft = str(entry.get("draft_current") or entry.get("draft_markdown") or "").strip()
+        if str(entry.get("mode") or "") == "spec" and text != draft:
+            origin = "user"
+    if origin not in _SPEC_DOC_ORIGINS:
+        return []
+    return [text]
 
 
 def _list_projects() -> list:
@@ -1925,7 +2723,8 @@ def _list_projects() -> list:
     for pid in os.listdir(PROJECTS):
         try:
             project = _read_project(pid)
-            result.append({k: project.get(k) for k in ("id", "name", "created_at", "updated_at", "workspace_path")})
+            result.append({k: project.get(k) for k in
+                           ("id", "name", "created_at", "updated_at", "workspace_path", "release_profile")})
         except (ValueError, OSError, json.JSONDecodeError):
             continue
     return sorted(result, key=lambda x: x.get("updated_at") or "", reverse=True)
@@ -1993,6 +2792,7 @@ def main() -> None:
         print("\n已停止")
     finally:
         srv.server_close()
+        sandbox_deploy.shutdown_all()
 
 
 if __name__ == "__main__":

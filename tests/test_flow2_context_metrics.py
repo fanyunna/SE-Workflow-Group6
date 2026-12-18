@@ -137,10 +137,17 @@ class DiffViewTest(unittest.TestCase):
         self.assertEqual(view["rows"], [])
 
     def test_question_becomes_decision_row(self):
+        self.state["status"] = "waiting"
         self.state["question"] = "是否允许运行项目测试？"
         view = dw.diff_view(self.state)
         self.assertEqual(view["rows"][0]["kind"], "decision")
         self.assertIn("是否允许", view["rows"][0]["text"])
+
+    def test_issues_are_hidden_while_workflow_is_auto_working(self):
+        # 执行/返工途中系统正在自己处理，不把中间态问题算成"需要你处理"。
+        self.state["status"] = "repair"
+        self.state["issues"] = [{"message": "checks[0].id 必须引用已有验收条件", "task_ids": ["T-20"]}]
+        self.assertEqual(dw.diff_view(self.state)["total"], 0)
 
     def test_unverified_criterion_is_listed(self):
         self.state["status"] = "review"
@@ -154,7 +161,19 @@ class DiffViewTest(unittest.TestCase):
             criterion["verified"] = False
         self.assertEqual(dw.diff_view(self.state)["total"], 0)
 
+    def test_unverified_criteria_hidden_when_paused_before_any_review(self):
+        # 执行失败后停在 waiting、一条审查都没跑过：未验证只是"还没跑到"，
+        # 不能算进待处理条数，否则会把"需要你处理 121 条"这种噪音糊到人眼前。
+        self.state["status"] = "waiting"
+        self.state["question"] = "请补充处理意见以继续。"
+        self.state["issues"] = [{"message": "模型输出达到长度上限，内容被截断", "task_ids": ["T-01-S2-S1"]}]
+        for criterion in self.state["criteria"]:
+            criterion["verified"] = False
+        view = dw.diff_view(self.state)
+        self.assertEqual([row["kind"] for row in view["rows"]], ["decision", "issue"])
+
     def test_rows_are_capped_and_hidden_counted(self):
+        self.state["status"] = "waiting"
         self.state["issues"] = [{"message": f"问题{i}", "task_ids": ["T1"]} for i in range(20)]
         view = dw.diff_view(self.state, limit=12)
         self.assertEqual(view["total"], 20)
@@ -162,8 +181,76 @@ class DiffViewTest(unittest.TestCase):
         self.assertEqual(view["hidden"], 8)
 
     def test_duplicate_issues_are_collapsed(self):
+        self.state["status"] = "waiting"
         self.state["issues"] = [{"message": "同一问题", "task_ids": ["T1"]} for _ in range(3)]
         self.assertEqual(dw.diff_view(self.state)["total"], 1)
+
+
+class WaitingGuidanceTest(unittest.TestCase):
+    """等待态指引：把系统口吻的问题翻成"卡在哪 / 要你做什么 / 可以怎么回"。"""
+
+    def setUp(self):
+        self.state = dw.start("# 规格", minimal_result())
+        self.state["status"] = "waiting"
+
+    def test_generic_repair_failure_lists_issues_and_reply_drafts(self):
+        self.state.update(
+            question="当前修复未通过。请补充处理意见以继续。",
+            issues=[{"message": "首页按钮没有响应点击", "task_ids": ["T1"]}])
+        guide = dw.waiting_guidance(self.state)
+        self.assertEqual(guide["title"], "自动修复没有通过审查")
+        self.assertIn("T1", guide["detail"])
+        self.assertIn("首页按钮没有响应点击", guide["detail"])
+        self.assertIn("写", guide["needs"])
+        self.assertGreaterEqual(len(guide["suggestions"]), 2)
+        self.assertTrue(all(isinstance(item, str) and item for item in guide["suggestions"]))
+
+    def test_acceptance_evidence_missing_explains_three_ways_out(self):
+        self.state.update(
+            question="部分验收条件没有可直接匹配的证据，已暂停自动返工。请补充验证或修正引用后继续。",
+            issues=[{"message": "验收条件 SPEC-AC2 暂无可匹配的通过证据，需要补充测试或指定正确引用。",
+                     "task_ids": ["T1"], "criterion": "SPEC-AC2"}])
+        guide = dw.waiting_guidance(self.state)
+        self.assertIn("验收条件", guide["title"])
+        self.assertIn("SPEC-AC2", guide["detail"])
+        joined = " ".join(guide["suggestions"])
+        self.assertIn("测试", joined)
+        self.assertIn("放宽", joined)
+
+    def test_auto_healable_wait_tells_user_not_to_type(self):
+        self.state.update(question="模型输出被截断",
+                          issues=[{"message": "模型输出达到长度上限，内容被截断", "task_ids": ["T1"]}],
+                          can_auto_continue=True)
+        guide = dw.waiting_guidance(self.state)
+        self.assertIn("自己继续", guide["title"])
+        self.assertIn("不用写", guide["needs"])
+
+    def test_payment_wait_says_how_to_retry(self):
+        self.state.update(question=dw.PAYMENT_QUESTION, payment_retry_stage="execute", can_retry_payment=True)
+        guide = dw.waiting_guidance(self.state)
+        self.assertIn("模型账户", guide["title"])
+        self.assertIn("重试当前阶段", guide["needs"])
+
+    def test_test_authorization_wait_points_to_checkbox(self):
+        self.state.update(question="请确认是否允许运行本次工作区的项目命令和测试。", waiting_for_tests=True)
+        guide = dw.waiting_guidance(self.state)
+        self.assertIn("授权", guide["title"])
+        self.assertIn("信任本次代码并允许构建、启动和测试", guide["needs"])
+
+    def test_session_view_exposes_guidance_only_when_waiting(self):
+        import app
+
+        session = {"id": "s1", "kind": "delivery", "state": self.state,
+                   "created_at": "2026-12-12T00:00:00+00:00", "revision": 1}
+        self.state.update(question="请补充阻塞任务的依赖、出处或验收条件。",
+                          issues=[{"message": "缺少依赖", "task_ids": ["T1"]}],
+                          plan={"blocked": [{"task_id": "T1", "reason": "缺少依赖"}]})
+        view = app._session_view(session)["state"]
+        self.assertIn("guidance", view)
+        self.assertIn("执行计划", view["guidance"]["title"])
+        running = {"id": "s2", "kind": "delivery", "state": {**self.state, "status": "execute"},
+                   "created_at": "2026-12-12T00:00:00+00:00", "revision": 1}
+        self.assertNotIn("guidance", app._session_view(running)["state"])
 
 
 class SessionViewMountTest(unittest.TestCase):

@@ -87,6 +87,14 @@ class TestSafeRelpath(unittest.TestCase):
     def test_accept_normal(self):
         self.assertEqual(_safe_relpath("sections/01-首页.html"), "sections/01-首页.html")
 
+    def test_accept_deep_frontend_path(self):
+        # 前端工程常见 5–7 层目录，不能因深度上限被误判为“无效的工作区路径”
+        path = "frontend/src/pages/Upload/UploadPage.tsx"
+        self.assertEqual(_safe_relpath(path), path)
+        self.assertEqual(_safe_relpath("frontend/src/api/upload.ts"), "frontend/src/api/upload.ts")
+        self.assertEqual(_safe_relpath("frontend/src/app/@types/[id]/page.tsx"),
+                         "frontend/src/app/@types/[id]/page.tsx")
+
 
 class TestPlanTaskFile(unittest.TestCase):
     def test_web_kinds(self):

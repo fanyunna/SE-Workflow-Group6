@@ -18,17 +18,65 @@ MAX_BYTES = 100 * 1024 * 1024
 IGNORED_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build", "coverage"}
 PRIVATE_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+# 允许出现在工作区里的公开点文件（项目配置模板，不含真实密钥）。
+# 本地成品脚手架会生成 .gitignore（以及可选的 .env.example），它们必须能随产品
+# 一起写回用户目录；其余以点开头的文件/目录仍视为隐藏，避免把 .env、.git 之类带出去。
+PUBLIC_DOTFILES = {".env.example", ".env.sample", ".env.template", ".gitignore",
+                   ".gitattributes", ".editorconfig", ".dockerignore"}
 
 
-def choose_directory():
+def _is_public_dotfile(name):
+    return name.lower() in PUBLIC_DOTFILES
+
+
+def _initial_directory(value):
+    """只接受确实存在的目录，避免把奇怪输入带进系统弹窗。"""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        path = Path(value.strip()).expanduser()
+        return str(path.resolve()) if path.is_dir() else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def common_directories():
+    """给前端「常用目录」按钮用：优先给真实存在的桌面/文档/下载/用户目录。"""
+    home = Path.home()
+    groups = [
+        ("桌面", [home / "Desktop", home / "桌面"]),
+        ("文档", [home / "Documents", home / "文档"]),
+        ("下载", [home / "Downloads", home / "下载"]),
+        ("用户目录", [home]),
+        ("当前项目", [Path.cwd()]),
+    ]
+    result, seen = [], set()
+    for label, candidates in groups:
+        for candidate in candidates:
+            try:
+                if candidate.is_dir():
+                    path = str(candidate.resolve())
+                    if path not in seen:
+                        seen.add(path)
+                        result.append({"label": label, "path": path})
+                    break
+            except OSError:
+                continue
+    return result
+
+
+def choose_directory(initial_dir=None):
+    initial = _initial_directory(initial_dir)
     if os.name == "nt":
         powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        initial_line = "$dialog.SelectedPath = '" + initial.replace("'", "''") + "'" if initial else ""
         script = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 try {
+    __INITIAL_LINE__
     $dialog.ShowNewFolderButton = $true
     if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         [Console]::WriteLine($dialog.SelectedPath)
@@ -36,16 +84,17 @@ try {
 } finally {
     $dialog.Dispose()
 }
-"""
+""".replace("__INITIAL_LINE__", initial_line)
         command = [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script]
     else:
-        script = """
+        initial_arg = ", initialdir=" + repr(initial) if initial else ""
+        script = f"""
 from tkinter import Tk, filedialog
 root = Tk()
 root.withdraw()
 root.attributes("-topmost", True)
 try:
-    print(filedialog.askdirectory(parent=root, title="Choose local project folder", mustexist=True))
+    print(filedialog.askdirectory(parent=root, title="Choose local project folder", mustexist=True{initial_arg}))
 finally:
     root.destroy()
 """
@@ -96,7 +145,8 @@ def file_path(root, name):
     if not isinstance(name, str) or "\\" in name:
         raise ValueError("工作区文件路径无效")
     parts = name.split("/")
-    if any(not part or part.startswith(".") or part.endswith((" ", "."))
+    if any(not part or (part.startswith(".") and not _is_public_dotfile(part))
+           or part.endswith((" ", "."))
            or part.lower().split(".")[0] in WINDOWS_DEVICES
            or any(c in part for c in ':*?"<>|\x00') for part in parts) or parts[-1].lower().endswith(PRIVATE_SUFFIXES):
         raise ValueError("工作区文件路径无效")
@@ -117,7 +167,7 @@ def tracked_files(root):
                          and not (base / d).is_symlink()
                          and not getattr(base / d, "is_junction", lambda: False)())
         for name in sorted(files):
-            if name.startswith(".") or name.lower().endswith(PRIVATE_SUFFIXES):
+            if (name.startswith(".") and not _is_public_dotfile(name)) or name.lower().endswith(PRIVATE_SUFFIXES):
                 continue
             path = base / name
             relative = path.relative_to(root).as_posix()

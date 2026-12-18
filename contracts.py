@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import re
+import fnmatch
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional
 
@@ -27,7 +28,17 @@ TASK_STATUS = ("ready", "pending", "blocked", "done")
 TASK_KINDS = ("contract", "backend", "frontend", "data", "test", "ops", "doc")
 ROLES = ("pm", "backend", "frontend", "qa", "devops", "design")
 PRIORITIES = ("P0", "P1", "P2")
-REQ_KINDS = ("functional", "non_functional", "constraint", "acceptance")
+REQ_KINDS = ("functional", "non_functional", "interface", "data", "other", "constraint", "acceptance")
+# 需求规格说明书模板里各章对应的需求类型（展示用；constraint/acceptance 仍按老口径存在）
+REQ_KIND_LABEL = {
+    "functional": "功能需求",
+    "non_functional": "非功能需求",
+    "interface": "接口需求",
+    "data": "数据需求",
+    "other": "其他需求",
+    "constraint": "约束",
+    "acceptance": "验收",
+}
 
 STATUS_LABEL = {
     "ready": "可执行",
@@ -124,6 +135,9 @@ class DesignSpec:
     questions: List[Question] = field(default_factory=list)
     source_format: str = "markdown"
     raw_chars: int = 0
+    # 模板里不产出需求的说明性章节（引言 / 范围 / 术语 / 目标用户 / 假设 / 附录 …），
+    # 原样保留，人工编辑重渲染时不丢；键是章节名，值是正文文本。
+    doc_sections: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -138,6 +152,7 @@ class DesignSpec:
             "constraints": list(self.constraints),
             "acceptance": list(self.acceptance),
             "questions": [q.to_dict() for q in self.questions],
+            "doc_sections": dict(self.doc_sections),
         }
 
     def requirement_ids(self) -> List[str]:
@@ -447,3 +462,65 @@ def validate_coverage_gate(tasks: List["Task"], spec: "DesignSpec") -> Dict[str,
         "coverage_ratio": cov["coverage_ratio"],
         "executable_coverage_ratio": cov["executable_coverage_ratio"],
     }
+
+
+SCOPE_FILE_RE = re.compile(
+    r"(?<![\w./\\-])((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|pyi|html|htm|css|scss|js|mjs|cjs|jsx|"
+    r"ts|tsx|vue|json|md|txt|ya?ml|ini|cfg|toml|sql|sh|bat|cmd|ps1|java|go|rs|cs|rb|php))"
+)
+
+
+def scope_paths_from_contract(deliverable: str, acceptance_criteria: List[str]) -> List[str]:
+    """Files explicitly promised by a task's deliverable/acceptance contract.
+
+    The planner is required to keep files_allowed consistent with these paths.
+    A task titled "add tests" but allowed only one business file is not a
+    human decision point; it is an internally contradictory contract.
+    """
+    paths: List[str] = []
+    for text in [str(deliverable or "")] + [str(item or "") for item in (acceptance_criteria or [])]:
+        for match in SCOPE_FILE_RE.finditer(text.replace("\\", "/")):
+            path = match.group(1).strip().lstrip("/")
+            if not path or path in paths or path.endswith("/"):
+                continue
+            parts = path.split("/")
+            if any(part in ("", ".", "..") for part in parts) or len(path) > 240:
+                continue
+            paths.append(path)
+    return paths
+
+
+def augment_task_scope(task: Any) -> List[str]:
+    """Add files that the task's own deliverable/acceptance promise to write.
+
+    Only existing contracts are edited: an empty ``files_allowed`` means
+    "unconstrained" and stays untouched.  Forbidden paths always win.  This
+    runs when tasks are planned and again at execution boundaries, so old
+    sessions get the same consistency fix without an LLM re-plan.
+    """
+    if isinstance(task, dict):
+        allowed = list(task.get("files_allowed") or [])
+        forbidden = list(task.get("files_forbidden") or [])
+        deliverable = task.get("deliverable") or ""
+        criteria = task.get("acceptance_criteria") or []
+    else:
+        allowed = list(getattr(task, "files_allowed", []) or [])
+        forbidden = list(getattr(task, "files_forbidden", []) or [])
+        deliverable = getattr(task, "deliverable", "")
+        criteria = getattr(task, "acceptance_criteria", []) or []
+    if not allowed:
+        return []
+    added: List[str] = []
+    for path in scope_paths_from_contract(deliverable, criteria):
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in forbidden):
+            continue
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in allowed):
+            continue
+        allowed.append(path)
+        added.append(path)
+    if added:
+        if isinstance(task, dict):
+            task["files_allowed"] = allowed
+        else:
+            task.files_allowed = allowed
+    return added

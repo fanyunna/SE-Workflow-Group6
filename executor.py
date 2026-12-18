@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from llm import IncompleteModelOutput
 from pipeline import _emit
+from quality_checks import report, syntax_error
 
 MAX_FILE_BYTES = 200_000          # 单文件上限，防模型失控输出
 MAX_FILES_PER_TASK = 4            # 单任务最多产出文件数
@@ -57,8 +58,8 @@ def _slug(text: str, max_len: int = 24) -> str:
 # ---------------------------------------------------------------- 路径安全
 
 def _safe_relpath(p: str) -> Optional[str]:
-    """校验模型给出的相对路径：仅允许字母数字/汉字/点/连字符/下划线/斜杠，
-    禁止绝对路径与 ..，最多 4 层。非法返回 None。"""
+    """校验模型给出的相对路径：仅允许常见文件名字符，禁止绝对路径与 ..，
+    最多 12 层（前端工程常见 5–7 层目录）。非法返回 None。"""
     if not p or not isinstance(p, str):
         return None
     if p.startswith(("/", "\\")):
@@ -67,10 +68,10 @@ def _safe_relpath(p: str) -> Optional[str]:
     if re.match(r"^[A-Za-z]:", p) or p.startswith("..") or "/../" in p:
         return None
     parts = [x for x in p.split("/") if x not in ("", ".")]
-    if not parts or len(parts) > 4 or any(x == ".." for x in parts):
+    if not parts or len(parts) > 12 or any(x == ".." for x in parts):
         return None
     for x in parts:
-        if not re.fullmatch(r"[\w\u4e00-\u9fff.\-]+", x, flags=re.UNICODE):
+        if not re.fullmatch(r"[\w\u4e00-\u9fff.\-@+~()\[\]]+", x, flags=re.UNICODE):
             return None
     return "/".join(parts)
 
@@ -388,6 +389,8 @@ def execute(
     done_ids: Optional[List[str]] = None,
     max_tasks: int = 0,
     design: Optional[Dict[str, Any]] = None,
+    verify: bool = True,
+    browser: bool = False,
 ) -> Dict[str, Any]:
     """按计划批次真实执行：逐任务生成文件并落盘。
 
@@ -466,15 +469,24 @@ def execute(
                             raise ValueError("模型返回的主文件为空或超出大小上限")
                         files = [(main_file, content + "\n")]
                     else:
-                        files = _gen_via_llm(client, spec_text, t, main_file, kind, existing_files, design=design)
+                        prompt = spec_text
+                        if error:
+                            prompt = "上轮检查失败，请修正并重新提交完整文件：" + error + "\n" + spec_text
+                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design)
                     # 占位符拦截：真实生成的文件里若残留 dom_placeholders/TODO 等未填标记，
                     # 当作本次生成失败走重试，避免草案占位符泄漏到最终产物。
                     if client is not None:
                         bad = _unfilled_markers(files)
                         if bad:
                             raise ValueError("生成内容含未填占位符：" + ", ".join(bad[:3]))
+                    if verify:
+                        for path, content in files:
+                            problem = syntax_error(path, content)
+                            if problem:
+                                raise ValueError(path + " 语法检查失败：" + problem)
                     break
                 except Exception as exc:  # LLMError / ValueError / 网络异常
+                    files = []
                     error = str(exc)[:300]
                     if attempt < RETRY_LIMIT:
                         single_file = isinstance(exc, IncompleteModelOutput) and callable(getattr(client, "chat", None))
@@ -513,7 +525,9 @@ def execute(
     if Path(out_dir, entry).is_file():
         existing_files.append(entry)
 
+    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser) if verify else []
     manifest = {
+        "checks": checks,
         "kind": kind,
         "product": product,
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -529,6 +543,7 @@ def execute(
 
     return {
         "ok": not failed,
+        "checks": checks,
         "kind": kind,
         "out_dir": out_dir,
         "files": sorted(set(existing_files)),

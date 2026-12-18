@@ -26,6 +26,21 @@ python app.py            # 打开 http://127.0.0.1:8000
 - 未配置 API Key 时可以演练需求与编排。真实产品交付使用模型执行、审查和修复。
 - 想要大模型分解：在项目根建 `.env`，内容 `DEEPSEEK_API_KEY=sk-xxx`，重启即可（界面右上角会显示"LLM 已接入"）。
 
+### 本地 Web 成品模式
+
+“新建任务”里可选交付目标为 **本地 Web 成品**。它是独立于演示原型的交付模式，目标是生成一个能在本机直接使用的完整应用，而不是代码片段：
+
+- 只能从**空目录**开始；需求、设计、任务和最终发布文件都走完整流程，不接受直接粘贴规格。
+- 固定技术栈：Python 3.10+、FastAPI、Jinja2、HTMX（本地文件）、SQLite、SQLAlchemy、Alembic。
+- 本地单用户、免登录，运行时不依赖短信、支付、第三方登录、云存储或远端 API 等外部服务。
+- 必须先通过需求规格和设计规格，执行阶段必须存在可用模型并授权运行命令；验收必须通过 setup、build、unit、smoke、browser 五类检查。
+- 签收前不向绑定目录写入文件。签收并写回后，产品卡片提供本地成品发布包下载；平台会先把发布包解压到临时目录，执行启动器自检，失败则不提供下载。
+- 发布包包含源码、`start.bat`、`launcher.py`、依赖文件、数据库迁移、测试、README 和验收记录，不包含 `.venv`、数据库、日志、密钥或用户数据。
+
+目标机器需要预装 Python 3.10+。解压后双击 `start.bat`，首次启动会创建独立虚拟环境并联网安装锁定依赖；安装完成后运行时不访问外部网络。数据默认保存在当前 Windows 用户的数据目录，不在代码目录，因此重新解压发布包不会删除数据。
+
+首期只验收 Windows 10/11 本地启动，不做 EXE、Docker、公网部署、多人登录或外部服务接入。原有的需求讨论、方案评价、演练、运行复盘、模板和原型代码生成仍保留在“演示原型”模式，旧项目默认继续使用原型模式。
+
 ## 项目工作区
 
 1. 从本机服务页面打开「新建项目」，选择已有本地文件夹，或输入新目录的绝对路径并勾选「路径不存在时新建文件夹」。已有平台项目可用「绑定当前项目」迁移原先的项目资料。路径冲突时页面会提示。
@@ -171,12 +186,13 @@ se-workflow/
 ├─ templates.py      项目类型模板加载（M4 可定制：四种内置模板，JSON 声明式）
 ├─ templates/        四类项目模板 JSON（网页应用 / 小程序 / 后端服务 / 数据分析）
 ├─ design_spec.py    设计规格（施工图）：生成 / 解析 / 可施工性判据
+├─ local_product/    本地成品模式：固定交付配置、脚手架、启动器、发布门禁与发布包
 ├─ export.py         计划导出：Markdown WBS + Mermaid 流程图（纯文本，可直接进文档/PR）
 ├─ executor.py       真实执行引擎：形态检测、逐任务生成代码、失败重试、收尾组装可运行项目
 ├─ web/index.html    单页可视化（原生 JS，自绘 SVG 依赖图 + 运行与复盘页）
 ├─ docs/            设计文档：可观测框架设计、SPEC.md（四层形式化规格）、DESIGN-ALIGNMENT.md（设计↔实现映射）、CHECKLIST.md（增量交付清单）
 ├─ examples/         三份不同产品的样例设计规格
-└─ tests/            619 条自测（python -X utf8 -m unittest discover -s tests -v；CI 见 .github/workflows/tests.yml）
+└─ tests/            自测（以 `py -3 run_tests.py --list` 为准；CI 见 .github/workflows/tests.yml）
 ```
 
 ## 接口
@@ -194,6 +210,7 @@ se-workflow/
 | GET | `/api/runs?project_id=&limit=` | 运行记录列表（新→旧；不传 project_id 则跨项目列出） |
 | GET | `/api/run?id=` | 单次运行：元信息 + 事件流（最近 300 条）+ 指标 + 偏差 + 归因 + 建议 + `plan_detail`/`tasks_detail`（瀑布/甘特/热力的数据源） |
 | GET | `/api/templates` | 项目类型模板列表（含分解/编排默认值、阶段开关、闸门） |
+| GET | `/api/release-profiles` | 交付模式列表；`local-web` 表示本地 Web 成品 |
 | POST | `/api/export` | `{spec, tasks, plan}` → `{wbs_md, mermaid}`：Markdown WBS + Mermaid 流程图文本，前端一键下载 |
 | GET | `/api/review?id=` | 同上，另含可直接交付的 Markdown 复盘报告 |
 | POST | `/api/run/event` | `{run_id, type, stage, actor, data, finish?}` → 人工事件入观测（`human.* / gate.* / task.* / anomaly`） |
@@ -208,6 +225,7 @@ se-workflow/
 | POST | `/api/project/files` | `{project_id, name, content}` → 保存文本文件 |
 | POST | `/api/project/chat` | `{project_id, message, context_files}` → 项目对话并保存历史 |
 | POST | `/api/workflow-session` | 交付/需求会话：创建 `{kind, spec_text, ...}`、推进 `{id, revision, answer}`；`action=pause｜resume` 在批次边界暂停/继续（不调模型）；`action=takeover` 带 `{task_id, files, checks?}` 由人接管任务，文件必须已存在，默认登记 `human_confirmed` 验收证据 |
+| GET | `/api/workflow-release?id=` | 已签收本地成品的发布包下载；首次下载会生成发布包并做一次干净目录启动自检，失败时返回 409 |
 
 需求影响分析在前端基于当前 `spec`、`source_refs`、`depends_on` 和计划批次即时计算，不新增模型调用或服务端接口。
 
@@ -229,6 +247,7 @@ se-workflow/
 | [docs/DESIGN-ALIGNMENT.md](./docs/DESIGN-ALIGNMENT.md) | 设计维度 ↔ 实现映射矩阵，逐项可核对，含有意取舍 |
 | [docs/CHECKLIST.md](./docs/CHECKLIST.md) | 增量交付清单：19 个可演示闭环 + 验收方式 + 后续候选 |
 | [CHANGELOG.md](./CHANGELOG.md) | 变更日志：按提交批次记录每次增量能力与验收方式 |
+| [docs/最终提交记录.md](./docs/最终提交记录.md) | 从最初基线到当前工作树的修改总记录、完整提交索引、验证边界与 GitHub 提交清单 |
 | [docs/observability-framework-design.md](./docs/observability-framework-design.md) | 可观测框架设计（六层结构、事件规范、分工、里程碑） |
 
 ## 已知限制
@@ -242,3 +261,6 @@ se-workflow/
 - 计划版本差异记录在内存中，服务重启后清空。
 - 运行记录每个项目默认保留最近 30 条（滚动清理）。
 - 复盘建议是规则推断（基于覆盖率、失败、并行度、人工等待），不是模型生成；因此只给方向与做法，不自动改配置。
+- 本地 Web 成品模式只支持空目录、本地单用户、无外部服务的 Web 应用；需要模型生成、命令授权和人工签收，首期仅验收 Windows 10/11。它不能替代“本地部署”以外的生产安全、运维、备份与合规工作。
+- 本地成品发布包首次启动需要联网安装依赖；运行时不访问外部网络。发布包下载前的启动自检同样会执行一次首次启动并需要网络。
+- 本地成品首版由 SQLAlchemy metadata 在首次启动时建表；Alembic 配置和初始迁移随包提供，后续数据迁移仍需按版本显式维护。
