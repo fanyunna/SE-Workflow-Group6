@@ -63,6 +63,27 @@ class ProductChecksLocalTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 product_checks._manifest(root, True, required_kinds=["setup", "build", "unit", "smoke", "browser"])
 
+    def test_oversized_file_is_refused_with_readable_reason(self):
+        """超大文件不许硬拷：直接给可读原因，别让 MemoryError 打断整条流程。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            big = root / "big.bin"
+            with big.open("wb") as handle:
+                handle.truncate(product_checks.MAX_STAGE_FILE_BYTES + 1)
+            result = product_checks.run_worker_command(root, {}, ["project_python", "-c", "print(1)"])
+            self.assertFalse(result["ok"])
+            self.assertIn("文件过大", result["detail"])
+            self.assertIn("big.bin", result["detail"])
+
+    def test_memory_error_becomes_failure_not_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.txt").write_text("x", encoding="utf-8")
+            with patch.object(product_checks, "_copy", side_effect=MemoryError()):
+                result = product_checks.run_worker_command(root, {}, ["project_python", "-c", "print(1)"])
+            self.assertFalse(result["ok"])
+            self.assertIn("内存不足", result["detail"])
+
 
 class LocalFlowTest(unittest.TestCase):
     def setUp(self):
@@ -127,9 +148,13 @@ class LocalFlowTest(unittest.TestCase):
             delivery_workflow.deliver_with_issues({"release_profile": {"key": "local-web"}})
 
     def test_local_requirements_start_keeps_workspace_empty(self):
+        # 这条验的是"启动需求会话时，用户绑定目录必须还是空的"。
+        # 原来它只把 _LLM_CFG 换成 api_key="test-key"，advance() 于是真的拿这把假钥匙
+        # 去请求百炼，返回 401「api key: ****-key is invalid」——报的错跟被测行为毫无关系，
+        # 换谁的真 key 都救不了。advance 在这里打桩，测试回到零联网、零额度。
         with tempfile.TemporaryDirectory() as tmp, patch.object(app, "PROJECTS", str(Path(tmp) / "registry")), \
                 patch.object(app, "_start_run", return_value=None), \
-                patch.object(app.requirements_workflow, "advance", return_value=None), \
+                patch.object(requirements_workflow, "advance", return_value=None), \
                 patch.object(app, "_LLM_CFG", LLMConfig(api_key="test-key", enabled=True)):
             pid = "c" * 32
             root = Path(tmp) / "empty-product"

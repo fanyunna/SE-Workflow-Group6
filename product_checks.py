@@ -20,6 +20,8 @@ KINDS = {"setup", "build", "unit", "smoke", "browser"}
 EXECUTABLES = {"node", "npm", "pnpm", "yarn", "uv", "pytest", "go", "cargo", "dotnet", "java", "mvn", "gradle"}
 PROJECT_PYTHON = "project_python"
 MAX_COMMAND_TIMEOUT = 1200
+MAX_STAGE_FILE_BYTES = 32 * 1024 * 1024        # 单文件拷进暂存副本的上限
+MAX_STAGE_TOTAL_BYTES = 256 * 1024 * 1024      # 整份暂存副本的上限
 
 
 def available_executables():
@@ -103,7 +105,28 @@ def _execute(root, command, timeout=PROJECT_CHECK_TIMEOUT):
 
 
 def _copy(root, destination):
+    """把工作区文件拷进暂存副本。
+
+    带大小上限：单文件或总量超限就抛 ValueError（由调用方转成一条可读的失败原因），
+    不硬拷——之前直接用 shutil.copyfile 撞上超大文件会 MemoryError，把整个流程打断。
+    """
+    total = 0
     for name, source in tracked_files(root):
+        try:
+            size = source.stat().st_size
+        except OSError as exc:
+            raise ValueError(f"无法读取待拷贝文件 {name}：{exc}") from exc
+        if size > MAX_STAGE_FILE_BYTES:
+            raise ValueError(
+                "文件过大，无法安全拷进命令暂存副本：%s（%.1f MB > 单文件上限 %.0f MB）"
+                % (name, size / 1048576, MAX_STAGE_FILE_BYTES / 1048576)
+            )
+        total += size
+        if total > MAX_STAGE_TOTAL_BYTES:
+            raise ValueError(
+                "工作区总量过大，停止拷贝：累计已超过 %.0f MB（上限）"
+                % (MAX_STAGE_TOTAL_BYTES / 1048576)
+            )
         target = file_path(destination, name)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
@@ -120,6 +143,9 @@ def run_worker_command(root, changes, command):
                 path.write_text(content, encoding="utf-8", newline="")
             ok, detail = _execute(stage, command, timeout=WORKER_COMMAND_TIMEOUT)
         return {"ok": ok, "detail": detail}
+    except MemoryError:
+        # 兜底：即使上面的上限没能拦住，也不要让 MemoryError 穿到编排层变成 crash。
+        return {"ok": False, "detail": "内存不足：拷贝或执行工作区副本时耗尽内存，已中止本次命令"}
     except (ValueError, OSError) as exc:
         return {"ok": False, "detail": str(exc)}
 

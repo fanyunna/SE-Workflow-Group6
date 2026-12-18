@@ -1043,6 +1043,28 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(state["status"], "execute")
         self.assertEqual(state["task_splits"][0]["tasks"], {"T-01": ["T-01-S1", "T-01"]})
 
+    def test_repair_resets_only_tasks_named_by_evidence(self):
+        # S5 money 第 2 次真跑取证：返工时 done 从 9 掉到 3。原因是编排器只凭印象
+        # 把 task_ids 列得很宽，一次返工把已完成任务全部清空。口径：只清"证据指着"
+        # 和"真被改写"的任务，其余已完成任务保留。
+        result = delivery_result()
+        result["tasks"].append({**result["tasks"][0], "task_id": "T-00", "depends_on": []})
+        result["tasks"].append({**result["tasks"][0], "task_id": "T-02", "depends_on": ["T-01"]})
+        state = delivery.start(SPEC, result)
+        state.update(status="repair", done=["T-00", "T-02"],
+                     issues=[{**delivery._issue("计数器断言不符", ["T-01"]), "reason": "review"}])
+        parts = [{"title": label, "description": label, "deliverable": label + ".py",
+                  "acceptance_criteria": [label]} for label in ("implementation", "tests")]
+
+        def response(prompt, context):
+            # 编排器顺手指派了已完成的前置和下游，都不该纳入重跑
+            return {"task_ids": ["T-00", "T-02"], "splits": [{"task_id": "T-01", "parts": parts}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
+        self.assertEqual(state["done"], ["T-00", "T-02"])
+        self.assertEqual(state["status"], "execute")
+
     def test_legacy_payment_waiting_retries_original_batch_without_answer(self):
         state = delivery.start(SPEC, delivery_result())
         state.update(status="waiting", question="修复计划无法应用", cycle=2,
@@ -1416,6 +1438,36 @@ class ReviewStabilityTest(unittest.TestCase):
         self.assertEqual(state["status"], "waiting")
         self.assertEqual(state["stall_rounds"], delivery.REVIEW_STALL_LIMIT)
         self.assertTrue(state["question"])
+
+
+class SoftDeliveryViewTest(unittest.TestCase):
+    """带提示交付要在界面上说得出来（S5e）：降级不能是"看不见的放过"。"""
+
+    def test_view_exposes_soft_issues_and_suite_coverage(self):
+        state = delivery.start(SPEC, delivery_result(), allow_tests=True)
+        state.update(status="delivered")
+        state["soft_issues"] = [{"message": "第 104 行写法有问题", "tasks": ["T-01"],
+                                 "reason": "review_opinion", "path": "counter.py"}]
+        state["history"] = [{"cycle": 1, "issues": [], "evidence": [
+            {"kind": "external", "ok": True},
+            {"kind": "external_coverage", "ok": True, "collected": 6, "criteria": 4,
+             "ratio": 1.5, "min_ratio": 0.6}]}]
+        view = app._session_view({"kind": "delivery", "state": state})["state"]
+        self.assertEqual(view["soft_issue_count"], 1)
+        self.assertEqual(view["soft_issues"][0]["reason"], "review_opinion")
+        self.assertEqual(view["external_coverage"]["collected"], 6)
+        self.assertEqual(view["external_coverage"]["criteria"], 4)
+        self.assertTrue(view["external_coverage"]["ok"])
+
+    def test_view_flags_short_coverage(self):
+        state = delivery.start(SPEC, delivery_result(), allow_tests=True)
+        state["history"] = [{"cycle": 1, "issues": [], "evidence": [
+            {"kind": "external", "ok": True},
+            {"kind": "external_coverage", "ok": False, "collected": 1, "criteria": 6,
+             "ratio": 0.17, "min_ratio": 0.6}]}]
+        view = app._session_view({"kind": "delivery", "state": state})["state"]
+        self.assertFalse(view["external_coverage"]["ok"])
+        self.assertNotIn("soft_issue_count", view)
 
 
 class WaitingInputHtmlTest(unittest.TestCase):
