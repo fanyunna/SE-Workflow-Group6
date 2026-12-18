@@ -984,7 +984,7 @@ def _clear_question(state):
 
 
 def _context(state):
-    return {
+    context = {
         "idea": state["idea"],
         "answers": state["answers"],
         "feedback": state["feedback"],
@@ -994,6 +994,16 @@ def _context(state):
         # 只给结论摘要，不给完整交锋：把几十条消息塞进提示词，主持人会复述而不判断。
         "decisions": [_decision_row(point, state.get("voters") or []) for point in state.get("ledger") or []],
     }
+    if isinstance(state.get("release_profile"), dict):
+        profile = state["release_profile"]
+        context["release_profile"] = {
+            "key": profile.get("key") or "",
+            "name": profile.get("name") or "",
+            "stack": profile.get("stack") or {},
+            "constraints": profile.get("constraints") or [],
+            "instruction": "这是平台固定的交付约束，不是用户新增的需求；请按它写规格，不要改为登录、多人或外部服务。",
+        }
+    return context
 
 
 def _draft_context(state):

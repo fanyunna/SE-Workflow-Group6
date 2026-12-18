@@ -25,6 +25,7 @@ from contracts import (
     Requirement,
     SourceRef,
     Task,
+    augment_task_scope,
     normalize_task_status,
 )
 from llm import DeepSeekClient, LLMError
@@ -93,7 +94,8 @@ class PMAgent:
 
     # ------------------------------------------------------------ 入口
 
-    def decompose(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> Tuple[List[Task], Dict[str, Any]]:
+    def decompose(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None,
+                  profile: Optional[Dict[str, Any]] = None) -> Tuple[List[Task], Dict[str, Any]]:
         # design 是已评审的施工图。有它就让模型照着模块接口和验收映射拆任务，
         # 没有就只能从需求文档自己猜边界——两条路的产物质量不一样，所以要在 meta 里留痕。
         meta: Dict[str, Any] = {"mode": "rule", "llm_error": "", "llm_tasks": 0, "rule_tasks": 0,
@@ -101,7 +103,7 @@ class PMAgent:
         llm_tasks: List[Task] = []
         if self.llm is not None:
             try:
-                llm_tasks = self._llm_tasks(spec, design=design)
+                llm_tasks = self._llm_tasks(spec, design=design, profile=profile)
                 meta["llm_tasks"] = len(llm_tasks)
                 meta["mode"] = "llm"
                 self.emit("decompose", "info", f"LLM 返回 {len(llm_tasks)} 条可用任务（已通过结构校验）")
@@ -133,6 +135,8 @@ class PMAgent:
         tasks = _apply_role_pool(tasks, self.cfg)
         if self.cfg.auto_review_task:
             tasks = self._append_review_tasks(tasks)
+        for task in tasks:
+            augment_task_scope(task)
         return tasks, meta
 
     # ------------------------------------------------------------ 规则路径
@@ -372,8 +376,29 @@ class PMAgent:
             "acceptance_map": design.get("acceptance_map") or [],
         }
 
-    def _llm_tasks(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> List[Task]:
+    def _llm_tasks(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None,
+                   profile: Optional[Dict[str, Any]] = None) -> List[Task]:
         payload = self._spec_payload(spec)
+        instruction = ("按 granularity 控制粒度：coarse 按模块合并，medium 按需求，fine 按需求×层。"
+                       "输出 6–24 条任务，task_id 从 T-01 连续编号。")
+        if isinstance(profile, dict) and profile.get("key") == "local-web":
+            from local_product.scaffold import scaffold_files
+            payload["delivery_profile"] = {
+                "key": profile.get("key"),
+                "stack": profile.get("stack") or {},
+                "constraints": profile.get("constraints") or [],
+            }
+            payload["project_scaffold"] = {
+                "files": scaffold_files(),
+                "instruction": (
+                    "本地成品模式：必须使用给定技术栈和现有脚手架，不得改为 React/Vite/Node 构建、"
+                    "其他 Web 框架、云数据库或外部服务；不得重写 start.bat、launcher.py、"
+                    "requirements*.lock 和 workflow-checks.json 的平台托管内容；业务实现写入 app/、"
+                    "tests/、scripts/ 等应用区域。每个任务给出 files_allowed，落在真实项目路径上。"
+                ),
+            }
+            instruction += (" 这是本地单用户、免登录、运行时不依赖外部服务的成品；"
+                            "不要拆出登录、注册、权限、支付、短信或云同步任务。")
         user = json.dumps(
             {
                 "spec": payload,
@@ -386,7 +411,7 @@ class PMAgent:
                     "split_non_functional": self.cfg.split_non_functional,
                     "auto_test_task": self.cfg.auto_test_task,
                 },
-                "instruction": "按 granularity 控制粒度：coarse 按模块合并，medium 按需求，fine 按需求×层。输出 6–24 条任务，task_id 从 T-01 连续编号。",
+                "instruction": instruction,
             },
             ensure_ascii=False,
         )

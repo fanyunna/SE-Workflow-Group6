@@ -619,7 +619,8 @@ class DeliveryTest(unittest.TestCase):
         state = delivery.start(SPEC, delivery_result())
         checks = [{"path": "counter.py", "check": "contains", "expected": f"check_{i}", "text": f"检查第 {i} 项"}
                   for i in range(1, 40)]
-        actions = iter([{"action": "write", "path": "counter.py", "content": "# counter\n"},
+        content = "# counter\n" + "\n".join(f"check_{i} = {i}" for i in range(1, 40)) + "\n"
+        actions = iter([{"action": "write", "path": "counter.py", "content": content},
                         {"action": "finish", "checks": checks}])
         with tempfile.TemporaryDirectory() as tmp:
             delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(lambda *_: next(actions)))

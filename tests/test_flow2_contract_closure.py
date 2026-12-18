@@ -61,6 +61,13 @@ class ScopeDeadEndTest(unittest.TestCase):
         # 熔断发生在第 SCOPE_BLOCK_LIMIT 次，而不是把 8 次预算用光
         self.assertEqual(client.calls, dw.SCOPE_BLOCK_LIMIT)
 
+    def test_scope_message_describes_the_actual_out_of_scope_attempt(self):
+        with self.assertRaises(dw.ScopeDeadEnd) as caught:
+            dw._run_worker(self.state, self.task, self.root, StubbornWriteClient(), 1, [], {}, [], 4)
+        message = str(caught.exception)
+        self.assertNotIn("目标与允许文件互斥", message)
+        self.assertIn("允许范围外的文件", message)
+
     def test_scope_dead_end_skips_continuation(self):
         calls = []
 
@@ -283,6 +290,37 @@ class ExplicitGrantTest(unittest.TestCase):
         self.assertEqual(granted, ["tests/extra.py"])
         self.assertIn("T1", self.state["contract_grants"])
         self.assertNotIn("T2", self.state["contract_grants"])
+
+
+class RepairCapExtensionTest(unittest.TestCase):
+    """到返工硬上限后，只有明确的契约授权才能追加有限轮次。"""
+
+    def setUp(self):
+        self.state = dw.start("# 规格原文", minimal_result(), require_product_checks=False)
+        self.state.update(
+            status="waiting", cycle=dw.MAX_REPAIR_CYCLE, repair_cap_reached=True,
+            question="已达返工轮次上限", issues=[dw._issue("需要写入 tests/test_extra.py", ["T1"])],
+        )
+
+    def test_plain_answer_cannot_reset_the_cap(self):
+        with self.assertRaises(ValueError):
+            dw.advance(self.state, Path("."), None, None, answer="请再试一次")
+        self.assertTrue(self.state["repair_cap_reached"])
+        self.assertEqual(self.state.get("human_repair_extensions", 0), 0)
+
+    def test_explicit_grant_adds_one_repair_round(self):
+        dw.advance(self.state, Path("."), None, None, answer="允许修改 tests/test_extra.py",
+                   grants=["tests/test_extra.py"])
+        self.assertEqual(self.state["status"], "repair")
+        self.assertEqual(self.state["human_repair_extensions"], 1)
+        self.assertFalse(self.state.get("repair_cap_reached"))
+        self.assertIn("tests/test_extra.py", self.state["contract_grants"]["T1"])
+
+    def test_extension_budget_is_hard_capped(self):
+        self.state["human_repair_extensions"] = dw.MAX_HUMAN_REPAIR_EXTENSIONS
+        with self.assertRaises(ValueError):
+            dw.advance(self.state, Path("."), None, None, answer="允许追加",
+                       grants=["tests/test_extra.py"])
 
 
 if __name__ == "__main__":

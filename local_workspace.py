@@ -19,7 +19,8 @@ IGNORED_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build", "coverag
 PRIVATE_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 WINDOWS_DEVICES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 # 允许出现在工作区里的公开点文件（项目配置模板，不含真实密钥）。
-# 其余以点开头的文件/目录仍视为隐藏，避免把 .env、.git 之类带进产物或发布。
+# 本地成品脚手架会生成 .gitignore（以及可选的 .env.example），它们必须能随产品
+# 一起写回用户目录；其余以点开头的文件/目录仍视为隐藏，避免把 .env、.git 之类带出去。
 PUBLIC_DOTFILES = {".env.example", ".env.sample", ".env.template", ".gitignore",
                    ".gitattributes", ".editorconfig", ".dockerignore"}
 

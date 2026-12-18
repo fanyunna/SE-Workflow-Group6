@@ -380,6 +380,11 @@
   .wf-ask-check{display:flex;align-items:center;gap:9px;margin-top:11px;padding:10px 12px;
     border:1px solid #dedede;border-radius:10px;background:#fff;font-size:12.5px;color:#333;cursor:pointer;line-height:1.5}
   .wf-ask-check input{width:16px;height:16px;margin:0;accent-color:#6a6a6a;cursor:pointer;flex:none}
+  .wf-ask-grant{display:block;margin-top:9px}
+  .wf-ask-grant>span{display:block;margin-bottom:6px;font-size:12px;color:#3d3d3d;font-weight:600}
+  .wf-ask-grant input{display:block;width:100%;height:34px;padding:6px 10px;border:1px solid #d8d8d8;
+    border-radius:9px;background:#fff;font-size:12.5px;color:#333}
+  .wf-ask-grant input:focus{outline:none;border-color:#9e9e9e;box-shadow:0 0 0 3px rgba(120,120,120,.12)}
   .wf-ask-hint{margin-right:auto;font-size:11.5px;color:#8b8b8b;line-height:1.5}
   .wf-guide-detail{margin:0 0 8px;font-size:12.5px;line-height:1.65;color:#3d3d3d}
   .wf-guide-needs{margin:0 0 10px;font-size:12.5px;line-height:1.6;color:#4a4a4a;
@@ -1020,6 +1025,8 @@
     background:#fff;color:#2c2c2c;font:12px/1.5 inherit;font-weight:500
   }
   .sidebar-project-create input[type="text"]:focus{border-color:#868686;outline:3px solid rgba(134,134,134,.16)}
+  .sidebar-project-create select{width:100%;height:34px;padding:5px 8px;border:1px solid #dce1e9;border-radius:8px;background:#fff;color:#3c465c;font:12px inherit}
+  .sidebar-release-hint{margin:0;color:#7d8698;font-size:11px;line-height:1.45}
   .sidebar-project-create label{font-size:12px;color:#4c4c4c;font-weight:500}
   .sidebar-project-create button{height:34px;padding:5px 9px;color:#505050;font-weight:600}
   .path-quick{padding:7px 8px;border:1px solid #e2e2e2;border-radius:9px;background:#f9f9f9}
@@ -1540,6 +1547,8 @@
       <div class="path-quick"><span>常用目录 · 点一下直接填入</span><div class="path-chips" id="pathChips"></div></div>
       <button id="pickWorkspaceBtn" type="button">选择本地文件夹…（从上次目录开始）</button>
       <label><input type="checkbox" id="createWorkspace"> 路径不存在时新建文件夹</label>
+      <select id="releaseProfile" aria-label="交付模式"><option value="prototype">演示原型（保留完整原型流程）</option></select>
+      <p class="sidebar-release-hint" id="releaseProfileHint">原型模式保留讨论、演练和按任务生成代码等全部原有演示能力。</p>
       <div class="idea-actions"><button class="primary" id="createProjectBtn" type="button">打开任务</button>
       <button id="bindWorkspaceBtn" type="button" hidden>绑定当前任务</button></div>
     </div>
@@ -1807,6 +1816,7 @@ const state = {
   roleBounds: {min: 2, max: 6}, maxCustom: 6,
   heatMode: "off", runEventsCache: null,
   templateKey: "", templates: [],
+  releaseProfiles: [],
   edgeMode: "all", viewMode: "kind", dagDir: "s", expandedGroups: {},
   failIds: [], doneIds: [], replanCount: 0,
 };
@@ -2060,6 +2070,19 @@ function workflowMarkup(session) {
   const terminal = phase === "approved" || phase === "delivered";
   const waiting = ["clarification", "decision", "waiting", "proposal_pick"].includes(phase);
   const retryStage = canRetryWorkflowStage(s);
+  const localProfile = s.release_profile && s.release_profile.key === "local-web";
+  const localBlockers = localProfile && Array.isArray(s.release_blockers) ? s.release_blockers : [];
+  const localNotice = localProfile
+    ? '<div class="banner ' + (localBlockers.length ? 'err' : 'warn') + '"><b>本地成品模式</b>：单用户、免登录、运行时不依赖外部服务；固定 Python/FastAPI/SQLite 技术栈。' +
+      (localBlockers.length
+        ? ' 以下需求超出本地成品范围：' + localBlockers.slice(0, 5).map(v => esc(
+            (v.req_id ? v.req_id + '：' : '') + (v.text || '') +
+            (v.term ? '（命中：' + v.term + '）' : '')
+          )).join('；') + '。请修改需求或改用原型模式。'
+        : '') +
+      (s.release && s.release.ok === false && s.release.error ? ' 上次发布包生成失败：' + esc(s.release.error) : '') +
+      '</div>'
+    : '';
   // 选择题独立成块，不能塞进右下的 .idea-actions 那一行：那一行要和
   // 「授权写入路径」「提交答复」并排，选项挤在 400px 里会折成两行两三列，
   // 用户得横着读完再竖着读，比文本框还费劲。
@@ -2083,7 +2106,8 @@ function workflowMarkup(session) {
     s.can_resume_acceptance_review ? "核对验收证据" :
     s.can_retry_review ? "重新审查" : s.can_retry_acceptance ? "重试当前批次" :
     s.can_auto_continue ? "自动继续处理" :
-    retryStage ? "重试当前阶段" : waiting ? "提交答复" : "继续";
+    retryStage ? "重试当前阶段" : s.repair_cap_reached ? "提交授权并追加一轮" :
+    waiting ? "提交答复" : "继续";
   // 只有真的需要人写意见的等待态才摆出大输入框；系统能自己续跑的（自动继续/重试）
   // 只给一句说明和按钮，想补充提示再展开「补充说明（可选）」。
   const needsConfirm = waiting && !!s.waiting_for_tests;
@@ -2102,6 +2126,8 @@ function workflowMarkup(session) {
   // 需要你做什么（needs）、可直接点的回复草稿（suggestions）。用户不用猜"该回什么"。
   const guide = s.guidance && typeof s.guidance === "object" ? s.guidance : null;
   const suggestions = guide && Array.isArray(guide.suggestions) ? guide.suggestions.filter(Boolean) : [];
+  // 返工硬上限：普通答复不重置上限，必须填新的授权路径并在答复里明确同意，才人工追加一轮。
+  const repairCap = waiting && !!s.repair_cap_reached;
   const askPanel = waitPanel && !choiceBlock
     ? '<div class="wf-ask"><div class="wf-ask-head"><span class="wf-ask-badge' + (needsAnswer || needsConfirm ? '' : ' auto') + '">' +
       (needsAnswer ? '需要你补充' : needsConfirm ? '需要你确认' : '系统自动处理') + '</span><span class="wf-ask-title">' +
@@ -2114,18 +2140,23 @@ function workflowMarkup(session) {
               suggestions.map(text => '<button type="button" data-wf-suggestion="' + esc(text) + '">' + esc(text) + '</button>').join("") +
               '</div></div>'
             : '') +
-          '<textarea data-workflow-answer rows="3" placeholder="' + esc(suggestions.length ? '点上面任意一句建议，或直接写下你的处理意见' : '用自己的话写下处理意见，例如：只保留登录与下单两条验收，其余按现有实现为准') + '"></textarea>'
+          '<textarea data-workflow-answer rows="3" placeholder="' + esc(repairCap ? '写明同意追加一轮，并说明要继续修复哪些问题' : (suggestions.length ? '点上面任意一句建议，或直接写下你的处理意见' : '用自己的话写下处理意见，例如：只保留登录与下单两条验收，其余按现有实现为准')) + '"></textarea>' +
+          (repairCap
+            ? '<label class="wf-ask-grant"><span>授权写入路径（继续返工必填）</span>' +
+              '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
+            : '')
         : needsConfirm
           ? '<label class="wf-ask-check"><input type="checkbox" data-workflow-tests> 信任本次代码并允许构建、启动和测试</label>'
           : '<details class="wf-ask-more"><summary>补充说明（可选，不填也能继续）</summary>' +
             '<textarea data-workflow-answer rows="2" placeholder="可选：给系统或模型的处理提示"></textarea></details>') +
-      '<details class="wf-ask-more"><summary>高级选项：只授权写入指定路径</summary>' +
-      '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></details>' +
+      (repairCap ? '' : '<details class="wf-ask-more"><summary>高级选项：只授权写入指定路径</summary>' +
+        '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></details>') +
       '<div class="wf-ask-actions"><span class="wf-ask-hint">' +
-      (needsAnswer ? (suggestions.length ? '先点一句建议，再点右侧按钮提交。' : '提交后系统会自动继续，不需要你手动改代码。')
+      (repairCap ? '必须填写授权路径并在答复中明确同意；提交后仅追加一轮。'
+        : needsAnswer ? (suggestions.length ? '先点一句建议，再点右侧按钮提交。' : '提交后系统会自动继续，不需要你手动改代码。')
         : needsConfirm ? '勾选后点右侧按钮，系统会运行测试并继续审查。' : '点一下即可，系统会自己处理。') + '</span>' +
       '<button type="button" class="primary" data-workflow-action="advance">' + advanceLabel + '</button>' +
-      (s.can_deliver_with_issues ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '') +
+      (s.can_deliver_with_issues && !localProfile ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '') +
       '</div></div>'
     : '';
   const controls = session.publish_error ? '<button type="button" data-workflow-action="advance">重试写回</button>' :
@@ -2133,11 +2164,13 @@ function workflowMarkup(session) {
     ? '<button type="button" class="primary" data-workflow-action="handoff">通过施工图评审后送入编排</button>'
     : (s.can_signoff
       ? '<button type="button" class="primary" data-workflow-action="signoff">签收并写回项目</button>'
-      : '<a data-workflow-download>下载已审查的交付文件</a>') +
+      : (localProfile
+        ? '<button type="button" class="primary" data-workflow-release>生成并下载本地成品发布包</button>'
+        : '<a data-workflow-download>下载已审查的交付文件</a>') +
       (session.kind === "delivery"
         // 交付物不一定要先下载解压、自己照 README 起服务：沙盒在临时副本里拉起真实进程，
         // 再经同源网关把页面与 API 代理出来，新标签页直接点开就能用。
-        ? '<button type="button" data-workflow-preview>▶ 打开交付应用</button>' : ''))
+        ? '<button type="button" data-workflow-preview>▶ 打开交付应用</button>' : '')))
     : escalation ? escalatePanel
     : phase === "proposal_pick" ? '<p class="hint">先在上面的方案里选一个：空着点继续，等于替你把第一个方案定了。</p>'
     : s.can_resume
@@ -2145,7 +2178,7 @@ function workflowMarkup(session) {
       : ''
         + '<button type="button" class="primary" data-workflow-action="advance">' + advanceLabel + '</button>'
         + (s.can_pause && !waiting ? '<button type="button" data-workflow-action="pause">暂停</button>' : '')
-        + (s.can_deliver_with_issues ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '');
+        + (s.can_deliver_with_issues && !localProfile ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '');
   let details;
   if (session.kind === "requirements" && phase === "proposal_pick") {
     details = proposalPickMarkup(s);
@@ -2444,13 +2477,17 @@ function workflowMarkup(session) {
         '</li>').join("") + '</ul></details>' +
       (s.user_decisions || []).map(d => '<p>' + esc("第 " + d.cycle + " 轮用户答复 · " + d.question + " · " + d.answer) + '</p>').join("");
   }
-  return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") +
+  const localReleaseHint = localProfile && phase === "delivered"
+    ? '<p class="hint">发布包下载后：解压 → 双击 <code>start.bat</code> → 首次联网安装依赖并打开本机页面。之后运行时不访问外部网络；发布包不包含数据库、虚拟环境或用户数据。' +
+      (s.release && s.release.ok ? ' 本发布包已生成并通过启动自检。' : '') + '</p>'
+    : '';
+  return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") + localNotice +
     '<h4>' + esc(workflowLabels[phase] || phase) + (phase === "proposal_pick" ? "" : ' · 第 ' + s.cycle + ' 轮') + '</h4>' + (s.question && !guide ? '<p>' + esc(s.question) + '</p>' : '') +
     (session.publish_error ? '<p>' + esc(session.publish_error) +
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
       session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') +
-    approvedRulesMarkup(s.approved_rules) + details +
+    approvedRulesMarkup(s.approved_rules) + details + localReleaseHint +
     choiceBlock + (escalation ? controls : (askPanel || '<div class="idea-actions">' + controls +
       (session.kind === "delivery" && phase === "delivered"
         ? '<span class="hint" data-sandbox-status role="status"></span>' : '') + '</div>')) +
@@ -2478,6 +2515,47 @@ async function saveWorkflowSpecEdit(session, container) {
   }
 }
 
+async function downloadLocalRelease(container, session) {
+  const button = container.querySelector("[data-workflow-release]");
+  const error = container.querySelector("[data-workflow-error]");
+  if (!button || button.disabled) return;
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "正在生成并验证发布包，可能需要几分钟…";
+  if (error) error.textContent = "";
+  try {
+    const response = await fetch(API_BASE + "/api/workflow-release?id=" + encodeURIComponent(session.id));
+    if (!response.ok) {
+      let message = "发布包生成失败（HTTP " + response.status + "）";
+      try {
+        const data = await response.json();
+        if (data && data.error) message = data.error;
+      } catch (e) { /* 非 JSON 响应 */ }
+      throw new Error(message);
+    }
+    const blob = await response.blob();
+    let filename = "local-release.zip";
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    if (match) filename = match[1];
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    button.textContent = "重新下载本地成品发布包";
+    button.disabled = false;
+    if (error) error.textContent = "发布包已生成并通过首次启动自检。解压后双击 start.bat。";
+  } catch (e) {
+    button.disabled = false;
+    button.textContent = original;
+    if (error) error.textContent = e.message || String(e);
+  }
+}
+
 function showWorkflowSession(container, session) {
   renderSpecConversation();
   if (session.kind === "delivery" && $("#pane-quality").classList.contains("on")) renderQuality(session.state);
@@ -2490,6 +2568,7 @@ function showWorkflowSession(container, session) {
   }
   syncDesignPaneFor(session, container);
   container.onclick = event => {
+    if (event.target.closest("[data-workflow-release]")) { downloadLocalRelease(container, session); return; }
     // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
     const roundCard = event.target.closest(".round-card[data-round]");
     if (roundCard) { openRoundCard(roundCard, ""); return; }
@@ -3073,15 +3152,22 @@ function showDeliveryStart() {
     return;
   }
   container.hidden = false;
-  container.innerHTML = '<div class="card"><h4>执行与独立审查</h4>' +
-    '<p>任务命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任要执行的代码。</p>' +
-    '<label><input type="checkbox" data-workflow-tests> 允许运行构建、启动和测试命令</label>' +
-    '<label>交付档位 <select data-gate-profile>' +
+  const local = isLocalProduct();
+  const localIntro = local
+    ? '<p class="hint"><b>本地成品模式</b>：固定 Python/FastAPI/SQLite 技术栈，单用户免登录，运行时不依赖外部服务。成品必须通过需求规格、设计规格、独立审查和人工签收；发布包包含一键启动脚本。</p>'
+    : '';
+  const gateControl = local
+    ? '<p class="hint">交付档位：本地成品固定为“必须人工签收”，不能使用演示档位或“带已知问题交付”。</p>'
+    : '<label>交付档位 <select data-gate-profile>' +
       '<option value="course" selected>课程作业（交付后需人工签收才写回）</option>' +
       '<option value="demo">演示（跑通即可，跳过签收）</option>' +
     '</select></label>' +
-    '<p class="hint">档位只影响“谁放行交付”，不影响代码生成：课程作业必须在审查通过后由人点一次“签收并写回项目”。</p>' +
-    '<div class="idea-actions"><button type="button" class="primary" data-start-delivery>开始新的执行</button>' +
+    '<p class="hint">档位只影响“谁放行交付”，不影响代码生成：课程作业必须在审查通过后由人点一次“签收并写回项目”。</p>';
+  container.innerHTML = '<div class="card"><h4>' + (local ? '交付本地成品' : '执行与独立审查') + '</h4>' + localIntro +
+    '<p>任务命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任要执行的代码。</p>' +
+    '<label><input type="checkbox" data-workflow-tests> 允许运行构建、启动和测试命令' + (local ? '（本地成品必选）' : '') + '</label>' +
+    gateControl +
+    '<div class="idea-actions"><button type="button" class="primary" data-start-delivery>' + (local ? '开始本地成品交付' : '开始新的执行') + '</button>' +
     '<button type="button" data-resume-delivery>查看已有执行</button></div><p data-workflow-error role="status"></p></div>';
   container.onclick = event => {
     if (event.target.closest("[data-resume-delivery]")) {
@@ -3093,11 +3179,23 @@ function showDeliveryStart() {
     }
     if (event.target.closest("[data-start-delivery]")) {
       const specText = state.plannedSpecText || $("#specText").value.trim();
+      const requirementsId = approvedRequirements?.text === specText ? approvedRequirements.id : undefined;
+      const allowTests = container.querySelector("[data-workflow-tests]").checked;
+      if (local) {
+        if (!requirementsId) {
+          container.querySelector("[data-workflow-error]").textContent = "本地成品必须先通过需求规格和设计规格，不能直接粘贴规格或跳过流程。";
+          return;
+        }
+        if (!allowTests) {
+          container.querySelector("[data-workflow-error]").textContent = "本地成品必须勾选允许运行构建、启动和测试命令，否则无法验收成品。";
+          return;
+        }
+      }
       driveWorkflow("delivery", container, null, {
         spec_text:specText, project_id:state.project?.id, template:state.templateKey,
-        requirements_id:approvedRequirements?.text === specText ? approvedRequirements.id : undefined,
-        allow_tests:container.querySelector("[data-workflow-tests]").checked, orchestrate:readOrchestrate(),
-        gate_profile:container.querySelector("[data-gate-profile]").value,
+        requirements_id:requirementsId,
+        allow_tests:allowTests, orchestrate:readOrchestrate(),
+        gate_profile:local ? "course" : container.querySelector("[data-gate-profile]").value,
         decompose:{granularity:$("#granularity").value, auto_review_task:$("#autoReview").value === "on"},
         tasks:state.tasks, plan:state.plan,
       });
@@ -3123,6 +3221,7 @@ async function boot(attempt = 0) {
     box.innerHTML = ex.examples.map(e => `<span class="chip" data-file="${e.file}">${e.name}</span>`).join("");
     box.querySelectorAll(".chip").forEach(c => c.onclick = () => loadExample(c.dataset.file));
     loadTemplates(cfg.strategies);
+    await loadReleaseProfiles();
     loadRuns();
 
     // 支持 ?file=spec_case_b.md&strategy=max_parallel&auto=1 直接跑到结果页（课堂演示用）
@@ -3186,6 +3285,35 @@ $("#wfToggle").onclick = () => {
 /* ---------------- M4 任务类型模板 ---------------- */
 let strategyList = [];
 
+async function loadReleaseProfiles() {
+  try {
+    const data = await api("/api/release-profiles");
+    state.releaseProfiles = data.profiles || [];
+    const select = $("#releaseProfile");
+    if (!select) return;
+    select.innerHTML = '<option value="prototype">演示原型（保留完整原型流程）</option>' +
+      state.releaseProfiles.map(p => `<option value="${esc(p.key)}">${esc(p.name)}</option>`).join("");
+    if (!select.options.length) select.innerHTML = '<option value="prototype">演示原型</option>';
+    select.onchange = updateReleaseProfileHint;
+    updateReleaseProfileHint();
+  } catch (e) { /* 读取不到模式列表时保留原型默认值，不阻断旧流程 */ }
+}
+
+function updateReleaseProfileHint() {
+  const select = $("#releaseProfile");
+  const hint = $("#releaseProfileHint");
+  if (!select || !hint) return;
+  if (select.value === "local-web") {
+    hint.textContent = "本地成品：空目录、单用户免登录、无外部服务；需要模型；目标机器需 Python 3.10+，首次启动联网装依赖。";
+  } else {
+    hint.textContent = "原型模式保留讨论、演练和按任务生成代码等全部原有演示能力。";
+  }
+}
+
+function isLocalProduct() {
+  return state.project && state.project.release_profile === "local-web";
+}
+
 async function loadTemplates(strategies) {
   strategyList = strategies || [];
   try {
@@ -3201,7 +3329,11 @@ async function loadTemplates(strategies) {
   } catch (e) { /* 模板加载失败不影响主流程 */ }
 }
 
-function selectTemplate(key) {
+function selectTemplate(key, silent = false) {
+  if (isLocalProduct() && key !== "web-app") {
+    if (!silent) logEvent("warn", "template", "限制", "本地成品模式固定使用 Web 应用模板和 Python 技术栈。");
+    key = "web-app";
+  }
   state.templateKey = key;
   const t = (state.templates || []).find(x => x.key === key) || {};
   const d = t.decompose || {}, o = t.orchestrate || {};
@@ -3216,7 +3348,7 @@ function selectTemplate(key) {
   document.querySelectorAll("#templateChips [data-tpl]").forEach(c => c.classList.toggle("on", c.dataset.tpl === key));
   renderTplHint();
   updateWfSummary();
-  logEvent("info", "template", "切换", `已应用任务模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
+  if (!silent) logEvent("info", "template", "切换", `已应用任务模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
 }
 
 function renderTplHint() {
@@ -6119,7 +6251,7 @@ function updateExecuteControls() {
   const button = $("#execBtn");
   if (button) {
     button.disabled = state.busy;
-    button.textContent = state.executing ? "正在生成代码…" : "真实执行 · 生成代码";
+    button.textContent = state.executing ? "正在生成代码…" : (isLocalProduct() ? "开始本地成品交付" : "真实执行 · 生成代码");
   }
   const status = $("#execStatus");
   if (status) status.textContent = state.execStatus || "";
@@ -6728,7 +6860,7 @@ loadProjects();
 function renderEntryScope() {
   const box = $("#entryScope");
   if (!box) return;
-  $("#readWorkspaceSpec").hidden = !state.project?.workspace_path;
+  $("#readWorkspaceSpec").hidden = !state.project?.workspace_path || isLocalProduct();
   $("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path);
   if (state.project) {
     box.className = "entry-scope";
@@ -7310,11 +7442,13 @@ async function createProject(bindExisting = false) {
       if (roster === null) return;   // 取消了选人：不建任务
     }
     const options = {workspace_path:workspacePath, create_workspace:$("#createWorkspace").checked};
+    if (!bindExisting) options.release_profile = $("#releaseProfile") ? $("#releaseProfile").value : "prototype";
     const data = bindExisting
       ? await api("/api/project/workspace", {project_id:state.project.id, ...options})
       : await api("/api/projects", {name, roles: roster, ...options});
     try { localStorage.setItem("wf-last-workspace", workspacePath); } catch (_) {}
     input.value = ""; path.value = ""; $("#createWorkspace").checked = false;
+    if ($("#releaseProfile")) { $("#releaseProfile").value = "prototype"; updateReleaseProfileHint(); }
     $("#sidebarProjectCreate").classList.remove("on");
     await loadProjects();
     if (data.project) await openProject(data.project.id, {showWorkflow: true});
@@ -7338,6 +7472,9 @@ async function openProject(id, {showWorkflow = false} = {}) {
       state.plannedSpecText = "";
     }
     state.project = data; state.selectedContext = new Set();
+    if (data.release_profile === "local-web" && state.templates.length) {
+      selectTemplate("web-app", true);
+    }
     const entryRoles = data.entry && Array.isArray(data.entry.roles) ? data.entry.roles.filter(k => typeof k === "string") : [];
     state.roles = entryRoles;
     // 自定义专家现在住在全局库里，换任务不该换人。老存档的 entry.custom_roles 是历史定义，

@@ -530,9 +530,24 @@ def render(design: Dict[str, Any], *, product: str = "", source: str = "",
     return "\n".join(lines)
 
 
+def _profile_runtime(profile):
+    if not isinstance(profile, dict) or profile.get("key") != "local-web":
+        return None
+    stack = profile.get("stack") or {}
+    return {
+        "form": "本机 Web 应用（单用户）",
+        "stack": (f"{stack.get('python', 'Python 3.10+')} · {stack.get('framework', 'FastAPI')}"
+                  f" + {stack.get('templating', 'Jinja2')} + {stack.get('interactivity', 'HTMX')}"
+                  f" · {stack.get('database', 'SQLite')} + {stack.get('orm', 'SQLAlchemy')}"
+                  f" + {stack.get('migrations', 'Alembic')}"),
+        "deploy": "本地 Windows，一键启动脚本；首次启动联网安装依赖",
+    }
+
+
 def template(requirements_markdown: str, *, product: str = "",
              meta: Optional[Dict[str, Any]] = None,
-             history: Optional[List[Dict[str, Any]]] = None) -> str:
+             history: Optional[List[Dict[str, Any]]] = None,
+             profile=None) -> str:
     """离线骨架：按需求规格机械推导一份施工图，接口与验收都标「草案」。
 
     它故意留白——技术栈、入参出参、验收判据都要人补。若这里直接编满，
@@ -563,7 +578,7 @@ def template(requirements_markdown: str, *, product: str = "",
         "product": product or spec.product,
         "overview": overview,
         "background": _block_text(background, 600),
-        "runtime": {"form": "待定", "stack": "待定", "deploy": "待定", "arch": "待补"},
+        "runtime": _profile_runtime(profile) or {"form": "待定", "stack": "待定", "deploy": "待定", "arch": "待补"},
         "modules": modules,
         "nfr": [_text(item, 200) for item in spec.constraints] or ["待补"],
         "ui": "待补",
@@ -669,18 +684,29 @@ def normalize(raw: Any, requirements_markdown: str, *, product: str = "") -> Dic
 
 def generate(client: Any, requirements_markdown: str, *, product: str = "",
              source: str = "", meta: Optional[Dict[str, Any]] = None,
-             history: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+             history: Optional[List[Dict[str, Any]]] = None,
+             profile=None) -> Dict[str, Any]:
     """模型生成施工图。失败不抛给主流程——调用方拿到 error 后可以退回骨架。"""
     if client is None:
         return {"ok": False, "error": "未配置模型", "markdown": "", "design": {}}
     try:
-        raw = client.chat_json(DESIGN_SYSTEM, json.dumps({
+        payload = {
             "product": product,
             "requirements_spec": requirements_markdown,
-        }, ensure_ascii=False))
+        }
+        if isinstance(profile, dict) and profile.get("key") == "local-web":
+            payload["delivery_profile"] = {
+                "key": profile.get("key"),
+                "stack": profile.get("stack") or {},
+                "constraints": profile.get("constraints") or [],
+                "instruction": "这是本地成品模式：必须采用给定技术栈，不能写“待定”或改用其他框架/数据库。",
+            }
+        raw = client.chat_json(DESIGN_SYSTEM, json.dumps(payload, ensure_ascii=False))
     except Exception as exc:  # noqa: BLE001 - 生成失败由调用方降级，不在这里断链
         return {"ok": False, "error": _text(exc, 200), "markdown": "", "design": {}}
     design = normalize(raw, requirements_markdown, product=product)
+    if _profile_runtime(profile) is not None:
+        design["runtime"] = _profile_runtime(profile)
     if not design["modules"]:
         return {"ok": False, "error": "模型没有给出任何设计模块", "markdown": "", "design": design}
     markdown = render(design, product=design["product"] or product, source=source or "模型生成",
