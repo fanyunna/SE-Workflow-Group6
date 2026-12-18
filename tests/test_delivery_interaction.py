@@ -163,6 +163,33 @@ class DesignToDeliveryTest(unittest.TestCase):
         self.assertIsNone(state["design"])
         self.assertNotIn("design_constraints", dw._context(state, self.result["tasks"][0]))
 
+    def test_design_acceptance_conditions_derived(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        design_criteria = [c for c in state["criteria"] if c["origin"] == "design"]
+        self.assertEqual(len(design_criteria), 1)
+        self.assertEqual(design_criteria[0]["id"], "DESIGN-AC1")
+        self.assertIn("R1", design_criteria[0]["text"])
+        self.assertIn("保存账目到 JSON 文件", design_criteria[0]["text"])
+
+    def test_design_bound_worker_cannot_self_define_criterion(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        action = {"check": "contains", "path": "ledger/storage.py", "expected": "def save",
+                  "text": "我自己定的标准"}
+        with self.assertRaises(dw.InvalidAcceptanceCheck) as ctx:
+            dw._worker_checks(state, self.result["tasks"][0], self.root, [action],
+                              files={"ledger/storage.py": "def save(): pass"})
+        self.assertIn("不能自定义标准", str(ctx.exception))
+        self.assertIn("DESIGN-AC1", str(ctx.exception))
+
+    def test_design_bound_worker_can_reference_derived_criterion(self):
+        state = dw.start("# 规格", self.result, design=self.design)
+        action = {"check": "contains", "path": "ledger/storage.py", "expected": "def save",
+                  "id": "DESIGN-AC1"}
+        checks = dw._worker_checks(state, self.result["tasks"][0], self.root, [action],
+                                   files={"ledger/storage.py": "def save(): pass"})
+        self.assertEqual(checks[0]["criterion"]["id"], "DESIGN-AC1")
+        self.assertEqual(checks[0]["criterion"]["origin"], "design")
+
     def test_worker_prompt_requires_design(self):
         state = dw.start("# 规格", minimal_result(), design=self.design)
         captured = {}

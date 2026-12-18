@@ -214,6 +214,24 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
                         for i, text in enumerate(task["acceptance_criteria"], 1))
     criteria.extend(_criterion(f"SPEC-AC{i}", "", text, "spec", [])
                     for i, text in enumerate(spec["acceptance"], 1))
+    # 施工图验收映射是「验证标准单一来源」：有施工图时，把每条映射派生为可引用的验收条件，
+    # Worker 只能引用这些条件登记检查，不能自己另造"算对"的标准。
+    if isinstance(design, dict) and design:
+        for i, row in enumerate(design.get("acceptance_map") or [], 1):
+            if not isinstance(row, dict):
+                continue
+            req = str(row.get("requirement") or "").strip()
+            crit = str(row.get("criteria") or "").strip()
+            if not req and not crit:
+                continue
+            text = f"{req} → {crit}" if req and crit else (req or crit)
+            # 映射到具体模块时绑定到该模块的任务，便于按任务筛选；映射不到就作为全局条件。
+            bound = ""
+            for task in tasks:
+                if req and req in str(task.get("title") or "") + str(task.get("module") or ""):
+                    bound = task["task_id"]
+                    break
+            criteria.append(_criterion(f"DESIGN-AC{i}", bound, text, "design", []))
     # 冻结清单与流程一共用同一口径（discussion_obs.freeze_manifest）：strip 后哈希 + 字数 + 依赖引用，
     # 这样流程一产出的清单能被流程二直接复核，不会出现"两边各算一套哈希、互判漂移"（P0）。
     freeze = discussion_obs.freeze_manifest(spec_text, source="workflow-start")
@@ -426,6 +444,9 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
     tid = task["task_id"]
     known_by_id = {criterion["id"]: criterion for criterion in (state.get("criteria") or [])
                    if isinstance(criterion, dict) and criterion.get("id")}
+    # 已绑定施工图时，验收标准来自设计阶段的验收映射，Worker 不得自己定义"算对"。
+    design_bound = bool(state.get("design")) and any(
+        str(c.get("id") or "").startswith("DESIGN-AC") for c in state.get("criteria") or [])
     # 同一 worker 前几轮新登记的条件还没有落进 state["criteria"]，但已经在其草稿 checks 里。
     # 后续轮次引用这些自建条件时必须可见，否则会误判成"引用了不存在的条件"。
     for item in known_checks or []:
@@ -533,6 +554,16 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
         known = known_by_id.get(criterion_id) if criterion_id not in (None, "") else None
         if known is not None and known.get("task_id") not in (tid, ""):
             known = None
+        if design_bound and known is None:
+            # 施工图已绑定验收映射，Worker 必须引用其中一条（或 plan/spec 派生条件），
+            # 不允许自建 T*-EXEC-* 条件来给自己发"通过"。
+            allowed = [cid for cid, c in known_by_id.items()
+                       if str(c.get("origin")) in {"design", "plan", "spec"}
+                       and c.get("task_id") in (tid, "")]
+            raise InvalidAcceptanceCheck(
+                f"{field}.id 必须引用已批准的验收条件，不能自定义标准。"
+                + ("可选：" + "、".join(allowed[:20]) if allowed else "当前任务没有可引用的验收条件")
+            )
         label = action.get("text")
         if known is None:
             # 能自己纠正的不要卡住问用户：引用不存在的条件 ID 或没给 text 时，
