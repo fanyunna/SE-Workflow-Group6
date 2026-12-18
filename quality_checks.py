@@ -9,12 +9,13 @@ ROOT = Path(__file__).resolve().parent
 
 
 def syntax_error(path, content):
+    """返回错误描述；"" 表示通过，None 表示检查器不可用（跳过，不算语法错误）。"""
     try:
         if path.endswith(".py"):
             compile(content, path, "exec")
         elif path.endswith(".js"):
             if not shutil.which("node"):
-                return "未安装 Node.js，无法检查 JavaScript"
+                return None
             result = subprocess.run(["node", "--check", "-"], input=content, capture_output=True,
                                     encoding="utf-8", errors="replace", timeout=8)
             if result.returncode:
@@ -64,7 +65,10 @@ def report(tasks, plan, results, root, kind, spec, browser=False):
         for path in row.get("files", []):
             if path.endswith((".py", ".js")):
                 error = syntax_error(path, Path(root, path).read_text(encoding="utf-8"))
-                record(row["task_id"] + " 语法", not error, path + " " + error)
+                if error is None:
+                    record(row["task_id"] + " 语法", None, path + " 检查器不可用，已跳过语法检查")
+                else:
+                    record(row["task_id"] + " 语法", not error, path + " " + error)
     if entry.is_file() and kind != "python" and browser:
         checks.extend(browser_checks(entry.read_text(encoding="utf-8")))
     else:

@@ -481,7 +481,7 @@ def execute(
                             raise ValueError("生成内容含未填占位符：" + ", ".join(bad[:3]))
                     if verify:
                         for path, content in files:
-                            problem = syntax_error(path, content)
+                            problem = syntax_error(path, content)  # None 表示检查器不可用，按跳过处理
                             if problem:
                                 raise ValueError(path + " 语法检查失败：" + problem)
                     break
