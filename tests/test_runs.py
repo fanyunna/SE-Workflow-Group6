@@ -80,6 +80,19 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual([e["seq"] for e in events], list(range(1, len(events) + 1)))
         self.assertEqual(events[-2]["type"], "task.done")
 
+    def test_attach_recovers_seq_when_run_json_is_stale(self):
+        """中途 attach 时 run.json 可能还没刷新，续写也必须接着已有条数往下排。"""
+        rec = RunRecorder.start(self.root, template="web-app")
+        rec.emit("stage.end", stage="parse", data={"duration_ms": 5})
+
+        again = RunRecorder.attach(self.root, rec.run_id)
+        again.emit("task.done", stage="execute", data={"task_id": "T-01"})
+        again.finish("ok")
+
+        events = read_events(self.root, rec.run_id)
+        self.assertEqual([e["seq"] for e in events], list(range(1, len(events) + 1)))
+        self.assertEqual(load_run(self.root, rec.run_id)["event_count"], len(events))
+
     def test_list_and_prune_runs(self):
         for i in range(4):
             r = RunRecorder.start(self.root, template="t", label=f"r{i}")

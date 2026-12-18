@@ -1197,6 +1197,7 @@
           <div class="runs-metrics" id="runMetrics"><div class="hint">选择一条运行记录，查看指标、计划偏差与改进建议。</div></div>
           <div class="exec-output" id="execOutput" hidden></div>
           <div class="runs-viz" id="runViz"><div class="hint">查看复盘后，这里会渲染阶段瀑布图与「计划 vs 实际」甘特双条。</div></div>
+          <div class="runs-quality" id="runQuality" hidden></div>
           <pre class="runs-report" id="runReport" hidden></pre>
         </div>
       </div>
@@ -3460,6 +3461,25 @@ function renderDagOnly() {
   }
 }
 
+function renderRunQuality(quality) {
+  const box = $("#runQuality");
+  if (!box) return;
+  if (!quality) { box.hidden = true; box.innerHTML = ""; return; }
+  const labels = {
+    substantive: "有实质交锋", formal_only: "形式化讨论（模板/规则兜底）",
+    stance_degenerate: "立场分布退化", needs_human_triage: "拍板点堆积，需逐议题裁决",
+    degraded: "有降级事件", no_discussion: "没有讨论事件"
+  };
+  const warnings = (quality.warnings || []).map(w => "<li>" + esc(w) + "</li>").join("");
+  box.innerHTML = '<div class="card" style="margin-bottom:12px">' +
+    '<h4>讨论质量门禁 · ' + esc(labels[quality.verdict] || quality.verdict) + '</h4>' +
+    '<p>收敛模式：<b>' + esc(quality.mode || "—") + '</b>　模型路径：' + (quality.model_backed ? "是" : "否") +
+    '　立场种类：' + (quality.stance_diversity || 0) + '/3　交叉批注覆盖：' + (quality.target_role_coverage || 0) +
+    ' 角色　需人裁决：' + (quality.need_human || 0) + '　哈希校验：' + (quality.hash_verified ? "通过" : "无") + '</p>' +
+    (warnings ? '<ul>' + warnings + '</ul>' : '<p>没有触发质量告警。</p>') + '</div>';
+  box.hidden = false;
+}
+
 async function openRunReview(runId) {
   const sel = $("#runSelect");
   const id = runId || (sel && sel.value);
@@ -3471,6 +3491,11 @@ async function openRunReview(runId) {
     lastReview = data;
     renderRunMetrics(data);
     renderRunViz(data);
+    // 作业1 V1.3：把讨论质量门禁并到复盘页，模板兜底不再被当成真实交锋
+    try {
+      const q = await api("/api/run/discussion-summary?id=" + encodeURIComponent(id));
+      renderRunQuality(q.ok ? (q.summary || {}).quality : null);
+    } catch (_) { renderRunQuality(null); }
     const pre = $("#runReport");
     pre.textContent = data.markdown || "";
     pre.hidden = false;
