@@ -1,4 +1,6 @@
 """只读检查，审批、导出和编辑器共用同一套规则。"""
+from collections import Counter
+from datetime import datetime
 import hashlib
 import re
 
@@ -6,7 +8,21 @@ import doc_templates as templates
 from spec_parser import parse_spec
 
 
-def inspect_spec(text, require_template=True):
+RULES = {
+    "QC-01": ("章节缺失检查", "error"),
+    "QC-02": ("空白章节检查", "error"),
+    "QC-03": ("空白子章节检查", "error"),
+    "QC-04": ("无效占位语检查", "error"),
+    "QC-05": ("重复需求编号检查", "error"),
+    "QC-06": ("重复需求内容检查", "warning"),
+    "QC-07": ("模糊需求描述检查", "warning"),
+    "QC-08": ("验收标准存在性检查", "error"),
+    "QC-09": ("验收标准明确性检查", "warning"),
+    "QC-10": ("基础需求解析检查", "error"),
+}
+
+
+def inspect_spec(text, require_template=True, project_name=""):
     if not isinstance(text, str) or len(text) > 100_000:
         raise ValueError("请输入不超过 100000 字的规格正文")
     spec = parse_spec(text)
@@ -17,14 +33,22 @@ def inspect_spec(text, require_template=True):
     subs = {}
     current = ""
 
-    def issue(reason, advice, chapter="", line=0, rid="", level="error"):
+    source = text.splitlines()
+    acceptance_lines = False
+
+    def issue(rule_id, reason, advice, chapter="", line=0, rid=""):
+        level = RULES[rule_id][1]
+        original = source[line-1] if line and 0 < line <= len(source) else ""
+        match = re.search(r"\bR-\d{3,}\b", original)
+        if not rid and match:
+            rid = match[0]
         c = locations.get(chapter)
         if c and (level == "error" or c["status"] == "ok"):
             c["status"] = level
-        issues.append(dict(reason=reason, advice=advice, chapter=chapter,
+        issues.append(dict(rule_id=rule_id, original_text=original, reason=reason, advice=advice, chapter=chapter,
                            line=line or (c or {}).get("line", 0), req_id=rid, level=level))
 
-    for n, raw in enumerate(text.splitlines(), 1):
+    for n, raw in enumerate(source, 1):
         if raw.startswith("## "):
             current = templates.strip_numbering(raw[3:])
             if current in locations:
@@ -32,10 +56,12 @@ def inspect_spec(text, require_template=True):
         elif raw.startswith("### "):
             subs[current + " · " + templates.strip_numbering(raw[4:])] = n
         positions[n] = current
+        if current in ("验收标准", "验收条件") and raw.strip() and not raw.startswith("#"):
+            acceptance_lines = True
         if require_template and templates.is_placeholder(raw):
-            issue("无效占位语", "补充正文，或说明本期不涉及的理由", current, n)
+            issue("QC-04", "无效占位语", "补充正文，或说明本期不涉及的理由", current, n)
         if current in ("验收标准", "验收条件") and re.search(r"正常运行|正常使用|符合预期|运行良好|满足需求", raw):
-            issue("验收标准不明确", "写明操作、输入和可观察的预期结果", current, n, level="warning")
+            issue("QC-09", "验收标准不明确", "写明操作、输入和可观察的预期结果", current, n)
 
     structure = templates.requirements_structure(text)
     if require_template:
@@ -48,28 +74,28 @@ def inspect_spec(text, require_template=True):
         if require_template:
             if not missing and name in placeholder_chapters:
                 continue
-            issue(("缺少章节：" if missing else "以下章节还是空的：") + name, "补齐该章正文", name)
+            issue("QC-01" if missing else "QC-02", ("缺少章节：" if missing else "以下章节还是空的：") + name, "补齐该章正文", name)
         else:
             locations[name]["status"] = "legacy"
     if require_template:
         for sub in structure["empty_subs"]:
-            issue("以下小节还是空的：" + sub, "补齐小节内容", sub.split(" · ")[0], subs.get(sub))
+            issue("QC-03", "以下小节还是空的：" + sub, "补齐小节内容", sub.split(" · ")[0], subs.get(sub))
     seen, bodies = set(), {}
     for r in spec.requirements:
         loc = (positions.get(r.line, ""), r.line, r.req_id)
         if r.req_id in seen:
-            issue("重复需求编号 " + r.req_id, "为此条分配唯一编号", *loc)
+            issue("QC-05", "重复需求编号 " + r.req_id, "为此条分配唯一编号", *loc)
         seen.add(r.req_id)
         if r.text in bodies:
-            issue("需求内容与 " + bodies[r.text] + " 重复", "核对是否可合并", *loc, level="warning")
+            issue("QC-06", "需求内容与 " + bodies[r.text] + " 重复", "核对是否可合并", *loc)
         bodies[r.text] = r.req_id
         if re.search(r"速度要?快|尽快|友好|易用|高效|流畅|足够快|响应迅速", r.text) and not re.search(r"\d", r.text):
-            issue("需求描述模糊", "补充适用条件和可测量指标", *loc, level="warning")
+            issue("QC-07", "需求描述模糊", "补充适用条件和可测量指标", *loc)
     for q in spec.questions:
         if q.severity == "blocking":
-            issue(q.question, "补充必要信息", "总体描述" if q.target == "任务目标" else "功能需求")
+            issue("QC-10", q.question, "补充必要信息", "总体描述" if q.target == "任务目标" else "功能需求")
     if not spec.acceptance:
-        issue("规格须有明确的验收条件", "填写可验证的验收标准", "验收标准")
+        issue("QC-08", "规格须有明确的验收条件", "填写可验证的验收标准", "验收标准")
     errors = sum(i["level"] == "error" for i in issues)
     incomplete = set(structure["missing"] + structure["empty"])
     incomplete.update(s.split(" · ")[0] for s in structure["empty_subs"])
@@ -81,5 +107,36 @@ def inspect_spec(text, require_template=True):
             match = re.match(r"^(\s*[-*+]\s+(?:\[P[012]\]\s+)?)(.*)$", raw)
             if match and not re.match(r"R-\d{3,}\s+", match[2]):
                 lines[r.line-1] = f"{match[1]}{r.req_id} {match[2]}"
-    return dict(export_text="\n".join(lines), version=hashlib.sha256(text.encode("utf8")).hexdigest()[:12], chapters=chapters, complete=len(chapters)-len(incomplete), total=len(spec.requirements),
+    counts = Counter(i["rule_id"] for i in issues)
+    chapter_counts = Counter(i["chapter"] for i in issues)
+    for c in chapters:
+        name = c["name"]
+        c["issue_count"] = chapter_counts[name]
+        c["integrity"] = ("未检查" if not require_template else "缺失" if name in structure["missing"]
+                          else "空章" if name in structure["empty"] else "空小节" if name in incomplete else "完整")
+    skipped = set()
+    if not require_template:
+        skipped.update(("QC-01", "QC-02", "QC-03", "QC-04"))
+    if not spec.requirements:
+        skipped.update(("QC-05", "QC-06", "QC-07"))
+    if not acceptance_lines and not counts["QC-09"]:
+        skipped.add("QC-09")
+    rules = []
+    for code, (name, level) in RULES.items():
+        status = "skipped" if code in skipped else level if counts[code] else "ok"
+        rules.append(dict(rule_id=code, name=name, level=level, count=counts[code], status=status))
+    version = hashlib.sha256(text.encode("utf8")).hexdigest()[:12]
+    metadata = dict(project_name=str(project_name or "").strip()[:200] or spec.product or "未命名项目",
+                    checked_at=datetime.now().astimezone().isoformat(sep=" ", timespec="seconds"),
+                    version=version, method="自动化规则检测")
+    statistics = dict(types=dict(Counter(r.kind for r in spec.requirements)),
+                      priorities=dict(Counter(r.priority for r in spec.requirements)),
+                      modules=dict(Counter(r.module or "通用" for r in spec.requirements if r.kind == "functional")))
+    status = "error" if errors else "warning" if issues else "ok"
+    conclusion = {"error": "自动检查未通过，需要修改", "warning": "自动检查通过，建议优化", "ok": "自动检查通过"}[status]
+    if not require_template:
+        conclusion = "旧版兼容模式 · " + conclusion
+    return dict(metadata=metadata, statistics=statistics, rule_results=rules, conclusion=conclusion,
+                export_text="\n".join(lines), version=version, chapters=chapters,
+                complete=len(chapters)-len(incomplete), total=len(spec.requirements),
                 errors=errors, warnings=len(issues)-errors, issues=issues, legacy=not require_template)
