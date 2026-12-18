@@ -1361,7 +1361,10 @@ class Handler(BaseHTTPRequestHandler):
                     done_ids=body.get("done_task_ids") or [],
                     max_tasks=_int_or_zero(body.get("max_tasks")),
                     design=_design_of(body),
-                    browser=body.get("browser") is True and self._local_request(),
+                    # 浏览器验收默认请求；非本机请求仍不允许触发，避免公共服务被拖住。
+                    browser=body.get("browser") is not False and self._local_request(),
+                    # 交付链路绑定的真实验收证据没有就留空，报告里会明确记为未完成。
+                    evidence=body.get("evidence") if isinstance(body.get("evidence"), list) else None,
                 )
                 stage.end(tasks=len(tasks), failed=len(result["failed_task_ids"]))
                 _finish_trace(trace, started)

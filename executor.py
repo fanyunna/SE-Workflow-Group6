@@ -391,12 +391,15 @@ def execute(
     design: Optional[Dict[str, Any]] = None,
     verify: bool = True,
     browser: bool = False,
+    evidence: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """按计划批次真实执行：逐任务生成文件并落盘。
 
     client 为 None 时走离线模板模式（确定性输出，供演示与测试）。
     max_tasks>0 时限制本次执行的任务数（LLM 模式很慢），超出的任务标记为 deferred，
     不算失败也不算完成，后续可续跑（done_ids 机制）。
+    evidence 是交付链路绑定的业务验收证据；缺省时业务验收按未完成记录，
+    不能靠"未验证"的占位蒙混过关。
     """
     os.makedirs(out_dir, exist_ok=True)
     kind = detect_project_kind(spec_text)
@@ -525,7 +528,7 @@ def execute(
     if Path(out_dir, entry).is_file():
         existing_files.append(entry)
 
-    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser) if verify else []
+    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser, evidence) if verify else []
     manifest = {
         "checks": checks,
         "kind": kind,
