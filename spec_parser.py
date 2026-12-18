@@ -348,7 +348,6 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         if kind == "functional":
             add_module(module).requirement_ids.append(rid)
 
-    heading_path: List[str] = []
     table_header: Optional[List[str]] = None
     for idx, raw_line in enumerate(lines, start=1):
         line = raw_line.rstrip()
@@ -390,7 +389,6 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
             title = _clean(hm.group(2))
             if not title:
                 continue
-            heading_path = heading_path[: level - 1] + [title]
             sec = _section_of(title)
             exact = _section_of(title, exact=True)
             # 一级标题里带"产品：xxx"时直接取产品名
@@ -572,23 +570,30 @@ def _parse_json(text: str, raw: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         name = str(m.get("name") or f"模块{i}")
         mod = Module(module_id=f"M{i:02d}", name=name, summary=str(m.get("summary") or ""))
         modules.append(mod)
-        for j, r in enumerate(m.get("requirements") or [], start=1):
+        for r in m.get("requirements") or []:
             if isinstance(r, dict):
                 push(r.get("text") or r.get("title") or "", name, "functional", f"功能模块/{name}",
                      str(r.get("priority") or ""), str(r.get("quote") or ""))
             else:
                 push(r, name, "functional", f"功能模块/{name}")
 
-    for key, kind, section in (
-        ("non_functional", "non_functional", "非功能要求"),
-        ("constraints", "constraint", "约束"),
-        ("acceptance", "acceptance", "验收条件"),
-    ):
-        for item in data.get(key) or []:
-            if kind == "non_functional":
-                push(item, "非功能", kind, section)
-            else:
-                push(item, "约束" if kind == "constraint" else "验收", kind, section)
+    # 非功能需求进 requirements（kind=non_functional），与 Markdown 路径一致；
+    # 约束 / 验收条件只进各自列表，绝不混进 requirements——否则 check_coverage 会
+    # 把「只用小程序」「能搜到」当成待覆盖的需求，而等价的 Markdown 输入不会这样。
+    for item in data.get("non_functional") or []:
+        push(item, "非功能", "non_functional", "非功能要求")
+
+    constraints: List[str] = []
+    for item in data.get("constraints") or []:
+        piece = _clean(str(item))
+        if piece:
+            constraints.append(piece)
+
+    acceptance: List[str] = []
+    for item in data.get("acceptance") or []:
+        piece = _clean(str(item))
+        if piece:
+            acceptance.append(piece)
 
     if not modules:
         modules.append(Module(module_id="M01", name="通用", summary=""))
@@ -599,8 +604,8 @@ def _parse_json(text: str, raw: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         goal=goal,
         modules=modules,
         requirements=reqs,
-        constraints=[r.text for r in reqs if r.kind == "constraint"],
-        acceptance=[r.text for r in reqs if r.kind == "acceptance"],
+        constraints=constraints,
+        acceptance=acceptance,
         source_format="json",
     )
     return spec, {"unknown_sections": []}
