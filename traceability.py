@@ -51,6 +51,9 @@ STATUS_LABEL = {
 # 证明不了「说的是他想要的」。这一维补的就是那一环。
 SOURCE_LABEL = {
     "sourced": "有原话",
+    "documented": "出自文档",
+    "approved": "已批准规格",
+    "manual": "你亲手修改",
     "none": "无出处",
     "invented": "引文不实",
     "unverified": "未校验",
@@ -126,6 +129,18 @@ def _quote_ok(quote: str, corpus: str) -> bool:
     return bool(q) and bool(corpus) and q in corpus
 
 
+def _doc_line(docs: Iterable[str], snippet: str) -> int:
+    """引文在用户提供的文档里第一次出现的行号（1 起，找不到返回 0）。"""
+    q = _squash(snippet)
+    if not q:
+        return 0
+    for doc in docs or []:
+        for i, line in enumerate(str(doc or "").splitlines(), 1):
+            if q in _squash(line):
+                return i
+    return 0
+
+
 def _evidence_index(evidence: Optional[Iterable[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
     """按验收条件编号归集证据：只认带 criterion 的条目。"""
     index: Dict[str, List[Dict[str, Any]]] = {}
@@ -145,6 +160,9 @@ def build(
     criteria: Optional[List[Dict[str, Any]]] = None,
     evidence: Optional[List[Dict[str, Any]]] = None,
     user_source: Optional[Iterable[str]] = None,
+    document_source: Optional[Iterable[str]] = None,
+    approved_source: Optional[Iterable[str]] = None,
+    manual_source: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """计算追溯矩阵。
 
@@ -152,7 +170,18 @@ def build(
     （不传时退化为「任务自带 acceptance_criteria」，用于计划阶段）；
     evidence 是交付态里已跑出来的证据条目（不传则不做证据判定）；
     user_source 是用户自己说过/选过的原话（想法、补充、勾选的选项、决策理由），
-    传了才校验「需求是不是来自用户」，不传只留一条提醒。
+    传了才校验「需求是不是来自用户」，不传只留一条提醒；
+    document_source 是用户自己提供/指定的规格文档原文（导入、粘贴、读工作区）。
+    走「我已有设计规格」时用户给的是一份文档而不是口语原话，需求带的是文档里的
+    措辞——只拿 user_source 对，条条都会判成引文造假。文档出处单记一档
+    `documented`，不并进 `sourced`：它证明的是「这份文档里写着，第 N 行」，
+    不是「用户亲口说过」。AI 起草、用户点确认的草稿不属于文档出处，别传进来。
+    approved_source 是用户在需求工作流里明确批准过的需求规格（AI 起草 + 人工确认）。
+    这类规格的「｜原话」是模型按文档措辞补的，既不是用户逐字原话，也不是用户自带文档；
+    出处单记一档 `approved`（已批准规格）——它证明「这份规格你确认过」，不是「你说过」。
+    manual_source 是用户亲手改过或新增的需求编号：它既不是当初输入里的原话，也不是
+    文档引文，而是人明确改成了这样——单记一档 `manual`（你亲手修改），不再拿旧原话
+    去判它「引文不实」，但任务承接、验收、证据这几环照旧检查。
     """
     spec = spec or {}
     tasks = tasks or []
@@ -160,6 +189,8 @@ def build(
     by_task = {str(t.get("task_id")): t for t in tasks}
     ev_index = _evidence_index(evidence)
     check_evidence = bool(evidence)
+    manual_ids = {str(x) for x in (manual_source or []) if str(x or "").strip()}
+    has_manual = bool(manual_ids)
 
     sources = [str(s) for s in (user_source or []) if str(s or "").strip()]
     corpus = _squash("".join(sources))
@@ -167,6 +198,12 @@ def build(
     # 空列表表示「有项目但用户一个字都没说过」：句句话都得当提醒摆出来。
     check_source = user_source is not None
     has_corpus = bool(corpus)
+    docs = [str(d) for d in (document_source or []) if str(d or "").strip()]
+    doc_corpus = _squash("".join(docs))
+    has_doc = bool(doc_corpus)
+    approved_docs = [str(d) for d in (approved_source or []) if str(d or "").strip()]
+    approved_corpus = _squash("".join(approved_docs))
+    has_approved = bool(approved_corpus)
 
     # 交付态 criteria 按 task_id 归集；计划阶段用任务自带验收标准
     if criteria:
@@ -188,12 +225,19 @@ def build(
     # 0. 向上检查：需求有没有用户原话撑着。
     # 只查功能需求——非功能、约束、验收条件本来就是工程侧补的（做到什么程度），
     # 门禁管的是「做不做这个功能」，不是「做到什么标准」。
-    if check_source and not has_corpus:
+    if check_source and not has_corpus and not has_doc:
         issues.append({
             "level": LEVEL_WARNING,
             "code": "trace.source_unknown",
             "req_id": "",
             "message": "没有拿到用户原话，无法核对需求是否来自用户；本报告只验了「需求→任务→验收→证据」这三级",
+        })
+    elif check_source and not has_corpus and has_doc:
+        issues.append({
+            "level": LEVEL_WARNING,
+            "code": "trace.source_document_only",
+            "req_id": "",
+            "message": "没有拿到用户亲口原话，需求出处改按你提供的规格文档核对（只证明文档里写着，不证明是你亲口说的）",
         })
 
     # 1. 反向检查：任务引用了规格里不存在的需求编号
@@ -214,30 +258,48 @@ def build(
             continue
 
         quote = str(req.get("quote") or "").strip()
+        body = str(req.get("text") or "").strip()
         functional = str(req.get("kind") or "functional") == "functional"
+        doc_line = 0
         if not functional:
             source = "n/a"
-        elif not has_corpus:
+        elif rid in manual_ids:
+            # 用户亲手改过/新增的条目：出处就是「他自己改的」，不再拿旧原话去判引文。
+            source = "manual"
+        elif has_corpus and quote and _quote_ok(quote, corpus):
+            source = "sourced"
+        elif has_doc and _quote_ok(quote or body, doc_corpus):
+            # 规格是用户自己给的一份文档：出处是「文档第 N 行」，不是「他亲口说过」。
+            # 命中判据与用户原话同一套（去标点后逐字连续），文档里没有的句子照样拦。
+            source = "documented"
+            doc_line = int(req.get("line") or 0) or _doc_line(docs, quote or body)
+        elif has_approved and _quote_ok(quote or body, approved_corpus):
+            # 需求规格是工作流起草、用户明确批准过的稿子：出处是「已批准规格」，
+            # 不是「用户亲口原话」，也不是用户自带的规格文档。引文仍须在批准稿里找得到。
+            source = "approved"
+        elif not has_corpus and not has_doc and not has_approved:
             source = "unverified"
-        elif not quote:
-            source = "none"
-            issues.append({
-                "level": LEVEL_ERROR,
-                "code": "trace.no_source",
-                "req_id": rid,
-                "message": f"{rid}「{_brief(req.get('text', ''))}」没有用户原话支撑，这条是模型自己加的；"
-                           f"在规格里给它补一句「｜原话：你当时的说法」，或者删掉它",
-            })
-        elif not _quote_ok(quote, corpus):
+        elif quote:
             source = "invented"
             issues.append({
                 "level": LEVEL_ERROR,
                 "code": "trace.invented_source",
                 "req_id": rid,
-                "message": f"{rid} 声称出自「{_brief(quote, 18)}」，但用户从没这样说过（引文不实）",
+                "message": f"{rid} 声称出自「{_brief(quote, 18)}」，但"
+                           + ("在你说过的话、你提供的文档和你已批准的规格里都找不到" if has_approved and has_doc
+                              else "在你说过的话和你已批准的规格里都找不到" if has_approved
+                              else "在你说过的话和你提供的文档里都找不到" if has_doc else "用户从没这样说过")
+                           + "（引文不实）",
             })
         else:
-            source = "sourced"
+            source = "none"
+            issues.append({
+                "level": LEVEL_ERROR,
+                "code": "trace.no_source",
+                "req_id": rid,
+                "message": f"{rid}「{_brief(body)}」没有用户原话支撑，这条是模型自己加的；"
+                           f"在规格里给它补一句「｜原话：你当时的说法」，或者删掉它",
+            })
 
         owners = [t for t in tasks if rid in _refs_of(t)]
         criteria_rows: List[Dict[str, Any]] = []
@@ -298,6 +360,7 @@ def build(
             "quote": quote,
             "source": source,
             "source_label": SOURCE_LABEL.get(source, ""),
+            "doc_line": doc_line,
             "status": status,
             "status_label": STATUS_LABEL[status],
             "tasks": [{"task_id": t.get("task_id"), "title": t.get("title"), "status": t.get("status")} for t in owners],
@@ -342,10 +405,21 @@ def build(
     with_evidence = sum(1 for r in rows if any(c["passed"] for c in r["criteria"]))
     func_rows = [r for r in rows if r["source"] != "n/a"]
     sourced = sum(1 for r in func_rows if r["source"] == "sourced")
+    documented = sum(1 for r in func_rows if r["source"] == "documented")
+    approved = sum(1 for r in func_rows if r["source"] == "approved")
+    manual = sum(1 for r in func_rows if r["source"] == "manual")
+    if approved and not sourced and not documented:
+        issues.append({
+            "level": LEVEL_WARNING,
+            "code": "trace.source_approved",
+            "req_id": "",
+            "message": f"需求出处按你已批准的需求规格核对（{approved} 条）：规格由工作流起草、经你确认，引文不是逐字亲口原话",
+        })
+        warnings = [i for i in issues if i["level"] == LEVEL_WARNING]
     return {
         "ok": not errors,
         "evidence_checked": check_evidence,
-        "source_checked": has_corpus,
+        "source_checked": has_corpus or has_doc or has_approved or has_manual,
         "stats": {
             "requirements": total,
             "covered": covered,
@@ -355,6 +429,9 @@ def build(
             "criteria": sum(len(r["criteria"]) for r in rows),
             "acceptance": len(acceptance_rows),
             "sourced": sourced,
+            "documented": documented,
+            "approved": approved,
+            "manual": manual,
             "source_checked_count": len(func_rows),
             "source_ratio": round(sourced / len(func_rows), 3) if func_rows else 0.0,
             "coverage_ratio": round(covered / total, 3) if total else 0.0,
@@ -414,6 +491,9 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
             k=stats.get("with_criteria", 0),
             s=(
                 f"有用户原话 {stats.get('sourced', 0)}/{stats.get('source_checked_count', 0)} 条"
+                + (f"，另有 {stats.get('documented')} 条出自你提供的文档" if stats.get("documented") else "")
+                + (f"，另有 {stats.get('approved')} 条出自你已批准的需求规格" if stats.get("approved") else "")
+                + (f"，另有 {stats.get('manual')} 条由你亲手修改" if stats.get("manual") else "")
                 if report.get("source_checked") else "未校验用户原话"
             ),
             e=evidence_note,
@@ -433,7 +513,15 @@ def render_markdown(report: Dict[str, Any], product: str = "") -> str:
             passed = "待补"
         else:
             passed = str(sum(c["passed"] for c in row["criteria"])) if row["criteria"] else "—"
-        quote = _brief(row.get("quote") or "", 18) if row.get("quote") else f"（{row.get('source_label') or '无出处'}）"
+        if row.get("source") == "documented":
+            line = f" L{row['doc_line']}" if row.get("doc_line") else ""
+            quote = (_brief(row.get("quote") or row.get("text") or "", 18) + f"（出自文档{line}）")
+        elif row.get("source") == "approved":
+            quote = (_brief(row.get("quote") or row.get("text") or "", 18) + "（出自已批准规格）")
+        elif row.get("source") == "manual":
+            quote = (_brief(row.get("text") or row.get("quote") or "", 18) + "（你亲手修改）")
+        else:
+            quote = _brief(row.get("quote") or "", 18) if row.get("quote") else f"（{row.get('source_label') or '无出处'}）"
         lines.append(
             f"| {row['req_id']} | {_brief(row['text'], 26)} | {quote} | {tasks} | {crit} | "
             f"{passed} | {row['status_label']} |"

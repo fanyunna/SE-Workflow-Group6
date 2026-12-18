@@ -117,6 +117,37 @@ STRICT_SCOPE = (os.environ.get("SE_WORKFLOW_STRICT_SCOPE") or "1").strip().lower
 TOOL_ACTIONS = {"list", "read", "read_many", "read_spec", "write", "shell", "command", "criterion", "criteria", "finish", "blocked"}
 READ_ACTIONS = ("list", "read", "read_many", "read_spec")
 
+# 模型单次输出超过长度上限（finish_reason=length）：属于"写得太长"，不是"任务做不出来"。
+# 系统自带两条自愈路径，不需要停下来问用户：
+# 1) Worker 自动带着已暂存文件继续一次，并要求小步写入（每次 write 只写一小节/拆多个小文件）；
+# 2) 返工时把被截断的任务拆小，并在达到默认返工轮次后继续自动返工（直到 MAX_REPAIR_CYCLE 硬上限）。
+OUTPUT_TRUNCATED_HINT = (
+    "上次回复达到模型输出长度上限被截断。请改为小步写入：每次 write 只写一个文件的一小节"
+    "（正文约 80 行以内），长文档按章节拆成多个文件（例如 docs/contracts/01-xxx.md、02-xxx.md）"
+    "逐个写入，不要一次输出整份长文档；已暂存的文件继续沿用。"
+)
+INVALID_JSON_HINT = "上次回复不完整或不是合法 JSON。请只返回一个精简的合法 JSON action，不要输出长文本或代码块。"
+
+
+def _is_truncated_output(text: Any) -> bool:
+    value = str(text or "")
+    return "长度上限" in value or "内容被截断" in value or "输出被截断" in value
+
+
+def _self_healing_issue(issue: Dict[str, Any]) -> bool:
+    """这类失败靠拆小任务/小步写入/自动续跑/自动重试能恢复，不该停下来等用户给处理意见。"""
+    reason = str(issue.get("reason") or "")
+    message = str(issue.get("message") or "")
+    if reason in {"tool_limit", "output_truncated", "invalid_acceptance_check"}:
+        return True
+    return message.startswith("执行 Agent 达到工具调用上限") or _is_truncated_output(message)
+
+
+def _truncated_task_ids(state: Dict[str, Any]) -> set:
+    return {tid for issue in state.get("issues") or []
+            if _is_truncated_output(issue.get("message"))
+            for tid in issue.get("task_ids") or []}
+
 
 class ToolCallLimit(ValueError):
     pass
@@ -155,6 +186,8 @@ class WorkerFailure(ValueError):
             self.reason = "model_timeout"
         elif isinstance(error, InvalidAcceptanceCheck):
             self.reason = "invalid_acceptance_check"
+        elif isinstance(error, IncompleteModelOutput) and _is_truncated_output(error):
+            self.reason = "output_truncated"
         self.actions = [item["action"]["action"] if isinstance(item["action"]["action"], str)
                         and item["action"]["action"] in TOOL_ACTIONS else "unknown" for item in transcript]
         self.transcript = transcript
@@ -354,15 +387,22 @@ def diff_view(state, limit=12, warnings=None):
     warnings：外部算出的质量告警（如"可执行验收占比过低"），排在最前面。
     """
     rows = [{"kind": "warning", "task": "", "text": str(text)[:120]} for text in (warnings or [])]
-    if question := str(state.get("question") or "").strip():
+    # 只有真正停下来等用户时才把问题/提问列成"待处理"；执行/返工/审查途中系统正在自己处理，
+    # 此时把中间态问题糊到用户面前只会造成"为什么又要我处理"的错觉。
+    waiting = state.get("status") == "waiting"
+    if waiting and (question := str(state.get("question") or "").strip()):
         rows.append({"kind": "decision", "task": "", "text": question[:120]})
-    for issue in state.get("issues") or []:
-        owners = issue.get("task_ids") or []
-        rows.append({"kind": "issue", "task": owners[0] if owners else "",
-                     "text": str(issue.get("message") or "")[:120]})
+    if waiting and not state.get("waiting_for_tests"):
+        for issue in state.get("issues") or []:
+            owners = issue.get("task_ids") or []
+            rows.append({"kind": "issue", "task": owners[0] if owners else "",
+                         "text": str(issue.get("message") or "")[:120]})
     for criterion in state.get("criteria") or []:
-        # 执行阶段"还没跑到"不等于"没通过"，只有进入审查/返工/等待才算异常。
-        if state.get("history") or state.get("status") in {"review", "repair", "acceptance", "waiting", "delivered"}:
+        # "还没验"不等于"没通过"：只有真正进入过审查/验收（有 history 快照，
+        # 或正停在 review / acceptance）才把未验证算异常。执行失败后停在 waiting、
+        # 一条审查都没跑过时若把所有条件都列成"未验证"，就会把"需要你决策 121 条"
+        # 这种噪音糊到人眼前——实际只有 1 条问题 + 1 条待答复。
+        if state.get("history") or state.get("status") in {"review", "acceptance"}:
             if not criterion.get("verified"):
                 rows.append({"kind": "unverified", "task": criterion.get("task_id") or "",
                              "text": str(criterion.get("text") or "")[:120]})
@@ -420,9 +460,15 @@ def _worker(state, task, root, client, number):
             if not files:
                 raise
             return _run_worker(state, task, root, client, number, transcript, files, checks, TOOL_CONTINUATION_LIMIT)
+        except IncompleteModelOutput as error:
+            # 模型单次输出过大被截断 / JSON 不完整：不是任务做不出来。自动带着已暂存
+            # 文件续跑一次，并明确要求小步写入或输出精简 JSON，不把用户拉进来。
+            note = OUTPUT_TRUNCATED_HINT if _is_truncated_output(error) else INVALID_JSON_HINT
+            return _run_worker(state, task, root, client, number, transcript, files, checks,
+                               TOOL_CONTINUATION_LIMIT, opening_note=note)
     except (ValueError, LLMError, OSError, subprocess.TimeoutExpired) as error:
         failure = WorkerFailure(error, transcript)
-        if isinstance(error, (LLMTimeout, InvalidAcceptanceCheck)):
+        if isinstance(error, (LLMTimeout, InvalidAcceptanceCheck, IncompleteModelOutput)):
             failure.draft = {"files": files, "checks": checks, "transcript": transcript}
         raise failure from error
 
@@ -467,17 +513,26 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
         if check in ("unit_test", "project_command"):
             expected = expected.strip()
         if check == "unit_test":
-            parts = expected.split(".")
-            if (len(parts) < 3 or not all(part.isidentifier() for part in parts)
-                    or ".".join(parts[:-2]) != _test_module(rel)):
+            module = _test_module(rel)
+            if not module:
+                # 业务目录里的同置测试（test_*.py）现在也认；连 test_*.py 都不是的文件不能登记 unit_test。
                 raise InvalidAcceptanceCheck(
-                    f"{field}.expected 须填写与 path 对应的完整 unittest ID，例如 test_home.HomeTest.test_status"
-                    + (local_hint if check == "unit_test" else "")
+                    f"{field}.path 须是 tests/ 下的 .py 测试文件，或业务目录内的 test_*.py 测试文件"
+                    "（例如 tests/test_home.py、backend/materials/test_upload_api.py）"
                 )
+            if files is None:
+                # 没有暂存源码可查时保持旧口径：只能按 path 对应的模块手写完整 ID。
+                parts = expected.split(".")
+                if (len(parts) < 3 or not all(part.isidentifier() for part in parts)
+                        or ".".join(parts[:-2]) != module):
+                    raise InvalidAcceptanceCheck(
+                        f"{field}.expected 须填写与 path 对应的完整 unittest ID，例如 test_home.HomeTest.test_status"
+                        + local_hint
+                    )
         if check == "project_command":
             if rel != product_checks.MANIFEST:
                 raise InvalidAcceptanceCheck(f"{field}.path 须填写 {product_checks.MANIFEST}")
-            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", expected):
+            if files is None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", expected):
                 raise InvalidAcceptanceCheck(f"{field}.expected 须填写清单中的命令 ID，例如 smoke")
         if check == "syntax" and (expected != "syntax" or Path(rel).suffix.lower() not in {".py", ".js", ".json"}):
             raise InvalidAcceptanceCheck(f"{field}.expected 须填写 syntax，且 path 必须是可检查的代码或 JSON 文件")
@@ -487,15 +542,34 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
                 if source is None:
                     raise ValueError("文件尚不存在，须先写入或选择已有文件")
                 if check == "unit_test":
-                    classes = (node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
-                    ids = {f"{_test_module(rel)}.{cls.name}.{method.name}" for cls in classes for method in cls.body
-                           if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test")}
+                    ids = _unit_test_ids(rel, source)
                     if expected not in ids:
-                        raise ValueError("该文件未声明此测试方法，可选 ID：" + "、".join(sorted(ids)[:30]))
+                        # 确定性纠正：模型常把 tests/ 目录前缀也写进模块名（tests.e2e.test_x...）
+                        # 或只写类.方法；只要去掉常见多余前缀/后缀后唯一命中就自动补全，不整批打回。
+                        trimmed = expected[6:] if expected.startswith("tests.") else expected
+                        if trimmed in ids:
+                            expected = trimmed
+                        else:
+                            suffix = sorted(test_id for test_id in ids if test_id.endswith("." + trimmed))
+                            if len(suffix) == 1:
+                                expected = suffix[0]
+                            else:
+                                leaf = expected.rsplit(".", 1)[-1]
+                                leaf_hits = sorted(test_id for test_id in ids
+                                                   if test_id.rsplit(".", 1)[-1] == leaf)
+                                if len(leaf_hits) == 1:
+                                    expected = leaf_hits[0]
+                                else:
+                                    raise ValueError(
+                                        "expected 须填完整测试 ID，请从可选 ID 中选："
+                                        + ("、".join(sorted(ids)[:30]) if ids else "（该文件没有 test 开头的测试方法）")
+                                    )
                 elif check == "project_command":
                     ids = _command_ids(source)
                     if expected not in ids:
-                        raise ValueError("清单未声明该验收命令，可选 ID：" + "、".join(sorted(ids)))
+                        raise ValueError(
+                            "清单未声明该验收命令，可选 ID：" + ("、".join(sorted(ids)) or "（清单中没有命令）")
+                        )
                 elif check == "python_symbol":
                     if expected not in _python_symbols(source):
                         raise ValueError("该文件未声明此符号，可选符号：" +
@@ -514,10 +588,11 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
         if known is not None and known.get("task_id") not in (tid, ""):
             known = None
         label = action.get("text")
-        if criterion_id not in (None, "") and known is None:
-            raise InvalidAcceptanceCheck(f"{field}.id 必须引用本任务或规格已有的验收条件")
-        if known is None and (not isinstance(label, str) or not label.strip()):
-            raise InvalidAcceptanceCheck(f"{field}.text 必须为新增验收条件提供说明")
+        if known is None:
+            # 能自己纠正的不要卡住问用户：引用不存在的条件 ID 或没给 text 时，
+            # 只要检查本身（check/path/expected）合法，就自动登记为新增验收条件并补可读说明。
+            if not isinstance(label, str) or not label.strip():
+                label = f"{check} 检查 {rel}：{expected}"
         key = known["id"] if known else f"{tid}-EXEC-{hashlib.sha256(label.strip().encode()).hexdigest()[:10]}"
         criterion = known or _criterion(key, tid, label.strip(), "executor", task.get("source_refs", []))
         known_by_id.setdefault(key, criterion)
@@ -602,7 +677,7 @@ def _read_streak(transcript):
     return repeats
 
 
-def _run_worker(state, task, root, client, number, transcript, files, added, budget):
+def _run_worker(state, task, root, client, number, transcript, files, added, budget, opening_note=""):
     tid = task["task_id"]
     kind = detect_project_kind(state["spec_text"])
     main = plan_task_file(task, number, kind)
@@ -666,6 +741,8 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     tools = _tools_context(state)
     continued = bool(transcript)
     check_error = next((entry["check_error"] for entry in reversed(transcript) if "check_error" in entry), "")
+    rejected = next((entry.get("rejected_checks") for entry in reversed(transcript)
+                     if entry.get("rejected_checks") is not None), None)
     context = _context(state, task)
     first_turn_spec = state["spec_text"][:MAX_SPEC_INJECT]
     scope_blocks = 0
@@ -686,7 +763,7 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     for index in range(budget):
         final_turn = index == budget - 1
         repeated_reads = _read_streak(transcript)
-        guidance = ""
+        guidance = (" " + opening_note) if opening_note else ""
         if repeated_reads:
             guidance += " 已多次读取相同内容，请用现有上下文写入实现、登记检查或说明具体阻塞。"
         if _write_streak(transcript) >= 2:
@@ -704,8 +781,10 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             )
         else:
             behavior_rule = (
-                "行为测试用 unit_test，path 是测试文件，expected 必须是 unittest discover 报告的"
-                "完整方法 ID，例如 tests/test_home.py 和 test_home.HomeTest.test_status。"
+                "行为测试用 unit_test：测试文件优先写 tests/test_*.py（ID 前缀为去掉 tests/ 的模块名，"
+                "如 tests/test_home.py → test_home.HomeTest.test_status）；任务契约限定业务目录时写同目录 test_*.py"
+                "（ID 前缀为全路径点分名，如 backend/materials/test_upload_api.py → "
+                "backend.materials.test_upload_api.UploadApiTest.test_x）。"
             )
         action = _ask_with_timeout_retry(client, f"执行 Agent {tid}",
                      '用工具完成任务。每次只返回一个 action。不要使用 <tool_call>、<function> 等工具标签或 Markdown 代码块，直接输出 JSON 对象。list；read(path)；'
@@ -721,7 +800,9 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      '首轮提供设计规格节选（超长部分用 read_spec 分页读取），后续保留本任务的要求，其他规格条目可随时用 read_spec 查询。'
                      '已知需要多个文件时使用 read_many。workspace_files 已列出工作区文件；除非缺少所需路径，否则跳过 list。'
                      '写入工具已确认暂存，无需重读确认。'
-                     '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查。'
+                     '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查；'
+                     'previous_rejected_checks 是上轮被拒的原始提交（反例），'
+                     'valid_check_targets 列出了暂存文件里真实存在的测试 ID 与清单命令 ID，请直接从中选。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
                      + scope_rule + behavior_rule + verification + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
@@ -729,6 +810,8 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                       "actions_used": len(transcript), "actions_remaining": budget - index,
                       "continuing_draft": continued, "submission_only": final_turn,
                       "previous_check_error": check_error,
+                      **({"previous_rejected_checks": rejected} if rejected is not None else {}),
+                      **({"valid_check_targets": _available_check_targets(state, files)} if check_error else {}),
                       "draft_files": sorted(files), "registered_criteria": sorted({check["criterion"]["id"] for check in added}),
                       **tools})
         name = action.get("action")
@@ -753,8 +836,9 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                         raise InvalidAcceptanceCheck("提交前须补齐本任务的验收登记：" + "、".join(missing))
             except InvalidAcceptanceCheck as exc:
                 check_error = str(exc)
-                transcript.append({"action": {"action": name}, "result": {"error": check_error},
-                                   "check_error": check_error})
+                rejected = _clip_checks(submitted)
+                transcript.append({"action": {"action": name}, "rejected_checks": rejected,
+                                   "result": {"error": check_error}, "check_error": check_error})
                 continue
             added.extend(new_checks)
             check_error = ""
@@ -1011,14 +1095,15 @@ def _write_budget_error(files, rel, content):
 
 
 def _tests_baseline(state, root):
-    """冻结 tests/ 基线：首次调用写入，之后只允许新增文件（ADR-007 D5）。
+    """冻结测试基线：首次调用写入，之后只允许新增文件（ADR-007 D5）。
 
-    返回 (当前基线, 被修改或删除的路径列表)。删除也算篡改：文件从 state["files"] 消失后
-    比对结果必然是 <deleted>。
+    覆盖 tests/ 下的测试，以及业务目录里的同置测试（test_*.py），否则同置测试可以被
+    返工改松而不触发篡改。返回 (当前基线, 被修改或删除的路径列表)。
     """
     current = {}
     for name in sorted(state.get("files") or {}):
-        if not str(name).startswith(TESTS_PREFIX):
+        if not (str(name).startswith(TESTS_PREFIX)
+                or (Path(name).name.startswith("test_") and Path(name).suffix == ".py")):
             continue
         try:
             current[name] = hashlib.sha256((root / name).read_bytes()).hexdigest()
@@ -1411,10 +1496,71 @@ def _merge(state, root, outputs, client):
 
 
 def _test_module(path):
+    """把测试文件路径映射为 unittest 报告的模块前缀。
+
+    tests/ 下的模块沿用历史口径（去掉 tests/ 前缀，如 tests/test_home.py → test_home）；
+    业务目录内的同置测试（test_*.py）用全路径点分名（backend/materials/test_x.py →
+    backend.materials.test_x），与 _run_unit_tests 的发现方式一致，也避免同名模块冲突。
+    """
     parts = Path(path).parts
     if len(parts) >= 2 and parts[0] == "tests" and Path(parts[-1]).suffix == ".py":
         return ".".join((*parts[1:-1], Path(parts[-1]).stem))
+    if (len(parts) >= 2 and Path(parts[-1]).suffix == ".py" and parts[-1].startswith("test_")
+            and all(part.isidentifier() for part in parts[:-1])
+            and Path(parts[-1]).stem.isidentifier()):
+        return ".".join((*parts[:-1], Path(parts[-1]).stem))
     return None
+
+
+def _unit_test_ids(path, source):
+    """解析测试源码，返回 unittest 会报告的完整测试 ID 集合（规范前缀 + 类 + 方法）。"""
+    module = _test_module(path)
+    if not module:
+        return set()
+    classes = (node for node in ast.parse(source).body if isinstance(node, ast.ClassDef))
+    return {f"{module}.{cls.name}.{method.name}" for cls in classes for method in cls.body
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test")}
+
+
+def _available_check_targets(state, files):
+    """列出暂存文件里真实可引用的 unit_test / project_command 目标，供模型选择而不是手写。"""
+    test_paths, command_ids = [], []
+    for rel in sorted(set(files) | set(state.get("files") or {})):
+        source = files.get(rel)
+        if source is None:
+            continue
+        if _test_module(rel):
+            try:
+                ids = sorted(_unit_test_ids(rel, source))[:40]
+            except SyntaxError:
+                ids = []
+            if ids:
+                test_paths.append({"path": rel, "module": _test_module(rel), "ids": ids})
+        elif rel == product_checks.MANIFEST:
+            try:
+                command_ids = sorted(_command_ids(source))
+            except (ValueError, TypeError):
+                command_ids = []
+    targets = {}
+    if test_paths:
+        targets["unit_test_paths"] = test_paths
+    if command_ids:
+        targets["project_command_ids"] = command_ids
+    return targets
+
+
+def _test_files(names):
+    """工作区里的测试文件：tests/ 下的测试 + 业务目录里的同置测试（test_*.py）。"""
+    return sorted(name for name in names
+                  if _test_module(name) and Path(name).name.startswith("test_") and name.endswith(".py"))
+
+
+def _clip_checks(value, limit=2000):
+    """把被拒的原始提交裁到可控大小，避免回灌上下文时撑爆预算。"""
+    text = json.dumps(value, ensure_ascii=False)
+    if len(text) <= limit:
+        return value
+    return {"truncated": text[:limit]}
 
 
 def _verified_test_id(check, tests):
@@ -1523,7 +1669,7 @@ def _local_review(state, root, recorder=None):
         evidence.append({"path": name, "kind": "syntax", **outcome})
         if not outcome["ok"]:
             issues.append(_issue(outcome["detail"], owners, name))
-    tests = [name for name in state["files"] if name.startswith("tests/") and Path(name).name.startswith("test_") and name.endswith(".py")]
+    tests = _test_files(state["files"])
     product = state.get("require_product_checks")
     needs_unittest = not product or any(check["method"] == "unit_test" for checks in state["checks"].values() for check in checks)
     test_result = _run_unit_tests(root, state["files"]) if needs_unittest and tests and state["allow_tests"] else {
@@ -2007,7 +2153,7 @@ def _review(state, root, client, recorder=None):
 
 
 def _run_unit_tests(root, files):
-    script = """import json, pathlib, sys, unittest
+    script = """import importlib, json, pathlib, sys, unittest
 sys.path.insert(0, str(pathlib.Path.cwd()))
 class Result(unittest.TextTestResult):
     def startTest(self, test):
@@ -2019,10 +2165,30 @@ class Result(unittest.TextTestResult):
         passed.append(test.id())
 passed = []
 collected = []
-suite = unittest.defaultTestLoader.discover('tests')
+import_errors = []
+loader = unittest.defaultTestLoader
+suite = unittest.TestSuite()
+if pathlib.Path('tests').is_dir():
+    suite.addTests(loader.discover('tests'))
+root = pathlib.Path.cwd()
+for path in sorted(root.rglob('test_*.py')):
+    rel = path.relative_to(root)
+    parts = rel.with_suffix('').parts
+    if rel.parts[0] == 'tests' or not all(part.isidentifier() for part in parts):
+        continue
+    if any(part.startswith('.') or part in {'__pycache__', 'node_modules'} for part in parts):
+        continue
+    try:
+        module = importlib.import_module('.'.join(parts))
+    except Exception as exc:
+        import_errors.append(f"{rel.as_posix()}: {type(exc).__name__}: {exc}")
+        continue
+    suite.addTests(loader.loadTestsFromModule(module))
 result = unittest.TextTestRunner(verbosity=2, resultclass=Result).run(suite)
 print(json.dumps({"passed": passed, "collected": collected}))
-sys.exit(0 if passed and result.wasSuccessful() else 1)
+if import_errors:
+    print("\\n".join(import_errors), file=sys.stderr)
+sys.exit(0 if passed and result.wasSuccessful() and not import_errors else 1)
 """
     try:
         with tempfile.TemporaryDirectory() as scratch:
@@ -2177,6 +2343,8 @@ def _repair(state, pipeline, cfg, client, recorder):
     exhausted = {tid for issue in state["issues"]
                  if issue.get("reason") == "tool_limit" or issue["message"].startswith("执行 Agent 达到工具调用上限")
                  for tid in issue["task_ids"]}
+    truncated = _truncated_task_ids(state)
+    must_split = exhausted | truncated
     issue_tasks = {tid for issue in state["issues"] for tid in issue["task_ids"]}
     only_tool_limits = bool(exhausted) and all(
         issue.get("reason") == "tool_limit" or issue["message"].startswith("执行 Agent 达到工具调用上限")
@@ -2190,7 +2358,8 @@ def _repair(state, pipeline, cfg, client, recorder):
                  '"requirement_ids":["新增关联的规格需求ID"]}],'
                  '"splits":[{"task_id":"原任务ID","parts":[{"title":"步骤名","description":"实现说明",'
                  '"deliverable":"可独立提交的文件改动","acceptance_criteria":["可验证的条件"]}]}]}。'
-                 '工具调用耗尽的任务必须通过 splits 拆成 2–4 个有顺序的真实任务，每个步骤单独执行。'
+                 '工具调用耗尽或模型输出被长度上限截断的任务必须通过 splits 拆成 2–4 个有顺序的真实任务，每个步骤单独执行。'
+                 '被截断的任务拆分后每一步只产出少量内容（单个文件约 80–100 行以内，长文档按章节拆成多个文件），不要一步写整份长文档。'
                  '最后一步沿用原任务编号，负责最后一块改动和原任务全部验收条件；其余步骤提供各自验收。'
                  '若仅发生工具超限，只允许指定当前超限的任务，不得重拆已完成的前置任务。'
                  '拆分会自动设置步骤间的顺序；没有明确必要时不要改动已有依赖。'
@@ -2201,7 +2370,7 @@ def _repair(state, pipeline, cfg, client, recorder):
                                             # 精简证据包（P1）：替代把整份 history/issues 塞进 prompt，
                                             # 每条带 task_id / cycle 引用，模型能回指但不会被"报告洪水"淹掉。
                                             "evidence": metrics.flow_evidence_packet(state, max_items=8),
-                                            "required_split_task_ids": sorted(exhausted),
+                                            "required_split_task_ids": sorted(must_split),
                                             "previous_plan_error": error, **_tools_context(state)})})
             _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted, only_tool_limits)
             return
@@ -2214,14 +2383,16 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
     known = {task["task_id"] for task in state["tasks"]}
     tasks = {task["task_id"]: copy.deepcopy(task) for task in state["tasks"]}
     requirements = {req["req_id"]: req for req in state["spec"]["requirements"]}
+    truncated = _truncated_task_ids(state)
+    must_split = exhausted | truncated
     # 编排器只反问、不给结构化方案时的确定性兜底，避免 waiting↔repair 死循环。
     if result.get("question"):
-        if only_tool_limits and exhausted:
-            fallback = [_fallback_split(tasks[tid]) for tid in sorted(exhausted)
-                        if tid in tasks and "-S" not in tid]
+        if must_split:
+            fallback = [_fallback_split(tasks[tid]) for tid in sorted(must_split)
+                        if tid in tasks and (tid in truncated or "-S" not in tid)]
             if fallback:
                 result = {**result, "question": "", "splits": list(result.get("splits", [])) + fallback,
-                          "task_ids": result.get("task_ids") or sorted(exhausted)}
+                          "task_ids": result.get("task_ids") or sorted(must_split)}
         else:
             backfilled = [tid for tid in sorted(issue_tasks)
                           if tid in tasks and _backfill_refs(tasks[tid], tasks, requirements)]
@@ -2274,8 +2445,8 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         state.update(status="waiting", question="请说明哪些任务应修复，或补充对应的需求与验收信息。")
         return
     splits = _split_repair_tasks(tasks, result.get("splits", []), direct)
-    if exhausted - splits.keys():
-        missing = "、".join(sorted(exhausted - splits.keys()))
+    if must_split - splits.keys():
+        missing = "、".join(sorted(must_split - splits.keys()))
         raise ValueError(f"编排器未能为 {missing} 生成独立子任务")
     impacted = direct | {tid for ids in splits.values() for tid in ids}
     # reset = 真正要重做的任务；impacted = 影响面（含下游），只用于告诉编排器改动的波及范围。
@@ -2411,6 +2582,149 @@ def review_retry_reason(state):
     ):
         return "历史验收记录包含可按测试文件解析的旧版测试引用"
     return ""
+
+
+def _brief_issue(issue, limit=90):
+    text = re.sub(r"\s+", " ", str(issue.get("message") or "").strip())
+    owners = "、".join(issue.get("task_ids") or [])
+    if owners and owners not in text:
+        text = f"{owners}：{text}"
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def waiting_guidance(state):
+    """把等待态翻译成人能照着做的说明。
+
+    原始 question 多是系统内部口吻（"请补充处理意见"），用户不知道在问什么、该回什么。
+    这里统一产出：title（卡在哪）、detail（具体是什么问题）、needs（要用户做什么；
+    系统自己能继续时明说不用写回复）、suggestions（可直接点选的回复草稿）。
+    """
+    question = re.sub(r"\s+", " ", str(state.get("question") or "").strip())
+    issues = state.get("issues") or []
+    briefs = [_brief_issue(issue) for issue in issues[:3]]
+    more = len(issues) - len(briefs)
+    issue_text = "；".join(briefs) + (f"；另有 {more} 条" if more > 0 else "")
+
+    def guide(title, detail, needs, suggestions=()):
+        detail = str(detail or "").strip()
+        if len(detail) > 320:
+            detail = detail[:320] + "…"
+        return {"title": title, "detail": detail, "needs": needs,
+                "suggestions": [item for item in suggestions if item]}
+
+    if state.get("can_retry_payment") or payment_retry_stage(state) or "余额不足" in question or "账户受限" in question:
+        reason = question or PAYMENT_QUESTION
+        if reason == PAYMENT_QUESTION:
+            reason = "模型服务额度或账户受限（余额不足、免费额度耗尽或账户欠费）"
+        return guide("模型账户暂时不可用，流程已暂停",
+                     f"{reason}。进度已保存，不会丢。",
+                     "处理账户问题（充值、解除限制或换一个可用模型/API Key）后，点「重试当前阶段」；不需要写文字。")
+
+    if state.get("can_retry_model") or state.get("model_retry_stage"):
+        return guide("模型请求中断，进度已保存", question or "调用模型超时或中断。",
+                     "直接点「重试当前阶段」，不用写回复。")
+
+    if state.get("can_retry_review"):
+        return guide("本轮审查被平台环境打断",
+                     question or "本轮审查受环境问题影响，已完成的产物不受影响。",
+                     "直接点「重新审查」，不用写回复。")
+
+    if state.get("can_resume_acceptance_review"):
+        return guide("验收证据还没登记完",
+                     "已完成的任务不用重跑，只差把每条验收条件和证据对应起来。",
+                     "直接点「核对验收证据」，让系统补登记，不用写回复。")
+
+    if state.get("can_retry_acceptance"):
+        return guide("上一批验收参数格式不对",
+                     "模型提交的验收检查格式无效，系统已经会重新提交当前批次。",
+                     "直接点「重试当前批次」，不用写回复。")
+
+    if state.get("can_auto_continue"):
+        return guide("系统可以自己继续",
+                     f"卡住的原因：{issue_text or '模型输出被截断或工具调用次数用尽'}。系统会自动拆小任务或续跑。",
+                     "点「自动继续处理」即可，不用写回复。")
+
+    if state.get("waiting_for_tests"):
+        return guide("需要你授权运行测试",
+                     (question or "系统想在本地工作区运行项目命令和测试，核对交付物是否真的可用。")
+                     + "不授权的话，系统只能做静态检查，无法验证功能。",
+                     "勾选「信任本次代码并允许构建、启动和测试」，再点「允许并继续」。")
+
+    if state.get("repair_cap_reached"):
+        remaining = max(0, MAX_HUMAN_REPAIR_EXTENSIONS - int(state.get("human_repair_extensions") or 0))
+        local_product = (isinstance(state.get("release_profile"), dict)
+                         and state["release_profile"].get("key") == "local-web")
+        detail = (f"已经返工到本次会话上限（{state.get('cycle', MAX_REPAIR_CYCLE)} 轮）仍未通过审查"
+                  + (f"：{issue_text}" if issue_text else "。"))
+        needs = ("普通答复不会重置上限。继续返工必须同时做两件事：在「授权写入路径」填一个新的写入路径，"
+                 "并在答复里明确写同意（例如「同意追加一轮，继续修复」）。提交后只追加一轮；"
+                 + (f"本会话还可追加 {remaining} 次。" if remaining > 0 else "本会话追加次数已用完，需要修改规格后重新开始。")
+                 + ("" if local_product else "如果只是提示级问题，也可以点「带已知问题交付」把问题记入台账。"))
+        return guide("已到自动返工上限，需要你授权才能再修一轮", detail, needs,
+                     ("同意追加一轮，继续修复未通过的问题",
+                      "同意追加一轮，把未通过的任务拆成更小的步骤再修",
+                      "同意追加一轮，换一种实现思路重做未通过的任务"))
+
+    if "没有实质改动" in question:
+        return guide("返工后问题没有变化",
+                     "审查发现工作区和上一轮几乎一样，这些问题还在：" + (issue_text or question),
+                     "换一种改法，或者明确放宽其中某条要求。",
+                     ("换一种实现思路修复这些问题",
+                      "放宽未解决的问题对应的验收条件",
+                      "把相关任务拆成更小的步骤重做"))
+
+    if "返工在原地来回" in question:
+        hint = question.split("。")[0].replace("返工在原地来回：", "").strip() or "同一处问题反复出现"
+        return guide("返工在原地来回，继续自动修大概率还是同一处改动",
+                     hint + (f"。当前问题：{issue_text}" if issue_text else "。"),
+                     "请裁决方向：换一种实现思路，还是放宽这条要求。",
+                     ("换一种实现思路修复该问题", "放宽该条验收要求，按现有实现验收"))
+
+    blocked = (state.get("plan") or {}).get("blocked") or []
+    if blocked or "阻塞任务" in question:
+        items = "；".join(
+            f"{item.get('task_id', '')}：{str(item.get('reason') or '')[:60]}" for item in blocked[:3])
+        return guide("有些任务没能排进执行计划",
+                     items or issue_text or question,
+                     "补充这些任务缺的依赖、需求出处或验收条件，再点继续。",
+                     ("补齐这些任务的依赖和验收条件后继续",
+                      "把阻塞任务拆成更小的步骤",
+                      "先跳过阻塞任务，完成其余任务"))
+
+    if "没有可直接匹配的证据" in question or any(
+            "暂无可匹配的通过证据" in str(issue.get("message") or "") for issue in issues):
+        return guide("有些验收条件找不到能自动验证的证据",
+                     issue_text or question,
+                     "可以补一个能跑通的测试，也可以让系统修正引用，或把这条放宽为人工确认。",
+                     ("为这些验收条件补充可执行的测试",
+                      "按现有测试修正验收条件的引用",
+                      "放宽这些验收条件，允许人工确认"))
+
+    if "修复计划无法应用" in question:
+        return guide("系统没能自动排出修复计划",
+                     question.replace("修复计划无法应用：", "原因：")
+                     .replace("。请补充返工范围或任务依赖。", ""),
+                     "把返工范围说具体一点，或指定要修哪些任务。",
+                     ("只修审查报告里列出的问题任务",
+                      "把出问题的任务拆成更小的步骤",
+                      "放宽未通过的验收条件"))
+
+    if "哪些任务应修复" in question:
+        return guide("需要你指定要返工的任务",
+                     issue_text or "系统无法判断哪些任务需要修。",
+                     "回复要返工的任务号（如 T-03、T-05），或补充对应的需求与验收信息。",
+                     ("只修审查报告里列出的问题任务", "把出问题的任务拆成更小的步骤"))
+
+    if question and not issues and "请补充处理意见" not in question and "当前修复未通过" not in question:
+        return guide("流程需要你补充信息", question,
+                     "直接回答上面的问题即可；也可以先点下面的建议，再改成自己的话。")
+
+    detail = ("本轮审查仍有问题未通过：" + issue_text) if issue_text else (question or "系统无法继续自动修复。")
+    return guide("自动修复没有通过审查", detail,
+                 "写下你希望怎么处理；也可以直接点按钮，让系统按现有信息继续。",
+                 ("按审查意见继续修复，不要修改测试",
+                  "把出问题的任务拆成更小的步骤",
+                  "放宽未通过的验收条件，按现有实现验收"))
 
 
 def _pause_model_stage(state, error):
@@ -2685,12 +2999,27 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
             if not client:
                 state["question"] = "请启用模型服务后重试当前批次。"
                 return
+            answer_text = answer.strip()
+            # 重试前用户给的说明要留下来并带进执行上下文（user_answer）与授权表：
+            # 只把状态改回 execute 等于原样再跑一遍，同一处验收参数照样填错。
+            if answer_text or grants:
+                state.setdefault("user_decisions", []).append(
+                    {"cycle": state["cycle"], "question": state["question"],
+                     "answer": answer_text or "重试当前批次"})
+                grant_paths(state, list(grants or []) + _contract_grants(answer_text))
+            if answer_text:
+                state["answer"] = answer_text
             state.update(status="execute", question="")
             return
         if state.get("waiting_for_tests") and not allow_tests:
             raise ValueError("请勾选允许运行项目命令和测试后继续")
         if not answer.strip():
-            raise ValueError("请先填写答复")
+            # 自愈类失败（截断/工具超限）不需要人写处理意见：空答复直接按自动继续处理。
+            if (state.get("issues") and all(_self_healing_issue(issue) for issue in state["issues"])
+                    and not state.get("repair_cap_reached") and state.get("cycle", 1) < MAX_REPAIR_CYCLE):
+                answer = "自动继续处理：拆小任务并小步写入"
+            else:
+                raise ValueError("请先填写答复")
         state.pop("acceptance_repair", None)
         state.pop("acceptance_repaired_cycle", None)
         next_status = "review" if state.pop("waiting_for_tests", False) and allow_tests else "repair"
@@ -2722,7 +3051,8 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         return
     if status == "review":
         if not state["allow_tests"]:
-            state.update(status="waiting", waiting_for_tests=True, question="请确认是否允许运行本次工作区的项目命令和测试。")
+            state.update(status="waiting", waiting_for_tests=True, issues=[],
+                         question="请确认是否允许运行本次工作区的项目命令和测试。")
             return
         result = _review(state, root, review_client, recorder)
         if result is None:
@@ -2881,7 +3211,18 @@ def _failed(state, issues):
         return
     state.update(status="repair")
     if issues and all(issue.get("reason") == "invalid_acceptance_check" for issue in issues):
-        state.update(status="waiting", question="验收参数在调用额度内未能纠正。可以重试当前批次。")
+        # 验收参数填错是模型自己就能改的格式问题：自动进入返工重新提交，不打断用户。
+        # 只有返工轮次也耗尽时才停到等待态，保留「重试当前批次」作为最后出口。
+        if state["cycle"] < MAX_REPAIR_CYCLE:
+            state["repair_until"] = min(MAX_REPAIR_CYCLE, state["cycle"] + 2)
+        else:
+            state.update(status="waiting", question="验收参数多次未能纠正。可以重试当前批次。")
         return
     if state["cycle"] >= state.get("repair_until", 3):
-        state.update(status="waiting", question="当前修复未通过。请补充处理意见以继续。")
+        # 自愈类失败（输出被长度上限截断、工具调用耗尽）：拆小任务、小步写入就能恢复，
+        # 继续自动返工到硬上限 MAX_REPAIR_CYCLE，不打断用户、不要求补处理意见。
+        if (issues and all(_self_healing_issue(issue) for issue in issues)
+                and state["cycle"] < MAX_REPAIR_CYCLE):
+            state["repair_until"] = min(MAX_REPAIR_CYCLE, state["cycle"] + 2)
+        else:
+            state.update(status="waiting", question="当前修复未通过。请补充处理意见以继续。")

@@ -3,6 +3,16 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-18（第三条）· 合并 main：评测线与队友新功能合流（工作区，合并中）
+
+- **5 处冲突全部按"两边都要"解决**，不删任何一方的功能与测试：
+  - `CHANGELOG.md`：两边条目全保留（本分支的 12-18 两条评测条目 + main 的流程助手 / 等你处理 / 模板统一 / 规格编辑 / 沙盒部署等条目），只删冲突标记。
+  - `run_tests.py`：流程层注册表取并集——保留 `test_flow2_external_suite`、`test_benchmark_adapters`，加入 main 的 `test_workflow_revision`、`test_chat_offline`。
+  - `tests/test_local_product_flow.py`：保留本分支的 `requirements_workflow.advance` 打桩写法（文件顶部同时 `import requirements_workflow`，与 `app.requirements_workflow` 指向同一模块，等价）。
+  - `tests/test_workflow_sessions.py`：①40 条 check 的用例采 main 的赋值语句版本（`check_{i} = {i}`），本分支的注释说明随之删除；②文件末尾 `SoftDeliveryViewTest`（soft_issues / 覆盖展示）与 `WaitingInputHtmlTest`（等待态输入区前端契约）两个类**都保留**。
+  - `web/index.html`：保留本分支的"带提示交付"橙盒与"卷子覆盖"一行，阻断问题配色采 main 统一后的 `#525252`。
+- **验收**：`py -3 run_tests.py` **1043 条 / 0 失败 / 73.8s**（`SE_WORKFLOW_OFFLINE=1`）。条数比两边各自都大（本分支 838、main 846），说明合并后两套测试都跑起来了，没有互相顶掉。
+
 ## 2026-12-18（第二条）· 缺证据能定位到条件 + 覆盖兜底 + 前端展示提示 + 卷子自动挂载（工作区，未提交）
 
 - **① 缺证据提示带条件 ID**：`_local_review()` 里 `if not checks:` 的文案由"缺少可运行的逐项验收证据"改成 `缺少可运行的逐项验收证据：T1-AC1「保存账目到 JSON 文件」`。上一轮 `money` 卡了 25 批就是因为这句不说是哪条，返工通道只能盲补；现在一次补齐。
@@ -189,6 +199,81 @@
 - **改法**：①`start()` 增加 `external_suite`（或环境变量 `SE_WORKFLOW_EXTERNAL_SUITE`），state 记 `external_suite / external_baseline / external_blocks`；②新增 `_external_baseline()`：首次冻结 sha256，之后**新增、修改、删除都算动卷**；③`_in_external_suite()` 让写入该目录一律被拒，且**不适用「授权放开」**——放开等于让被考的人改考卷；④`_local_review()` 整卷跑一次，结论只挂退出码；⑤`metrics.BLOCKING_REASONS` 加 `external_suite_failed / external_tampered`。
 - **四个判断**：①**空卷子必须判负**——退出码 0 但一条用例都没收集到时按失败处理，否则"把卷子删空"就是最省力的过关方式；②降级不能用 `unittest discover`：它只递归带 `__init__.py` 的包目录，而卷子是只读的，不能为了让发现器高兴往别人题库里塞文件，改为 `-c` 脚本递归加载；③`_tests_baseline` 只比对已有文件、允许执行期新增，这个宽松**不能**照抄到外部卷子（注释里写清了差别）；④玩具题库每个都必须带 `naive` 实现，没有"必挂"的对照组，就证明不了卷子会判负。
 - **验收**：`py -3 run_tests.py` **692 条全绿**（676 + `test_flow2_external_suite` 16 条）；`py -3 benchmarks/toys/run_toys.py` 输出三行表「calc/money/todo 参考实现全过、笨实现全拦」，退出码 0；故意把 `money` 的 decimal 换成 `round()` 后整卷被判 `external_suite_failed` 且为 blocking。基线快照写在 `docs/评测基线.txt`。
+## 2026-12 · 右侧对话升级为「流程助手」：不配模型也能定位并改规格，确认后自动重排下游
+
+- **现象**：用户说明对项目的期待——右边必须有一个对话，用户能提问、能提修改意见；WF 要自动定位、自动修改，整个流程动态可改。页面右侧其实已有「需求对话」窄栏，但它只认需求规格，没配模型时基本报「请配置在线模型后使用对话修订」；即使配了模型，写明的 `R-xxx` 也要等模型慢吞吞地理解，且确认后只更新规格、把施工图标旧，不会自动重排任务。
+- **改法**：①新增 `chat_offline.py` 作为确定性的本地大脑：写明 `R-003` / 章节号 / 明确动作（改成、删除、新增、改优先级、替换某节正文）时，直接定位到 Markdown 的那一行/那一节生成草案，保留编号、优先级与原话标注，并用 `requirements_workflow.apply_spec_edit` 再过一遍规格门禁；看不懂就给可复制的指令示例，绝不猜着改。事实性提问（有多少需求、某条需求、模块、验收、约束、任务、追溯缺口、施工图状态、「等你处理」）也直接从当前资料回答。②`app.py` 的 `draft-spec-edit` 改为**本地优先**：带修改动词的句子不再被当成查询、也不再先等模型；本地能定位的秒出预览，看不懂的才交给模型；新增 `POST /api/spec/parse` 把确认后的 Markdown 重新解析成结构化规格。③右侧窄栏从「需求对话」改名为「流程助手」，加一个默认勾选的「确认后自动重排任务、刷新待办」开关；确认修改后重新解析规格、清掉被删需求的任务引用、自动 `rePlan()` 走原有追溯门禁与新版本计划，并刷新「等你处理」清单。原有「先预览差异与影响范围 → 点确认才落盘」的链路不变。右侧对话引擎 `workflow_revision.py` 与其 3 条测试原是工作区里尚未提交的改动，本轮升级直接依赖它，因此一并纳入提交并注册进流程层。
+- **三个判断**：①**写明的指令不该等模型**——用户已经说了 `R-003`，再去问模型「这是哪条」既慢又容易理解偏，本地按编号定位更准；②**问答只说已有的事实**——查不到就说明白，不编造答案，方案取舍类问题仍可交给模型；③**确认后一次做完**——改规格不重排任务，用户还得手动点一次「重新分解」，动态流程就断在最后一步；自动重排仍走原来的追溯门禁，拦下时照旧给出断链清单。
+- **验收**：新增 `tests/test_chat_offline.py` 18 条（定位保留原话/优先级、改正文/改优先级/删除/新增/接口章归位/章节替换、看不懂不猜、门禁拒收伪造原话、各类问答、右侧栏与自动下游前端契约），注册进流程层；全量 `py -3 -X utf8 run_tests.py` **846 条全部通过**。服务重启（pid 43568）后无头 Edge 实测：打开「AI学伴」项目 → 右侧显示「流程助手 提问 · 改规格 · 自动重排」且自动开关勾选 → 问「有哪些需求」秒回「38 条需求…」→ 说「把 R-001 改成…」出现定位与差异预览 → 点确认后状态显示「已保存『需求规格』…已自动重排任务并刷新待办」，零控制台报错。
+
+## 2026-12 · 新增项目级「等你处理」清单：要你答的、批的、签的、卡住的集中在一处；批准时记下按哪版规矩批的
+
+- **现象**：需要用户处理的事散在三个地方——需求会话的澄清/方案选择/裁决、交付会话的 waiting/paused/待签收、施工图过期或待批准、任务表里的 pending 原因。用户得逐个会话点开找，很容易漏；另外批准只记了「approved」，以后模板或门禁升级，说不清旧规格当时是按哪版放的。
+- **改法**：①新增 `attention.py`，只读汇总 `PROJECTS/_workflow/*/state.json` 与同目录 `design.json`，按项目号筛会话，输出 `{type, type_label, group, title, detail, session_id, session_kind, updated_at}`；覆盖澄清问题、审查退回、方案选择、讨论裁决、写回失败、交付卡住、暂停、待签收、任务待确认，以及施工图过期/待批准/有阻断项；按「卡住流程 > 等你确认 > 可稍后」分组、同档按更新时间倒序；不写文件、不动 `revision`、不推进流程，已批准/已签收会话不出现。②`app.py` 加 `GET /api/attention?id=<项目号>`，返回 `{ok, count, items}`，并把该接口纳入仅本机可访问。③`web/index.html` 在「运行与复盘」页会话列表上方加「等你处理 · N 项」卡片，N 为 0 时显示「都处理完了」；点「去处理」自动切页、选中对应会话并展开详情；页签上同步显示待办数。④`doc_templates.py` 加 `TEMPLATE_VERSIONS` / `GATE_VERSION` / `rules_stamp()`；需求批准（`_finish_review`、`apply_spec_edit` 后重新批准）与设计批准时写入 `approved_rules`，需求会话卡和施工图卡显示「批准依据：需求规格模板 v1 · 门禁清单 v1」，仅留痕、不参与判定。
+- **三个判断**：①**只读聚合，不动状态机**——把散落状态收成一页比新增一套「待办工作流」便宜得多，处理完刷新即消失，也不会和现有 `revision` 冲突；②**先看卡住流程的**——「等你回答/请选择」放最前，「可稍后处理」沉底，避免把健康状态和用户真正要救的火混排；③**规则版本只做记录**——不拿版本号去重新判定旧规格，否则「规则升级」会翻旧账；只回答「当时按哪版批的」。
+- **验收**：新增 `tests/test_attention.py` 14 条（十类条目、已批准/已签收静默、项目隔离、分组排序、前端入口与批准依据文案），注册进流程层；全量 `py -3 -X utf8 run_tests.py` **825 条全部通过**。重启服务（pid 31336）后 `/api/attention?id=677d…` 返回 `count=9/items=9`，非法项目号 400；无头 Edge 实测打开 AI学伴项目 → 运行与复盘页出现 9 项、页签角标 9、点第一条跳到会话 `92ede8…` 并展开详情，零控制台报错。
+
+## 2026-12 · 讨论产出的需求规格不再带空章：模板 9 章逐章落到主持人字段，空章/空小节成硬门禁并自动补全重试
+
+- **现象**：多体讨论结束、选完方案后拿到的需求规格虽然有 9 章标题，但引言 1.1/1.2/1.3、2.2/2.3、4 非功能需求、5 接口需求、6 数据需求、7.1 约束、7.2 其他、9.1 待确认问题全是「（待补充）」，用户直言「这样讨论出的需求规格还是不完整的呀」。根因有三处：①单条主流程规格由 `idea_to_spec.DRAFT_SYSTEM` 一次调用产出，提示词只要求 `goal/modules/constraints/acceptance/questions/users/platforms`，从未要求 `purpose/scope/terms/scenarios/assumptions/non_functional/interface/data/other`；②`_to_markdown` 也只收了 6 个参数，其余章节硬编码「（待补充）」、「questions」与「需求来源与原话」也没有渲染；③`_review_issues(require_template=True)` 只查「缺章」不查「空章」，`requirements_structure` 的 `empty` 字段算出来却没人用，导致不完整规格一路走到 approved。
+- **改法**：①`DRAFT_SYSTEM` 补全与模板 9 章一一对应的字段（purpose/scope/terms/users/scenarios/assumptions/non_functional/interface/data/constraints/other/acceptance/questions），硬性要求每一章有实质内容、禁止「（待补充）」，讨论未覆盖的按工程基线补齐并标注「默认约定，待确认」同时写进 questions，确实不涉及的写「本期不涉及：理由」；`REQUIREMENTS_PROMPT` 同步加上禁止占位语的要求。②`idea_to_spec._to_markdown` 扩展为接收全部字段并逐章渲染（4/5/6/7.2 渲染成带编号的需求行，1.3/2.3 列表，2.2 目标用户+典型场景，9.1 待确认问题，9.2 按需求原话自动生成），支持 `section_notes` 给空章写不涉及说明；`draft_from_idea_llm` 抽出 `_parse_moderator` 字段解析，增加确定性空章检查 `_template_gaps`，有空白章节时带 `completeness_feedback` 做一次补全重试（保留更完整的一版，重试失败不丢首版）；`draft_from_idea` 与 `requirements_workflow._draft` 的离线分支用 `doc_templates.offline_doc_sections`（只陈述已有输入 + 显式「待确认」）与 `KIND_NOTE_TEXTS`（本期不涉及说明）补齐所有章节；离线字段解析支持「目的/范围/术语/用户/场景/假设/接口/数据/其他/问题」前缀。③`spec_parser` 新增 `NONE_SCOPE_LINE_RE`：「本期不涉及/本期无…」是范围声明，保留在章节正文里算「有内容」，但不解析成需求条目；`doc_templates.requirements_structure` 增加 `empty_subs`（章内存在 `###` 子标题时逐个检查子章节是否只剩占位语），`_review_issues` 把 `empty` 与 `empty_subs` 都列为硬问题（老会话没有 `template_required` 照旧放行）；`_draft` 模型分支同样加一次补全重试；澄清提示词提醒主持人可先问模板里更关键的范围/非功能/接口缺口。④`spec_edit.render_markdown` 支持 `section_notes`，空章渲染显式不涉及说明而不是留空白；`tests/test_doc_templates.py` 新增 6 条覆盖（全字段渲染与 9.2 原话、范围声明不算需求、空章节门禁与老会话放行、两处提示词禁止占位语、离线草稿无空章、`render_markdown` 说明补空章），并把 `test_single_flow.GOOD_SPEC`、`test_workflow_sessions.SPEC` 两个仍带「（待补充）」的测试夹具改为完整规格。
+- **三个判断**：①**完整性要同时管「生成」和「门禁」**——只改提示词是请求不是保证，只加门禁则模型把空章退回后再问用户会白耗一轮；所以先在主持人字段层面对齐模板，再在门禁层用确定性判据兜底；②**「本期不涉及」不等于空章**——不可解析的说明既让读者看到边界，又让完整性检查算它有内容，但绝不能被解析成一条没有任务承接的需求，因此用独立的正则区分「占位语」与「范围声明」；③**离线路径不能被门禁卡死**——离线本来就只有用户的「目标/功能/验收」，默认陈述必须只复述已有输入并标注待确认，不能替用户编功能。
+- **验收**：全量 `py -3 -X utf8 run_tests.py` 811 条全部通过。离线实跑工作流（无模型）：`_workflow_session` 一路到 `approved`，草稿 `# 需求规格说明书 · 食堂点餐` 的 `requirements_structure` 为 `missing=[]、empty=[]、empty_subs=[]`、全文 `（待补充）` 出现 0 次。重启服务（pid 23264，http://127.0.0.1:8000）后 `/api/ping` 正常。
+
+## 2026-12 · 需求规格说明书与产品设计规格书统一模板：生成、兜底、渲染、评审、下载同源
+
+- **现象**：工作流产出的需求规格只有 6 个口头约定的章节名，没有共同模板；设计规格（施工图）固定 5 节，缺引言、范围、术语、产品概述、需求背景、界面原型、版本历史等正式章节；评审不检查「少没少章节」；界面展示与导出的结构各写各的。同一份规格换个出口就换个长相。用户给定两套目录：需求规格 9 章（引言 / 总体描述 / 功能需求 / 非功能需求 / 接口需求 / 数据需求 / 其他需求 / 验收标准 / 附录）；设计规格《产品设计规格书》头部「版本号 / 负责人 / 日期」+ 10 章（产品概述 / 需求背景 / 功能规格 / 非功能需求 / 界面原型与交互说明 / 技术实现方案 / 验收标准 / 数据模型（可选）/ 版本历史 / 附录）。
+- **改法**：新增 `doc_templates.py` 作为模板唯一来源：`REQ_CHAPTERS`、`DESIGN_CHAPTERS`、`DESIGN_REQUIRED`（数据模型可选不计必填）、`strip_numbering`、`heading_chapters`、`requirements_structure` / `design_structure`（缺章、空章、是否新模板）、`REQUIREMENTS_PROMPT` / `DESIGN_PROMPT`、`requirements_blank` / `design_blank` / `blank_template`（界面下载用）。五处接入同一份定义：①生成提示词（`requirements_workflow._draft` 改用 `REQUIREMENTS_PROMPT`；`design_spec.DESIGN_SYSTEM` 扩为十节字段，增加 `overview`、`background`、`runtime.arch`、`modules[].features`、`ui`、`appendix`）；②离线兜底（`requirements_workflow._draft` 无模型分支、`idea_to_spec._to_markdown` 均输出新模板，空章写「（待补充）」；`idea_to_spec._fallback` 从用户写过的「目标：/功能：/验收：」这类带前缀行抽取目标、功能、验收、非功能与约束，不再只剩空模板）；③Markdown 渲染（`spec_edit.render_markdown` 重写为 9 章，`design_spec.render` 重写为《产品设计规格书》十节并解析/回读头部 `meta` 与 `history`；`DesignSpec.doc_sections` 保存说明性章节原文）；④评审门禁（`requirements_workflow._review_issues(require_template=...)` 追加缺章清单，`template_required` 标记随工作流草稿写入、老会话无此标记照旧放行；`design_spec.review` 追加 `template` 检查结果与 `template_missing` 警告）；⑤界面（`/api/doc-template` 下载空白模板、`/api/design-spec` 传 `meta/history`；前端补齐接口/数据/其他三种需求类型的标签与下拉；`buildSpecMarkdown` 按 9 章导出，施工图导出名「产品设计规格书.md」，规格面板与施工图块各加「下载空白模板」按钮）。解析器 `spec_parser` 新增 `interface/data/other` 需求类型与说明性章节（`purpose/scope/terms/users/assumptions/...`，只存原文不出需求），模块标题去编号，占位语行跳过（不再把「（待补充）」解析成假需求或写进任务描述），附录里的三级标题不再被改判成模块；`pm_agent` 为接口/数据/其他需求各出承接任务，避免追溯门禁误报漏做；`contracts.REQ_KINDS` 同步扩展。
+- **三个判断**：①**模板只能有一份定义**——提示词、兜底、渲染、评审、下载各写一份，迟早互相打架（改了一处，另一处还按旧章节验收），所以全部读 `doc_templates`；②**占位语不是需求**——空白模板与离线草稿需要留白，但留白被解析成需求会让覆盖率、追溯、任务全部建立在假条目上，因此解析层统一跳过占位行，评审层用「缺章」而不是「空章」做硬门禁，空章交给审查员与待确认问题提示；③**老会话不能一编辑就被卡死**——新模板门禁只对带 `template_required` 的新工作流草稿生效，历史已批准的旧格式规格照旧可编辑、可导出。
+- **验收**：新增 `tests/test_doc_templates.py` 19 条（两套目录常量、空白模板章节齐全与文件名、缺章/老格式判定、设计可选章不计必填、需求新类型与章节归位、模块去编号、占位语跳过、附录子标题不改判、人工编辑渲染 roundtrip、评审门禁新旧会话区分、离线草稿与 `_ensure_acceptance` 编号章节、`idea_to_spec` 兜底与选项/答复落位、设计规格十节与 `meta/history` 回读、`template_missing` 警告、骨架生成、接口/数据/其他需求出任务覆盖），注册进解析层；更新 `test_web_export.py`、`test_spec_edit.py`、`test_workflow_sessions.py`、`test_single_flow.py` 中依赖旧章节名的样例与断言；全量 805 条通过。重启服务（pid 46696）后接口冒烟：`GET /api/doc-template?kind=requirements|design` 返回完整空白模板与文件名（design 带 `product/owner/date`），非法 kind 返回 400；离线实跑工作流产出 `# 需求规格说明书 · 食堂点餐`（9 章无缺章）并生成 `# 产品设计规格书 · 食堂点餐`（十节、`meta={V1.0.0, 未填写, 2026-12-15}`、评审无 `template_missing`）。
+
+## 2026-12 · 需求规格可人工编辑：改哪条只动哪条，追溯新增「你亲手修改」档，施工图随之作废
+
+- **现象**：流水线产出的一切都是只读的。需求规格生成后只要有一条不符合预期（措辞不准、漏了一条、多了一条），用户没有任何地方能改——只能回去改输入重跑整条流水线，讨论记录、任务分解、计划版本全丢；回到需求会话里也只能看不能动。用户原话：「现在这个项目每一块都是死的」。
+- **改法**：新增 `spec_edit.py`（纯函数）：`apply_edits(spec, edits, manual_req_ids)` 接收 `product / goal / requirements（带 req_id 为改，不带为增）/ removed / constraints / acceptance`，校验空正文、正文夹带「｜原话：」、非法 kind/priority、不存在的 req_id，返回新规格、新 Markdown、`manual` 名单与 `changes{added,changed,removed}`。`render_markdown` 把编号写进正文（`- [P1] R-002 正文｜原话：…`），`spec_parser` 新增 `REQ_ID_RE` 识别显式编号并按最大编号续号——删中间一条不再顶掉后面的编号。追溯 `traceability.build` 增加 `manual_source` 与 `manual` 档（「你亲手修改」），优先于 sourced/documented/approved，但仍过 uncovered / no_criteria 检查；`pipeline.run / reorchestrate` 透传。`/api/spec/edit` 只算规格、**不重跑流水线**，前端保存后清掉被删需求的 `source_refs`，已有任务时再走原有 `/api/reorchestrate`（同一套追溯门禁 + 新版本计划 + diff）。三个入口都接通：①入口二规格表「✎ 编辑需求」逐行编辑/删除/新增；②入口一想法草稿加 Markdown 编辑器（`/api/confirm-spec-draft` 带 `base_markdown`，后续勾选合并不会冲掉手工修改）；③需求会话卡片内「✎ 编辑规格」走 `action: "edit-spec"` → `requirements_workflow.apply_spec_edit`。已批准会话的编辑必须过审查（`_review_issues`：有验收条件、无阻断项、可解析出需求），不过就整次不保存并把原因说清；通过则更新 `draft`、`spec_version`、`user_edited`、`user_edits`，已发布到工作区的同步重写 `docs/design-spec.md`（磁盘文件被外部改过则报 `publish_error`、不覆盖）。需求正文变了以后 `design.json` 置 `stale=True`（带 `stale_reason`），`_design_approve` 拒批，施工图卡片显示「已过期 · 需重新生成」并禁用评审通过。
+- **三个判断**：①**编辑不重跑整条流水线**——只更新规格本身、保留已有任务与计划，让「改一条措辞」的代价从「整链重来」降到「一次重排」；②**编号必须稳定**——编号写进 Markdown 并被解析器认回来，否则删一条会让后面所有需求错位，任务的 `source_refs` 会指到别的需求上，追溯就假了；③**来源判定要认人**——亲手改过的条目记「你亲手修改」，没改的仍按原话/文档逐字核验，新增需求也仍须有任务承接（门禁不放水，断链时在规格页横幅给出「按当前规格重新分解任务」）。
+- **验收**：新增 `tests/test_spec_edit.py` 33 条（编辑/删除/新增/编号与 roundtrip/各类校验错误/追溯 manual 与统计/流水线透传/接口/会话编辑的审查拒绝与工作区写回及外部改动冲突/施工图 stale 与拒批/前端契约），注册进流程层；全量测试通过。重启服务（pid 4560）后接口冒烟：`/api/run` 起两条需求 → `/api/spec/edit` 改 R-001 并新增 R-003 → `manual=[R-001,R-003]`、正文含稳定编号；`/api/reorchestrate` 的追溯 `rows` 中 R-001/R-003 出处为 `manual`、`stats.manual=2`，R-003 无任务承接被门禁拦下（1 处断链，如实报「R-003…没有任何任务承接」）；改不存在的 R-999 返回 400；删除 R-002 生效；`/api/confirm-spec-draft` 接受手工正文。
+
+## 2026-12 · 交付会话沙盒部署：按启动清单拉起真实进程，同源网关预览，卡片上「▶ 打开交付应用」
+
+- **现象**：已交付的会话只能「下载已审查的交付文件」（zip）。交付物往往不是单页，而是多服务 + 静态前端：真实交付（`83ea7295…`）是 7 个标准库 HTTP 服务 + 2 个静态页面，页面用相对路径 `/api/...` 调后端、还需按路径反代到不同服务。让用户解压、看 README、起进程、自己配反代，等于把审查通过的成果又退回手工验证。
+- **改法**：新增 `sandbox_deploy.py`：①优先读工作区 `workflow-serve.json` 启动清单（services: id/argv/routes/port_env/env；apps: id/root/title），没有就按源码推导（带 `__main__` 的 HTTPServer 模块、`re.compile` 正则/注释/文档里的 `/api` 路由、含 `index.html` 的目录）；②工作区复制到临时副本，给每个服务分配空闲端口、注入 `HOST/PORT` 拉起真实子进程并等端口就绪（沿用 `product_checks` 可执行白名单，python 补 `-X utf8` 避免 `-E` 让中文错误乱码）；③在 127.0.0.1 随机端口起同源网关：`/<app>/` 静态页面、`/api/...` 按最长字面匹配转发给对应服务，静态与 API 同源，前端相对路径 fetch 不用改；④部分服务启动失败不阻塞整体预览，如实标 `degraded` 与失败日志，全部失败才报错；停止时回收进程、网关与临时副本。`app.py` 增加 `/api/sandbox/deploy|stop|status`（只认本机请求、只对 `delivered` 交付会话）；交付卡片在下载/签收旁新增「▶ 打开交付应用」与状态行（就绪数、未就绪列表、停止预览）。
+- **验收**：新增 `tests/test_sandbox_deploy.py` 21 条（清单校验、源码推导、路由优先级、部署后静态/代理/越界拒绝、复用与停止回收、部分/全部失败、接口校验、前端契约），注册进流程层；全量测试通过。真实会话 `83ea7295…` 经 `/api/sandbox/deploy` 启动约 5–9 秒：6/7 服务就绪，`notes` 因交付物自身 `backend/notes/__init__.py` 导入 `NoteError` 失败被如实标为未就绪（对应接口 502 带日志明细）；`qa` 页、`/api/courses/c1/materials`、`POST /api/courses/c1/qa/ask` 经网关正常。无头 Edge 验证卡片按钮、弹窗地址、状态行与「停止预览」全流程且零异常。
+
+## 2026-12 · 验收检查登记：同置测试可登记、ID 歧义自动纠正或列出选项、被拒提交回灌为反例
+
+- **现象**：T-02-S2 连续十余轮提交同一条被拒错误 `checks[0].expected 须填写与 path 对应的完整 unittest ID`，最终停在「验收参数在调用额度内未能纠正」。任务契约限定只能写 `backend/materials/**`，模型把测试写在 `backend/materials/test_upload_api.py`（测试真实存在且可跑），但 `_test_module` 只认 `tests/` 下的文件，模块前缀恒为 `None`，这条报错无论模型写什么都不可能满足。
+- **根因**：①测试发现与 `unit_test` 校验都绑死 `tests/` 目录，与任务契约（后端任务只许写业务目录、`tests/**` 归测试任务）冲突；②被拒时只给一句泛化报错，不列可选 ID，还把模型提交的原始参数从 transcript 里丢掉了，重试时模型看不到上轮写了什么。
+- **改法**：`_test_module` 同时识别 `tests/` 与业务目录内 `test_*.py`（后者 ID 前缀为全路径点分名，如 `backend.materials.test_upload_api`）；`_run_unit_tests` 增加对同置测试文件的 importlib 发现；测试基线、本地审查与验收候选同步覆盖同置测试。`_worker_checks` 读到暂存源码时对 `unit_test` / `project_command` 做确定性校验：完整 ID 唯一后缀匹配自动补全，否则报错列出可选 ID；`id` 引用未知条件时列出本任务可选 ID。被拒原始提交以 `rejected_checks` 写入 transcript，下一轮上下文注入 `previous_rejected_checks` 与 `valid_check_targets`。
+- **验收**：新增 `tests/test_acceptance_registration.py` 11 条并注册进流程层；用真实卡住会话（`c6f268b8…`）草稿实测，7 条检查里的 3 条计划条件全部规范化登记成功，同置测试 14 条里 13 条通过（余 1 条是草稿测试自身 mock 报错）；全量 731 条通过。
+
+## 2026-12 · 等待态卡死修复：验收参数重试时也要给答复框，并且答复不能丢
+
+- **现象**：交付到第 3 轮停在「验收参数在调用额度内未能纠正。可以重试当前批次。」，卡片上只有一个「重试当前批次」按钮，**没有答复输入框**，点按钮只是一次次重跑同一批任务、撞同一个错（`checks[0].expected 须填写与 path 对应的完整 unittest ID`），看着就是卡死。
+- **根因**：两点叠加。①前端 `workflowMarkup` 把输入框的渲染条件写成 `waiting && !retryStage`，而 `can_retry_acceptance` 属于 `canRetryWorkflowStage`，`retryStage` 为真时整段输入框被跳过；②后端 `_advance` 的 `can_retry_acceptance` 分支只把 `status` 改回 `execute` 就返回，收到用户答复也不记录、不写进 `user_answer`、不处理授权的写入路径——即使前端给了输入框也会被丢掉。
+- **改法**：前端条件改为 `waiting && (!retryStage || s.can_retry_acceptance)`；后端在该分支里若带了答复或授权路径，记入 `user_decisions`、并入 `contract_grants`，并把答复写进 `state["answer"]`（执行上下文 `_context` 以 `user_answer` 注入 Worker）。不填答复时行为与原来一致（直接重试）。
+- **验收**：新增 4 条测试（带说明+授权路径的记录与状态转移、空答复保持原行为、前端渲染契约 2 条）；重启服务（pid 9816）后无头 Edge 渲染该真实会话：`hasAnswer=true`、`hasGrant=true`、按钮「重试当前批次」；全量 720 条通过。
+
+## 2026-12 · 需求文档、设计文档、追溯矩阵可以直接导出 Markdown
+
+- **现象**：页面上能导出的只有计划产出的 WBS、Mermaid 流程图、复盘报告和讨论记录。**需求规格**只在面板里以表格渲染，**设计规格（施工图）**只在「查看施工图」的 `<pre>` 里显示，两者都没有下载按钮，只能手工选中复制；`/api/export` 后端其实一直在算 `traceability_md`，前端没给入口，等于白算。
+- **改法**：①「需求规格」面板顶部加「导出需求规格（Markdown）」，前端 `buildSpecMarkdown` 结构化输出：产品与目标 → 结构化需求表（编号/类型/模块/需求/优先级/原话/出处/行号）→ 规格级验收条件 → 待确认问题 → 附原始输入全文；出处列直接读追溯报告的 `source`，与页面标签同口径（你的原话 / 出自文档 L行号 / 已批准规格 / 引文不实 / 无出处）；②施工图块的操作行加「导出施工图（Markdown）」，下载服务端存的 `markdown` 原文；③导出下拉菜单加「追溯矩阵」，走 `/api/export` 的 `traceability_md`。下载统一走 `downloadTextFile`。
+- **三个判断**：①Markdown 内容**不能**过 `esc()`——`&`、`<` 会被转成 HTML 实体，导出的是源码不是网页；表格单元格单独做 `mdCell`，把竖线转义、换行压平，否则一条需求里的 `|` 会把整张表撑歪；②需求文档同时给「结构化规格表」和「原始输入全文」——前者给评审看结构化条目，后者保证来源可复查，缺了原文就无从核对需求是否被改写；③需求导出不依赖任务是否已生成（按钮在分解之前就能用），所以生成逻辑放前端、直接读 `state.spec`，不拉 `/api/export`（那个接口没任务会 400）。
+- **验收**：新增 `tests/test_web_export.py` 16 条（入口位置、绑定、章节、来源标签、不误转义、竖线转义、设计/追溯映射），已注册进 `执行层`；无头 Edge + CDP 实测三个下载：`需求规格_点餐小程序.md`（含结构化表、`\|` 转义、原话/出处、原文附录）、`设计规格-施工图.md`、`traceability.md`，页面零异常。
+
+## 2026-12 · 追溯来源再补一档「已批准规格」：工作流起草、用户确认的规格不再被判引文造假
+
+- **现象**：走「想法→讨论→需求规格」并评审通过施工图后点「送入编排」，界面在任务分解停很久，随后仍报 28 条「引文不实」把计划拦死。实测任务分解（DeepSeek）耗时 17–33 秒，没有进度回显，看着像卡死；更关键的是被拦——该路规格是工作流 AI 起草、用户确认的批准稿，`｜原话：…` 是模型按需求措辞补的；`requirements_id` 路径刻意不传 `document_source`，于是 28 条全无出处。
+- **改法**：`traceability.build` 增加 `approved_source` 参数与 `approved` 档（标签「已批准规格」），仅当规格被工作流批准且引文逐字出现在批准稿里才通过；`app.py` 的 `/api/run`、`/api/run/continue`、`/api/reorchestrate` 在带 `requirements_id` 时传 `approved_source=[批准稿]`；前端重排也带上 `project_id/requirements_id`；需求表打标「已批准规格」，汇总分列「你的原话 / 出自文档 / 已批准规格」。
+- **三个判断**：①不并进 `sourced` 也不并进 `documented`——它证明「这份规格你确认过」，不是「你说过」；②只要出现 `approved` 且没有 `sourced`/`documented`，必出一条 `trace.source_approved` 提醒「不是逐字亲口原话」，不阻断；③文档里/批准稿里都没有的引文仍判 `invented` 阻断。
+- **验收**：真实项目回放 28 条全部 `approved`、`ok=True`、`blocked=False`；重启服务后端到端 `/api/run`（带 `requirements_id`）17.1s 返回 `ok=True`、19 任务、10 批次、`approved=28`。新增 `ApprovedSpecSourceTest` 6 条；全量 700 条通过。
+
+## 2026-12 · 追溯来源核验补一档「出自文档」：规格模式不再把用户自己的文档判成引文造假
+
+- **现象**：走「我已有设计规格」时，用户给的是一份文档而不是口语原话；需求里带的 `｜原话：…` 是照文档抄的措辞。门禁只拿 `_user_words`（用户亲口说的）去核对，结果 28 条需求 28 条判「引文不实」，计划直接被拦死——用户自己提供的文档，被系统说成「用户从没这样说过」。
+- **改法**：`traceability.build` 增加 `document_source` 参数与 `documented` 档（带 `doc_line` 行号）；命中判据与原话同一套（去标点后逐字连续），文档里没有的句子照样拦。`app._user_documents` 只收用户自己提供/指定的规格（`spec_origin` 为 `user`/`workspace`/`example`，老存档按 `mode=spec` 且规格 ≠ 讨论草稿推断），AI 起草、用户点确认的草稿（`draft`）不收——草稿里的原话标记是模型按提示词补的，把草稿当出处等于让门禁替模型给自己签合格证。前端规格输入区新增 `specOrigin` 跟踪并随 entry 落盘，需求表按 `sourced` / `documented` / `invented` 分别打标。
+- **三个判断**：①`documented` 不并进 `sourced`，汇总分开计数（`source_ratio` 仍只算亲口原话）——「这份文档里写着，第 N 行」和「用户亲口说过」不是一回事；②同一句既在文档又说过，按更强的 `sourced` 记，不降级；③只有文档没有亲口原话时给一条提示（不阻断），说明只验到了「文档里写着」。不传 `document_source` 的调用方行为完全不变。
+- **验收**：真实项目回放（`37a4db7c…` 的 28 条需求）：改前 `ok=False, blocked=True, invented=28`；改后 `ok=True, blocked=False, documented=28`，前三条分别命中文档第 9/10/11 行；文档里也没有的句子仍判 `invented` 并说明「在你说过的话和你提供的文档里都找不到」。`tests/test_traceability.py` 新增 `DocumentSourceTest`（9 条）+ `SpecDocumentOriginTest`（7 条）；全量 691 条通过。
 > 维护约定：任何功能、缺陷修复、契约调整、验收变化或用户可见行为变化，都必须在顶部新增一条，写清现象、改法、判断和验收；只改代码不记账视为未完成。跨批次的完整基线、提交索引和最终提交清单见 `docs/最终提交记录.md`。
 
 ## 2026-12-16 · 生成产品的 `start.bat` 双击无法启动：批处理换行规范化

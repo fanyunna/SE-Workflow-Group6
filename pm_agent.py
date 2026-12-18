@@ -256,6 +256,36 @@ class PMAgent:
                     }
                 )
 
+        # 需求规格说明书模板里的「接口需求 / 数据需求 / 其他需求」也要有人承接：
+        # 它们和功能需求一样会进 spec.requirements，没人承接就会被追溯门禁按「漏做」拦下。
+        extra_kinds = {
+            "interface": ("接口需求", "backend", "backend"),
+            "data": ("数据需求", "data", "backend"),
+            "other": ("其他需求", "doc", "pm"),
+        }
+        all_impl = [d["key"] for d in drafts if d["kind"] in ("backend", "frontend")]
+        for r in spec.requirements:
+            if r.kind not in extra_kinds:
+                continue
+            label, task_kind, role = extra_kinds[r.kind]
+            drafts.append(
+                {
+                    "key": (r.kind, r.req_id),
+                    "title": f"{_short(r.text, 16)}·{label}落地",
+                    "module": r.module or label,
+                    "kind": task_kind,
+                    "role": role,
+                    "days": 0.5,
+                    "priority": r.priority,
+                    "description": f"落实{label}「{r.text}」，给出可验证的实现或文档说明。",
+                    "deliverable": f"{label}的落地说明与验证记录",
+                    "acceptance": [f"「{_short(r.text, 20)}」有可复现的验证方式"],
+                    "deps": all_impl[:4],
+                    "refs": [_ref(r)],
+                    "origin": "rule",
+                }
+            )
+
         # 文档任务（粗粒度才出，避免任务爆炸）
         if self.cfg.granularity == "coarse" and spec.acceptance:
             drafts.append(

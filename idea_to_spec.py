@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from config import LLMConfig
 from llm import DeepSeekClient, LLMError
 from spec_parser import verify_roundtrip
+import doc_templates
 import roles as role_catalog  # 参会者是项目级选择，讨论层只负责按名单执行
 import discussion as decision_ledger
 from discussion import EXCHANGE_SYSTEM, RESTANCE_SYSTEM, STANCE_SYSTEM  # 讨论协议与账本同源
@@ -41,6 +42,15 @@ def draft_from_idea(idea: str, details: str = "", roles: Optional[Sequence[str]]
     constraints = _strings(data.get("constraints"), 20, 300)
     acceptance = _strings(data.get("acceptance"), 20, 300)
     questions = _strings(data.get("questions"), 12, 300)
+    purpose = _string(data.get("purpose"), 600)
+    scope = _string(data.get("scope"), 800)
+    terms = _strings(data.get("terms"), 8, 200)
+    users = _strings(data.get("users"), 8, 60)
+    scenarios = _strings(data.get("scenarios"), 6, 200)
+    assumptions = _strings(data.get("assumptions"), 6, 200)
+    interface = _strings(data.get("interface"), 6, 200)
+    data_reqs = _strings(data.get("data"), 6, 200)
+    other = _strings(data.get("other"), 6, 200)
 
     if not any(m["requirements"] for m in modules):
         modules = []
@@ -53,7 +63,19 @@ def draft_from_idea(idea: str, details: str = "", roles: Optional[Sequence[str]]
     elif not questions:
         questions = ["请检查下面的规格草稿，确认功能范围和优先级符合你的想法。"]
 
-    markdown = _to_markdown(product, goal, modules, non_functional, constraints, acceptance)
+    # 离线兜底：用户没写的章节用「只陈述已有输入」的默认陈述 + 显式不涉及说明补齐，
+    # 不留（待补充）——否则这份草稿会被模板完整性门禁拦下，用户又没法在离线模式下补。
+    features = [r["text"] for m in modules for r in m["requirements"]]
+    derived = doc_templates.offline_doc_sections(product, goal, features, constraints)
+    notes = dict(doc_templates.KIND_NOTE_TEXTS)
+    markdown = _to_markdown(
+        product, goal, modules, non_functional, constraints, acceptance,
+        purpose=purpose or derived["purpose"], scope=scope or derived["scope"],
+        terms=terms or [derived["terms"]], users=users or [derived["users"]],
+        scenarios=scenarios, assumptions=assumptions or [derived["assumptions"]],
+        interface=interface, data=data_reqs, other=other, questions=questions,
+        section_notes=notes,
+    )
     result = {
         "ok": True,
         "mode": mode,
@@ -101,20 +123,30 @@ def classify_idea(idea: str) -> Dict[str, Any]:
 
 DRAFT_SYSTEM = """你是多智能体讨论的主持人（Moderator）。第一轮讨论已经真实发生：输入里的 debate 是各位参会角色各自独立发言（views）与互评（critiques）的完整实录。你负责基于这场辩论产出可执行的规格，只输出 JSON。
 
-字段：
+字段（与《需求规格说明书》9 章一一对应，每一章都必须写出实质内容）：
 product：产品名，20 字内，不要带书名号。
-goal：一句话目标，含目标用户与核心价值。
+purpose：字符串，1.1 目的，1–2 句：这份规格要解决什么问题、给研发/测试/验收谁看。
+scope：字符串，1.2 范围：本期做什么、明确不做什么。
+terms：数组，1.3 术语与缩写，0–5 条，每条写成「术语：解释」；没有就写 ["本期无特殊术语与缩写"]。
+goal：一句话目标，含目标用户与核心价值（2.1 产品目标）。
+users：数组，2–4 类主要使用者，写短名称（如「留学生」「授课教师」「助教」），用于 2.2 目标用户。
+scenarios：数组，2–4 条典型使用场景，每条一句话（2.2 目标用户与场景）。
+assumptions：数组，2–4 条，2.3 假设与依赖：前提假设与外部依赖。
 modules：数组，6–8 个，每项 {"name": 模块名, "summary": 一句话说明, "requirements": [{"text": 需求, "priority": "P0|P1|P2", "quote": 用户原话片段}]}。
-constraints：数组，技术或范围约束，2–4 条。
-acceptance：数组，整体验收条件，3–5 条。
-questions：数组，只列真正需要用户拍板的点，0–3 条；不要问能自己判断的事。
-users：数组，2–4 类主要使用者。
+non_functional：数组，2–4 条，4 非功能需求：可验证的指标（性能/安全/隐私/可用性/兼容性/容量），写清阈值或口径，如「章节答疑首字返回 ≤5 秒」「上传资料仅本人可见」。
+interface：数组，1–3 条，5 接口需求：外部系统、协议、数据交换要求（如大模型 API、文件存储、OCR 服务）；确实无外部对接写 ["本期不涉及：全部功能本地完成，不依赖第三方系统"]。
+data：数组，1–3 条，6 数据需求：数据实体、关键字段、保存期限、精度与可见范围（如上传的 PDF、OCR 文本与页序映射、章节范围）。
+constraints：数组，技术或范围约束，2–4 条（7.1 约束）。
+other：数组，0–3 条，7.2 其他需求；没有就留空数组。
+acceptance：数组，整体验收条件，3–5 条（8 验收标准）。
+questions：数组，只列真正需要用户拍板的点，0–3 条（9.1 待确认问题）；凡是你按「默认约定」补的章节口径，在这里用一句话请用户确认；不要问能自己判断的事。
 platforms：数组，1–3 个建议平台。
 proposals：数组，2–3 个可比较的建设方案，每项 {"name": 方案名, "goal": 一句话目标, "capabilities": [核心能力 3–5 条], "boundary": [边界，不做的事 2–4 条], "risks": [主要风险 2–4 条], "conditions": 适用条件一句话}。
 evaluations：数组，3–6 条评价记录，每项 {"role": 评价角色（参会角色之一）, "proposal": 被评方案名, "verdict": "支持|质疑", "comment": 评价内容, "risk": {"content": 风险或分歧点, "severity": "高|中|低", "trigger": 触发条件, "need_human": true|false}}；至少有一条「质疑」，comment 必须引用互评或观点里的具体内容，点明与哪个方案存在分歧。
 open_questions：数组，讨论后仍未决、需要用户拍板的问题，2–4 条。
 
 硬性要求：
+0. 每一章都要有实质内容，严禁留空，严禁输出「（待补充）」「待填写」这类占位语。讨论没谈到的章节（尤其非功能、接口、数据、目标用户、假设）要按该产品类型的工程基线补全，并标注「默认约定，待确认」同时写进 questions；确实不涉及的章节写成「本期不涉及：理由」。
 1. 每个模块 3–4 条需求，需求必须写成「谁 + 对什么对象 + 做什么 + 得到什么结果」，可被判定是否完成。
 2. 严禁通用空话：不许出现「浏览核心内容」「提交核心操作」「查看处理进度」「管理个人信息」「注册或登录」这类不针对本产品的表述。
 3. 模块名必须来自这段想法里的业务对象（例如"宠物档案""疫苗记录""寄养预约"），不能是"用户模块""核心模块""业务模块"。
@@ -123,7 +155,8 @@ open_questions：数组，讨论后仍未决、需要用户拍板的问题，2�
 5. 优先级只用 P0/P1/P2：P0 是本产品不做就不能用的，P1 是首版应有，P2 是可延后。
 6. proposals 之间要有真实差异（范围、能力或实现方式不同，不能只是换个名字）；方案取舍必须尊重 debate 里的互评结论——被反驳的思路不要原样进方案；evaluations 必须针对 proposals 里的方案名评价。
 7. 默认生成的规格草稿对应 proposals 的第一个方案；如果用户消息里指定了已选方案，则规格必须对齐该方案的能力与边界。
-8. 风险必须写全：content（风险内容）、severity（高/中/低）、trigger（什么情况下会发生）、need_human（是否需要人裁决）。没有风险的点，risk.content 留空字符串。"""
+8. 风险必须写全：content（风险内容）、severity（高/中/低）、trigger（什么情况下会发生）、need_human（是否需要人裁决）。没有风险的点，risk.content 留空字符串。
+9. non_functional / interface / data 不是凑数项：必须针对这个产品真实会碰到的性能、隐私、文件、模型调用等口径，不许只写「性能好」「安全可靠」这类空话。"""
 
 ROLE_VIEW_SYSTEM = """你是多智能体讨论中的一位独立参会者。此刻讨论室里只有你和你的角色，你看不到、也不该猜测其他角色会说什么。基于你的专业立场对这个想法独立发言，只输出 JSON。
 
@@ -424,34 +457,110 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         ]
     if proposal:
         user_payload["selected_proposal"] = proposal
-    t0 = _time.time()
-    data = client.chat_json(DRAFT_SYSTEM, json.dumps(user_payload, ensure_ascii=False))
-    call_log.append({"stage": "moderate", "role": "Moderator", "model": llm_cfg.model, "ms": int((_time.time() - t0) * 1000)})
-    if isinstance(data, dict) and isinstance(data.get("spec"), dict):
-        data = data["spec"]
-    if not isinstance(data, dict):
-        raise LLMError("模型返回的不是规格对象")
+    def _parse_moderator(data: Dict[str, Any]) -> Dict[str, Any]:
+        product = _string(data.get("product"), 40) or _guess_product(idea)
+        goal = _string(data.get("goal"), 1000) or idea
+        modules = _modules(data.get("modules"))
+        for module in modules:
+            module["name"] = MODULE_NOISE_RE.sub("", module["name"]).strip() or "功能模块"
+        modules = _clean_modules(modules)
+        total = sum(len(m["requirements"]) for m in modules)
+        if len(modules) < 3 or total < 8:
+            raise LLMError(f"模型只给出 {len(modules)} 个模块、{total} 条需求，覆盖不足，已退回模板")
+        generic = sum(1 for m in modules for r in m["requirements"] if any(p in r["text"] for p in GENERIC_PHRASES))
+        if generic > max(1, total // 3):
+            raise LLMError(f"{generic}/{total} 条需求是通用空话，没有针对这个想法，已退回模板")
+        return {
+            "product": product, "goal": goal, "modules": modules, "total": total,
+            "purpose": _string(data.get("purpose"), 600),
+            "scope": _string(data.get("scope"), 800),
+            "terms": _strings(data.get("terms"), 8, 200),
+            "users": _strings(data.get("users"), 5, 40),
+            "scenarios": _strings(data.get("scenarios"), 6, 200),
+            "assumptions": _strings(data.get("assumptions"), 6, 200),
+            "non_functional": _strings(data.get("non_functional"), 6, 200),
+            "interface": _strings(data.get("interface"), 6, 200),
+            "data": _strings(data.get("data"), 6, 200),
+            "constraints": _strings(data.get("constraints"), 6, 200),
+            "other": _strings(data.get("other"), 6, 200),
+            "acceptance": _strings(data.get("acceptance"), 8, 200),
+            "questions": _strings(data.get("questions"), 6, 300),
+            "platforms": _strings(data.get("platforms"), 4, 30),
+            "proposals": _proposals(data.get("proposals")),
+            "open_questions": _strings(data.get("open_questions"), 4, 200),
+            "raw": data,
+        }
 
-    product = _string(data.get("product"), 40) or _guess_product(idea)
-    goal = _string(data.get("goal"), 1000) or idea
-    modules = _modules(data.get("modules"))
-    for module in modules:
-        module["name"] = MODULE_NOISE_RE.sub("", module["name"]).strip() or "功能模块"
-    modules = _clean_modules(modules)
-    total = sum(len(m["requirements"]) for m in modules)
+    def _template_gaps(fields: Dict[str, Any]) -> List[str]:
+        """模型输出里仍是空白的模板章节：一次补全重试的确定性依据。"""
+        checks = (
+            ("1.1 目的", bool(fields["purpose"])),
+            ("1.2 范围", bool(fields["scope"])),
+            ("1.3 术语与缩写", bool(fields["terms"])),
+            ("2.2 目标用户与场景", bool(fields["users"] or fields["scenarios"])),
+            ("2.3 假设与依赖", bool(fields["assumptions"])),
+            ("4 非功能需求", bool(fields["non_functional"])),
+            ("5 接口需求", bool(fields["interface"])),
+            ("6 数据需求", bool(fields["data"])),
+            ("7.1 约束", bool(fields["constraints"])),
+            ("8 验收标准", bool(fields["acceptance"])),
+        )
+        return [label for label, filled in checks if not filled]
 
-    if len(modules) < 3 or total < 8:
-        raise LLMError(f"模型只给出 {len(modules)} 个模块、{total} 条需求，覆盖不足，已退回模板")
-    generic = sum(1 for m in modules for r in m["requirements"] if any(p in r["text"] for p in GENERIC_PHRASES))
-    if generic > max(1, total // 3):
-        raise LLMError(f"{generic}/{total} 条需求是通用空话，没有针对这个想法，已退回模板")
-
-    non_functional = _strings(data.get("non_functional"), 6, 200)
-    constraints = _strings(data.get("constraints"), 6, 200)
-    acceptance = _strings(data.get("acceptance"), 8, 200)
-    questions = _strings(data.get("questions"), 5, 300)
-    users = _strings(data.get("users"), 5, 40)
-    platforms = _strings(data.get("platforms"), 4, 30)
+    feedback = ""
+    best: Optional[Dict[str, Any]] = None
+    for attempt in range(2):
+        payload = dict(user_payload)
+        if feedback:
+            payload["completeness_feedback"] = feedback
+        t0 = _time.time()
+        try:
+            data = client.chat_json(DRAFT_SYSTEM, json.dumps(payload, ensure_ascii=False))
+        except Exception:
+            # 补全重试失败不该丢掉已经拿到的首版草稿。
+            if attempt == 0:
+                raise
+            break
+        call_log.append({"stage": "moderate" if attempt == 0 else "moderate_fill", "role": "Moderator",
+                         "model": llm_cfg.model, "ms": int((_time.time() - t0) * 1000)})
+        if isinstance(data, dict) and isinstance(data.get("spec"), dict):
+            data = data["spec"]
+        if not isinstance(data, dict):
+            if attempt == 0:
+                raise LLMError("模型返回的不是规格对象")
+            break
+        try:
+            parsed_fields = _parse_moderator(data)
+        except LLMError:
+            if attempt == 0:
+                raise
+            break
+        gaps = _template_gaps(parsed_fields)
+        parsed_fields["gaps"] = gaps
+        if best is None or len(gaps) < len(best["gaps"]):
+            best = parsed_fields
+        if not gaps:
+            break
+        # 一次补全重试：只要求补齐空白章节，其余内容按上一次结果保持完整。
+        feedback = (
+            "上一次输出的需求规格里，以下章节没有给出实质内容：" + "、".join(gaps)
+            + "。请补齐这些章节后重新输出完整 JSON：每一章都要有具体内容；"
+              "按工程基线默认定下的口径标注「默认约定，待确认」并写进 questions；"
+              "确实不涉及的章节写明「本期不涉及：理由」。"
+        )
+    if best is None:
+        raise LLMError("模型没有返回可用的规格草稿")
+    fields = best
+    product = fields["product"]
+    goal = fields["goal"]
+    modules = fields["modules"]
+    total = fields["total"]
+    non_functional = fields["non_functional"]
+    constraints = fields["constraints"]
+    acceptance = fields["acceptance"]
+    questions = fields["questions"]
+    users = fields["users"]
+    platforms = fields["platforms"]
 
     if not acceptance:
         acceptance = ["按模块逐条走查，每条 P0 需求都能在界面上被验证", "换一个完全不相关领域的产品规格，本流程仍可直接运行"]
@@ -459,16 +568,25 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
         questions = ["请检查模块划分是否覆盖了你想做的事情；没有的请补，多余的请删。"]
 
     # 讨论记录来自真实的多角色独立调用，而不是主持人一次扮演；direction 一并带给前端
-    proposals = _proposals(data.get("proposals"))
-    evaluations = _evaluations(data.get("evaluations"), {p["name"] for p in proposals}, role_names)
-    open_questions = _strings(data.get("open_questions"), 4, 200)
+    proposals = fields["proposals"]
+    evaluations = _evaluations(fields["raw"].get("evaluations"), {p["name"] for p in proposals}, role_names)
+    open_questions = fields["open_questions"]
 
-    markdown = _to_markdown(product, goal, modules, non_functional, constraints, acceptance)
+    notes = {"other": "本期不涉及：讨论未提出其他补充需求。"} if not fields["other"] else None
+    markdown = _to_markdown(
+        product, goal, modules, non_functional, constraints, acceptance,
+        purpose=fields["purpose"], scope=fields["scope"], terms=fields["terms"],
+        users=users, scenarios=fields["scenarios"], assumptions=fields["assumptions"],
+        interface=fields["interface"], data=fields["data"], other=fields["other"],
+        questions=questions, section_notes=notes,
+    )
     # 生成端与解析端对账：下游按 markdown 重新切需求，条数和优先级必须对得上
     audit = verify_roundtrip(markdown, len(modules), total)
     warning = ""
     if audit["gaps"]:
         warning = "草稿自检未完全对齐：" + "；".join(audit["gaps"])
+    if fields["gaps"]:
+        warning = (warning + "；" if warning else "") + "模型补全后仍有空白章节：" + "、".join(fields["gaps"])
     return {
         "ok": True,
         "mode": "模型生成（多体讨论）",
@@ -1244,18 +1362,21 @@ def apply_choice_selections(
 
     markdown = base_markdown.strip() or _to_markdown(_guess_product(idea), idea, [], [], [], [])
     if users:
-        markdown = _append_to_section(markdown, ("任务目标", "项目目标"), f"目标用户：{users}")
+        markdown = _append_to_section(markdown, ("产品目标", "任务目标", "项目目标"), f"目标用户：{users}")
     constraints = ([f"首期平台：{platform}"] if platform and platform != "暂不确定" else [])
     constraints.extend(f"范围选择：{item}" for item in scope if item != "暂不确定")
     for constraint in constraints:
-        markdown = _append_to_section(markdown, "约束", f"- {constraint}")
+        markdown = _append_to_section(markdown, ("约束", "其他需求"), f"- {constraint}")
     if features:
-        markdown = re.sub(r"### 待补充功能\s*\n\s*（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）\s*", "", markdown)
+        # 去掉模板/旧草稿里的「待补充功能」占位块，再把勾选的功能作为新模块追加到功能需求章
+        markdown = re.sub(
+            r"### (?:\d+\.\d+\s+)?待补充功能\s*\n\s*(?:（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）|（暂未填写功能需求）)\s*",
+            "", markdown)
         # 勾选的选项就是用户的原话：这句话是他亲手选的，逐字可核。
         module = "\n### 用户选择的第一版功能\n" + "\n".join(
             f"- [P1] {feature}｜原话：{feature}" for feature in features
         )
-        markdown = _append_to_section(markdown, "功能模块", module)
+        markdown = _append_to_section(markdown, ("功能需求", "功能模块"), module)
     return markdown.strip() + "\n"
 
 
@@ -1272,23 +1393,37 @@ def _selected_list(value: Any, options: set) -> List[str]:
 def _append_to_section(markdown: str, title, content: str) -> str:
     """往指定章节末尾追加内容；章节不存在就在文末新建。
 
-    title 允许传候选列表：章节名改过一个字（「项目目标」→「任务目标」），
+    title 允许传候选列表：章节名改过一个字（「项目目标」→「任务目标」→「产品目标」），
     只认新名字会让老存档的规格被追加出第二个目标章节——同一份文档两个目标，
-    比没有目标更难解释。
+    比没有目标更难解释。编号标题（「### 2.1 产品目标」「### 7.1 约束」）也认：
+    按标题核心名匹配，追加位置在下一个同级或更浅标题之前。
     """
+    import doc_templates
+
     titles = (title,) if isinstance(title, str) else tuple(title)
     lines = markdown.splitlines()
-    start = -1
+    start, level = -1, 0
+    # 候选标题按优先级找：("约束", "其他需求") 里「7.1 约束」优先于「7 其他需求」，
+    # 否则答复会被追加到整个「其他需求」章末尾（落进 7.2 其他），解析成 other 而不是约束。
     for name in titles:
-        try:
-            start = lines.index("## " + name)
+        for i, line in enumerate(lines):
+            m = re.match(r"^(#{2,6})\s+(.+?)\s*$", line)
+            if not m:
+                continue
+            if doc_templates.strip_numbering(m.group(2)) == name:
+                start, level = i, len(m.group(1))
+                break
+        if start >= 0:
             break
-        except ValueError:
-            continue
     if start < 0:
         lines.extend(["", "## " + titles[0]])
-        start = len(lines) - 1
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        start, level = len(lines) - 1, 2
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        m = re.match(r"^(#{1,6})\s+", lines[i])
+        if m and len(m.group(1)) <= level:
+            end = i
+            break
     lines[end:end] = [content]
     return "\n".join(lines)
 
@@ -1303,13 +1438,44 @@ def append_user_answer(markdown: str, index: str, title: str, answer: str) -> st
     """
     base = markdown.strip() or _to_markdown("待命名产品", "", [], [], [], [])
     line = f"- 用户答复（{index} {title}）：{answer}"
-    return _append_to_section(base, ("约束",), line).strip() + "\n"
+    return _append_to_section(base, ("约束", "其他需求"), line).strip() + "\n"
 
 
 def _fallback(idea: str, details: str) -> Dict[str, Any]:
     # Offline mode preserves only what the user actually wrote; it does not invent features.
+    # 用户按「目标：/功能：/验收：」这类带前缀的行写过的东西要落进模板对应章节，
+    # 否则离线草稿只剩「待补充功能」，解析出 0 条需求，连确定性审查都过不去。
     goal = idea if not details else f"{idea}\n用户补充：{details}"
-    return {"product": _guess_product(idea), "goal": goal, "modules": [], "questions": []}
+    fields = dict(re.findall(
+        r"(目标用户|目的|目标|范围|术语|用户|场景|假设|功能|非功能|接口|数据|约束|其他|验收|问题)"
+        r"[:：][ \t]*([^\n]+)", goal))
+
+    def parts(key: str) -> List[str]:
+        return [part.strip() for part in re.split("[；;]", fields.get(key, "")) if part.strip()]
+
+    features = parts("功能")
+    modules: List[Dict[str, Any]] = []
+    if features:
+        modules = [{"name": "首版功能", "requirements": [
+            {"text": text, "priority": "P1", "quote": ""} for text in features]}]
+    return {
+        "product": _guess_product(idea),
+        "goal": fields.get("目标", "").strip() or goal,
+        "modules": modules,
+        "non_functional": parts("非功能"),
+        "constraints": parts("约束"),
+        "acceptance": parts("验收"),
+        "questions": parts("问题"),
+        "purpose": fields.get("目的", "").strip(),
+        "scope": fields.get("范围", "").strip(),
+        "terms": parts("术语"),
+        "users": parts("目标用户") or parts("用户"),
+        "scenarios": parts("场景"),
+        "assumptions": parts("假设"),
+        "interface": parts("接口"),
+        "data": parts("数据"),
+        "other": parts("其他"),
+    }
 
 
 def _guess_product(idea: str) -> str:
@@ -1387,23 +1553,131 @@ def _req_line(req: Dict[str, Any]) -> str:
 
     原话不是装饰：追溯门禁会拿它去用户原话里逐字核对，核不上就判定引文造假。
     所以这里只负责如实写出模型给的那句话，不做任何补写。
+    「｜原话：」是解析器的出处标注语法，正文里不能混进去。
     """
-    line = f"- [{req.get('priority') or 'P1'}] {_oneline(req['text'], 300)}"
+    rid = str(req.get("req_id") or "").strip()
+    prefix = f"{rid} " if rid else ""
+    line = f"- [{req.get('priority') or 'P1'}] {prefix}{_oneline(req['text'], 300)}"
     quote = str(req.get("quote") or "").strip()
     if quote:
         line += f"｜原话：{_oneline(quote, 200)}"
     return line
 
 
-def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str], constraints: List[str], acceptance: List[str]) -> str:
-    lines = [f"# 产品：{_oneline(product, 60)}", "", "## 任务目标", _oneline(goal, 1000) or "（请补充项目目标）", "", "## 功能模块"]
+def _to_markdown(product: str, goal: str, modules: List[Dict[str, Any]], non_functional: List[str],
+                 constraints: List[str], acceptance: List[str],
+                 purpose: str = "", scope: str = "", terms: Optional[List[str]] = None,
+                 users: Optional[List[str]] = None, scenarios: Optional[List[str]] = None,
+                 assumptions: Optional[List[str]] = None,
+                 interface: Optional[List[str]] = None, data: Optional[List[str]] = None,
+                 other: Optional[List[str]] = None, questions: Optional[List[str]] = None,
+                 section_notes: Optional[Dict[str, str]] = None) -> str:
+    """按《需求规格说明书》模板（doc_templates.REQ_CHAPTERS）输出草稿。
+
+    9 章逐章落位：引言/总体描述/功能/非功能/接口/数据/其他/验收/附录。
+    调用方给了实质内容就按章渲染；确实没给（例如只有功能需求的最简调用）才写占位语，
+    占位语在解析时会被跳过，不会变成假需求。范围声明类说明（section_notes）以
+    「本期不涉及：…」写在对应章节里，不算需求条目。
+    """
+    seq = 0
+
+    def next_id() -> str:
+        nonlocal seq
+        seq += 1
+        return f"R-{seq:03d}"
+
+    notes = section_notes or {}
+    cited: List[tuple] = []
+
+    def note(key: str) -> str:
+        return _oneline(notes.get(key), 300)
+
+    def bullet_block(items, limit: int = 300) -> str:
+        values = [_oneline(item, limit) for item in (items or []) if str(item or "").strip()]
+        if not values:
+            return "（待补充）"
+        return "\n".join(f"- {value}" for value in values)
+
+    def req_block(title: str, kind: str, items, priority: str = "P1") -> None:
+        lines.extend(["", title, ""])
+        values = [_oneline(item, 300) for item in (items or []) if str(item or "").strip()]
+        if values:
+            for value in values:
+                rid = next_id()
+                cited.append((rid, ""))
+                lines.append(_req_line({"req_id": rid, "priority": priority, "text": value, "kind": kind}))
+        elif note(kind):
+            lines.append(f"- {note(kind)}")
+        else:
+            lines.append("（待补充）")
+
+    lines = [f"# 需求规格说明书 · {_oneline(product, 60)}", ""]
+    lines += ["## 1 引言", "",
+              "### 1.1 目的", _oneline(purpose, 600) or "（待补充）", "",
+              "### 1.2 范围", _oneline(scope, 800) or "（待补充）", "",
+              "### 1.3 术语与缩写", bullet_block(terms), ""]
+
+    user_lines: List[str] = []
+    user_names = [_oneline(u, 60) for u in (users or []) if str(u or "").strip()]
+    if user_names:
+        user_lines.append("目标用户：" + "、".join(user_names))
+    scene_values = [_oneline(s, 200) for s in (scenarios or []) if str(s or "").strip()]
+    if scene_values:
+        user_lines.append("典型场景：")
+        user_lines.extend(f"- {scene}" for scene in scene_values)
+    lines += ["## 2 总体描述", "",
+              "### 2.1 产品目标", _oneline(goal, 1000) or "（请补充项目目标）", "",
+              "### 2.2 目标用户与场景", "\n".join(user_lines) or "（待补充）", "",
+              "### 2.3 假设与依赖", bullet_block(assumptions), "",
+              "## 3 功能需求"]
+
     if modules:
-        for module in modules:
-            lines.extend(["", f"### {_oneline(module['name'], 80)}"])
-            lines.extend(_req_line(r) for r in module["requirements"])
+        for index, module in enumerate(modules, start=1):
+            lines.extend(["", f"### 3.{index} {_oneline(module['name'], 80)}"])
+            for req in module["requirements"]:
+                rid = req.get("req_id") or next_id()
+                cited.append((rid, str(req.get("quote") or "").strip()))
+                lines.append(_req_line({**req, "req_id": rid}))
     else:
-        lines.extend(["", "### 待补充功能", "", "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
-    for title, items in (("非功能要求", non_functional), ("约束", constraints), ("验收条件", acceptance)):
-        lines.extend(["", f"## {title}"])
-        lines.extend(f"- {_oneline(item, 200)}" for item in items)
+        lines.extend(["", "### 3.1 待补充功能", "",
+                      "（请在这里填写模块名称和明确的功能需求；当前草稿不会替你编造功能）"])
+
+    req_block("## 4 非功能需求", "non_functional", non_functional)
+    req_block("## 5 接口需求", "interface", interface)
+    req_block("## 6 数据需求", "data", data)
+
+    lines.extend(["", "## 7 其他需求", "", "### 7.1 约束", ""])
+    constraint_values = [_oneline(c, 200) for c in (constraints or []) if str(c or "").strip()]
+    if constraint_values:
+        lines.extend(f"- {value}" for value in constraint_values)
+    elif note("constraints"):
+        lines.append(f"- {note('constraints')}")
+    else:
+        lines.append("（待补充）")
+    lines.extend(["", "### 7.2 其他", ""])
+    other_values = [_oneline(o, 300) for o in (other or []) if str(o or "").strip()]
+    if other_values:
+        for value in other_values:
+            rid = next_id()
+            cited.append((rid, ""))
+            lines.append(_req_line({"req_id": rid, "priority": "P2", "text": value, "kind": "other"}))
+    elif note("other"):
+        lines.append(f"- {note('other')}")
+    else:
+        lines.append("（待补充）")
+
+    lines.extend(["", "## 8 验收标准", ""])
+    acceptance_values = [_oneline(a, 200) for a in (acceptance or []) if str(a or "").strip()]
+    lines.extend(f"- {value}" for value in acceptance_values)
+    if not acceptance_values:
+        lines.append("（待补充）")
+
+    lines.extend(["", "## 9 附录", "", "### 9.1 待确认问题", ""])
+    question_values = [_oneline(q, 300) for q in (questions or []) if str(q or "").strip()]
+    lines.extend(f"- {q}" for q in question_values)
+    if not question_values:
+        lines.append("没有待确认项。")
+    lines.extend(["", "### 9.2 需求来源与原话", ""])
+    for rid, quote in cited:
+        lines.append(f"- {rid}：{quote if quote else '（无原话）'}")
     return "\n".join(lines).strip() + "\n"

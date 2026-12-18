@@ -24,14 +24,38 @@ SECTION_KEYS = {
     "non_functional": ("非功能要求", "非功能需求", "非功能", "性能与安全", "质量要求", "non-functional"),
     "constraints": ("约束", "技术约束", "限制", "constraints"),
     "acceptance": ("验收条件", "验收标准", "acceptance"),
-    # 「任务目标」是现在的叫法，「项目目标」是历史规格里的章节名：两个都得认，
-    # 否则改个称呼，老存档的目标章节就整块读不出来（目标缺失 → 优先级没有依据）。
-    "goal": ("任务目标", "项目目标", "目标", "背景", "goal", "背景与目标"),
+    # 「任务目标」是旧叫法，「项目目标」是更早的叫法，「产品目标」来自需求规格说明书模板：
+    # 三个都得认，否则改个称呼，老存档或新模板的目标章节就整块读不出来（目标缺失 → 优先级没有依据）。
+    "goal": ("任务目标", "项目目标", "产品目标", "目标", "背景", "goal", "背景与目标"),
     "modules": ("功能模块", "功能需求", "模块", "功能", "需求", "modules", "features"),
+    # 需求规格说明书模板（用户给定的目录）里与功能需求并列的几章：
+    # 都必须排在 modules 之前判定，否则「接口需求 / 数据需求 / 其他需求」里的「需求」二字会被当成功能需求。
+    "interface": ("接口需求", "接口要求", "外部接口需求"),
+    "data": ("数据需求", "数据要求"),
+    "other": ("其他需求", "其它需求", "其他", "其它"),
+    # 模板里不产生需求的说明性章节：内容原样收进 doc_sections，供重渲染时保留。
+    "purpose": ("目的", "编写目的", "文档目的"),
+    "scope": ("范围", "项目范围", "产品范围", "适用范围"),
+    "terms": ("术语与缩写", "术语表", "术语", "名词解释", "缩略语"),
+    "users": ("目标用户与场景", "目标用户", "用户与场景", "用户场景", "用户角色"),
+    "assumptions": ("假设与依赖", "假设", "前提假设", "依赖"),
+    "intro": ("引言", "前言", "概述"),
+    "overall": ("总体描述", "总体概述"),
+    "appendix": ("附录", "附件"),
 }
 
 # 「非功能要求」里含「功能」二字，必须先于 modules 判定，否则会被当成模块标题
-SECTION_ORDER = ("non_functional", "constraints", "acceptance", "goal", "modules")
+SECTION_ORDER = (
+    "non_functional", "interface", "data", "other", "constraints", "acceptance",
+    "users", "assumptions", "purpose", "scope", "terms", "intro", "overall",
+    "goal", "modules", "appendix",
+)
+
+# 模板里只记录原文、不产出需求的章节（键与 SECTION_KEYS 对齐）
+PROSE_SECTIONS = ("intro", "overall", "purpose", "scope", "terms", "users", "assumptions", "appendix")
+
+# 模板章节标题的编号前缀：「1 引言」「3.1 模块A」「7.1 约束」
+_HEADING_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)*[\.、．]?\s+")
 
 # 文档里「变更记录 / 修订历史」这类章节虽是二级标题，但不是需求来源
 SECTION_EXCLUDE = (
@@ -48,7 +72,10 @@ SECTION_EXCLUDE = (
 PRIORITY_RE = re.compile(r"^\s*[\[（(]\s*(P[0-2])\s*[\]）)]\s*|^\s*(P[0-2])\s*[:：]\s*")
 # 需求行尾的出处标注：`- [P0] 手机号登录｜原话：能用手机号登录就行`。
 # 用全角竖线而不是半角 `|`，否则会和表格分隔符打架。
-QUOTE_RE = re.compile(r"\s*[｜|]\s*原话\s*[:：]\s*(.+?)\s*$")
+QUOTE_RE = re.compile(r"\s*[｜|]{1}\s*原话\s*[:：]\s*(.+?)\s*$")
+# 需求行首显式编号：`- [P1] R-003 支持导出 PDF`。人工编辑过的规格会带上原编号，
+# 这样删掉中间一条需求不会把后面的编号整体前移，任务里的需求引用不会跟着错位。
+REQ_ID_RE = re.compile(r"^(R-\d{3,})\s+(.+)$")
 BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)、])\s+(.*)$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 # 不用 # 的中文章节标题：「一、项目目标」「二．功能模块」
@@ -62,14 +89,30 @@ TABLE_PRIORITY_KEYS = ("优先", "priority", "级别")
 VAGUE_RE = re.compile(
     r"(等等|等$|之类|等相关|TBD|tbd|TODO|todo|待定|待确认|待补充|视情况|后续再议|另行说明)"
 )
+# 模板占位语（「（待补充）」「（请在这里填写…）」）：不是需求，解析时直接跳过，
+# 否则模板留白会被解析成一条名为「（待补充）」的假需求。
+PLACEHOLDER_LINE_RE = re.compile(
+    r"^[（(]\s*(待补充|待填写|未填写|请补充|请填写|待补|暂无|暂未填写|请在这里填写)"
+)
+# 范围声明（「本期不涉及：…」「本期无外部接口需求…」）：说明这一章为什么空着，
+# 不是一条要开发的需求。保留在章节正文里让模板完整性检查算它「有内容」，
+# 但不进入需求列表——否则会凭空多出一条没有任务能承接的假需求。
+NONE_SCOPE_LINE_RE = re.compile(
+    r"^(?:本期|本版本|本版|首版|第一版|当前版本)\s*(?:不涉及|无|暂不涉及|暂不|不含)"
+)
 # 标题里像「产品：xxx」的写法
 PRODUCT_TITLE_RE = re.compile(r"^(?:产品|项目|系统)\s*[:：]\s*(.+)$")
 # 一级标题末尾常见的文档后缀，取产品名时去掉
 PRODUCT_SUFFIX_RE = re.compile(r"\s*(?:设计)?\s*(?:规格说明书|规格|需求文档|设计说明|说明书|PRD|prd)\s*$")
 
 
+def _title_core(title: str) -> str:
+    """去掉模板章节编号：「3.1 模块A」→「模块A」，「1 引言」→「引言」。"""
+    return _HEADING_NUMBER_RE.sub("", str(title or "").strip()).strip()
+
+
 def _section_of(title: str, exact: bool = False) -> str:
-    t = title.strip().lower()
+    t = _title_core(title).lower()
     # 「需求变更记录」含「需求」二字，会命中 modules，必须先在排除表里拦掉
     if any(w in t for w in SECTION_EXCLUDE):
         return ""
@@ -102,8 +145,11 @@ def _product_from_title(title: str) -> str:
     t = _clean(title)
     m = PRODUCT_TITLE_RE.match(t)
     name = m.group(1).strip() if m else t
-    # 「需求规格 · 校园二手教材」这种写法：前缀是文档类型，产品名在分隔符后面
-    prefix = re.match(r"^(?:需求|设计)?\s*(?:规格|说明书|文档|PRD)\s*[·:：\-—]\s*(.+)$", name, re.I)
+    # 「需求规格说明书 · 校园二手教材」「需求规格 · 校园二手教材」这种写法：
+    # 前缀是文档类型，产品名在分隔符后面
+    prefix = re.match(
+        r"^(?:需求规格说明书|产品设计规格书|需求|设计)?\s*(?:规格说明书|规格|说明书|文档|PRD)\s*[·:：\-—]\s*(.+)$",
+        name, re.I)
     if prefix:
         name = prefix.group(1).strip()
     name = PRODUCT_SUFFIX_RE.sub("", name).strip()
@@ -252,6 +298,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
     modules: List[Module] = []
     reqs: List[Requirement] = []
     unknown_sections: List[str] = []
+    doc_parts: Dict[str, List[str]] = {}
 
     section = ""
     section_level = 0  # 当前章节标题级别：用来判断未知标题是"新章节"还是"子标题"
@@ -277,7 +324,15 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         if not body_clean:
             return
         req_seq += 1
-        rid = f"R-{req_seq:03d}"
+        explicit = REQ_ID_RE.match(body_clean)
+        if explicit:
+            rid = explicit.group(1)
+            body_clean = _clean(explicit.group(2))
+            if not body_clean:
+                return
+            req_seq = max(req_seq, int(rid[2:]))
+        else:
+            rid = f"R-{req_seq:03d}"
         reqs.append(
             Requirement(
                 req_id=rid,
@@ -297,6 +352,11 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
     for idx, raw_line in enumerate(lines, start=1):
         line = raw_line.rstrip()
         if not line.strip():
+            continue
+        # 模板占位语不是需求：「（待补充）」「（暂未填写功能需求）」这类留白行直接跳过，
+        # 否则空白章节会被解析出一条假需求，或者把「（待补充）」塞进任务描述。
+        probe = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", line).strip()
+        if PLACEHOLDER_LINE_RE.match(probe) or NONE_SCOPE_LINE_RE.match(probe):
             continue
 
         # 表格：表头与 | --- | 分隔行都不入需求，数据行按列取值后当成普通需求文本
@@ -345,18 +405,23 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                     modules_level = level
                     current_module = "通用"
                 continue
+            # 说明性章节（引言 / 总体描述 / 附录 …）下的子标题仍属于该章：
+            # 「### 9.2 需求来源与原话」含「需求」二字，如果走模糊匹配会被改判成功能需求，
+            # 附录里的原话清单就会变成一堆假需求。
+            if section in PROSE_SECTIONS and level > section_level:
+                continue
             # 「功能模块」下更深一级的标题 = 一个模块。这条必须排在模糊章节匹配之前：
             # 模块叫「信用约束」「验收看板」都很常见，不能因为名字里带章节词就被当成章节。
             if section == "modules" and level > modules_level:
-                current_module = title
-                add_module(title)
+                current_module = _title_core(title)
+                add_module(current_module)
                 continue
             # 容错：没写「## 功能模块」时，三级及更深的标题按模块识别
             if not section and level >= 3:
                 section, section_level = "modules", level - 1
                 modules_level = level - 1
-                current_module = title
-                add_module(title)
+                current_module = _title_core(title)
+                add_module(current_module)
                 continue
             if sec:
                 section, section_level = sec, level
@@ -422,6 +487,20 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
             for piece in _split_inline(_clean(target)) or [_clean(target)]:
                 if piece:
                     acceptance.append(piece)
+        elif section in ("interface", "data", "other"):
+            # 需求规格说明书模板里的三章：一行一条需求，与功能需求一样带编号/优先级/原话
+            module_name, label = {"interface": ("接口", "接口需求"), "data": ("数据", "数据需求"),
+                                  "other": ("其他", "其他需求")}[section]
+            if body is not None:
+                add_req(body, module_name, section, label, idx)
+            else:
+                for piece in _split_inline(line):
+                    add_req(piece, module_name, section, label, idx)
+        elif section in PROSE_SECTIONS:
+            # 说明性章节：原文原样收着，供人工编辑后重渲染保留（不产出需求）。
+            # 附录由渲染端按待确认问题/原话自动生成，不入 doc_sections，避免重渲染重复。
+            if section != "appendix" and line.strip():
+                doc_parts.setdefault(section, []).append(line.strip())
 
     if not modules and reqs:
         add_module("通用")
@@ -434,6 +513,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         constraints=constraints,
         acceptance=acceptance,
         source_format="markdown",
+        doc_sections={k: "\n".join(v).strip() for k, v in doc_parts.items() if any(x.strip() for x in v)},
     )
     return spec, {"unknown_sections": unknown_sections}
 
@@ -546,13 +626,13 @@ def _build_questions(spec: DesignSpec, notes: Optional[Dict[str, Any]] = None) -
     if not spec.goal:
         add("任务目标", "规格里没有写任务目标，任务分解缺少优先级依据，请补充一句话目标。", "blocking")
     if not spec.requirements:
-        add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 功能模块 / ### 模块名 / - 需求」结构。", "blocking")
+        add("功能模块", "未识别到任何功能需求条目，请按模板补充「## 3 功能需求 / ### 3.1 模块名 / - 需求」结构。", "blocking")
     unknown = [s for s in ((notes or {}).get("unknown_sections") or []) if s]
     if unknown:
         add(
             "章节结构",
             "以下章节不在模板章节内，内容未纳入解析：" + "、".join(unknown)
-            + "。若其中含需求，请改挂到「任务目标 / 功能模块 / 非功能要求 / 约束 / 验收条件」下。",
+            + "。若其中含需求，请改挂到「功能需求 / 非功能需求 / 接口需求 / 数据需求 / 其他需求 / 验收标准」下。",
         )
     for m in spec.modules:
         if not m.requirement_ids:
