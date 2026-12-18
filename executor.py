@@ -58,8 +58,8 @@ def _slug(text: str, max_len: int = 24) -> str:
 # ---------------------------------------------------------------- 路径安全
 
 def _safe_relpath(p: str) -> Optional[str]:
-    """校验模型给出的相对路径：仅允许字母数字/汉字/点/连字符/下划线/斜杠，
-    禁止绝对路径与 ..，最多 4 层。非法返回 None。"""
+    """校验模型给出的相对路径：仅允许常见文件名字符，禁止绝对路径与 ..，
+    最多 12 层（前端工程常见 5–7 层目录）。非法返回 None。"""
     if not p or not isinstance(p, str):
         return None
     if p.startswith(("/", "\\")):
@@ -68,10 +68,10 @@ def _safe_relpath(p: str) -> Optional[str]:
     if re.match(r"^[A-Za-z]:", p) or p.startswith("..") or "/../" in p:
         return None
     parts = [x for x in p.split("/") if x not in ("", ".")]
-    if not parts or len(parts) > 4 or any(x == ".." for x in parts):
+    if not parts or len(parts) > 12 or any(x == ".." for x in parts):
         return None
     for x in parts:
-        if not re.fullmatch(r"[\w\u4e00-\u9fff.\-]+", x, flags=re.UNICODE):
+        if not re.fullmatch(r"[\w\u4e00-\u9fff.\-@+~()\[\]]+", x, flags=re.UNICODE):
             return None
     return "/".join(parts)
 

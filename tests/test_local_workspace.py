@@ -43,6 +43,17 @@ class WithinTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             local_workspace.file_path(Path("/a/b"), "x/../../etc/passwd")
 
+    def test_file_path_allows_public_dotfiles(self):
+        root = Path("/a/b")
+        self.assertEqual(local_workspace.file_path(root, ".env.example"), root / ".env.example")
+        self.assertEqual(local_workspace.file_path(root, "deploy/.gitignore"), root / "deploy" / ".gitignore")
+
+    def test_file_path_still_rejects_private_or_hidden_paths(self):
+        root = Path("/a/b")
+        for name in (".env", ".git/config", ".ssh/id_rsa", "deploy/.env.local", "x/.hidden/y.txt"):
+            with self.assertRaises(ValueError, msg=name):
+                local_workspace.file_path(root, name)
+
 
 if __name__ == "__main__":
     unittest.main()

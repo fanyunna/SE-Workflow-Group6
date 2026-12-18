@@ -32,6 +32,10 @@ AFTER = BEFORE.replace("登录用户可以认领", "只有审核通过的救助�
 
 
 class ConversationRevisionTest(unittest.TestCase):
+    def test_declarative_document_scope_request(self):
+        self.assertTrue(workflow_revision.is_document_scope_change("第一版支持 Word、PPT 和 PDF"))
+        self.assertFalse(workflow_revision.is_document_scope_change("第一版是否支持 Word、PPT 和 PDF？"))
+
     def test_compact_first_release_format_request_adds_word(self):
         before = "- 第一版仅支持文本型PDF/PPT，不做OCR与扫描件解析。"
         after = workflow_revision.document_format_edit(before, "第一版本可以支持wordpptpdf等")

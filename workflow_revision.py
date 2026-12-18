@@ -7,6 +7,13 @@ from spec_parser import parse_spec
 
 LABELS = {"requirements": "需求规格", "design": "设计规格", "tasks": "开发任务", "tests": "测试用例"}
 
+def is_document_scope_change(message):
+    """Recognize declarative first-release document support requests."""
+    return bool(re.search(r"第[一1]版|首版|一期", message)
+                and re.search(r"支持|接收|接受", message)
+                and re.search(r"word|docx?|pptx?|pdf", message, re.I)
+                and not re.search(r"[？?]|是否|能否|可以吗|吗[。！!]?$", message))
+
 def document_format_edit(spec, message):
     """Expand an explicit first-release document format list in place."""
     if not re.fullmatch(

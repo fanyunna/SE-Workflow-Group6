@@ -121,7 +121,8 @@ class AnswerTest(unittest.TestCase):
 
 class FrontendContractTest(unittest.TestCase):
     def test_right_rail_is_flow_assistant(self):
-        self.assertIn('<summary>流程助手', HTML)
+        self.assertIn('id="catRevisionPanel"', HTML)
+        self.assertIn('流程助手', HTML)
         self.assertIn('id="catRevisionAuto"', HTML)
         self.assertIn("确认后自动重排任务、刷新待办", HTML)
         self.assertIn("把 R-003 改成只支持微信支付", HTML)
@@ -133,6 +134,16 @@ class FrontendContractTest(unittest.TestCase):
         for needle in ('/api/spec/parse', "state.spec = parsed.spec", "await rePlan()",
                        "loadAttention()", "已自动重排任务并刷新待办"):
             self.assertIn(needle, block, needle)
+
+    def test_draft_is_marked_pending_and_left_views_refresh_after_confirm(self):
+        self.assertIn("草案 · 尚未生效", HTML)
+        self.assertIn("左侧规格还没有变化", HTML)
+        start = HTML.index('$("#catRevisionConfirm").onclick')
+        end = HTML.index("function showConversationTestCases", start)
+        block = HTML[start:end]
+        self.assertIn("refreshRequirementSessionViews(updated)", block)
+        self.assertIn("已把修改写入需求规格", block)
+        self.assertIn('detail.dataset.sessionId = selected', HTML)
 
     def test_parse_endpoint_is_registered(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")

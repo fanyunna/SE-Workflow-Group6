@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import threading
 import time
 import traceback
@@ -574,6 +575,9 @@ class Handler(BaseHTTPRequestHandler):
                 project = _read_project((query.get("id") or [""])[0])
                 items = attention.pending(project["id"], Path(PROJECTS) / "_workflow")
                 return self._json({"ok": True, "count": len(items), "items": items})
+            if path == "/api/project/common-dirs":
+                # 新建任务时的一键填入目录，避免每次都从系统弹窗的桌面开始翻。
+                return self._json({"ok": True, "dirs": local_workspace.common_directories()})
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -838,7 +842,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not _DIRECTORY_PICKER_LOCK.acquire(blocking=False):
                     return self._json({"ok": False, "error": "文件夹选择器已打开"}, 409)
                 try:
-                    return self._json({"ok": True, "path": local_workspace.choose_directory()})
+                    initial = body.get("initial_dir") or body.get("initial") or ""
+                    return self._json({"ok": True, "path": local_workspace.choose_directory(initial)})
                 finally:
                     _DIRECTORY_PICKER_LOCK.release()
             if path == "/api/workflow-session":
@@ -1582,6 +1587,13 @@ def _session_view(session):
             state["pause_reason"] = state.get("pause_reason", "")
         elif state["status"] in {"execute", "review", "repair", "acceptance"}:
             state["can_pause"] = True
+        # 自愈类等待（输出被长度上限截断、工具调用耗尽）：系统自己能拆小/重试，
+        # 给前端一个「自动继续处理」入口，不用让人写处理意见。
+        if (state["status"] == "waiting" and not state.get("waiting_for_tests")
+                and state.get("issues")
+                and not state.get("repair_cap_reached")
+                and all(delivery_workflow._self_healing_issue(issue) for issue in state["issues"])):
+            state["can_auto_continue"] = True
         # 签收门（ADR-007 S5）：delivered 但未签收时，前端给"签收"按钮并提示写回被拦截
         if delivery_workflow.requires_signoff(session["state"]):
             state["can_signoff"] = True
@@ -1602,11 +1614,14 @@ def _session_view(session):
         state["evidence"] = metrics.flow_evidence_packet(session["state"], max_items=6)
         warnings = []
         rate = summary.get("criterion_with_exec_check_rate")
-        if rate is not None and rate < VERIFY_RATE_FLOOR:
+        reviewed = bool(state.get("history")) or state.get("status") in {"review", "acceptance", "delivered"}
+        if reviewed and rate is not None and rate < VERIFY_RATE_FLOOR:
             # 验证质量告警（ADR-007 S5 降级版）：验收只靠模型自述时，明确告诉用户结论不可全信
             warnings.append(f"可执行验收占比 {int(rate * 100)}%，低于 {int(VERIFY_RATE_FLOOR * 100)}%："
                             "多数验收只有文字结论，没有可复现命令支撑")
         state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
+        if state.get("status") == "waiting" or state.get("phase") in {"waiting", "clarification", "decision"}:
+            state["guidance"] = delivery_workflow.waiting_guidance(state)
     result = {"ok": True, **{key: value for key, value in session.items() if key not in {"baseline", "conversation_draft"}}, "state": state}
     draft = session.get("conversation_draft")
     if draft and draft.get("revision") == session["revision"]:
@@ -1656,6 +1671,20 @@ def revision_impact(state, impact):
     previous = state.get("conversation_impact") or {}
     return {kind: list({row["id"]: row for row in [*previous.get(kind, []), *impact[kind]]}.values())
             for kind in ("tasks", "tests")}
+
+
+def _word_revision_workspace(session):
+    workspace = Path(ROOT, "example5").resolve()
+    return workspace if session.get("workspace_path") and Path(session["workspace_path"]).resolve() == workspace else None
+
+
+def _word_revision_acceptance(workspace):
+    try:
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", str(Path(ROOT, "scripts", "word_acceptance.py")),
+                                 str(workspace)], cwd=workspace, capture_output=True, encoding="utf-8", timeout=25)
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {"ok": False, "error": str(error)[:500]}
 
 
 def _workflow_session(body):
@@ -1801,11 +1830,12 @@ def _workflow_session(body):
             pending_items = attention.pending(session.get("project_id"), Path(PROJECTS) / "_workflow") \
                 if session.get("project_id") else []
             base = pending["draft"] if following and pending.get("target") == "requirements" else state["draft"]
+            scope_change = revision.is_document_scope_change(answer)
             if revision.is_advice_question(answer):
                 if not client:
                     return {"action": "reply", "revision": session["revision"],
                             "reply": chat_offline.answer(answer, base, tasks, pending_items, design)[:6000]}
-            else:
+            elif not scope_change:
                 quick = chat_offline.try_answer(answer, base, tasks, pending_items, design)
                 if quick:
                     return {"action": "reply", "revision": session["revision"], "reply": quick[:6000]}
@@ -1831,11 +1861,11 @@ def _workflow_session(body):
                 except LLMError as exc:
                     if revision.is_advice_question(answer):
                         raise ValueError("模型未能回答：" + str(exc)) from exc
-            if isinstance(plan.get("question"), str) and plan["question"].strip():
+            if not scope_change and isinstance(plan.get("question"), str) and plan["question"].strip():
                 return {"action": "reply", "reply": plan["question"][:600], "revision": session["revision"]}
-            if plan.get("action") == "reply" and isinstance(plan.get("reply"), str) and plan["reply"].strip():
+            if not scope_change and plan.get("action") == "reply" and isinstance(plan.get("reply"), str) and plan["reply"].strip():
                 return {"action": "reply", "reply": plan["reply"][:6000], "revision": session["revision"]}
-            target = plan.get("target")
+            target = "requirements" if scope_change else plan.get("target")
             if not isinstance(target, str) or target not in revision.LABELS:
                 target = revision.target_for(answer, body.get("page"), pending.get("target") if following else None)
             locations = plan.get("locations")
@@ -1868,6 +1898,14 @@ def _workflow_session(body):
                 "tasks": "修改指定开发任务的说明，只返回完整任务说明。任务编号、依赖和验收条件由工作流管理。",
                 "tests": "编辑项目验收用例清单。每个用例写明名称、操作和预期结果，保留未涉及的用例。",
             }
+            if scope_change:
+                locations = list(dict.fromkeys([*locations, "上传与格式范围", "文本解析与拒绝条件",
+                                               "引用及原文回查", "验收标准与回归样本"]))
+                instructions["requirements"] += (
+                    "这是一条明确的文档支持范围变更。按语义定位条款并同步修改上传格式、文本解析及限制、"
+                    "引用定位与原文回查、验收标准及回归样本。保留现有安全限制和未涉及的要求。"
+                    "用户未指定 Word 的页码或段落策略时，保留现有的定位口径，不擅自决定。"
+                )
             draft = None
             if not client and target == "requirements":
                 draft = plan.get("draft") if isinstance(plan.get("draft"), str) else None
@@ -1961,6 +1999,41 @@ def _workflow_session(body):
                 session["updated_at"] = _now()
                 _write_json(str(path / "state.json"), session)
                 return {**_session_view(session), "edited_target": target}
+        if action == "confirm-word-linkage":
+            pending = state.get("word_linkage_preview") or {}
+            workspace = _word_revision_workspace(session)
+            if (session["kind"] != "requirements" or not workspace or not pending
+                    or pending["token"] != body.get("token") or pending["revision"] != session["revision"]):
+                raise ValueError("联动草案已过期，请重新确认需求变更")
+            if session.get("publish_error"):
+                raise ValueError("请先解决需求规格写回冲突")
+            with _WORKSPACE_LOCK:
+                project = _read_project(session["project_id"])
+                tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+                by_id = {task["task_id"]: task for task in tasks}
+                design = _read_design(sid) or {}
+                if design.get("markdown", "") != pending["design_before"] or any(
+                    item["id"] not in by_id or (by_id[item["id"]].get("description") or "") != item["before"]
+                    for item in pending["tasks"]
+                ):
+                    raise ValueError("设计或任务已改变，请重新生成联动草案")
+                audit = design_spec.review(state["draft"], pending["design_after"])
+                for item in pending["tasks"]:
+                    by_id[item["id"]]["description"] = item["after"]
+                _save_project(project)
+                design.update(requirements_id=sid, project_id=session["project_id"], markdown=pending["design_after"],
+                              requirements_digest=design_spec.digest(state["draft"]), audit=audit,
+                              stale=False, phase="review" if audit["ok"] else "draft", mode="revision", fallback="")
+                _save_design(sid, design)
+            state["word_linkage_cases"] = pending["cases"]
+            state.pop("word_linkage_preview", None)
+            session["revision"] += 1
+            session["updated_at"] = _now()
+            _write_json(str(path / "state.json"), session)
+            verification = _word_revision_acceptance(workspace)
+            state["word_revision_acceptance"] = {**verification, "revision": session["revision"], "test_ids": pending["test_ids"]}
+            _write_json(str(path / "state.json"), session)
+            return _session_view(session)
         if action == "edit-spec":
             # 需求规格（效果图）的人工修改：这里是「已生成的需求规格」的正门——
             # 用户发现写歪了、漏了、多了，直接改正文，而不是回到最前面重新生成。
@@ -2005,6 +2078,17 @@ def _workflow_session(body):
                 _save_design(sid, design)
             session["revision"] += 1
             session["updated_at"] = _now()
+            state.pop("word_linkage_preview", None)
+            if body.get("token") and not session.get("publish_error"):
+                if _word_revision_workspace(session):
+                    import word_revision_linkage
+                    project = _read_project(session["project_id"])
+                    tasks = ((project.get("workflow") or {}).get("result") or {}).get("tasks") or []
+                    preview = word_revision_linkage.preview(old_draft, state["draft"], design, tasks,
+                                                           state.get("word_linkage_cases") or {})
+                    if preview:
+                        state["word_linkage_preview"] = {**preview, "token": uuid.uuid4().hex,
+                                                         "revision": session["revision"]}
             _write_json(str(path / "state.json"), session)
             _emit_run(rec, "workflow.step", stage="requirements",
                       data={"phase": "edit-spec", "revision": session["revision"]})

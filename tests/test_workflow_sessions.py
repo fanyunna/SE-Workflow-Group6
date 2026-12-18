@@ -640,6 +640,90 @@ class DeliveryTest(unittest.TestCase):
             delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
         self.assertEqual(state["done"], ["T-01"])
 
+    def test_truncated_worker_output_auto_continues_with_small_write_hint(self):
+        # 输出被长度上限截断是"写得太长"，Worker 应自动带着提示续跑一次，不该把任务直接判失败。
+        state = delivery.start(SPEC, delivery_result())
+        prompts = []
+
+        def response(prompt, context):
+            if "执行 Agent" in prompt:
+                prompts.append(prompt)
+                if len(prompts) == 1:
+                    raise IncompleteModelOutput("模型输出达到长度上限，内容被截断")
+                if context["actions_used"] == 0:
+                    return {"action": "write", "path": "counter.py", "content": "count = 1\n"}
+                return {"action": "finish"}
+            raise AssertionError(prompt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
+        self.assertEqual(state["done"], ["T-01"])
+        self.assertIn("小步写入", prompts[1])
+        self.assertEqual(state["issues"], [])
+
+    def test_truncation_at_repair_limit_auto_continues_instead_of_waiting(self):
+        # 默认返工轮次用完后，截断类失败继续自动返工，不弹出"请补充处理意见"。
+        state = delivery.start(SPEC, delivery_result())
+        state.update(status="execute", cycle=3, batch=0)
+
+        def response(prompt, context):
+            raise IncompleteModelOutput("模型输出达到长度上限，内容被截断")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
+        self.assertEqual(state["status"], "repair")
+        self.assertEqual(state.get("question") or "", "")
+        self.assertEqual(state["repair_until"], 5)
+        self.assertEqual(state["issues"][0]["reason"], "output_truncated")
+
+    def test_non_self_healing_failure_still_asks_user_at_repair_limit(self):
+        state = delivery.start(SPEC, delivery_result())
+        state.update(status="execute", cycle=3, batch=0)
+
+        def response(prompt, context):
+            raise ValueError("普通执行错误")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
+        self.assertEqual(state["status"], "waiting")
+        self.assertIn("请补充处理意见", state["question"])
+
+    def test_truncated_task_is_auto_split_when_repair_planner_asks_question(self):
+        # 编排器只反问不给拆分时，被截断的任务走确定性兜底拆分（拆成骨架 + 收尾两步）。
+        state = delivery.start(SPEC, delivery_result())
+        state.update(status="repair", cycle=1,
+                     issues=[{**delivery._issue("模型输出达到长度上限，内容被截断", ["T-01"]),
+                              "reason": "output_truncated"}])
+        seen = {}
+
+        def response(prompt, context):
+            if "编排器 Agent" in prompt:
+                seen["required"] = context.get("required_split_task_ids")
+                return {"question": "不知道该怎么拆"}
+            raise AssertionError(prompt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
+        self.assertEqual(seen["required"], ["T-01"])
+        self.assertEqual(state["status"], "execute")
+        self.assertEqual(state["task_splits"][0]["tasks"]["T-01"], ["T-01-S1", "T-01"])
+
+    def test_empty_answer_auto_resumes_self_healing_waiting_session(self):
+        state = delivery.start(SPEC, delivery_result())
+        state.update(status="waiting", cycle=3, repair_until=3,
+                     question="当前修复未通过。请补充处理意见以继续。",
+                     issues=[{**delivery._issue("模型输出达到长度上限，内容被截断", ["T-01"]),
+                              "reason": "output_truncated"}])
+
+        def response(prompt, context):
+            raise AssertionError("waiting 恢复不应调用模型")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response), answer="")
+        self.assertEqual(state["status"], "repair")
+        self.assertEqual(state["user_decisions"][-1]["answer"], "自动继续处理：拆小任务并小步写入")
+        self.assertEqual(state["repair_until"], 5)
+
     def test_model_transport_timeout_is_typed(self):
         client = DeepSeekClient(LLMConfig(api_key="test-key"))
         for error in (TimeoutError("read timed out"), urllib.error.URLError(TimeoutError("connect timed out"))):
@@ -794,30 +878,34 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(state["done"], ["T-01"])
         self.assertEqual(set(state["checks"]), {"T-01-AC1", "SPEC-AC1"})
 
-    def test_acceptance_errors_pause_and_legacy_session_retries_same_batch(self):
-        for legacy in (False, True):
-            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
-                state = delivery.start(SPEC, delivery_result())
-                root = Path(tmp)
-                pipeline = Pipeline()
-                cfg = OrchestrateConfig()
-                if legacy:
-                    issues = [{**delivery._issue(message, ["T-01"]), "reason": "execution_error"}
-                              for message in ("验收检查无效", "引用未知的验收条件或缺少新增条件说明")]
-                    state.update(status="waiting", cycle=9, issues=issues)
-                else:
-                    invalid = Client(lambda *_: {"action": "criterion", "check": "unknown"})
-                    with patch.object(delivery, "TOOL_CALL_LIMIT", 2):
-                        delivery.advance(state, root, pipeline, cfg, invalid)
-                    self.assertEqual(state["issues"][0]["reason"], "invalid_acceptance_check")
-                    self.assertIn("checks[0].check", state["issues"][0]["message"])
-                    self.assertFalse((root / "counter.py").exists())
-                self.assertEqual(state["status"], "waiting")
-                self.assertTrue(app._session_view({"kind": "delivery", "state": state})["state"]["can_retry_acceptance"])
-                previous = (state["cycle"], state["batch"], state["plan"]["version"])
-                delivery.advance(state, root, pipeline, cfg, Client(lambda *_: self.fail("retry should only resume the batch")))
-                self.assertEqual(state["status"], "execute")
-                self.assertEqual((state["cycle"], state["batch"], state["plan"]["version"]), previous)
+    def test_acceptance_errors_auto_repair_while_legacy_session_retries_same_batch(self):
+        # 新会话：验收参数填错是模型自己能纠正的格式问题，自动进入返工重新提交，不再停下来问用户。
+        with tempfile.TemporaryDirectory() as tmp:
+            state = delivery.start(SPEC, delivery_result())
+            root = Path(tmp)
+            invalid = Client(lambda *_: {"action": "criterion", "check": "unknown"})
+            with patch.object(delivery, "TOOL_CALL_LIMIT", 2):
+                delivery.advance(state, root, Pipeline(), OrchestrateConfig(), invalid)
+            self.assertEqual(state["issues"][0]["reason"], "invalid_acceptance_check")
+            self.assertIn("checks[0].check", state["issues"][0]["message"])
+            self.assertEqual(state["status"], "repair")
+            self.assertFalse(app._session_view({"kind": "delivery", "state": state})["state"].get("can_retry_acceptance"))
+            self.assertFalse((root / "counter.py").exists())
+        # 旧会话：仍停在等待态时，重试入口保持可用。
+        with tempfile.TemporaryDirectory() as tmp:
+            state = delivery.start(SPEC, delivery_result())
+            root = Path(tmp)
+            pipeline = Pipeline()
+            cfg = OrchestrateConfig()
+            issues = [{**delivery._issue(message, ["T-01"]), "reason": "execution_error"}
+                      for message in ("验收检查无效", "引用未知的验收条件或缺少新增条件说明")]
+            state.update(status="waiting", cycle=9, issues=issues)
+            self.assertEqual(state["status"], "waiting")
+            self.assertTrue(app._session_view({"kind": "delivery", "state": state})["state"]["can_retry_acceptance"])
+            previous = (state["cycle"], state["batch"], state["plan"]["version"])
+            delivery.advance(state, root, pipeline, cfg, Client(lambda *_: self.fail("retry should only resume the batch")))
+            self.assertEqual(state["status"], "execute")
+            self.assertEqual((state["cycle"], state["batch"], state["plan"]["version"]), previous)
 
     def test_retry_acceptance_keeps_user_guidance_and_granted_paths(self):
         """「重试当前批次」不能把用户写的说明丢掉，否则界面给不给输入框都等于卡死。"""
@@ -1330,17 +1418,37 @@ class ReviewStabilityTest(unittest.TestCase):
 
 
 class WaitingInputHtmlTest(unittest.TestCase):
-    """前端契约：等待态必须给输入入口，尤其是 retryStage（can_retry_acceptance）时。"""
+    """前端契约：等待态输入区是独立的 .wf-ask 面板；系统能自愈的只给说明+按钮。"""
 
     HTML = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(encoding="utf-8")
 
-    def test_retry_acceptance_waiting_still_renders_answer_box(self):
-        self.assertIn("waiting && (!retryStage || s.can_retry_acceptance)", self.HTML)
+    def test_waiting_panel_is_dedicated_styled_block(self):
+        self.assertIn('class="wf-ask"', self.HTML)
+        self.assertIn(".wf-ask textarea{", self.HTML)
         self.assertIn("data-workflow-answer rows=\"3\"", self.HTML)
         self.assertIn("data-contract-grant", self.HTML)
+        self.assertIn("高级选项：只授权写入指定路径", self.HTML)
+
+    def test_auto_healing_states_hide_mandatory_textarea(self):
+        self.assertIn("const needsAnswer = waiting && !retryStage", self.HTML)
+        self.assertIn("补充说明（可选，不填也能继续）", self.HTML)
 
     def test_retry_button_label_stays_for_acceptance_stage(self):
         self.assertIn('s.can_retry_acceptance ? "重试当前批次"', self.HTML)
+
+    def test_self_healing_stage_offers_auto_continue(self):
+        self.assertIn("s.can_resume_acceptance_review || s.can_auto_continue", self.HTML)
+        self.assertIn('s.can_auto_continue ? "自动继续处理"', self.HTML)
+
+    def test_waiting_panel_renders_guidance_and_clickable_reply_drafts(self):
+        # 等待态不能只丢一句系统口吻的问题：要显示"卡在哪 / 你需要做什么 / 可直接点的回复草稿"。
+        self.assertIn("const guide = s.guidance && typeof s.guidance === \"object\" ? s.guidance : null;", self.HTML)
+        self.assertIn("wf-guide-detail", self.HTML)
+        self.assertIn("wf-guide-needs", self.HTML)
+        self.assertIn("data-wf-suggestion", self.HTML)
+        self.assertIn("wf-sugg-list", self.HTML)
+        self.assertIn("可以直接点一句填入输入框", self.HTML)
+        self.assertIn("box.value = suggestion.dataset.wfSuggestion", self.HTML)
 
 
 if __name__ == "__main__":

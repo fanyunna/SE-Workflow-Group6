@@ -91,6 +91,16 @@ class WorkerChecksTest(unittest.TestCase):
         self.assertEqual(checks[0]["method"], "unit_test")
         self.assertEqual(checks[0]["path"], TEST_PATH)
 
+    def test_tests_prefix_in_expected_is_normalized_automatically(self):
+        # 模型把 tests/ 目录前缀也写进模块名时自动归一化，不再打回整批提交等用户处理。
+        path = "tests/e2e/test_acceptance.py"
+        source = ("import unittest\nclass E2eAcceptanceTest(unittest.TestCase):\n"
+                  "    def test_upload(self):\n        self.assertTrue(True)\n")
+        action = {"id": "T-01-AC1", "path": path, "check": "unit_test",
+                  "expected": "tests.e2e.test_acceptance.E2eAcceptanceTest.test_upload"}
+        checks = delivery._worker_checks(self.state, self.task, Path("."), [action], {path: source})
+        self.assertEqual(checks[0]["expected"], "e2e.test_acceptance.E2eAcceptanceTest.test_upload")
+
     def test_colocated_check_rejects_unknown_method_but_lists_available_ids(self):
         files = {TEST_PATH: TEST_SOURCE}
         action = {"id": "T-01-AC1", "path": TEST_PATH, "check": "unit_test",
@@ -119,6 +129,30 @@ class WorkerChecksTest(unittest.TestCase):
         with self.assertRaises(delivery.InvalidAcceptanceCheck) as caught:
             delivery._worker_checks(self.state, self.task, Path("."), [action], files)
         self.assertIn("test_*.py", str(caught.exception))
+
+    def test_unknown_id_with_text_is_registered_as_supplementary_criterion(self):
+        # 模型给补充验收自拟 id（如 T-20-AC1b）+ text 时不应整单拒绝，按新增条件收下。
+        files = {"workflow-checks.json": json.dumps({"commands": [
+            {"id": "smoke", "kind": "smoke", "argv": ["python", "app.py"]}]})}
+        action = {"id": "T-01-AC1b", "text": "补充：启动脚本可用于冒烟", "path": "workflow-checks.json",
+                  "check": "project_command", "expected": "smoke"}
+        checks = delivery._worker_checks(self.state, self.task, Path("."), [action], files)
+        self.assertEqual(checks[0]["criterion"]["task_id"], "T-01")
+        self.assertEqual(checks[0]["criterion"]["origin"], "executor")
+        self.assertEqual(checks[0]["expected"], "smoke")
+        self.assertTrue(checks[0]["criterion"]["id"].startswith("T-01-EXEC-"))
+
+    def test_unknown_id_without_text_is_auto_registered_with_generated_label(self):
+        # 引用不存在的条件 ID 又没给说明时，系统自动按新增验收条件收下并生成可读标签，
+        # 不再把整批提交打回、耗尽额度后停下来问用户。
+        action = {"id": "T-01-AC9", "path": "tests/test_counter.py", "check": "syntax", "expected": "syntax"}
+        files = {"tests/test_counter.py": "import unittest\n"}
+        checks = delivery._worker_checks(self.state, self.task, Path("."), [action], files)
+        self.assertEqual(checks[0]["criterion"]["task_id"], "T-01")
+        self.assertEqual(checks[0]["criterion"]["origin"], "executor")
+        self.assertTrue(checks[0]["criterion"]["id"].startswith("T-01-EXEC-"))
+        self.assertIn("tests/test_counter.py", checks[0]["criterion"]["text"])
+        self.assertEqual(checks[0]["expected"], "syntax")
 
     def test_manifest_command_mismatch_lists_declared_ids(self):
         manifest = json.dumps({"commands": [
