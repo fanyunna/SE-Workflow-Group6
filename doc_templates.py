@@ -75,6 +75,15 @@ _PLACEHOLDER_RE = re.compile(
 )
 
 
+def is_placeholder(line: str) -> bool:
+    """只匹配留白标记，不把含有待确认说明的真实需求删掉。"""
+    s = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", line.strip())
+    s = re.sub(r"^(?:[\[（(]\s*P[012]\s*[\]）)]|P[012][:：])\s*", "", s)
+    s = re.sub(r"^R-\d{3,}\s+", "", s).split("｜原话")[0].split("|原话")[0].strip(" *_。.!！…")
+    return bool(_PLACEHOLDER_RE.match(s) or re.fullmatch(
+        r"[（(]?(待补充|待填写|未填写|请补充|请填写|待定|暂无|待补|暂未填写功能需求|请在这里填写.*|TBD|TODO|具体内容后续确定)[）)]?(?:[：:].*)?", s, re.I))
+
+
 def strip_numbering(title: str) -> str:
     """「3.1 模块A」→「模块A」，「1 引言」→「引言」，「1. 产品概述」→「产品概述」。"""
     return _NUMBER_PREFIX.sub("", str(title or "").strip()).strip()
@@ -112,7 +121,7 @@ def _meaningful_lines(body: str) -> List[str]:
         if not s or s.startswith("#"):
             continue
         s = re.sub(r"^[-*+]\s+", "", s).strip()
-        if not s or _PLACEHOLDER_RE.match(s):
+        if not s or is_placeholder(s):
             continue
         if re.fullmatch(r"\|?[\s:|-]+\|?", s) and "-" in s:
             continue

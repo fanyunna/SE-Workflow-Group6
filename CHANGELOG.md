@@ -3,6 +3,28 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-18 · 需求规格 V2 第一轮 · 质量检查和定位
+
+- 统一模板与解析器的占位语判断，审批拦截重复编号，重复内容、模糊需求和模糊验收只提示。新增只读报告、九章状态、行定位和 Markdown 报告下载。
+- 新增 spec_quality.py、web/spec-panel.js、tests/test_spec_quality.py。修改 doc_templates.py、spec_parser.py、requirements_workflow.py、run_tests.py。共享 app.py 和 web/index.html 只接入规格资源、检查接口和按钮。
+- 验收：改前 950 项通过。第一轮质量、模板、解析和编辑共 97 项通过。Edge 样例 9/9、7 条需求，点击第五章定位到接口需求。
+- 建议提交 `feat(spec): 统一需求质量检查并提供可定位的质量报告`。
+
+## 2026-12-18 · 需求规格 V2 第二轮 · 章节编辑与稳定编号
+
+- 章节编辑保留相邻正文，缺章可补入，未保存退出提醒。结构化编辑、会话和离线新增沿用历史最大编号，删除最高号后在 Markdown 注释中保存编号上限。解析时保留范围说明。
+- 修改 spec_edit.py、spec_parser.py、requirements_workflow.py、chat_offline.py、web/spec-panel.js 和 tests/test_spec_quality.py。共享 contracts.py 追加可选字段 section_notes 和 req_high_water，app.py、web/index.html 接入章节修订与会话保存。
+- 验收：118 项通过，覆盖删除最高编号并重新解析后新增。Edge 单独编辑接口章，新增 R-008，保留相邻章节。
+- 建议提交 `feat(spec): 支持章节编辑并保留历史最大需求编号`。
+
+## 2026-12-18 · 需求规格 V2 第三轮 · 版本恢复与文档导出
+
+- 按项目或需求会话记录不同正文的快照，可查看、与当前正文对比、恢复为新版本。会话恢复沿用修订号校验、审批、工作区写回与施工图过期流程。无项目的临时输入只在本页保存历史。
+- Markdown 保留原文和范围说明，旧列表导出补编号。新增标准库 Word 导出和浏览器打印排版，包含封面、目录和页码。导出前确认检查结果，未批准或未保存时标记草稿。合并同一空章占位提示，审批错误显示位置。
+- 新增 spec_document.py。修改 spec_edit.py、spec_parser.py、spec_quality.py、requirements_workflow.py、web/spec-panel.js、tests/test_spec_quality.py。共享 app.py 负责快照持久化、查询、比较、恢复和 Word 接口，web/index.html 接入导出及已批准规格保存。
+- 验收：使用可用的 Python 3.12.16 运行 run_tests.py，959 项全部通过（基线 950 项）。Edge 在独立会话验证章节修改、R-008 差异、恢复后保留三个版本、报告与 Markdown、Word 下载、打印页目录和九章。Word 样例经 python-docx 重读和 XML 检查，未在桌面 Word 中逐页核对，未实际打印。原 .venv 未改。
+- 建议提交 `feat(spec): 增加文档历史对比恢复及 Word 和打印导出`。
+
 ## 2026-12 · 右侧对话升级为「流程助手」：不配模型也能定位并改规格，确认后自动重排下游
 
 - **现象**：用户说明对项目的期待——右边必须有一个对话，用户能提问、能提修改意见；WF 要自动定位、自动修改，整个流程动态可改。页面右侧其实已有「需求对话」窄栏，但它只认需求规格，没配模型时基本报「请配置在线模型后使用对话修订」；即使配了模型，写明的 `R-xxx` 也要等模型慢吞吞地理解，且确认后只更新规格、把施工图标旧，不会自动重排任务。

@@ -22,6 +22,8 @@ import hashlib
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
+from spec_parser import parse_spec
+
 KINDS = ("functional", "non_functional", "interface", "data", "other", "constraint", "acceptance")
 PRIORITIES = ("P0", "P1", "P2")
 MAX_REQUIREMENTS = 500
@@ -219,6 +221,56 @@ def _questions(data: Dict[str, Any]) -> List[Dict[str, Any]]:
     return questions
 
 
+def compare_requirements(before, after):
+    def index(text):
+        return {r.req_id: (r.text, r.priority, r.module, r.kind, r.quote)
+                for r in parse_spec(text).requirements}
+    a, b = index(before), index(after)
+    return {"added": sorted(b.keys() - a.keys()), "removed": sorted(a.keys() - b.keys()),
+            "changed": sorted(k for k in a.keys() & b.keys() if a[k] != b[k])}
+
+
+def preserve_counter(text, high):
+    """仅在最大编号已删除时随 Markdown 携带水位，普通文档不加元数据。"""
+    text = re.sub(r"(?m)^<!-- req-high-water: \d+ -->\n?", "", text)
+    if high > parse_spec(text).req_high_water:
+        first, sep, rest = text.partition("\n")
+        return f"{first}\n<!-- req-high-water: {high} -->" + sep + rest
+    return text
+
+
+def number_draft(before, text):
+    """对显式编号的文档，将新列表项编号固化。旧版自由文本保持原格式。"""
+    if before.strip() == text.strip() or text.lstrip().startswith(("{", "[")):
+        return text
+    old = parse_spec(before)
+    new = parse_spec(text)
+    if len(old.requirements) == len(new.requirements) and not re.search(
+            r"(?m)^\s*[-*+]\s+(?:\[P[012]\]\s+)?R-\d{3,}\s+", before + "\n" + text):
+        return text
+    markers = re.findall(r"<!-- req-high-water: (\d{1,12}) -->", text)
+    high = max([old.req_high_water] + [int(n) for n in markers])
+    lines = text.split("\n")
+    implicit = []
+    explicit = set()
+    pattern = re.compile(r"^(\s*[-*+]\s+(?:\[P[012]\]\s+)?)(.*)$")
+    for req in new.requirements:
+        match = pattern.match(lines[req.line - 1])
+        if match and not re.match(r"R-\d{3,}\s+", match[2]):
+            implicit.append((req, match))
+        else:
+            explicit.add(req.req_id)
+            high = max(high, int(req.req_id[2:]))
+    previous = {r.text: r.req_id for r in old.requirements if r.req_id not in explicit}
+    for req, match in implicit:
+        rid = previous.pop(req.text, None)
+        if not rid:
+            high += 1
+            rid = f"R-{high:03d}"
+        lines[req.line - 1] = f"{match[1]}{rid} {match[2]}"
+    return preserve_counter("\n".join(lines), high)
+
+
 def _next_req_id(existing: Iterable[str]) -> str:
     numbers = [int(m.group(1)) for m in (REQ_ID_RE.match(str(rid or "")) for rid in existing) if m]
     used = {str(rid) for rid in existing}
@@ -246,6 +298,9 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
     requirements: List[Dict[str, Any]] = [dict(r) for r in (data.get("requirements") or []) if isinstance(r, dict)]
     by_id: Dict[str, Dict[str, Any]] = {str(r.get("req_id") or ""): r for r in requirements if r.get("req_id")}
 
+    if len(by_id) != len(requirements):
+        raise ValueError("需求编号重复或缺失，请先修正规格")
+    high = max(int(data.get("req_high_water") or 0), int(_next_req_id(by_id)[2:]) - 1)
     product = data.get("product")
     if "product" in edits and edits.get("product") is not None:
         product = _bounded(edits.get("product"), MAX_PRODUCT, "产品名")
@@ -277,10 +332,14 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
             raise ValueError("requirements 应为列表")
         if len(raw_items) + len(requirements) > MAX_REQUIREMENTS:
             raise ValueError(f"需求条目过多（最多 {MAX_REQUIREMENTS} 条）")
+        edited_ids = set()
         for item in raw_items:
             if not isinstance(item, dict):
                 raise ValueError("需求条目格式无效")
             rid = str(item.get("req_id") or "").strip()
+            if rid and rid in edited_ids:
+                raise ValueError("重复需求编号 " + rid)
+            edited_ids.add(rid)
             if rid in removed_set:
                 raise ValueError(f"{rid} 在删除列表里，不能再修改")
             if rid and rid not in by_id:
@@ -315,7 +374,8 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
             else:
                 if len(requirements) >= MAX_REQUIREMENTS:
                     raise ValueError(f"需求条目过多（最多 {MAX_REQUIREMENTS} 条）")
-                new_id = _next_req_id(list(by_id) + added)
+                high += 1
+                new_id = f"R-{high:03d}"
                 new_req = {
                     "req_id": new_id, "text": text, "module": module, "kind": kind,
                     "priority": priority, "section": "人工补充", "line": 0, "quote": quote,
@@ -343,7 +403,8 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
     data["requirements"] = requirements
     _renumber_modules(data)
     data["questions"] = _questions(data)
-    markdown = render_markdown(data)
+    data["req_high_water"] = high
+    markdown = preserve_counter(render_markdown(data), high)
     data["source_format"] = "markdown"
     data["raw_chars"] = len(markdown)
     data["spec_id"] = "SPEC-" + hashlib.md5(

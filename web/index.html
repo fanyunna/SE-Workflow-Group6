@@ -1799,6 +1799,7 @@
   </div>
 </main>
 
+<script src="spec-panel.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const state = {
@@ -2373,7 +2374,7 @@ function workflowMarkup(session) {
           '<button type="button" data-workflow-action="spec-edit-cancel">取消</button></div>' +
           '<p class="hint" data-spec-edit-error role="status"></p>'
         : '<pre class="wf-pre">' + esc(s.draft) + '</pre>' +
-          '<div class="idea-actions"><button type="button" class="ghost" data-workflow-action="spec-edit-open">✎ 编辑规格</button>' +
+          '<div class="idea-actions"><button type="button" class="ghost" data-workflow-action="spec-edit-open">✎ 编辑规格</button><button type="button" data-workflow-action="spec-check">章节与质量检查</button>' +
           '<span class="hint">' + (terminal
             ? '改完会更新规格版本；已生成的施工图随即作废，需重新生成并通过评审'
             : '直接改 Markdown 正文，保存后按同一套审查规则校验') + '</span></div>';
@@ -2504,7 +2505,7 @@ async function saveWorkflowSpecEdit(session, container) {
   if (err) err.textContent = "正在保存并重新审查…";
   try {
     const updated = await api("/api/workflow-session", {id: session.id, revision: session.revision, action: "edit-spec", draft});
-    delete workflowSpecEdit[session.id];
+    if (!updated.stale) delete workflowSpecEdit[session.id];
     if (updated.stale) { if (err) err.textContent = "会话已被更新，请刷新后重试"; return; }
     showWorkflowSession(container, updated);
     logEvent("info", "review", "编辑规格", "已手工修改需求规格，版本与下游校验已更新");
@@ -2628,6 +2629,7 @@ function showWorkflowSession(container, session) {
       return;
     }
     const action = event.target.closest("[data-workflow-action]")?.dataset.workflowAction;
+    if (action === "spec-check") { openSpecPanel(session, container); return; }
     if (action === "spec-edit-open") {
       workflowSpecEdit[session.id] = session.state.draft || "";
       container.innerHTML = workflowMarkup(session);
@@ -2635,6 +2637,8 @@ function showWorkflowSession(container, session) {
       return;
     }
     if (action === "spec-edit-cancel") {
+      if (container.querySelector("[data-spec-draft-input]")?.value !== session.state.draft &&
+          !confirm("放弃尚未保存的规格修改？")) return;
       delete workflowSpecEdit[session.id];
       container.innerHTML = workflowMarkup(session);
       syncDesignPaneFor(session, container);
@@ -4434,7 +4438,7 @@ function renderSpecEditor(s) {
     if (btn) btn.closest("tr").remove();
   };
   $("#saveSpecEditBtn").onclick = saveSpecEdit;
-  $("#cancelSpecEditBtn").onclick = () => { specEditing = false; renderSpec(); };
+  $("#cancelSpecEditBtn").onclick = () => { if (!confirm("放弃尚未保存的需求修改？")) return; specEditing = false; renderSpec(); };
 }
 
 async function saveSpecEdit() {
@@ -4455,10 +4459,22 @@ async function saveSpecEdit() {
   let data;
   try {
     data = await api("/api/spec/edit", {spec: state.spec, edits: {requirements, removed}, manual_req_ids: specManual});
+    if (approvedRequirements?.text === $("#specText").value.trim()) {
+      const session = await api("/api/workflow-session?id="+encodeURIComponent(approvedRequirements.id));
+      if (session.state.draft.trim() !== approvedRequirements.text) throw new Error("请重新载入最新规格");
+      const updated = await api("/api/workflow-session", {id:session.id,revision:session.revision,
+        action:"edit-spec",draft:data.spec_text});
+      if (updated.stale) throw new Error("会话已更新，请重新载入规格");
+      data.spec_text = updated.state.draft;
+      approvedRequirements = {id:updated.id,text:data.spec_text.trim()};
+      refreshRequirementSessionViews(updated);
+      if (updated.publish_error) alert(updated.publish_error);
+    }
   } catch (e) {
     if (status) status.textContent = e.message || String(e);
     return;
   }
+  if (!state.project && !approvedRequirements) recordScratch($("#specText").value, data.spec_text);
   state.spec = data.spec;
   specManual = data.manual || [];
   $("#specText").value = data.spec_text || $("#specText").value;
@@ -4511,7 +4527,7 @@ function renderSpec() {
   $("#specBody").innerHTML = `
     ${gateBanner}
     ${blockQ.length ? `<div class="banner err">有 ${blockQ.length} 个阻断性缺项：${blockQ.map(q => esc(q.question)).join("；")}</div>` : ""}
-    <div class="spec-export-row"><button type="button" class="ghost" id="editSpecBtn">✎ 编辑需求</button><button type="button" class="ghost" id="exportSpecBtn">⭳ 导出需求规格（Markdown）</button><button type="button" class="ghost" id="specTemplateBtn">⭳ 下载需求规格空白模板</button></div>
+    <div class="spec-export-row"><button type="button" class="primary" id="specCheckBtn">章节与质量检查</button><button type="button" class="ghost" id="editSpecBtn">✎ 编辑需求</button><button type="button" class="ghost" id="exportSpecBtn">⭳ 导出需求规格</button><button type="button" class="ghost" id="specTemplateBtn">⭳ 下载需求规格空白模板</button></div>
     <div class="card">
       <h4>产品与目标<span class="sub">${esc(s.source_format)} · ${s.raw_chars} 字符 · ${s.version}</span></h4>
       <div class="kv">
@@ -4601,6 +4617,7 @@ function renderSpec() {
     </div>`;
 
   const exSpecBtn = $("#specBody").querySelector("#exportSpecBtn");
+  $("#specCheckBtn").onclick = () => openCurrentSpec();
   if (exSpecBtn) exSpecBtn.onclick = exportSpec;
   const tplSpecBtn = $("#specBody").querySelector("#specTemplateBtn");
   if (tplSpecBtn) tplSpecBtn.onclick = () => downloadDocTemplate("requirements");
@@ -5158,11 +5175,12 @@ function buildSpecMarkdown(spec, rawText, traceRows) {
 
 function exportSpec() {
   if (!state.spec) { logEvent("warn", "export", "跳过", "还没有需求规格可导出"); return; }
-  const raw = (($("#specText") || {}).value || "").trim();
-  const md = buildSpecMarkdown(state.spec, raw, (state.traceReport && state.traceReport.rows) || []);
-  const name = "需求规格说明书_" + mdSafeName(state.spec.product, "spec") + ".md";
-  downloadTextFile(name, md);
-  logEvent("info", "export", "导出", `已导出 ${name}（需求规格）`);
+  return openCurrentSpec((source, version) => {
+    const md = "> " + version + "\n\n" + source;
+    const name = "需求规格说明书_" + mdSafeName(state.spec.product, "spec") + ".md";
+    downloadTextFile(name, md);
+    logEvent("info", "export", "导出", "已导出 " + name + "（需求规格）");
+  });
 }
 
 function exportDesign(sid) {

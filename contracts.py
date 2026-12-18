@@ -138,6 +138,8 @@ class DesignSpec:
     # 模板里不产出需求的说明性章节（引言 / 范围 / 术语 / 目标用户 / 假设 / 附录 …），
     # 原样保留，人工编辑重渲染时不丢；键是章节名，值是正文文本。
     doc_sections: Dict[str, str] = field(default_factory=dict)
+    section_notes: Dict[str, str] = field(default_factory=dict)
+    req_high_water: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -153,6 +155,8 @@ class DesignSpec:
             "acceptance": list(self.acceptance),
             "questions": [q.to_dict() for q in self.questions],
             "doc_sections": dict(self.doc_sections),
+            "section_notes": dict(self.section_notes),
+            "req_high_water": self.req_high_water,
         }
 
     def requirement_ids(self) -> List[str]:
