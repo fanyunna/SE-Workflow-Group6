@@ -140,11 +140,11 @@ def directory(value, create=False):
 def within(path, root):
     """path 是否就是 root 或位于 root 之下。
 
-    不用 Path.is_relative_to：它是 3.9 才加的方法，而本机启动服务的解释器
-    仍是 3.8（`...\\Python38\\python.exe`），直接调用会抛
-    "'WindowsPath' object has no attribute 'is_relative_to'"——错误发生在校验
-    工作区那一步，用户看到的就是填了路径点确定之后弹一句看不懂的话。
-    relative_to 从 3.6 起就有，Windows 上同样按大小写不敏感比较，语义等价。
+    不用 Path.is_relative_to：产品门槛是 Python 3.10 及以上，本可以调，但这里
+    手写反而更稳——relative_to 从 3.6 起就有，Windows 上同样按大小写不敏感比较，
+    语义等价，且异常边界一眼能看清（is_relative_to 在不同版本对非法路径的处理
+    有过变化）。历史上还有过「服务被 3.8 解释器启动」的踩坑记录，见
+    tests/test_local_workspace.py 的模块说明。
     """
     try:
         Path(path).relative_to(Path(root))

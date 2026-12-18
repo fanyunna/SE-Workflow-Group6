@@ -7,8 +7,8 @@ rem engines (decomposition <0.05s, execution instant) so the live demo never
 rem waits or fails on a bad network.
 set SE_WORKFLOW_RULE_DECOMPOSE=1
 set SE_WORKFLOW_RULE_EXECUTE=1
-rem Machine may have several Pythons; plain `python` can land on 3.8, which lacks
-rem Path.is_relative_to and friends. Prefer the py launcher's newest 3.x.
+rem Requires Python 3.10+. A plain `python` may land on 3.8/3.9, which are not
+rem supported (no Path.write_text(newline=)). Prefer the py launcher's newest 3.x.
 set "PYRUN=python"
 py -3 -c "import sys" >nul 2>nul && set "PYRUN=py -3"
 echo ============================================

@@ -3186,13 +3186,13 @@ def main() -> None:
     print("=" * 66)
     print(f" LLM  : {'已接入 ' + cfg.model if cfg.available else '未配置 API Key，走规则分解（离线可演示）'}")
     print(f" 解释器: Python {version} · {sys.executable}")
-    # 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。落到 3.8 上
-    # 不会立刻报错，而是在某个功能点上抛一句 "'WindowsPath' object has no
-    # attribute 'is_relative_to'"——用户看到的只是页面上一个看不懂的弹窗。
-    # 这里把版本和解释器路径直接打在启动横幅里，出问题第一眼就能对上号。
+    # 产品只支持 Python 3.10 及以上。3.8/3.9 缺 Path.write_text(newline=) 这类
+    # 参数，能启动也会在交付阶段抛 TypeError，用户看到的只是页面上一个看不懂的弹窗。
+    # 与其让人带着坏解释器跑到一半再炸，不如在启动横幅这里当场说清并退出。
     if sys.version_info < (3, 10):
-        print(f" 注意 : 需要 Python 3.10+，当前是 {version}，部分功能可能异常；"
-              f"建议改用 3.10 以上解释器启动")
+        print(f" 停止 : 本产品需要 Python 3.10 或更高版本，当前是 {version}。")
+        print("        3.8 / 3.9 不受支持；请安装 3.10+ 后用 py -3 app.py 启动。")
+        raise SystemExit(2)
     print(f" 地址 : http://{args.host}:{args.port}")
     print("=" * 66)
 

@@ -3,7 +3,17 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
-## 2026-12-18（第十三条）· CI 只在 runner 上红的那几条：8.3 短名把同一个目录判成两个
+## 2026-12-18（第十四条）· 运行环境口径收紧：明确要求 Python 3.10+，3.8/3.9 不再声称支持
+
+- **起因**：Python 3.9 下跑全量是 7 failures + 10 errors，其中一批是 `TypeError: write_text() got an unexpected keyword argument 'newline'`（`Path.write_text(newline=)` 是 3.10 才加的参数，出现在 `local_product/scaffolds/local-web` 的 `scaffold.py` 与 `app.py` 的会话写入里）。代码里一直有「本机服务解释器是 3.8」的兼容注释，等于默许在 3.8/3.9 上跑，但实际跑不完交付。结论：**不修 3.8/3.9 兼容，改为不支持**——门槛写清楚，比半支持更诚实。
+- **启动即拒**：`app.py` 启动横幅低于 3.10 时打印「本产品需要 Python 3.10 或更高版本，当前是 3.x」并 `SystemExit(2)`，不再沿用原来那句「部分功能可能异常」继续起服务。实测 Python 3.9.13：横幅正常打印、退出码 2、端口不监听。
+- **口径统一**：`README.md` 快速开始第一条改为「运行环境：Python 3.10 或更高版本。3.8/3.9 不受支持」；`docs/交接文档.md` 的启动说明与故障表同步（原「用 3.8 会缺 is_relative_to」改为「3.8/3.9 不在支持范围，启动会 exit 2」，并给 `py -0p` 查本机版本）；`start.bat` / `start-demo.bat` 的注释由「plain python 可能落到 3.8 缺 is_relative_to」改为「需要 3.10+，3.8/3.9 不支持（缺 write_text(newline=)）」。
+- **保留手写的 `within()`**：`local_workspace.within()` 仍用 `relative_to` 而不用 `Path.is_relative_to`，但注释不再声称「因为服务跑在 3.8」，改为「门槛已是 3.10+，手写更稳、异常边界更清楚」，并指向 `tests/test_local_workspace.py` 里的历史踩坑记录。实现不动，避免牵动已冻结的测试。
+- **不动的东西**：`tests/` 一个文件没改（测试不可变）；`local_product/scaffolds/local-web` 本来就在 `launcher.py` / `start.bat` / `README.md` 里硬检 3.10+，与本次口径一致，无需改。
+- **验收**：`python -m py_compile app.py local_workspace.py` 通过；全量 `python -X utf8 -m unittest discover -s tests`（`SE_WORKFLOW_OFFLINE=1`）**1111 条 / 0 失败 / 80.7s**；Python 3.9.13 启动实测拒绝并 exit 2。
+- **未做（等 PR 之后）**：browser 检查（Playwright Chromium 314MB 首次下载未完成）、清单命令 browser 无通过记录、R-011「微信公众号服务通知推送」无实现——三条都不影响 CI 与本次 PR。
+
+
 
 - **起因**：`hw2-orchestration` 推上去后 GitHub Actions（`windows-latest` × Python 3.10/3.13）稳定红 4 条（`test_project_rebind` 3 条 + `test_workflow_sessions.test_delete_project_archives_platform_data_and_preserves_workspace`），本地同一份代码全绿。本地复现办法：用目录联接造 `temp_link → real_temp`，再把 `TEMP/TMP/HOME/USERPROFILE` 指过去，等价于 runner 的 `C:\Users\RUNNER~1\AppData\Local\Temp`。复现后 traceback 显示两边只差 `temp_link` 与 `real_temp`。
 - **根因**：`local_workspace.directory()` 返回 `Path(...).resolve()` 之后的**真实**路径，`/api/projects`、`/api/project/workspace`（首绑与换绑）都把它原样写进 `project.json`；而测试断言的是**用户传进来的那个字符串**。runner 的临时目录是 8.3 短名，`resolve()` 会展开成 `runneradmin`，于是存档路径、请求路径、断言路径三个字符串互不相等 → 必红。同一根因的另一半：换绑接口判「目录没变」用的是 `os.path.abspath()`（不展开短名/联接），只改写法也会被判成换绑。
