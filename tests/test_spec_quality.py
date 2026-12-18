@@ -14,11 +14,78 @@ import app
 from spec_document import word_document
 import spec_edit
 import spec_report
+from spec_compare import compare_document
 
 from tests.test_doc_templates import OLD_FORMAT, REQ_TEMPLATE
 from spec_quality import inspect_spec
 from spec_parser import parse_spec
 from requirements_workflow import apply_spec_edit
+
+
+class VisualComparisonTest(unittest.TestCase):
+    def test_swapping_chapters_is_not_formatting(self):
+        a, b = "## 1 引言\n目的", "## 2 总体描述\n范围"
+        result = compare_document(a + "\n" + b, b + "\n" + a)
+        self.assertFalse(result["content_identical"])
+        self.assertTrue(result["chapters"][0]["items"][0]["moved"])
+
+    def test_multiline_paragraph(self):
+        result = compare_document("## 8 验收标准\n用户提交\n2秒响应", "## 8 验收标准\n用户请求\n1秒响应")
+        self.assertEqual(result["summary"]["text"]["changed"], 1)
+        self.assertEqual(result["chapters"][0]["items"][0]["after"], "用户请求\n1秒响应")
+
+    def test_same(self):
+        result = compare_document(REQ_TEMPLATE, REQ_TEMPLATE)
+        self.assertTrue(result["identical"])
+        self.assertEqual(result["chapters"], [])
+
+    def test_blank_after_heading(self):
+        old = "## 8 验收标准\n\n- 预约成功\n- 不可重复预约"
+        result = compare_document(old, old.replace("\n\n", "\n"))
+        self.assertFalse(result["identical"])
+        self.assertTrue(result["content_identical"])
+        self.assertEqual(result["summary"]["formats"], 1)
+        self.assertEqual(result["format_changes"][0]["note"], "删除标题下方的空行")
+        self.assertEqual(result["format_changes"][0]["chapter"], "8 验收标准")
+
+    def test_markdown_whitespace(self):
+        self.assertTrue(compare_document("文字 \n下一行", "文字\n下一行")["content_identical"])
+        for old, new in [("文字  \n后文", "文字\n后文"), ("一\n\n二", "一\n二"),
+                         ("~~~\n\n代码\n~~~", "~~~\n代码\n~~~"), ("- 项目", "  - 项目")]:
+            self.assertFalse(compare_document(old, new)["content_identical"])
+
+    def test_ids_and_highlights(self):
+        old = "## 3 功能需求\n- [P1] R-008 预约2小时\n- R-009 取消"
+        new = old.replace("P1", "P0").replace("2小时", "4小时").replace("009 取消", "010 查询")
+        result = compare_document(old, new)
+        self.assertEqual(result["summary"]["requirements"], dict(added=1, removed=1, changed=1))
+        change = result["chapters"][0]["items"][0]
+        self.assertEqual([s for s, changed in change["right"] if changed], ["0", "4"])
+
+    def test_move_across_chapters(self):
+        old = "## 3 功能需求\n### 预约\n- R-001 记录\n## 6 数据需求\n### 存储"
+        result = compare_document(old.replace("\n- R-001 记录", "") + "\n- R-001 记录", old)
+        self.assertEqual(result["summary"]["chapters"], 2)
+        self.assertEqual(result["summary"]["requirements"], dict(added=0, removed=0, changed=1))
+        move = result["chapters"][0]["items"][0]
+        self.assertTrue(move["moved"])
+        self.assertIn("存储", move["source"])
+        self.assertIn("预约", move["target"])
+
+    def test_duplicate_ids_and_legacy(self):
+        for prefix in ("- R-001 ", "- "):
+            old = prefix + "甲\n" + prefix + "乙"
+            result = compare_document(old, old.replace("甲", "丙"))
+            self.assertEqual(result["summary"]["text"]["changed"], 1)
+            self.assertEqual(result["chapters"][0]["items"][0]["before"], prefix + "甲")
+
+    def test_mixed_changes(self):
+        old = "## 3 功能需求\n- R-001 预约\n## 8 验收标准\n\n- 30秒"
+        result = compare_document(old, old.replace("预约", "查询").replace("\n\n- 30", "\n- 60"))
+        self.assertEqual(result["summary"]["text"]["changed"], 1)
+        self.assertEqual(result["summary"]["requirements"]["changed"], 1)
+        self.assertEqual(result["summary"]["formats"], 1)
+        self.assertEqual(len(result["chapters"]), 2)
 
 
 class PanelNavigationTest(unittest.TestCase):

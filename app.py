@@ -1279,12 +1279,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "versions": snapshots})
 
             if path == "/api/spec/compare":
+                from spec_compare import compare_document
                 import workflow_revision
                 before, after = body.get("before"), body.get("after")
                 if not all(isinstance(t, str) and len(t) <= 100_000 for t in (before, after)):
                     raise ValueError("比较内容无效")
                 return self._json({"ok": True, "changes": spec_edit.compare_requirements(before, after),
-                                   "diff": workflow_revision.difference(before, after)})
+                                   "diff": workflow_revision.difference(before, after),
+                                   **compare_document(before, after)})
 
             if path == "/api/spec/revise":
                 try:

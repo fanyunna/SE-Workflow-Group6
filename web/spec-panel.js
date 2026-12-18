@@ -8,6 +8,105 @@ function recordScratch(before, after) {
   }
 }
 
+const specComparisonCSS = `
+.spec-review .version-body {max-height:70vh;overflow:auto;margin-top:14px;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.spec-review .version-body pre {white-space:pre-wrap}
+.spec-review select[aria-label="选择版本"] {max-width:100%}
+.version-body .vc-stats,.version-body .vc-pair {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0}
+.version-body .vc-stats div {padding:10px 14px;border-radius:10px;background:#eef5fa;border-top:3px solid #427ba3}
+.version-body .vc-stats b {display:block;font-size:24px;line-height:1.3}
+.version-body .vc-stats div:nth-child(1) {border-color:#22875b}
+.version-body .vc-stats div:nth-child(2) {border-color:#c55045}
+.version-body .vc-stats div:nth-child(3) {border-color:#b67b14}
+.version-body .vc-tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:12px 0}
+.version-body .vc-tools button[aria-pressed=true] {background:#155b60;color:white}
+.version-body .vc-tools label {display:flex;align-items:center;gap:4px;margin-right:auto}
+.version-body input[type=checkbox] {width:auto;height:auto;accent-color:#155b60}
+.version-body details {margin:10px 0;border:1px solid #d6e1e8;border-radius:10px;overflow:hidden}
+.version-body summary {background:#f1f6f9;cursor:pointer;font-weight:700;padding:10px 14px}
+.version-body .vc-row {padding:12px 14px;border-top:1px solid #dae5eb}
+.version-body .vc-pair {grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0}
+.version-body .vc-old,.version-body .vc-new {padding:10px;border-radius:6px;white-space:pre-wrap;color:#193347}
+.version-body .vc-old {background:#fff1ef}
+.version-body .vc-new {background:#ebfaf2}
+.version-body del {background:#ffcfc8;color:#812716}
+.version-body ins {background:#a9ebc8;color:#064a32}
+.version-body small {display:block;color:#496578;margin:4px 0;font-size:13px}
+.version-body .vc-note {background:#edf6ff;color:#205c87;padding:10px;border-radius:6px}
+.version-body .vc-ok {color:#116345;background:#e9f8ef;padding:12px;border-radius:8px;margin-top:10px}
+@media(max-width:650px){
+  .version-body .vc-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .version-body .vc-pair {grid-template-columns:minmax(0,1fr)}
+}`;
+
+function renderSpecComparison(root, result, version, unsaved) {
+  const {summary, chapters, format_changes:formats, identical, content_identical} = result;
+  if (!summary) throw new Error("当前服务不支持可视化对比，请重启项目服务后重试。");
+  const kinds = {added:"＋ 新增",removed:"− 删除",changed:"✎ 修改"};
+  const stats = Object.entries(kinds).map(([key,label])=>{
+    const req=summary.requirements[key], body=summary.text[key];
+    return `<div>${label}<b>${req+body}</b>需求 ${req} 条 · 正文 ${body} 处</div>`;
+  }).join("");
+  root.innerHTML = `<b>${esc(version)}　→　当前正文${unsaved?"（含未保存修改）":""}</b>
+    <div class="vc-stats">${stats}<div>涉及章节<b>${summary.chapters}</b>格式变化 ${summary.formats} 处</div></div>`;
+  if (identical) {
+    root.insertAdjacentHTML("beforeend",'<div class="vc-ok">✓ 两个版本内容完全一致</div>');
+    return;
+  }
+  if (content_identical) {
+    root.insertAdjacentHTML("beforeend",'<div class="vc-ok">✓ 正文实质内容一致，本次修改未影响需求内容。</div>');
+  }
+  const filters = {all:"全部变更", ...kinds, format:"格式变化"};
+  root.insertAdjacentHTML("beforeend",`<div class="vc-tools">
+    ${Object.entries(filters).map(([key,label])=>`<button data-filter="${key}">${label}</button>`).join("")}
+    <label><input type="checkbox" data-ignore>忽略格式变化</label>
+    <button data-expand>全部展开</button><button data-collapse>全部折叠</button>
+    </div><div data-groups></div>`);
+  const groups=root.querySelector("[data-groups]"), ignore=root.querySelector("[data-ignore]");
+  const buttons=root.querySelectorAll("[data-filter]");
+  let filter=content_identical?"format":"all";
+  ignore.checked=!content_identical;
+
+  function side(item, old) {
+    const parts=old?item.left:item.right, tag=old?"del":"ins";
+    const value=parts ? parts.map(([s,changed])=>changed?`<${tag}>${esc(s)}</${tag}>`:esc(s)).join("")
+      : esc(old?item.before:item.after);
+    return `<div class="vc-${old?"old":"new"}"><small>${old?esc(version.split(" · ")[0]):"当前正文"} · ${esc(old?item.source:item.target)}</small>${value || "（空行）"}</div>`;
+  }
+  function row(item) {
+    if (item.note) return `<div class="vc-row"><div class="vc-note">◇ ${esc(item.note)}
+      <small>${esc([item.source,item.target].filter(Boolean).join(" → "))}</small></div></div>`;
+    const color={added:"#12663f",removed:"#a12e23",changed:"#87550a"}[item.kind];
+    return `<div class="vc-row"><b style="color:${color}">${kinds[item.kind]} · ${esc(item.id || "正文")}${item.moved?" · 位置调整":""}</b>
+      ${item.kind==="changed"?`<div class="vc-pair">${side(item,true)}${side(item,false)}</div>`:side(item,item.kind==="removed")}</div>`;
+  }
+  function refresh() {
+    buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.filter===filter)));
+    const visible=new Map();
+    for (const chapter of chapters) {
+      const items=chapter.items.filter(x=>filter==="all"||filter===x.kind);
+      if (items.length) visible.set(chapter.title,[...(visible.get(chapter.title)||[]),...items]);
+    }
+    if (!ignore.checked && ["all","format"].includes(filter)) {
+      for (const item of formats) {
+        if (!visible.has(item.chapter)) visible.set(item.chapter,[]);
+        visible.get(item.chapter).push(item);
+      }
+    }
+    groups.innerHTML=Array.from(visible,([title,items])=>`<details open><summary>${esc(title)}　·　${items.length} 处</summary>
+      ${items.map(row).join("")}</details>`).join("") || "没有符合当前筛选条件的变更。";
+  }
+  buttons.forEach(b=>b.onclick=()=>{
+    filter=b.dataset.filter;
+    if (filter==="format") ignore.checked=false;
+    refresh();
+  });
+  ignore.onchange=()=>{filter="all";refresh();};
+  root.querySelector("[data-expand]").onclick=()=>groups.querySelectorAll("details").forEach(d=>d.open=true);
+  root.querySelector("[data-collapse]").onclick=()=>groups.querySelectorAll("details").forEach(d=>d.open=false);
+  refresh();
+}
+
 async function openCurrentSpec(exportMarkdown) {
   const text = $("#specText").value.trim();
   if (approvedRequirements?.text === text) {
@@ -272,21 +371,34 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       if (!versions.length) { status.textContent="暂无已保存的版本"; return; }
       const history = document.createElement("dialog");
       history.className="spec-review";
-      history.innerHTML = '<header><strong>版本记录</strong><select aria-label="选择版本"></select><button data-view>查看</button><button data-compare>与当前正文对比</button><button data-restore>恢复为新版本</button><button data-back>返回</button></header><pre style="max-height:60vh;overflow:auto;white-space:pre-wrap"></pre>';
+      history.innerHTML = '<style>'+specComparisonCSS+'</style><header><strong>版本记录</strong><select aria-label="选择版本"></select><button data-view>查看</button><button data-compare>与当前正文对比</button><button data-restore>恢复为新版本</button><button data-back>返回</button></header><div class="version-body"></div>';
       dialog.append(history);
-      const pick=history.querySelector("select"), preview=history.querySelector("pre");
+      const pick=history.querySelector("select"), preview=history.querySelector(".version-body");
+      let request=0;
       versions.forEach((v,i)=>pick.add(new Option("V"+(i+1)+" · "+v.at,i)));
       pick.selectedIndex=Math.max(0,versions.length-2);
       const chosen=()=>versions[pick.selectedIndex].text;
-      pick.onchange=history.querySelector("[data-view]").onclick=()=>{preview.textContent=chosen();};
+      pick.onchange=history.querySelector("[data-view]").onclick=()=>{
+        ++request;
+        history.querySelector("strong").textContent="版本记录";
+        const pre=document.createElement("pre");
+        pre.textContent=chosen();
+        preview.replaceChildren(pre);
+        preview.scrollTop=0;
+      };
       history.querySelector("[data-compare]").onclick=async()=>{
+        const token=++request, after=collect();
+        history.querySelector("strong").textContent="版本对比";
+        preview.textContent="正在对比…";
         try {
-          const {changes,diff}=await api("/api/spec/compare",{before:chosen(),after:collect()});
-          preview.textContent=["从所选版本到当前正文","新增："+changes.added.join("、"),"删除："+changes.removed.join("、"),
-            "修改："+changes.changed.join("、"),"",diff || "正文一致"].join("\n");
-        } catch(e) {preview.textContent=e.message;}
+          const result=await api("/api/spec/compare",{before:chosen(),after});
+          if (token!==request || !history.open) return;
+          renderSpecComparison(preview,result,pick.selectedOptions[0].text,after!==saved);
+          preview.scrollTop=0;
+        } catch(e) {if(token===request) preview.textContent=e.message;}
       };
       history.querySelector("[data-restore]").onclick=async()=>{
+        ++request;
         if (dirty()) { preview.textContent="请先保存或放弃当前修改，再恢复历史版本。";return; }
         if (chosen().trim()===saved.trim()) {preview.textContent="已是当前版本";return;}
         if (!confirm("恢复所选内容并保存为新版本？原有历史将保留。")) return;
