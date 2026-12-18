@@ -1955,6 +1955,7 @@ def _workflow_session(body):
                     gate_profile="course" if local_profile else body.get("gate_profile"),
                     release_profile=local_profiles.profile_snapshot(local_profile) if local_profile else None,
                     required_check_kinds=(local_profile or {}).get("required_checks") if local_profile else None,
+                    design=(design or {}).get("design") if design else None,
                 )
                 root = path / "workspace"
                 root.mkdir(parents=True)

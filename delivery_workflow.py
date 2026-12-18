@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, detect_project_kind, plan_task_file
+from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, _design_block, detect_project_kind, plan_task_file
 from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
@@ -202,7 +202,7 @@ def add_product_verification(result, pipeline, cfg, web_product, profile=None):
 
 
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
-          release_profile=None, required_check_kinds=None):
+          release_profile=None, required_check_kinds=None, design=None):
     spec = result["spec"]
     tasks = copy.deepcopy(result["tasks"])
     for task in tasks:
@@ -220,6 +220,9 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
     return {"status": "execute", "spec_text": spec_text, "spec_version": freeze["sha256"],
             "spec_freeze": freeze,
             "spec": spec, "tasks": tasks, "plan": result["plan"], "criteria": criteria, "checks": {},
+            # 已批准施工图的结构化结论：随交付会话传下去，执行 Agent 写代码时按同一套约束落地。
+            # 只接受非空 dict；不传或旧会话没有该字段时行为与原来完全一致。
+            "design": design if isinstance(design, dict) and design else None,
             "cycle": 1, "batch": 0, "done": [], "issues": [], "history": [], "files": {}, "changes": {},
             "question": "", "answer": "", "allow_tests": allow_tests,
             "require_product_checks": require_product_checks, "web_product": web_product,
@@ -262,6 +265,9 @@ def _context(state, task=None):
                       criteria=[c for c in state["criteria"] if not c["task_id"] or c["task_id"] == task["task_id"]],
                       issues=[issue for issue in state["issues"] if issue.get("reason") != "model_timeout"
                               and (not issue["task_ids"] or task["task_id"] in issue["task_ids"])])
+        if isinstance(state.get("design"), dict) and state["design"]:
+            # 与 execute() 共用同一个约束块生成器，保证两条写码链路的施工图口径一致。
+            result["design_constraints"] = _design_block(state["design"], task)[:6000]
     else:
         result.update(requirements=spec["requirements"], criteria=state["criteria"])
     return result
@@ -638,6 +644,11 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             "只能写本任务允许范围内的文件；测试文件由测试任务负责，本任务不要新建或修改 "
             "tests/ 下的文件；行为验证使用允许范围内的检查或已有项目命令。"
         )
+    design_rule = (
+        " 用户上下文里的 design_constraints 来自已批准施工图，是硬约束：接口、数据模型、验收映射必须落实，"
+        "草案/待定标记不得原样写进代码。"
+        if isinstance(state.get("design"), dict) and state["design"] else ""
+    )
     if not client:
         return {main: _template_content(task, main, kind)}, [], []
     if state.get("require_product_checks"):
@@ -744,7 +755,7 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      'previous_rejected_checks 是上轮被拒的原始提交（反例），'
                      'valid_check_targets 列出了暂存文件里真实存在的测试 ID 与清单命令 ID，请直接从中选。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
-                     + scope_rule + behavior_rule + verification + guidance,
+                     + scope_rule + behavior_rule + verification + design_rule + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
                       "suggested_path": main, "tool_history": _worker_history(transcript),
                       "actions_used": len(transcript), "actions_remaining": budget - index,
