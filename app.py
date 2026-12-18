@@ -43,6 +43,7 @@ from config import (
     OrchestrateConfig,
     load_llm_config,
     load_plan_llm_config,
+    load_review_llm_config,
 )
 from pipeline import Pipeline, simulate
 from executor import execute as execute_plan
@@ -50,7 +51,10 @@ import delivery_workflow
 import local_workspace
 import requirements_workflow
 from idea_to_spec import (
+    append_user_answer,
     apply_choice_selections,
+    choice_questions,
+    classify_idea,
     converge_discussion_llm,
     convergence_template,
     draft_from_idea,
@@ -61,6 +65,11 @@ from spec_parser import parse_spec
 import discussion_obs
 import metrics
 import export
+import roles as role_catalog
+import experts as expert_library
+import traceability
+import discussion as decision_ledger
+import design_spec
 from observability import RunRecorder, list_all_runs, list_runs, load_run, open_span, read_events
 from templates import get_template, list_templates, template_snapshot
 
@@ -74,13 +83,17 @@ _WORKSPACE_LOCK = threading.Lock()
 _DIRECTORY_PICKER_LOCK = threading.Lock()
 _SESSION_LOCKS = tuple(threading.Lock() for _ in range(64))
 _LLM_CFG = load_llm_config()
-# 规划/审查角色模型（分解、返工编排、代码审查）；未单独配置时与执行模型一致。
+# 规划角色模型（分解、返工编排）；未单独配置时与执行模型一致。
 _PLAN_CFG = load_plan_llm_config()
+# 代码审查角色模型：与实现者异构，避免"自己写自己判"（ADR-007 D6）；未配置时退回规划模型。
+_REVIEW_CFG = load_review_llm_config()
 # 演示开关：只让"任务分解"走规则，而"想法→规格"仍然可用模型。
 # 规则分解 <0.05s 且条数可复现（39/43/64），适合现场演示；模型分解约 20s。
 _RULE_DECOMPOSE = (os.environ.get("SE_WORKFLOW_RULE_DECOMPOSE") or "").strip().lower() in ("1", "true", "yes")
 # 真实执行开关：置 1 时执行引擎走离线模板模式（秒出、确定性），不调模型。
 _RULE_EXECUTE = (os.environ.get("SE_WORKFLOW_RULE_EXECUTE") or "").strip().lower() in ("1", "true", "yes")
+# 验证质量下限（ADR-007 S5）：可执行验收占比低于它就在交付卡片顶部告警，提醒结论不能只看模型自述。
+VERIFY_RATE_FLOOR = 0.8
 _PIPELINE = Pipeline(
     LLMConfig(api_key=_PLAN_CFG.api_key, base_url=_PLAN_CFG.base_url, model=_PLAN_CFG.model, enabled=False)
     if _RULE_DECOMPOSE
@@ -222,6 +235,12 @@ def _run_artifacts(run_id: str) -> dict:
         tasks_path = os.path.join(art_dir, "tasks.json")
         if os.path.isfile(tasks_path):
             out["tasks_detail"] = _read_json_file(tasks_path)
+        spec_path = os.path.join(art_dir, "spec.json")
+        if os.path.isfile(spec_path) and out.get("tasks_detail"):
+            spec_detail = _read_json_file(spec_path) or {}
+            report = traceability.build(spec_detail, out["tasks_detail"] or [])
+            out["traceability"] = report
+            out["traceability_md"] = traceability.render_markdown(report, spec_detail.get("product") or "")
     return out
 
 
@@ -247,6 +266,8 @@ def _review_payload(run_id: str) -> dict:
         "deviation": dev,
         "attribution": attr,
         "suggestions": sugs,
+        # 事件流门禁（P1）：先把"事件本身可不可信"摆在结论前面，避免用脏事件流讲故事
+        "contract": metrics.validate_flow_events(events),
         "markdown": metrics.report_markdown(meta, summary, dev, attr, sugs, events),
     }
     return review
@@ -261,7 +282,53 @@ def _template_merged_cfgs(body: dict):
     return tpl, _decompose_cfg(d_src), _orchestrate_cfg(o_src)
 
 
-def build_draft(idea: str, details: str = "", proposal: str = "", project_id=None, template: dict = None) -> dict:
+def apply_decision_answer(entry: dict, index: str, answer: str):
+    """把用户对待定决策点的答复写进讨论与规格（原地改 entry）。
+
+    返回 (error, info)：error 为 None 表示成功。
+    抽成独立函数而不是留在 request handler 里，是因为这几条是业务约定
+    （只有待定的点能补、答复必须同时进规格），得有单元测试盯着；
+    写在 handler 里就只能靠起服务器来验。
+    """
+    index = str(index or "").strip()
+    answer = str(answer or "").strip()
+    if not index:
+        return "缺少决策点编号", None
+    if not answer:
+        return "请写下你的答复", None
+    if len(answer) > 800:
+        return "答复请控制在 800 字内", None
+    discussion = entry.get("discussion") or {}
+    block = discussion.get("decision_points") or {}
+    points = block.get("points")
+    if not isinstance(points, list) or not points:
+        return "这次讨论还没有决策点", None
+    target = next((p for p in points if str(p.get("index") or "") == index), None)
+    if target is None:
+        return f"没有找到决策点 {index}", None
+    # 只接受待定的点：已经了结的点再补一句，会让人以为结论被改过。
+    if str(target.get("status") or "") != decision_ledger.STATUS_DEFERRED:
+        return "这个点不在待定状态，不需要补答案", None
+    target["user_answer"] = answer
+    target["status"] = decision_ledger.STATUS_ANSWERED
+    target["answered_at"] = _now()
+    if not str(target.get("summary") or "").strip():
+        target["summary"] = "用户补充：" + answer
+    block["points"] = points
+    # 统计得跟着重算：改了状态却不改"待定 3 个"，界面会自相矛盾。
+    updated = decision_ledger.refresh(block)
+    discussion["decision_points"] = updated
+    entry["discussion"] = discussion
+    md = str(entry.get("draft_current") or entry.get("draft_markdown") or "")
+    draft_current = md.strip()
+    if draft_current:
+        entry["draft_current"] = append_user_answer(md, index, str(target.get("title") or ""), answer)
+        draft_current = entry["draft_current"]
+    return None, {"decision_points": updated, "draft_current": draft_current}
+
+
+def build_draft(idea: str, details: str = "", proposal: str = "", project_id=None, template: dict = None,
+                roles=None) -> dict:
     """想法 → 多体讨论 + 建设方案 + 多方评价 + 规格草稿。
 
     proposal 非空表示用户已选定方案，规格对齐该方案重新生成。
@@ -280,7 +347,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         quick = LLMConfig(api_key=cfg.api_key, base_url=cfg.base_url, model=cfg.model, timeout=MODEL_PROBE_TIMEOUT, enabled=cfg.enabled)
         t0 = time.time()
         try:
-            draft = draft_from_idea_llm(idea, details, quick, proposal=proposal)
+            draft = draft_from_idea_llm(idea, details, quick, proposal=proposal, roles=roles)
             draft["elapsed"] = round(time.time() - t0, 1)
             calls = (draft.get("debate_meta") or {}).get("independent_calls") or 1
             _record_llm_call(trace, f"多体讨论+规格（{calls} 次独立调用）", cfg.model, t0, True)
@@ -291,7 +358,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         except Exception as exc:  # 模型层任何异常都不该让入口 500：一律退回模板
             _record_llm_call(trace, "讨论与规格生成", cfg.model, t0, False, exc)
             t1 = time.time()
-            draft = draft_from_idea(idea, details)
+            draft = draft_from_idea(idea, details, roles=roles)
             draft["mode"] = "快速模板（模型降级）"
             draft["warning"] = f"模型生成失败，已退回快速模板：{exc}"
             _record_llm_call(trace, "模板兜底", "rule-template", t1, True)
@@ -299,7 +366,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
             discussion_obs.emit_defense(rec, "LLM_CALL_FAILED", exc, "fallback_template", "R1a")
     else:
         t0 = time.time()
-        draft = draft_from_idea(idea, details)
+        draft = draft_from_idea(idea, details, roles=roles)
         if not draft.get("warning"):
             draft["warning"] = "未配置模型，当前为快速模板：只做结构引导，不替你编造功能。"
         _record_llm_call(trace, "模板兜底", "rule-template", t0, True)
@@ -321,7 +388,11 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
     conv_stage = open_span(rec, "converge", "pm-agent").begin()
     stages_cfg = (template or {}).get("stages") or {}
     if not stages_cfg.get("converge", True):
-        conv = {"rebuttals": [], "consensus": {"agreed": [], "diverged": [], "suggestion": []}, "converge_mode": "模板跳过收敛"}
+        conv = {"rebuttals": [], "consensus": {
+                    "agreed": [], "diverged": [], "suggestion": {},
+                    "converged": False, "unresolved": 0, "need_human": 0,
+                    "agreed_count": 0, "diverged_count": 0,
+                }, "converge_mode": "模板跳过收敛"}
         _record_llm_call(trace, "模板跳过收敛", "rule-template", time.time(), True)
         draft["rebuttals"] = []
         draft["consensus"] = conv["consensus"]
@@ -340,6 +411,7 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
                     draft.get("evaluations") or [],
                     draft.get("open_questions") or [],
                     quick_conv,
+                    roles=roles,
                 )
                 _record_llm_call(trace, "第二轮收敛", cfg.model, t_conv, True)
             except ValueError:
@@ -363,6 +435,9 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         rebuttals=len(draft.get("rebuttals") or []),
         agreed=len(cons.get("agreed") or []),
         diverged=len(cons.get("diverged") or []),
+        converged=bool(cons.get("converged")),
+        need_human=int(cons.get("need_human") or 0),
+        unresolved=int(cons.get("unresolved") or 0),
         mode=draft.get("converge_mode") or "",
     )
     _emit_run(
@@ -370,7 +445,13 @@ def build_draft(idea: str, details: str = "", proposal: str = "", project_id=Non
         "artifact.produced",
         stage="converge",
         actor="pm-agent",
-        data={"kind": "consensus", "count": len(cons.get("agreed") or []), "quality": {"rebuttals": len(draft.get("rebuttals") or []), "diverged": len(cons.get("diverged") or [])}},
+        data={"kind": "consensus", "count": len(cons.get("agreed") or []), "quality": {
+            "rebuttals": len(draft.get("rebuttals") or []),
+            "diverged": len(cons.get("diverged") or []),
+            "converged": bool(cons.get("converged")),
+            "need_human": int(cons.get("need_human") or 0),
+            "unresolved": int(cons.get("unresolved") or 0),
+        }},
     )
     _emit_trace_calls(rec, trace, emitted, "converge")
 
@@ -475,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         try:
             if (path.startswith("/api/project") or path.startswith("/api/workflow-")) and not self._local_request():
-                return self._json({"ok": False, "error": "请从本机项目页面操作"}, 403)
+                return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
             if path in ("/api/workflow-history", "/api/project/spec"):
                 project = _read_project((query.get("id") or [""])[0])
                 if path == "/api/workflow-history":
@@ -504,10 +585,18 @@ class Handler(BaseHTTPRequestHandler):
                         if not session or _project_deleted(session.get("project_id")):
                             return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
                         if path == "/api/workflow-session":
+                            # 选择题上线前建的会话停在澄清，没有候选可点。加载时补一次并落盘，
+                            # 否则用户得重开一个会话才看得到——而"刷新一下就有了"本来能做到。
+                            if requirements_workflow.fill_question_options(session["state"]):
+                                session["revision"] += 1
+                                session["updated_at"] = _now()
+                                _write_json(str(session_path / "state.json"), session)
                             return self._json(_session_view(session))
                         state = session["state"]
                         if session["kind"] != "delivery" or state["status"] != "delivered":
                             return self._json({"ok": False, "error": "独立审查通过后才能下载交付物"}, 409)
+                        if delivery_workflow.requires_signoff(state):
+                            return self._json({"ok": False, "error": "请先完成人工签收，再下载交付物"}, 409)
                         return self._send(200, _delivery_zip(session_path, state), "application/zip",
                                           attachment="delivery-" + sid + ".zip")
                 except ValueError as exc:
@@ -523,6 +612,23 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/templates":
                 return self._json({"ok": True, "templates": list_templates()})
+            if path in ("/api/roles", "/api/experts"):
+                # 专家库是全局的：它要在「新建任务」之前就能选人，所以不能挂在任务存档里。
+                # /api/roles 保留旧路径（前端与测试都在用），两者返回同一份数据。
+                lib = expert_library.load(ROOT)
+                return self._json({
+                    "ok": True,
+                    "roles": role_catalog.catalog(lib["custom"], lib["models"]),
+                    # 自定义条目的原始定义（含 duty/model），编辑弹层要用它回填
+                    "custom": lib["custom"],
+                    "models": lib["models"],
+                    "model_choices": role_catalog.model_choices(_LLM_CFG.model),
+                    "default_model": _LLM_CFG.model,
+                    "min": role_catalog.MIN_ROLES,
+                    "max": role_catalog.MAX_ROLES,
+                    "max_custom": role_catalog.MAX_CUSTOM_ROLES,
+                    "default": role_catalog.default_keys(),
+                })
             if path == "/api/examples":
                 return self._json({"examples": list_samples()})
             if path == "/api/projects":
@@ -544,12 +650,12 @@ class Handler(BaseHTTPRequestHandler):
                 build_id = (query.get("build_id") or [""])[0].strip()
                 if raw_pid:
                     if _project_deleted(raw_pid):
-                        raise FileNotFoundError("项目已删除")
+                        raise FileNotFoundError("任务已删除")
                     build_dir = os.path.join(_project_dir(_project_id(raw_pid)), "build")
                 elif re.fullmatch(r"[0-9a-f]{10}", build_id):
                     build_dir = os.path.join(PROJECTS, "_exec", build_id)
                 else:
-                    return self._json({"ok": False, "error": "缺少有效的项目或构建编号"}, 400)
+                    return self._json({"ok": False, "error": "缺少有效的任务或构建编号"}, 400)
                 rel = (query.get("name") or [""])[0].strip()
                 base = os.path.realpath(build_dir)
                 fp = os.path.realpath(os.path.join(base, rel))
@@ -596,6 +702,14 @@ class Handler(BaseHTTPRequestHandler):
                 review["events"] = events[-300:]
                 review.update(_run_artifacts(run_id))
                 return self._json(review)
+            if path == "/api/design-spec":
+                sid = (query.get("id") or [""])[0].strip()
+                record = _read_design(sid) if sid else None
+                if not record:
+                    return self._json({"ok": True, "design": None})
+                return self._json({"ok": True, "design": {
+                    key: record.get(key) for key in
+                    ("requirements_id", "markdown", "audit", "phase", "mode", "fallback", "note", "at", "approved_at")}})
             if path == "/api/run/discussion-summary":
                 # 作业1（ADR-006）：讨论复盘统计——收敛/交锋/防御/耗时，回放页数据源
                 run_id = (query.get("id") or [""])[0].strip()
@@ -621,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(204, b"", "image/x-icon")
             return self._json({"ok": False, "error": f"未知路径 {path}"}, 404)
         except FileNotFoundError:
-            return self._json({"ok": False, "error": "项目或文件不存在"}, 404)
+            return self._json({"ok": False, "error": "任务或文件不存在"}, 404)
         except ValueError as e:
             return self._json({"ok": False, "error": str(e)}, 400)
         except Exception as e:  # noqa: BLE001
@@ -637,7 +751,25 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if (path.startswith("/api/project") or path == "/api/workflow-session") and not self._local_request():
-                return self._json({"ok": False, "error": "请从本机项目页面操作"}, 403)
+                return self._json({"ok": False, "error": "请从本机任务页面操作"}, 403)
+            if path == "/api/experts":
+                # 写盘接口只接受本机来源：专家库是全局的，一个跨站请求就能把
+                # 所有人的模型配置改成别的，而下次讨论会静默按新配置跑。
+                if not self._local_request():
+                    return self._json({"ok": False, "error": "请从本机页面管理专家库"}, 403)
+                # 整库覆盖写，不做逐条增删：专家库是一个共享池，逐条接口更容易出现
+                # 「两个页面各存一半」的不一致。前端每次提交完整清单 + 内置专家模型表。
+                payload = {
+                    "models": body.get("models") if isinstance(body.get("models"), dict) else {},
+                    "custom": body.get("custom") if isinstance(body.get("custom"), list) else [],
+                }
+                saved = expert_library.save(ROOT, payload)
+                return self._json({
+                    "ok": True,
+                    "custom": saved["custom"],
+                    "models": saved["models"],
+                    "experts": role_catalog.catalog(saved["custom"], saved["models"]),
+                })
             if path == "/api/project/pick-directory":
                 if not _DIRECTORY_PICKER_LOCK.acquire(blocking=False):
                     return self._json({"ok": False, "error": "文件夹选择器已打开"}, 409)
@@ -658,13 +790,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/projects":
                 name = str(body.get("name") or "").strip()[:80]
                 if not name:
-                    return self._json({"ok": False, "error": "项目名称不能为空"}, 400)
+                    return self._json({"ok": False, "error": "任务名称不能为空"}, 400)
                 with _WORKSPACE_LOCK:
                     pid = uuid.uuid4().hex
                     root = _register_workspace(body, pid) if "workspace_path" in body else None
                     os.makedirs(os.path.join(_project_dir(pid), "files"), exist_ok=False)
                     now = _now()
-                    project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": []}
+                    project = {"id": pid, "name": name, "created_at": now, "updated_at": now, "files": [], "messages": [],
+                               # roles 空 = 还没定参会专家。新建任务可以顺带把「请了谁」带进来
+                               # （前端先选人再建任务），没带就是空列表，等用户在页面上补选。
+                               # 缺 roles 键会被当成老存档回退默认四专家，所以空也要显式写。
+                               "entry": {"roles": _clean_roster(body.get("roles"))}}
                     if root:
                         project["workspace_path"] = str(root)
                     _save_project(project)
@@ -674,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _WORKSPACE_LOCK:
                     project = _read_project(body.get("project_id"))
                     if project.get("workspace_path"):
-                        raise ValueError("项目已经绑定工作区")
+                        raise ValueError("任务已经绑定工作区")
                     root = _register_workspace(body, project["id"])
                     previous = Path(_project_dir(project["id"])) / "files"
                     files = [file.name for file in previous.iterdir() if file.is_file()] if previous.is_dir() else []
@@ -689,7 +825,7 @@ class Handler(BaseHTTPRequestHandler):
                     with _WORKSPACE_LOCK:
                         _delete_project(pid)
                 except FileNotFoundError:
-                    return self._json({"ok": False, "error": "项目不存在"}, 404)
+                    return self._json({"ok": False, "error": "任务不存在"}, 404)
                 return self._json({"ok": True})
 
             if path == "/api/project/files":
@@ -728,9 +864,9 @@ class Handler(BaseHTTPRequestHandler):
                     with _project_file(project, name).open(encoding="utf-8") as f:
                         context.append(f"--- {name} ---\n{f.read()[:30000]}")
                 if not _LLM_CFG.available:
-                    return self._json({"ok": False, "error": "项目聊天需要配置 DeepSeek API Key；项目文件和历史仍保存在本地。"}, 503)
+                    return self._json({"ok": False, "error": "任务聊天需要配置 DeepSeek API Key；任务文件和历史仍保存在本地。"}, 503)
                 from llm import DeepSeekClient
-                system = "你是项目工作区中的开发助手。优先依据用户明确选中的项目文件回答；没有提供文件时，不要声称看过项目资料。用中文清晰回答。"
+                system = "你是任务工作区中的开发助手。优先依据用户明确选中的任务文件回答；没有提供文件时，不要声称看过任务资料。用中文清晰回答。"
                 history = project.get("messages", [])[-12:]
                 messages = [{"role": "system", "content": system}]
                 if context:
@@ -740,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
                 chat_trace = _new_trace("project_chat")
                 t_chat = time.time()
                 answer = DeepSeekClient(_LLM_CFG).chat(messages)
-                _record_llm_call(chat_trace, "项目问答", _LLM_CFG.model, t_chat, True)
+                _record_llm_call(chat_trace, "任务问答", _LLM_CFG.model, t_chat, True)
                 _finish_trace(chat_trace, t_chat)
                 _persist_trace(pid, chat_trace, {"chars": len(answer)})
                 now = _now()
@@ -759,9 +895,12 @@ class Handler(BaseHTTPRequestHandler):
                 text = (body.get("spec_text") or "").strip()
                 if not text:
                     return self._json({"ok": False, "error": "规格内容为空"}, 400)
+                design = None
                 if body.get("requirements_id"):
                     try:
                         text = _approved_spec(body["requirements_id"], text, body.get("project_id") or "")
+                        # 第二道门：施工图评审通过，才允许把需求规格交给编排器。
+                        design = _approved_design(body["requirements_id"], text)
                     except ValueError as exc:
                         return self._json({"ok": False, "error": str(exc)}, 400)
                 if body.get("require_complete_spec"):
@@ -787,7 +926,8 @@ class Handler(BaseHTTPRequestHandler):
                     "",
                 )
                 with _LOCK:
-                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec)
+                    result = _PIPELINE.run(text, dcfg, ocfg, recorder=rec, design=design,
+                                           user_source=_user_words(str(body.get("project_id") or "")))
                 _finish_trace(trace, started)
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
@@ -799,13 +939,98 @@ class Handler(BaseHTTPRequestHandler):
                     result["run_id"] = rec.run_id
                 return self._json(result)
 
+            if path == "/api/design-spec":
+                try:
+                    return self._json(_design_generate(body))
+                except FileNotFoundError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 404)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/design-approve":
+                try:
+                    return self._json(_design_approve(body))
+                except FileNotFoundError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 404)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/escalate":
+                # 讨论吵不出结果时的三选一。账本状态在前端手里，服务端只做纯函数变换：
+                # 收回报表 → 改状态 → 重算汇总 → 回新的表和 Markdown。
+                report = body.get("report")
+                if not isinstance(report, dict) or not report.get("points"):
+                    return self._json({"ok": False, "error": "缺少决策点账本"}, 400)
+                outcome = decision_ledger.apply_escalation(
+                    str(body.get("choice") or ""),
+                    report.get("points") or [],
+                    note=str(body.get("note") or ""),
+                    decider=str(body.get("decider") or "用户"),
+                )
+                if not outcome.get("ok"):
+                    return self._json(outcome, 400)
+                if outcome.get("continue"):
+                    # 这个接口是纯函数：收一份报表、改状态、回新表。没有轮次游标，
+                    # 「放宽预算再吵一轮」在这里无处落地——回一句"请重新发起讨论"
+                    # 等于让用户去点一个不存在的东西，不如直接说清该去哪儿。
+                    return self._json({
+                        "ok": False,
+                        "choice": outcome.get("choice"),
+                        "error": "这里的讨论已收尾，没有可放宽的轮次；"
+                                 "要再吵一轮请回到需求工作流的决策面板",
+                    }, 400)
+                updated = decision_ledger.refresh(report)
+                return self._json({
+                    **outcome,
+                    "report": updated,
+                    "markdown": decision_ledger.render_markdown(updated),
+                })
+
+            if path == "/api/idea-choices":
+                """想法 → 可勾选的细化选项。不调模型、不等讨论，立即返回。
+
+                单独做成一个接口，是因为选项必须出现在讨论**之前**：
+                /api/draft-spec 要等讨论跑完（20–60 秒）才返回，选项挂在那里，
+                用户就成了"先看一群人讨论完，再回头补需求"，顺序是反的。
+                这里只按想法里的行业关键词给候选，一个都不选也能继续。
+                """
+                idea = str(body.get("idea") or "").strip()
+                if len(idea) < 3:
+                    return self._json({"ok": False, "error": "请至少用几个字描述你想做什么"}, 400)
+                if len(idea) > 4000:
+                    return self._json({"ok": False, "error": "想法太长，请缩短后再试"}, 400)
+                profile = classify_idea(idea)
+                return self._json({
+                    "ok": True,
+                    "choices": choice_questions(idea),
+                    "context": profile["label"],
+                })
+
             if path == "/api/draft-spec":
                 idea = str(body.get("idea") or "")
                 details = str(body.get("details") or "")
                 proposal = str(body.get("proposal") or "")
+                # 参会角色是这个项目先要定的事：没定就开会，等于让默认四角色
+                # 替用户决定了「该由谁来看这件事」。先拦，并明确告诉他去哪儿选。
+                draft_roles = None
+                pid = body.get("project_id")
+                if pid:
+                    try:
+                        project_for_roles = _read_project(_project_id(pid))
+                    except FileNotFoundError:
+                        project_for_roles = None
+                    if project_for_roles:
+                        draft_roles, unset = _project_roles(project_for_roles)
+                        if unset:
+                            return self._json({
+                                "ok": False,
+                                "need_roles": True,
+                                "error": "这个任务还没定参会专家。先在「本次会议」里选 2–6 位，再开始讨论。",
+                            }, 400)
                 try:
-                    draft = build_draft(idea, details, proposal=proposal, project_id=body.get("project_id"), template=get_template(body.get("template")))
+                    draft = build_draft(idea, details, proposal=proposal, project_id=pid, template=get_template(body.get("template")), roles=draft_roles)
                     draft["preview"] = parse_spec(draft["draft_markdown"]).to_dict()
+                    draft["roles"] = role_catalog.resolve(draft_roles)
                     return self._json(draft)
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
@@ -829,7 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/reorchestrate":
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 with _LOCK:
-                    result = _PIPELINE.reorchestrate(body, ocfg)
+                    result = _PIPELINE.reorchestrate(body, ocfg,
+                                                     user_source=_user_words(str(body.get("project_id") or "")))
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -863,10 +1089,10 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         pid = _project_id(raw_pid)
                     except ValueError:
-                        return self._json({"ok": False, "error": "项目编号无效"}, 400)
+                        return self._json({"ok": False, "error": "任务编号无效"}, 400)
                 if pid:
                     if _project_deleted(pid):
-                        return self._json({"ok": False, "error": "项目已删除"}, 404)
+                        return self._json({"ok": False, "error": "任务已删除"}, 404)
                     out_dir = os.path.join(_project_dir(pid), "build")
                 else:
                     out_dir = os.path.join(PROJECTS, "_exec", uuid.uuid4().hex[:10])
@@ -947,6 +1173,64 @@ class Handler(BaseHTTPRequestHandler):
                     _save_project(project)
                 return self._json({"ok": True})
 
+            if path == "/api/decision-answer":
+                """待定决策点：用户补一句，缺口闭合，答案同时进规格。
+
+                待定的含义是"全员都说需要更多信息，问过一轮还是缺"——缺的是
+                用户口袋里的一件事，不是专家之间的分歧。所以补完不必再吵一轮，
+                但答案必须落进规格：只留在讨论记录里，任务分解时照样没人知道，
+                用户等于白答一次。
+                """
+                pid = _project_id(body.get("project_id"))
+                with _WORKSPACE_LOCK:
+                    project = _read_project(pid)
+                    entry = project.get("entry") or {}
+                    error, info = apply_decision_answer(
+                        entry, body.get("point_index"), body.get("answer"))
+                    if error:
+                        code = 404 if "没有找到" in error else 400
+                        return self._json({"ok": False, "error": error}, code)
+                    project["entry"] = entry
+                    project["updated_at"] = _now()
+                    _save_project(project)
+                    # 预览跟着返回：答复是写进规格的，界面上的模块/约束列表必须当场变，
+                    # 否则用户看不到"我这句话去哪了"，只会觉得提交没生效。
+                    preview = None
+                    if info["draft_current"]:
+                        preview = parse_spec(info["draft_current"]).to_dict()
+                return self._json({"ok": True, "decision_points": info["decision_points"],
+                                   "draft_current": info["draft_current"], "preview": preview})
+
+            if path == "/api/workflow-point-answer":
+                """工作流页的待定点补一句。
+
+                和 /api/decision-answer 做的是同一件事，但账本在不同的地方：
+                那条路读项目 entry，这里读会话 state。两个页面都能看到「待定」
+                的点，若只有一个页面能补，用户会以为点坏了或者权限不同。
+                """
+                sid = str(body.get("id") or "").strip()
+                if not sid:
+                    return self._json({"ok": False, "error": "缺少会话编号"}, 400)
+                try:
+                    # 先校验编号格式再算锁：_session_lock 拿前 8 位当十六进制取模，
+                    # 顺序反了就会把 "invalid literal for int()" 抛给用户。
+                    session_file = _session_path(sid) / "state.json"
+                    with _session_lock(sid):
+                        session = _read_json_file(str(session_file))
+                        if not session or _project_deleted(session.get("project_id")):
+                            return self._json({"ok": False, "error": "工作流会话编号无效"}, 404)
+                        if session["kind"] != "requirements":
+                            return self._json({"ok": False, "error": "只有需求会话有待定点"}, 400)
+                        requirements_workflow.answer_deferred_point(
+                            session["state"], body.get("point_index"), body.get("answer"))
+                        session["revision"] = int(session.get("revision") or 0) + 1
+                        session["updated_at"] = _now()
+                        _write_json(str(session_file), session)
+                except ValueError as error:
+                    code = 404 if "没有找到" in str(error) else 400
+                    return self._json({"ok": False, "error": str(error)}, code)
+                return self._json(_session_view(session))
+
             if path == "/api/project/entry":
                 # 输入区草稿按项目存：切项目时各自恢复，互不覆盖
                 pid = _project_id(body.get("project_id"))
@@ -957,6 +1241,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": "输入草稿过大"}, 413)
                 with _WORKSPACE_LOCK:
                     project = _read_project(pid)
+                    # 老存档的 custom_roles 是那批自定义专家的唯一存世定义（新界面不再提交它）。
+                    # 这里是整块覆盖，不显式保留就会把它抹掉——抹掉之后，历史任务里那几位
+                    # 在会上说过话的人变成「查无此人」，讨论记录还在、投票人却对不上目录。
+                    previous = project.get("entry") or {}
+                    if "custom_roles" not in entry and previous.get("custom_roles"):
+                        entry = {**entry, "custom_roles": previous["custom_roles"]}
                     project["entry"] = entry
                     project["updated_at"] = _now()
                     _save_project(project)
@@ -985,6 +1275,130 @@ def _session_path(sid):
 
 def _session_lock(sid):
     return _SESSION_LOCKS[int(sid[:8], 16) % len(_SESSION_LOCKS)]
+
+
+def _design_path(sid):
+    return _session_path(sid) / "design.json"
+
+
+def _read_design(sid):
+    """读施工图状态。文件不存在返回 None，不抛异常——「还没生成」是正常状态。"""
+    path = _design_path(sid)
+    if not path.is_file():
+        return None
+    return _read_json_file(str(path))
+
+
+def _save_design(sid, data):
+    _write_json(str(_design_path(sid)), data)
+
+
+def _approved_design(sid, requirements_text):
+    """第二道门：施工图必须评审通过，且对应的需求规格没被改过。
+
+    只查「有没有通过」不够：需求规格改一个字，旧施工图就画的是另一栋楼。
+    所以连内容指纹一起比——这和 `_approved_spec` 查「草稿有没有被改」是同一个道理。
+    """
+    design = _read_design(sid)
+    if not design or not str(design.get("markdown") or "").strip():
+        raise ValueError("还没有设计规格（施工图）。请先生成并通过可施工性评审，再进入编排")
+    if design.get("phase") != "approved":
+        raise ValueError("设计规格（施工图）尚未评审通过，不能进入编排")
+    if design.get("requirements_digest") != design_spec.digest(requirements_text):
+        raise ValueError("需求规格在施工图评审之后被修改过，请重新生成并评审设计规格")
+    parsed = design_spec.parse(str(design["markdown"]))
+    return {"markdown": str(design["markdown"]), "design": parsed,
+            "audit": design.get("audit") or {}, "note": design.get("note") or ""}
+
+
+def _design_generate(body):
+    """需求规格（效果图）→ 设计规格（施工图）。模型可用走模型，否则退回骨架。"""
+    sid = str(body.get("requirements_id") or "")
+    if not sid:
+        raise ValueError("缺少需求规格会话编号")
+    session = _read_json_file(str(_session_path(sid) / "state.json"))
+    if not session or session.get("kind") != "requirements":
+        raise FileNotFoundError("需求规格会话不存在")
+    if session["state"].get("phase") != "approved":
+        raise ValueError("需求规格尚未审查通过，先过第一道门")
+    requirements_text = str(session["state"].get("draft") or "")
+    product = parse_spec(requirements_text).product
+    mode = str(body.get("mode") or "auto")
+    fallback = ""
+    generated = {"ok": False, "error": "", "markdown": ""}
+    if mode != "template" and _LLM_CFG.available:
+        generated = design_spec.generate(
+            DeepSeekClient(_LLM_CFG), requirements_text, product=product,
+            source=f"需求规格 {sid[:8]}")
+        if not generated.get("ok"):
+            # 模型失败不阻断：退回骨架，并在返回里说清降级原因，别让人以为这是模型画的。
+            fallback = generated.get("error") or "模型生成失败"
+    if not generated.get("ok"):
+        generated = {"ok": True, "error": "", "markdown": design_spec.template(requirements_text, product=product),
+                     "mode": "template"}
+    report = design_spec.review(requirements_text, generated["markdown"])
+    record = {
+        "requirements_id": sid,
+        "project_id": session.get("project_id") or "",
+        "requirements_digest": design_spec.digest(requirements_text),
+        "markdown": generated["markdown"],
+        "audit": report,
+        "phase": "review" if report["ok"] else "draft",
+        "mode": "template" if generated.get("mode") == "template" else "llm",
+        "fallback": fallback,
+        "note": "",
+        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    _save_design(sid, record)
+    return {"ok": True, **{key: record[key] for key in
+                           ("phase", "markdown", "audit", "mode", "fallback", "requirements_id")}}
+
+
+def _design_approve(body):
+    """第二道门：机器给判据，人拍板。阻断项没清就不许通过，通过与否都留记录。"""
+    sid = str(body.get("requirements_id") or "")
+    record = _read_design(sid) if sid else None
+    if not record:
+        raise FileNotFoundError("还没有生成设计规格")
+    audit = record.get("audit") or {}
+    if not audit.get("ok"):
+        blocking = [item.get("detail") for item in audit.get("blocking") or []]
+        raise ValueError("可施工性评审未通过，不能批准：" + "；".join(blocking[:3]))
+    record["phase"] = "approved"
+    record["note"] = str(body.get("note") or "")[:400]
+    record["approved_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    _save_design(sid, record)
+    return {"ok": True, "phase": "approved", "note": record["note"], "audit": audit}
+
+
+def _grant_paths(body):
+    """解析前端"授权写入路径"输入（F-1 正门）：只收相对路径，挡绝对路径和 ..
+
+    支持 contract_grants 数组，或 contract_grant 一个字符串（逗号/顿号/分号分隔）。
+    """
+    raw = body.get("contract_grants")
+    if raw is None:
+        raw = body.get("contract_grant")
+    if isinstance(raw, str):
+        items = re.split(r"[,，、;\s]+", raw)
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        return []
+    paths = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        rel = item.strip().replace("\\", "/")
+        while rel.startswith("./"):
+            rel = rel[2:]
+        rel = rel.lstrip("/")
+        if (not rel or ".." in rel.split("/") or len(rel) > 200
+                or re.match(r"^[A-Za-z]:", rel) or rel.endswith("/")):
+            continue
+        if rel not in paths:
+            paths.append(rel)
+    return paths[:20]
 
 
 def _session_view(session):
@@ -1017,6 +1431,31 @@ def _session_view(session):
             state["pause_reason"] = state.get("pause_reason", "")
         elif state["status"] in {"execute", "review", "repair", "acceptance"}:
             state["can_pause"] = True
+        # 签收门（ADR-007 S5）：delivered 但未签收时，前端给"签收"按钮并提示写回被拦截
+        if delivery_workflow.requires_signoff(session["state"]):
+            state["can_signoff"] = True
+            state["signoff_hint"] = "交付已通过审查，签收后才会写回项目并允许打包下载"
+        # 带已知问题交付（F-1/F-2 出口）：只有"卡在人工处理且有未解决问题"时才给这个入口，
+        # 避免它变成绕过审查的通用按钮；放行后仍要过签收门。
+        # F-5：阻断级问题（契约死局/篡改测试/规格漂移）一律不给出口，必须先修。
+        if state["status"] == "waiting" and state.get("issues"):
+            blocking = delivery_workflow.blocking_issues(session["state"])
+            state["blocking_issue_count"] = len(blocking)
+            state["can_deliver_with_issues"] = not blocking
+        if state.get("known_issues"):
+            state["known_issue_count"] = len(state["known_issues"])
+        # 可预测性指标（ADR-007 D8）与"需要你决策"的差异视图（S3/L2 汇总层）。
+        summary = metrics.flow_summary(session["state"])
+        state["metrics"] = summary
+        # 精简证据包（P1）：交付卡片与复盘共用同一份摘要，每条带 task_id / cycle 引用
+        state["evidence"] = metrics.flow_evidence_packet(session["state"], max_items=6)
+        warnings = []
+        rate = summary.get("criterion_with_exec_check_rate")
+        if rate is not None and rate < VERIFY_RATE_FLOOR:
+            # 验证质量告警（ADR-007 S5 降级版）：验收只靠模型自述时，明确告诉用户结论不可全信
+            warnings.append(f"可执行验收占比 {int(rate * 100)}%，低于 {int(VERIFY_RATE_FLOOR * 100)}%："
+                            "多数验收只有文字结论，没有可复现命令支撑")
+        state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
     return {"ok": True, **{key: value for key, value in session.items() if key != "baseline"}, "state": state}
 
 
@@ -1077,7 +1516,7 @@ def _workflow_session(body):
             requirements_id = body.get("requirements_id") or ""
             baseline = {}
             if kind == "requirements":
-                state = requirements_workflow.start(str(body.get("idea") or ""), _int_or_zero(body.get("max_rounds", 2)) or 2)
+                state = requirements_workflow.start(str(body.get("idea") or ""), _int_or_zero(body.get("max_rounds", 2)) or 2, proposals=True)
                 if workspace:
                     spec_file = local_workspace.file_path(workspace, local_workspace.SPEC_PATH)
                     baseline[local_workspace.SPEC_PATH] = local_workspace.digest(spec_file)
@@ -1085,23 +1524,30 @@ def _workflow_session(body):
                 spec_text = str(body.get("spec_text") or "").strip()
                 if not spec_text or len(spec_text) > 100_000:
                     raise ValueError("请提交有效的设计规格")
+                design = None
                 if requirements_id:
                     spec_text = _approved_spec(requirements_id, spec_text, pid, workspace)
+                    # 走作业1→作业2 的衔接就必须过第二道门；直接贴规格的路径不受影响
+                    # （那是用户自带施工图的情形，本原型允许独立使用作业2）。
+                    design = _approved_design(requirements_id, spec_text)
                 tpl, dcfg, ocfg = _template_merged_cfgs(body)
                 web_product = (tpl or {}).get("key", "web-app") == "web-app"
                 with _LOCK:
+                    words = _user_words(pid)
                     if isinstance(body.get("tasks"), list) and body["tasks"]:
                         result = _PIPELINE.reorchestrate({"spec": parse_spec(spec_text).to_dict(),
-                                                        "tasks": body["tasks"], "plan": body.get("plan")}, ocfg)
+                                                        "tasks": body["tasks"], "plan": body.get("plan")}, ocfg,
+                                                       user_source=words)
                     else:
-                        result = _PIPELINE.run(spec_text, dcfg, ocfg)
+                        result = _PIPELINE.run(spec_text, dcfg, ocfg, design=design, user_source=words)
                     if workspace and result.get("ok"):
                         result = delivery_workflow.add_product_verification(result, _PIPELINE, ocfg, web_product)
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "无法生成任务计划")
                 state = delivery_workflow.start(spec_text, result, allow_tests=body.get("allow_tests") is True,
                                                 require_product_checks=bool(workspace),
-                                                web_product=web_product)
+                                                web_product=web_product,
+                                                gate_profile=body.get("gate_profile"))
                 root = path / "workspace"
                 root.mkdir(parents=True)
                 if workspace:
@@ -1135,7 +1581,7 @@ def _workflow_session(body):
             if kind == "requirements":
                 state["template"] = body.get("template") or ""
             if _project_deleted(pid):
-                raise FileNotFoundError("项目已删除")
+                raise FileNotFoundError("任务已删除")
             rec = _start_run(pid, str(body.get("template") or kind), {}, kind)
             session = {"id": sid, "project_id": pid, "kind": kind, "revision": 0, "state": state,
                        "run_id": rec.run_id if rec else "", "requirements_id": requirements_id,
@@ -1171,11 +1617,22 @@ def _workflow_session(body):
         client = DeepSeekClient(_LLM_CFG) if available else None
         plan_available = _PLAN_CFG.available and not _RULE_EXECUTE
         plan_client = DeepSeekClient(_PLAN_CFG) if plan_available else None
+        review_client = DeepSeekClient(_REVIEW_CFG) if (_REVIEW_CFG.available and not _RULE_EXECUTE) else plan_client
         if session["kind"] == "requirements":
             # 作业1（ADR-006 §8）：状态差分观测——advance 前后对比发细粒度讨论事件
             before_state = json.loads(json.dumps(state, ensure_ascii=False))
             requirements_workflow.advance(state, client, answer)
             discussion_obs.emit_requirements_diff(rec, before_state, state)
+            # 澄清够了就由这里跑辩论：需求模块不持有模型编排能力，硬塞进去会
+            # 把 build_draft 的一整串依赖拖进状态机文件。
+            if state.get("phase") == "proposals":
+                project = _read_project(session["project_id"]) if session.get("project_id") else {}
+                role_specs, _unset_roles = _project_roles(project) if project else (None, [])
+                debate = build_draft(
+                    requirements_workflow.debate_idea(state), "",
+                    project_id=session.get("project_id") or None,
+                    template=get_template(state.get("template")), roles=role_specs)
+                requirements_workflow.attach_debate(state, debate)
             phase = state["phase"]
             if phase == "approved" and rec:
                 rec.save_artifact("approved-spec.json", {"version": state["spec_version"], "text": state["draft"]})
@@ -1185,16 +1642,23 @@ def _workflow_session(body):
             try:
                 delivery_workflow.advance(state, path / "workspace", Pipeline(_PLAN_CFG), _orchestrate_cfg(state["orchestrate"]),
                                           client, rec, answer, allow_tests=body.get("allow_tests") is True,
-                                          on_checkpoint=_checkpoint, plan_client=plan_client, action=action)
+                                          on_checkpoint=_checkpoint, plan_client=plan_client, action=action,
+                                          review_client=review_client, grants=_grant_paths(body))
             finally:
                 # 长批次中断或抛错时，已落地的成功任务也要持久化，避免整批进度丢失。
                 _checkpoint()
             phase = state["status"]
-        if phase in {"approved", "delivered"} and session.get("workspace_path") and not session.get("publication"):
+        # 签收门（ADR-007 S5）：course/serious 档的 delivered 必须先人工签收，才允许写回项目工作区
+        blocked = session["kind"] == "delivery" and delivery_workflow.requires_signoff(state)
+        if blocked:
+            session["publish_blocked"] = "等待人工签收：签收后才写回项目并允许打包下载"
+        else:
+            session.pop("publish_blocked", None)
+        if phase in {"approved", "delivered"} and not blocked and session.get("workspace_path") and not session.get("publication"):
             try:
                 with _WORKSPACE_LOCK:
                     if _project_deleted(session.get("project_id")):
-                        raise FileNotFoundError("项目已删除")
+                        raise FileNotFoundError("任务已删除")
                     root = _bound_root(session)
                     if phase == "approved":
                         staged = path / "workspace"
@@ -1244,7 +1708,7 @@ def _now() -> str:
 def _project_id(value) -> str:
     pid = str(value or "")
     if not re.fullmatch(r"[0-9a-f]{32}", pid):
-        raise ValueError("项目编号无效")
+        raise ValueError("任务编号无效")
     return pid
 
 
@@ -1265,7 +1729,7 @@ def _delete_project(pid):
     project = root / pid
     archive = root / "_deleted"
     if project.resolve() != project or archive.resolve() != archive:
-        raise ValueError("平台项目数据目录路径无效")
+        raise ValueError("平台任务数据目录路径无效")
     _read_project(pid)
     archive.mkdir(exist_ok=True)
     project.rename(archive / pid)
@@ -1275,14 +1739,14 @@ def _register_workspace(body, pid):
     root = local_workspace.directory(body.get("workspace_path"), create=False) if not body.get("create_workspace") else None
     candidate = root or Path(str(body.get("workspace_path") or "")).resolve()
     internal = Path(PROJECTS).resolve()
-    if candidate.is_relative_to(internal) or internal.is_relative_to(candidate):
-        raise ValueError("请选择独立于平台数据目录的项目文件夹")
+    if local_workspace.within(candidate, internal) or local_workspace.within(internal, candidate):
+        raise ValueError("请选择独立于平台数据目录的任务文件夹")
     for project in _list_projects():
         if project["id"] == pid or not project.get("workspace_path"):
             continue
         other = Path(project["workspace_path"])
-        if candidate.is_relative_to(other) or other.is_relative_to(candidate):
-            raise ValueError("该目录与另一个项目的工作区重叠")
+        if local_workspace.within(candidate, other) or local_workspace.within(other, candidate):
+            raise ValueError("该目录与另一个任务的工作区重叠")
     return root or local_workspace.directory(body.get("workspace_path"), create=True)
 
 
@@ -1375,12 +1839,83 @@ def _save_project(project: dict) -> None:
     _write_json(os.path.join(_project_dir(project["id"]), "project.json"), project)
 
 
+def _clean_roster(raw) -> list:
+    """请求里的参会名单 → 专家库里真实存在的 key（去重、保序、截到上限）。
+
+    只认库里有的 key。放任未知 key 进 `entry.roles`，那位会在讨论时被静默丢掉：
+    页面上显示请了 4 位，实际只有 3 位发言，而账本不会报错。
+    """
+    known = [e["key"] for e in expert_library.catalog(ROOT)]
+    picked, seen = [], set()
+    for item in raw or []:
+        key = str(item or "").strip()
+        if key in known and key not in seen:
+            seen.add(key)
+            picked.append(key)
+    return picked[:role_catalog.MAX_ROLES]
+
+
+def _project_roles(project: dict) -> tuple:
+    """任务选定的讨论专家 → (专家规格列表, 是否「还没选」)。
+
+    两件事必须分开，否则老任务一律被打死：
+    - `entry` 里没有 `roles` 键：老存档，回退默认四专家，**不算没选**；
+    - 有 `roles` 但是空列表：新建任务就是这个状态，说明用户还没定参会者，要拦。
+
+    定义现在住在全局专家库（`data/experts.json`），任务只存「请了谁」。
+    但老存档里还有 `entry.custom_roles` 那批定义，不迁移、也不丢：作为兜底
+    传下去，库里没有的 key 用旧定义补上——历史任务照常能开会。
+    """
+    entry = (project or {}).get("entry") or {}
+    fallback = entry.get("custom_roles")
+    if "roles" not in entry:
+        return expert_library.default_specs(ROOT, fallback), False
+    raw = entry.get("roles") or []
+    if not raw:
+        return [], True
+    return expert_library.specs(raw, ROOT, fallback), False
+
+
 def _read_project(pid: str) -> dict:
     path = os.path.join(_project_dir(pid), "project.json")
     if _project_deleted(pid) or not os.path.isfile(path):
-        raise FileNotFoundError("项目不存在")
+        raise FileNotFoundError("任务不存在")
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _user_words(pid: str) -> list:
+    """拼出用户自己说过的话：想法原文、补充、勾选过的选项、决策理由。
+
+    只用用户亲手输入或亲手勾选的内容。规格文本不进语料——那是 AI 起草、用户点了
+    「已确认」的稿子，把它的内容当成用户原话，门禁就退化成「AI 给自己发合格证」，
+    而这正是需要被拦住的那种情况。
+    """
+    if not pid:
+        return []
+    try:
+        project = _read_project(pid)
+    except (FileNotFoundError, ValueError, OSError, json.JSONDecodeError):
+        return []
+    entry = project.get("entry") or {}
+    words = []
+    for key in ("idea_text", "details"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            words.append(value)
+    selections = entry.get("choice_selections")
+    if isinstance(selections, dict):
+        for value in selections.values():
+            if isinstance(value, str):
+                words.append(value)
+            elif isinstance(value, list):
+                words.extend(str(item) for item in value if isinstance(item, str))
+    decisions = entry.get("decisions")
+    if isinstance(decisions, list):
+        for item in decisions:
+            if isinstance(item, dict) and isinstance(item.get("reason"), str):
+                words.append(item["reason"])
+    return [word.strip() for word in words if word and word.strip()]
 
 
 def _list_projects() -> list:
@@ -1413,11 +1948,13 @@ def _decompose_cfg(d: dict) -> DecomposeConfig:
 
 def _orchestrate_cfg(d: dict) -> OrchestrateConfig:
     cfg = OrchestrateConfig()
-    for key in ("strategy", "max_parallel", "per_role_wip_limit", "respect_priority"):
+    for key in ("strategy", "max_parallel", "per_role_wip_limit", "respect_priority", "profile"):
         if key in d:
             setattr(cfg, key, d[key])
     if cfg.strategy not in STRATEGIES:
         cfg.strategy = "dependency_first"
+    if str(cfg.profile) not in ("auto", "small", "large"):
+        cfg.profile = "auto"
     try:
         cfg.max_parallel = max(1, min(8, int(cfg.max_parallel)))
         cfg.per_role_wip_limit = max(0, min(8, int(cfg.per_role_wip_limit)))
@@ -1433,10 +1970,19 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = load_llm_config(ROOT)
+    version = ".".join(str(n) for n in sys.version_info[:3])
     print("=" * 66)
     print(" SE Workflow 原型 · design spec → PM 任务分解 → 编排 → 可视化")
     print("=" * 66)
     print(f" LLM  : {'已接入 ' + cfg.model if cfg.available else '未配置 API Key，走规则分解（离线可演示）'}")
+    print(f" 解释器: Python {version} · {sys.executable}")
+    # 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。落到 3.8 上
+    # 不会立刻报错，而是在某个功能点上抛一句 "'WindowsPath' object has no
+    # attribute 'is_relative_to'"——用户看到的只是页面上一个看不懂的弹窗。
+    # 这里把版本和解释器路径直接打在启动横幅里，出问题第一眼就能对上号。
+    if sys.version_info < (3, 10):
+        print(f" 注意 : 需要 Python 3.10+，当前是 {version}，部分功能可能异常；"
+              f"建议改用 3.10 以上解释器启动")
     print(f" 地址 : http://{args.host}:{args.port}")
     print("=" * 66)
 

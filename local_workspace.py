@@ -76,6 +76,22 @@ def directory(value, create=False):
     return path
 
 
+def within(path, root):
+    """path 是否就是 root 或位于 root 之下。
+
+    不用 Path.is_relative_to：它是 3.9 才加的方法，而本机启动服务的解释器
+    仍是 3.8（`...\\Python38\\python.exe`），直接调用会抛
+    "'WindowsPath' object has no attribute 'is_relative_to'"——错误发生在校验
+    工作区那一步，用户看到的就是填了路径点确定之后弹一句看不懂的话。
+    relative_to 从 3.6 起就有，Windows 上同样按大小写不敏感比较，语义等价。
+    """
+    try:
+        Path(path).relative_to(Path(root))
+    except ValueError:
+        return False
+    return True
+
+
 def file_path(root, name):
     if not isinstance(name, str) or "\\" in name:
         raise ValueError("工作区文件路径无效")
@@ -89,7 +105,7 @@ def file_path(root, name):
         path /= part
         if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
             raise ValueError(f"工作区路径经过链接：{name}")
-    if not path.resolve().is_relative_to(root.resolve()):
+    if not within(path.resolve(), root.resolve()):
         raise ValueError("路径超出工作区")
     return path
 

@@ -14,7 +14,7 @@ import json
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from config import DecomposeConfig, LLMConfig, OrchestrateConfig, load_llm_config
+from config import DecomposeConfig, LLMConfig, OrchestrateConfig, apply_profile, load_llm_config
 from observability import open_span
 from contracts import (
     DesignSpec,
@@ -29,6 +29,7 @@ from graph import TaskGraph
 from orchestrator import orchestrate
 from pm_agent import PMAgent
 from spec_parser import parse_spec
+import traceability
 
 Sink = Optional[Callable[[WorkflowEvent], None]]
 
@@ -86,12 +87,20 @@ class Pipeline:
         dcfg: Optional[DecomposeConfig] = None,
         ocfg: Optional[OrchestrateConfig] = None,
         recorder=None,
+        design: Optional[Dict[str, Any]] = None,
+        user_source: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         dcfg = dcfg or DecomposeConfig()
         ocfg = ocfg or OrchestrateConfig()
         log = EventLog(self.sink)
 
-        log.push("input", "info", f"收到设计规格 {len(spec_text)} 字符，开始解析")
+        # design 是「施工图」（设计规格）：模块接口、数据模型、任务级验收映射。
+        # 没有它也能跑，但那等于让 PM Agent 从效果图猜施工方案——所以传进来就一定要用上。
+        design = design if isinstance(design, dict) else None
+        if design:
+            log.push("input", "info", f"已附施工图：{len(design.get('modules') or [])} 个模块、"
+                                      f"{len(design.get('acceptance_map') or [])} 条验收映射")
+        log.push("input", "info", f"收到需求规格 {len(spec_text)} 字符，开始解析")
         parse_stage = open_span(recorder, "parse", "spec-parser", chars=len(spec_text)).begin()
         try:
             spec = parse_spec(spec_text)
@@ -128,7 +137,7 @@ class Pipeline:
         t_dec = time.time()
         dec_stage = open_span(recorder, "decompose", "pm-agent", granularity=dcfg.granularity).begin()
         agent = PMAgent(self._client(), dcfg, emit=lambda p, e, m: log.push(p, e, m))
-        tasks, meta = agent.decompose(spec)
+        tasks, meta = agent.decompose(spec, design=design)
         dec_ms = int((time.time() - t_dec) * 1000)
         dec_stage.end(tasks=len(tasks), mode=meta["mode"], llm_tasks=meta.get("llm_tasks", 0), rule_tasks=meta.get("rule_tasks", 0))
         mode_label = {"llm": "大模型分解", "rule": "规则分解", "rule_fallback": "规则兜底（LLM 不可用）"}.get(meta["mode"], meta["mode"])
@@ -204,12 +213,73 @@ class Pipeline:
         else:
             log.push("quality", "info", "覆盖分级校验通过：需求与整体验收条件均有任务认领")
 
+        # ---- 需求追溯（编排前的门禁）----
+        # 先算，因为它是门禁：等计划冻结完再报断链，等于先造一栋漏了一间房的楼再贴告示。
+        # user_source 是用户自己的原话：没有它，门禁只能验「说到的都做到了」，
+        # 验不了「说的是他想要的」。
+        trace = traceability.build(spec.to_dict(), [t.to_dict() for t in tasks], user_source=user_source)
+        trace_gate = traceability.gate(trace)
+        for issue in trace["issues"]:
+            log.push("quality", "error" if issue["level"] == "error" else "warn", issue["message"])
+        log.push(
+            "quality",
+            "info" if trace["ok"] else "error",
+            f"需求追溯{'通过' if trace['ok'] else '存在断链'}：{trace['stats']['covered']}/{trace['stats']['requirements']} 条需求有任务承接，"
+            f"{trace['stats']['with_criteria']} 条有验收标准，{trace['stats']['sourced']}/{trace['stats']['source_checked_count']} 条有用户原话"
+            + ("" if trace["ok"] else f"，{trace['error_count']} 个断链需处理"),
+        )
+        if recorder is not None:
+            recorder.save_artifact("traceability.json", trace)
+        _emit(
+            recorder,
+            "artifact.produced",
+            stage="quality",
+            actor="traceability",
+            data={"kind": "traceability", "ref": "artifacts/traceability.json", "count": trace["stats"]["requirements"]},
+        )
+        if trace_gate["blocked"]:
+            detail = "；".join(str(item.get("message")) for item in trace_gate["reasons"][:3])
+            log.push(
+                "quality", "error",
+                f"追溯门禁未通过，已阻止编排：{len(trace_gate['reasons'])} 处断链（{detail}）"
+                + (f"；另有 {trace_gate['advisory_count']} 条提醒" if trace_gate["advisory_count"] else ""),
+            )
+            _emit(
+                recorder,
+                "anomaly",
+                stage="quality",
+                data={
+                    "code": "traceability_blocked",
+                    "count": len(trace_gate["reasons"]),
+                    "codes": trace_gate["codes"],
+                    "issues": trace_gate["reasons"][:20],
+                },
+            )
+            log.push("done", "error", "计划未生成：先补齐断链的需求，再重新编排")
+            # 返回体仍然带上已算好的 spec / tasks / coverage / traceability：
+            # 拦住不等于什么都不给，否则用户只知道"失败了"，不知道该补哪一条需求。
+            return {
+                "ok": False,
+                "blocked": "traceability",
+                "message": f"需求追溯有 {len(trace_gate['reasons'])} 处断链，未生成计划：" + detail,
+                "spec": spec.to_dict(),
+                "tasks": [t.to_dict() for t in tasks],
+                "plan": None,
+                "coverage": coverage,
+                "validation": validation,
+                "traceability": trace,
+                "trace_gate": trace_gate,
+                "meta": {**meta, "llm": self.llm_cfg.to_dict(), "decompose_config": dcfg.to_dict(), "orchestrate_config": ocfg.to_dict()},
+                "events": _ev(log),
+            }
+
         # ---- 编排 ----
         structure_errors = validate_tasks(tasks, spec)
         if structure_errors:
             for err in structure_errors:
                 log.push("orchestrate", "warn", "契约校验：" + err)
         self.plan_seq += 1
+        ocfg = apply_profile(ocfg, tasks)  # S/M 档（ADR-007 S1）：小项目先压成单线程
         plan_stage = open_span(recorder, "orchestrate", "orchestrator", strategy=ocfg.strategy).begin()
         plan = orchestrate(tasks, spec, ocfg, self.plan_seq, version=1, config_fingerprint=_config_fingerprint(dcfg, ocfg))
         plan_stage.end(batches=len(plan.batches), critical_path_days=plan.stats.get("critical_path_days", 0), valid=plan.valid)
@@ -259,11 +329,14 @@ class Pipeline:
             "plan": plan.to_dict(),
             "coverage": coverage,
             "validation": validation,
+            "traceability": trace,
+            "trace_gate": trace_gate,
             "meta": {**meta, "llm": self.llm_cfg.to_dict(), "decompose_config": dcfg.to_dict(), "orchestrate_config": ocfg.to_dict()},
             "events": _ev(log),
         }
 
-    def reorchestrate(self, payload: Dict[str, Any], ocfg: OrchestrateConfig) -> Dict[str, Any]:
+    def reorchestrate(self, payload: Dict[str, Any], ocfg: OrchestrateConfig,
+                      user_source: Optional[List[str]] = None) -> Dict[str, Any]:
         """人工审核后重排：接收前端编辑过的任务集，产出新计划与差异。"""
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
@@ -273,7 +346,29 @@ class Pipeline:
 
         # 人工改过的任务保留人工标记，避免被当成规则产物
         log.push("review", "info", f"人工审核完成，提交 {len(tasks)} 条任务，开始重新编排")
+
+        # 门禁也要盯住这里：run() 有规则补洞，需求基本不会被漏；人工删任务才是
+        # 真正会删断覆盖的入口。删掉某条需求唯一的承接任务后照旧冻结计划，
+        # 等于让「人工审核」变成把漏做合法化的通道。
+        trace = traceability.build(spec.to_dict(), [t.to_dict() for t in tasks], user_source=user_source)
+        trace_gate = traceability.gate(trace)
+        if trace_gate["blocked"]:
+            detail = "；".join(str(item.get("message")) for item in trace_gate["reasons"][:3])
+            log.push("quality", "error", f"追溯门禁未通过，已阻止重排：{len(trace_gate['reasons'])} 处断链（{detail}）")
+            return {
+                "ok": False,
+                "blocked": "traceability",
+                "message": f"需求追溯有 {len(trace_gate['reasons'])} 处断链，未生成新版本：" + detail,
+                "spec": spec.to_dict(),
+                "tasks": [t.to_dict() for t in tasks],
+                "plan": None,
+                "traceability": trace,
+                "trace_gate": trace_gate,
+                "events": _ev(log),
+            }
+
         self.plan_seq += 1
+        ocfg = apply_profile(ocfg, tasks)
         old_payload = payload.get("plan") if isinstance(payload.get("plan"), dict) else (self.last_plan.to_dict() if self.last_plan else None)
         rv = _next_version(old_payload)
         new_plan = orchestrate(tasks, spec, ocfg, self.plan_seq, version=rv, supersedes=_supersedes_of(old_payload), config_fingerprint=_config_fingerprint(DecomposeConfig(), ocfg))
@@ -296,6 +391,8 @@ class Pipeline:
             "plan": new_plan.to_dict(),
             "plan_diff": diff,
             "coverage": coverage,
+            "traceability": trace,
+            "trace_gate": trace_gate,
             "events": _ev(log),
         }
 
@@ -338,6 +435,7 @@ class Pipeline:
             f"动态重排触发：{len(failed)} 条失败返工、{len(done_ids)} 条已完成（不再排期），其余任务按策略「{ocfg.strategy}」自动重新编排",
         )
         self.plan_seq += 1
+        ocfg = apply_profile(ocfg, tasks)
         old_raw = payload.get("plan")
         old_v = _next_version(old_raw if isinstance(old_raw, dict) else None)
         new_plan = orchestrate(
@@ -504,6 +602,7 @@ def _spec_from_dict(d: Dict[str, Any]) -> DesignSpec:
             priority=r.get("priority", "P1"),
             section=r.get("section", ""),
             line=int(r.get("line") or 0),
+            quote=str(r.get("quote") or ""),
         )
         for r in d.get("requirements") or []
     ]
@@ -537,6 +636,8 @@ def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec) -> List[T
                 acceptance_criteria=[str(c) for c in crit if str(c).strip()],
                 depends_on=[str(d) for d in (it.get("depends_on") or [])],
                 suggested_role=it.get("suggested_role") if it.get("suggested_role") in ("pm", "backend", "frontend", "qa", "devops", "design") else "backend",
+                files_allowed=[str(p).strip() for p in (it.get("files_allowed") or []) if str(p).strip()][:20],
+                files_forbidden=[str(p).strip() for p in (it.get("files_forbidden") or []) if str(p).strip()][:20],
                 estimate_days=max(0.5, min(2.0, float(it.get("estimate_days") or 1.0))),
                 priority=it.get("priority") if it.get("priority") in ("P0", "P1", "P2") else "P1",
                 source_refs=refs,

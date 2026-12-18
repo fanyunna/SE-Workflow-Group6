@@ -1,0 +1,550 @@
+"""设计规格（施工图）：需求规格之后、编排器之前的那一份产物。
+
+效果图和施工图不是同一份东西：效果图说「做成什么样」，业主看得懂就行；
+施工图说「怎么搭」，工人得照着干。本项目原来把两者合成一份——评审通过的需求
+文档被原样交给编排器，PM Agent 只能自己猜模块边界、接口和数据结构，猜错就返工。
+本模块把中间这一跳补上。
+
+只做三件事，全部是确定性代码：
+
+1. `template()` / `generate()`：从需求规格产出施工图（离线骨架 / 模型生成两条路）；
+2. `parse()`：把施工图解析成结构化数据（运行形态 / 模块与接口 / 数据模型 / 验收映射）；
+3. `audit()`：可施工性评审——用判据判断「这张图能不能拿去施工」，不看模型自称完备。
+
+生成侧统一走「先得到结构化 dict，再由 `render()` 渲染成 Markdown」，
+这样解析侧面对的是自己写出来的格式，而不是模型随手写的排版。
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import spec_parser
+
+# 施工图的五个必备部分。缺哪一块，编排器就得自己编——那正是返工的来源。
+SECTIONS: Tuple[str, ...] = ("运行形态", "模块划分", "数据模型", "任务级验收映射", "非功能实现")
+
+_SECTION_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "runtime": ("运行形态", "运行环境", "部署形态", "技术形态", "技术栈与运行形态"),
+    "modules": ("模块划分", "模块设计", "模块与接口", "模块设计说明", "模块"),
+    "models": ("数据模型", "数据结构", "数据表设计", "数据表"),
+    "acceptance": ("任务级验收映射", "验收映射", "任务映射", "验收对应关系", "验收对照"),
+    "nfr": ("非功能实现", "非功能方案", "非功能实现方案", "性能与安全实现"),
+}
+
+_MODULE_FIELDS = {
+    "serves": ("承接需求", "承接模块", "对应需求", "对应模块", "服务需求"),
+    "duty": ("职责", "说明", "作用"),
+    "deps": ("依赖", "上游", "依赖模块"),
+    "interfaces": ("接口", "对外接口", "API"),
+    "data": ("数据", "涉及数据", "涉及实体"),
+}
+
+# 判据编号写进报告里：只说「不可施工」，评审时没法照着改。
+BLOCKING_CODES = {
+    "req_no_module": "需求规格里的模块没有设计模块承接（漏做）",
+    "scope_creep": "设计里出现需求规格没有的模块（多做，且没经过需求评审）",
+    "module_no_interface": "模块没有对外接口（无法确定任务边界）",
+    "acceptance_missing": "有模块没有任务级验收映射（无法判定完成）",
+}
+WARNING_CODES = {
+    "stack_undecided": "技术栈未定",
+    "runtime_undecided": "运行形态未定",
+    "interface_draft": "接口仍是草案（入参/出参待补）",
+    "no_data_model": "没有数据模型",
+    "no_nfr": "没有非功能实现方案",
+}
+
+_UNDECIDED = ("待定", "未定", "tbd", "todo", "待补", "暂无", "n/a", "na")
+_DRAFT = ("草案", "待补", "待定", "tbd", "todo")
+
+
+def _text(value: Any, limit: int = 400) -> str:
+    raw = str(value if value is not None else "")
+    return re.sub(r"\s+", " ", raw).strip()[:limit]
+
+
+def _undecided(value: Any) -> bool:
+    raw = _text(value, 120).lower()
+    if not raw or raw in ("-", "—", "无"):
+        return True
+    return any(token in raw for token in _UNDECIDED)
+
+
+def _bullets(block: str) -> List[Tuple[str, str]]:
+    """把「- 键：值」拆成 (键, 值)。没有冒号的行也保留，键为空。"""
+    out: List[Tuple[str, str]] = []
+    for line in block.splitlines():
+        raw = line.strip()
+        if not raw.startswith(("-", "*", "+")):
+            continue
+        body = raw[1:].strip()
+        if not body:
+            continue
+        match = re.match(r"^([^：:]{1,12})[：:]\s*(.*)$", body)
+        if match:
+            out.append((match.group(1).strip(), match.group(2).strip()))
+        else:
+            out.append(("", body))
+    return out
+
+
+def _split_sections(markdown: str) -> Dict[str, str]:
+    """按二级标题切块，标题命中别名表就归到对应键。"""
+    blocks: Dict[str, List[str]] = {}
+    current = ""
+    for line in str(markdown or "").splitlines():
+        head = re.match(r"^##\s+(.+?)\s*$", line)
+        if head:
+            title = _text(head.group(1), 40)
+            current = ""
+            for key, aliases in _SECTION_ALIASES.items():
+                if any(alias in title for alias in aliases):
+                    current = key
+                    break
+            if current:
+                blocks.setdefault(current, [])
+            continue
+        if current:
+            blocks[current].append(line)
+    return {key: "\n".join(lines) for key, lines in blocks.items()}
+
+
+def _parse_runtime(block: str) -> Dict[str, str]:
+    runtime = {"form": "", "stack": "", "deploy": ""}
+    for key, value in _bullets(block):
+        if any(token in key for token in ("形态", "运行")):
+            runtime["form"] = runtime["form"] or value
+        elif any(token in key for token in ("技术栈", "技术", "语言", "框架")):
+            runtime["stack"] = runtime["stack"] or value
+        elif any(token in key for token in ("部署", "发布", "环境")):
+            runtime["deploy"] = runtime["deploy"] or value
+    return runtime
+
+
+def _parse_modules(block: str) -> List[Dict[str, Any]]:
+    modules: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+    for line in block.splitlines():
+        head = re.match(r"^###\s+(.+?)\s*$", line)
+        if head:
+            title = _text(head.group(1), 40)
+            ident, name = "", title
+            match = re.match(r"^(M\d+)\s*[·:：.、-]?\s*(.+)$", title)
+            if match:
+                ident, name = match.group(1), match.group(2).strip()
+            current = {"id": ident, "name": name or title, "serves": [], "duty": "",
+                       "deps": [], "interfaces": [], "data": []}
+            modules.append(current)
+            continue
+        if current is None:
+            continue
+        for key, value in _bullets(line):
+            if not value:
+                continue
+            field = ""
+            for name, aliases in _MODULE_FIELDS.items():
+                if any(alias in key for alias in aliases):
+                    field = name
+                    break
+            if not field:
+                continue
+            if field in ("serves", "deps", "data"):
+                parts = [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()]
+                current[field].extend(parts or [value])
+            elif field == "interfaces":
+                current["interfaces"].append(value)
+            else:
+                current["duty"] = current["duty"] or value
+    return modules
+
+
+def _parse_models(block: str) -> List[Dict[str, Any]]:
+    models: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+    for line in block.splitlines():
+        head = re.match(r"^###\s+(.+?)\s*$", line)
+        if head:
+            current = {"name": _text(head.group(1), 40), "fields": []}
+            models.append(current)
+            continue
+        if current is None:
+            continue
+        for key, value in _bullets(line):
+            if not value:
+                continue
+            if any(token in key for token in ("字段", "属性", "列")):
+                current["fields"].extend(
+                    [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()])
+            elif not key:
+                current["fields"].append(value)
+    return models
+
+
+def _table_rows(block: str) -> List[List[str]]:
+    rows: List[List[str]] = []
+    for line in block.splitlines():
+        raw = line.strip()
+        if not raw.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in raw.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{2,}:?", cell or "-") for cell in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _parse_acceptance(block: str) -> List[Dict[str, str]]:
+    rows = _table_rows(block)
+    if not rows:
+        return []
+    header = rows[0]
+    idx = {"requirement": 0, "criteria": 1, "deliverable": 2}
+    for position, cell in enumerate(header):
+        if any(token in cell for token in ("需求", "模块", "任务", "功能")):
+            idx["requirement"] = position
+        elif any(token in cell for token in ("验收", "判据", "标准", "怎么验")):
+            idx["criteria"] = position
+        elif any(token in cell for token in ("交付", "产物", "文件", "任务")):
+            idx["deliverable"] = position
+    out: List[Dict[str, str]] = []
+    for row in rows[1:]:
+        if not any(cell.strip() for cell in row):
+            continue
+
+        def pick(key: str) -> str:
+            position = idx[key]
+            return _text(row[position], 300) if position < len(row) else ""
+
+        out.append({"requirement": pick("requirement"),
+                    "criteria": pick("criteria"),
+                    "deliverable": pick("deliverable")})
+    return out
+
+
+def parse(markdown: str) -> Dict[str, Any]:
+    """把施工图解析成结构化数据。解析不到的部分留空，由 audit 报出来。"""
+    blocks = _split_sections(markdown)
+    product = ""
+    head = re.search(r"^#\s+(?:设计规格|施工图)\s*[·:：]?\s*(.+?)\s*$", str(markdown or ""), re.M)
+    if head:
+        product = _text(head.group(1), 60)
+    nfr = [_text(value, 200) for key, value in _bullets(blocks.get("nfr", "")) if value]
+    return {
+        "product": product,
+        "runtime": _parse_runtime(blocks.get("runtime", "")),
+        "modules": _parse_modules(blocks.get("modules", "")),
+        "models": _parse_models(blocks.get("models", "")),
+        "acceptance_map": _parse_acceptance(blocks.get("acceptance", "")),
+        "nfr": nfr,
+        "sections": sorted(blocks.keys()),
+        "raw_chars": len(str(markdown or "")),
+    }
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[\s　·:：.、\-—_（）()【】\[\]]+", "", _text(name, 60))
+
+
+def _matches(left: str, right: str) -> bool:
+    a, b = _norm(left), _norm(right)
+    if not a or not b:
+        return False
+    return a == b or a in b or b in a
+
+
+def _real_interface(text: Any) -> bool:
+    """接口里除了「待补/草案」还剩东西吗？
+
+    只写「待补」等于没接口——任务拆不出边界。但「`GET /api/x`（草案）入参：待补」
+    是有接口、只是没细化，两者不能一样处理，否则要么放过空壳，要么挡住骨架。
+    """
+    stripped = re.sub(r"(待补|待定|待确认|草案|暂无|tbd|todo|n/?a)", "", _text(text, 200), flags=re.I)
+    return bool(re.sub(r"[\s`*_\-—:：,，。;；()（）\[\]{}<>/|]+", "", stripped))
+
+
+def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
+    """可施工性评审：能不能拿去派活，由判据说话。
+
+    四类**阻断**都是「照这张图施工会出事」的情形：漏做、多做、任务边界不清、无法判定完成。
+    技术栈/运行形态未定只算**警告**——它们在本项目里本来就由编排与执行阶段收敛，
+    把它们做成阻断，等于用一条假门禁挡住正常流程。
+    """
+    spec = spec_parser.parse_spec(requirements_markdown)
+    want_modules = [module.name for module in spec.modules]
+    got_modules = [module.get("name") or "" for module in design.get("modules") or []]
+    serves_all: List[str] = []
+    for module in design.get("modules") or []:
+        serves_all.extend(module.get("serves") or [])
+
+    blocking: List[Dict[str, str]] = []
+    warnings: List[Dict[str, str]] = []
+
+    # 1) 漏做：需求模块没人承接
+    missing = [name for name in want_modules
+               if not any(_matches(name, served) for served in serves_all)
+               and not any(_matches(name, got) for got in got_modules)]
+    if missing:
+        blocking.append({"code": "req_no_module",
+                         "detail": "这些需求模块在施工图里没有模块承接：" + "、".join(missing[:8])})
+
+    # 2) 多做：设计里冒出需求规格没有的模块
+    extra = [name for name in got_modules
+             if want_modules and not any(_matches(name, want) for want in want_modules)
+             and not any(_matches(name, served) for served in serves_all)]
+    if extra:
+        blocking.append({"code": "scope_creep",
+                         "detail": "这些模块不在需求规格里，属于范围膨胀：" + "、".join(extra[:8])})
+
+    # 3) 任务边界不清：模块没有接口（只有「待补」也算没有）
+    naked = [module.get("name") or f"模块{i + 1}"
+             for i, module in enumerate(design.get("modules") or [])
+             if not [item for item in module.get("interfaces") or [] if _real_interface(item)]]
+    if naked:
+        blocking.append({"code": "module_no_interface",
+                         "detail": "这些模块没有对外接口，任务拆不出边界：" + "、".join(naked[:8])})
+
+    # 4) 无法判定完成：模块没有验收映射
+    mapped = [row.get("requirement") or "" for row in design.get("acceptance_map") or []]
+    unmapped = [name for name in want_modules
+                if not any(_matches(name, item) for item in mapped)]
+    if unmapped:
+        blocking.append({"code": "acceptance_missing",
+                         "detail": "这些模块没有任务级验收映射：" + "、".join(unmapped[:8])})
+
+    runtime = design.get("runtime") or {}
+    if _undecided(runtime.get("stack")):
+        warnings.append({"code": "stack_undecided", "detail": "技术栈未定：" + _text(runtime.get("stack") or "空", 80)})
+    if _undecided(runtime.get("form")):
+        warnings.append({"code": "runtime_undecided", "detail": "运行形态未定：" + _text(runtime.get("form") or "空", 80)})
+    draft = [module.get("name") or "" for module in design.get("modules") or []
+             if any(any(token in _text(item, 200).lower() for token in _DRAFT)
+                    for item in module.get("interfaces") or [])]
+    if draft:
+        warnings.append({"code": "interface_draft",
+                         "detail": "接口仍是草案，入参/出参待补：" + "、".join(draft[:8])})
+    if not design.get("models"):
+        warnings.append({"code": "no_data_model", "detail": "施工图没有数据模型"})
+    if not design.get("nfr"):
+        warnings.append({"code": "no_nfr", "detail": "施工图没有非功能实现方案"})
+
+    total = len(want_modules) or 1
+    covered = total - len(missing)
+    return {
+        "ok": not blocking,
+        "blocking": blocking,
+        "warnings": warnings,
+        "coverage": {
+            "requirement_modules": len(want_modules),
+            "covered": max(covered, 0),
+            "ratio": round(max(covered, 0) / total, 4),
+            "design_modules": len(got_modules),
+            "acceptance_rows": len(design.get("acceptance_map") or []),
+        },
+        "codes": {**BLOCKING_CODES, **WARNING_CODES},
+    }
+
+
+def render(design: Dict[str, Any], *, product: str = "", source: str = "") -> str:
+    """把结构化施工图渲染成 Markdown。格式固定，`parse()` 才敢照着读。"""
+    runtime = design.get("runtime") or {}
+    lines: List[str] = [f"# 设计规格（施工图）· {_text(product or design.get('product') or '未命名产品', 60)}", ""]
+    if source:
+        lines.append(f"> 由需求规格生成：{_text(source, 120)}")
+        lines.append("> 本文件是「怎么搭」，不是「做成什么样」；需求以需求规格为准，本文不得新增范围。")
+        lines.append("")
+
+    lines.append("## 运行形态")
+    lines.append("")
+    lines.append(f"- 形态：{_text(runtime.get('form') or '待定', 120)}")
+    lines.append(f"- 技术栈：{_text(runtime.get('stack') or '待定', 200)}")
+    lines.append(f"- 部署：{_text(runtime.get('deploy') or '待定', 160)}")
+    lines.append("")
+
+    lines.append("## 模块划分")
+    lines.append("")
+    for index, module in enumerate(design.get("modules") or [], start=1):
+        ident = _text(module.get("id") or f"M{index}", 8)
+        lines.append(f"### {ident} {_text(module.get('name') or f'模块{index}', 40)}")
+        serves = "、".join(_text(item, 40) for item in module.get("serves") or []) or "—"
+        lines.append(f"- 承接需求：{serves}")
+        lines.append(f"- 职责：{_text(module.get('duty') or '待补', 200)}")
+        deps = "、".join(_text(item, 20) for item in module.get("deps") or []) or "无"
+        lines.append(f"- 依赖：{deps}")
+        interfaces = [_text(item, 200) for item in module.get("interfaces") or [] if _text(item, 200)]
+        for item in interfaces or ["待补"]:
+            lines.append(f"- 接口：{item}")
+        data = "、".join(_text(item, 40) for item in module.get("data") or []) or "无"
+        lines.append(f"- 数据：{data}")
+        lines.append("")
+
+    lines.append("## 数据模型")
+    lines.append("")
+    for model in design.get("models") or []:
+        lines.append(f"### {_text(model.get('name') or '实体', 40)}")
+        fields = "、".join(_text(item, 40) for item in model.get("fields") or []) or "待补"
+        lines.append(f"- 字段：{fields}")
+        lines.append("")
+
+    lines.append("## 任务级验收映射")
+    lines.append("")
+    lines.append("| 需求 | 验收方式 | 交付物 |")
+    lines.append("| --- | --- | --- |")
+    for row in design.get("acceptance_map") or []:
+        lines.append("| {a} | {b} | {c} |".format(
+            a=_text(row.get("requirement") or "—", 60),
+            b=_text(row.get("criteria") or "—", 160),
+            c=_text(row.get("deliverable") or "—", 80),
+        ))
+    lines.append("")
+
+    lines.append("## 非功能实现")
+    lines.append("")
+    for item in design.get("nfr") or ["待补"]:
+        lines.append(f"- {_text(item, 200)}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def template(requirements_markdown: str, *, product: str = "") -> str:
+    """离线骨架：按需求规格机械推导一份施工图，接口与验收都标「草案」。
+
+    它故意留白——技术栈、入参出参、验收判据都要人补。若这里直接编满，
+    「施工图」就成了又一份自说自话的文档，评审等于没评。
+    """
+    spec = spec_parser.parse_spec(requirements_markdown)
+    modules: List[Dict[str, Any]] = []
+    for index, module in enumerate(spec.modules, start=1):
+        reqs = [req for req in spec.requirements if req.module == module.name]
+        slug = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fa5]+", "-", module.name).strip("-").lower() or f"m{index}"
+        modules.append({
+            "id": f"M{index}",
+            "name": module.name,
+            "serves": [module.name],
+            "duty": module.summary or "、".join(_text(req.text, 60) for req in reqs[:2]) or "待补",
+            "deps": [],
+            "interfaces": [f"`GET /api/{slug}`（草案）入参：待补 出参：待补"],
+            "data": [module.name],
+        })
+    acceptance = [{"requirement": module.name,
+                   "criteria": _text(module.summary, 120) or "按需求规格该模块的验收条件逐条核对",
+                   "deliverable": f"{module.name} 相关代码与自测"} for module in spec.modules]
+    design = {
+        "product": product or spec.product,
+        "runtime": {"form": "待定", "stack": "待定", "deploy": "待定"},
+        "modules": modules,
+        "models": [{"name": module.name, "fields": ["id", "待补"]} for module in spec.modules],
+        "acceptance_map": acceptance,
+        "nfr": [_text(item, 200) for item in spec.constraints] or ["待补"],
+    }
+    return render(design, product=product or spec.product, source="离线骨架（未调用模型）")
+
+
+DESIGN_SYSTEM = """你是架构师，负责把「需求规格」翻译成「设计规格（施工图）」。只输出 JSON 对象。
+
+硬性约束：
+1. 不得新增需求规格里没有的模块；模块必须能对上需求规格的功能模块名。
+2. 每个模块必须给出对外接口，写清方法、路径、入参、出参；拿不准就写「草案」，不要编造不存在的业务。
+3. 每个需求模块必须有一条任务级验收映射：需求 → 验收方式 → 交付物。
+4. 技术栈与运行形态按项目实际需要给出，确实无法判断才写「待定」。
+
+字段：
+{"runtime":{"form":"单体 Web 服务/前后端分离/命令行…","stack":"语言+框架+存储","deploy":"本地/容器/云"},
+ "modules":[{"id":"M1","name":"模块名","serves":["对应需求规格里的模块名"],
+   "duty":"一句话职责","deps":["M0"],"interfaces":["`POST /api/x` 入参：… 出参：…"],
+   "data":["实体名"]}],
+ "models":[{"name":"实体名","fields":["id","name"]}],
+ "acceptance_map":[{"requirement":"需求模块名","criteria":"怎么验才算过","deliverable":"交付物"}],
+ "nfr":["性能/安全/兼容性怎么落地"]}"""
+
+
+def _string_list(value: Any, limit: int = 8, width: int = 200) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    out: List[str] = []
+    for item in value[:limit]:
+        text = _text(item, width)
+        if text:
+            out.append(text)
+    return out
+
+
+def normalize(raw: Any, requirements_markdown: str, *, product: str = "") -> Dict[str, Any]:
+    """校验模型输出。结构不对就丢字段，不替模型补编内容。"""
+    data = raw if isinstance(raw, dict) else {}
+    runtime_raw = data.get("runtime") if isinstance(data.get("runtime"), dict) else {}
+    modules: List[Dict[str, Any]] = []
+    for index, item in enumerate(data.get("modules") or []):
+        if not isinstance(item, dict):
+            continue
+        name = _text(item.get("name"), 40)
+        if not name:
+            continue
+        modules.append({
+            "id": _text(item.get("id"), 8) or f"M{index + 1}",
+            "name": name,
+            "serves": _string_list(item.get("serves"), 6, 40),
+            "duty": _text(item.get("duty"), 200),
+            "deps": _string_list(item.get("deps"), 8, 20),
+            "interfaces": _string_list(item.get("interfaces"), 8, 240),
+            "data": _string_list(item.get("data"), 8, 40),
+        })
+    models: List[Dict[str, Any]] = []
+    for item in data.get("models") or []:
+        if not isinstance(item, dict) or not _text(item.get("name"), 40):
+            continue
+        models.append({"name": _text(item.get("name"), 40),
+                       "fields": _string_list(item.get("fields"), 20, 40)})
+    acceptance: List[Dict[str, str]] = []
+    for item in data.get("acceptance_map") or []:
+        if not isinstance(item, dict):
+            continue
+        row = {"requirement": _text(item.get("requirement"), 60),
+               "criteria": _text(item.get("criteria"), 200),
+               "deliverable": _text(item.get("deliverable"), 80)}
+        if row["requirement"]:
+            acceptance.append(row)
+    return {
+        "product": _text(data.get("product"), 60) or product,
+        "runtime": {"form": _text(runtime_raw.get("form"), 120),
+                    "stack": _text(runtime_raw.get("stack"), 200),
+                    "deploy": _text(runtime_raw.get("deploy"), 160)},
+        "modules": modules,
+        "models": models,
+        "acceptance_map": acceptance,
+        "nfr": _string_list(data.get("nfr"), 10, 200),
+    }
+
+
+def generate(client: Any, requirements_markdown: str, *, product: str = "",
+             source: str = "") -> Dict[str, Any]:
+    """模型生成施工图。失败不抛给主流程——调用方拿到 error 后可以退回骨架。"""
+    if client is None:
+        return {"ok": False, "error": "未配置模型", "markdown": "", "design": {}}
+    try:
+        raw = client.chat_json(DESIGN_SYSTEM, json.dumps({
+            "product": product,
+            "requirements_spec": requirements_markdown,
+        }, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001 - 生成失败由调用方降级，不在这里断链
+        return {"ok": False, "error": _text(exc, 200), "markdown": "", "design": {}}
+    design = normalize(raw, requirements_markdown, product=product)
+    if not design["modules"]:
+        return {"ok": False, "error": "模型没有给出任何设计模块", "markdown": "", "design": design}
+    markdown = render(design, product=design["product"] or product, source=source or "模型生成")
+    return {"ok": True, "error": "", "markdown": markdown, "design": design}
+
+
+def review(requirements_markdown: str, design_markdown: str) -> Dict[str, Any]:
+    """评审入口：解析 + 判据，返回可直接展示给评审人的报告。"""
+    design = parse(design_markdown)
+    report = audit(design, requirements_markdown)
+    report["design"] = design
+    return report
+
+
+def digest(markdown: str) -> str:
+    """需求规格的内容指纹：需求改了一个字，施工图就该作废重评。"""
+    import hashlib
+    return hashlib.sha256(str(markdown or "").encode("utf-8")).hexdigest()[:32]

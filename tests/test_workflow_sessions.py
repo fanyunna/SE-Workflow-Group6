@@ -31,6 +31,15 @@ SPEC = """# 产品：计数器
 - 增加后返回最新次数
 """
 
+# 故意缺「验收条件」：审查阶段的确定性判据必须拦住它，哪怕审查员全票支持。
+SPEC_WITHOUT_ACCEPTANCE = """# 产品：计数器
+## 项目目标
+让用户记录次数
+## 功能模块
+### 计数器
+- 增加一次
+"""
+
 
 class Client:
     def __init__(self, respond):
@@ -40,90 +49,173 @@ class Client:
         return self.respond(system, json.loads(context))
 
 
+class LedgerClient:
+    """按决策点账本协议应答的假模型：议程 → 表态 → 交锋 → 写规格。
+
+    讨论里「是否反对」按 cycle 与 phase 决定，这样同一份客户端能跑完
+    「第一轮吵不出结果 → 人工选带分歧整合 → 审查退回 → 第二轮通过」整条路径。
+    """
+
+    def __init__(self, *, oppose_discussion_cycle=(), draft_by_cycle=None, clarify=""):
+        self.oppose_discussion_cycle = set(oppose_discussion_cycle)
+        self.draft_by_cycle = draft_by_cycle or {}
+        self.clarify = clarify
+        self.prompts = []
+
+    def chat_json(self, system, context):
+        return self._respond(system, json.loads(context))
+
+    def _respond(self, system, context):
+        self.prompts.append(system)
+        if "判断是否具备" in system:
+            asked = any(a["question"] == self.clarify for a in context["answers"]) if self.clarify else True
+            return {"question": "" if asked else self.clarify}
+        # 按「变成可逐点表决的…」区分议程：光靠「决策点清单」会撞车——
+        # 表态提示词里也写着"完整的决策点清单"。
+        if "变成可逐点表决" in system:
+            review = "审查点清单" in system
+            return {"points": [
+                {"title": "覆盖范围与一致性" if review else "计数上限",
+                 "question": "要不要限制次数", "options": ["限制", "不限制"],
+                 "roles": ["产品分析", "测试审查员"]},
+                {"title": "验收条件" if review else "验收口径",
+                 "question": "怎样算完成", "options": ["可判定", "不可判定"],
+                 "roles": ["产品分析", "测试审查员"]},
+            ]}
+        if "重新表态" in system:
+            return {"stances": [self._stance(p, context) for p in context["points"]]}
+        if "独立表态" in system:
+            return {"stances": [self._stance(p, context) for p in context["points"]]}
+        # 用「负责组织一轮」而不是「交锋」：写规格的提示词里也会提到交锋，
+        # 按词命中会把写规格的调用分派成交锋。
+        if "负责组织一轮" in system:
+            return {"exchanges": [{
+                "index": context["points"][0]["index"], "speaker": "产品分析", "target": "测试审查员",
+                "kind": "challenge", "content": "缺上限会导致刷分，验收也无法判定",
+            }]}
+        if "写规格" in system:
+            return {"markdown": self.draft_by_cycle.get(context["cycle"], SPEC)}
+        raise AssertionError(system)
+
+    def _stance(self, point, context):
+        oppose = context["cycle"] in self.oppose_discussion_cycle and context["phase"] == "discussion"
+        return {
+            "index": point["index"],
+            "level": 5 if oppose else 1,
+            "reason": "缺上限会刷分" if oppose else "按已提供内容可推进",
+            "choice": "不限制" if oppose else "限制",
+            "because": "",
+        }
+
+
+def drive(state, client, until, *, steps=80, clarification="计数上限为 50",
+          decision="带着分歧整合：首版接受刷分风险，写进风险清单"):
+    """推进到 until 成立为止。
+
+    不写死步数：一步 = 一个角色表态 / 一轮交锋 / 一次收尾，属于实现细节。
+    把它写成常量，每次调整讨论粒度都要连带改一堆数字，而这些数字不表达任何意图。
+    """
+    for _ in range(steps):
+        if until(state):
+            return state
+        phase = state["phase"]
+        if phase == "clarification":
+            requirements.advance(state, client, clarification)
+        elif phase == "decision":
+            requirements.advance(state, client, decision)
+        else:
+            requirements.advance(state, client)
+    raise AssertionError(f"没推进到终态，停在 {state['phase']}/{state['stage'].get('name')}")
+
+
 class RequirementsTest(unittest.TestCase):
-    def test_invalid_nominations_do_not_block_existing_issues(self):
-        for phase in ("discussion", "review"):
-            with self.subTest(phase=phase):
-                choices = iter([{"role_id": "R3"}, {"role_id": "R3"}, {"role": ["未知角色"]}])
-                candidate_lists = []
+    def test_unrecognized_stance_counts_as_missing_vote(self):
+        """认不出的表态不能算赞成票。
 
-                def response(prompt, context):
-                    if "点名下一位" in prompt:
-                        candidate_lists.append(list(context["candidate_roles"]))
-                        return next(choices)
-                    if "群聊记录发言" in prompt:
-                        return {"text": "共享消息数：" + str(len(context["issue"]["messages"]))}
-                    if "总结本议题" in prompt:
-                        return {"outcome": "agreed", "summary": "通过"}
-                    raise AssertionError(prompt)
-
-                state = requirements.start(IDEA)
-                state.update(phase=phase, issues=[{
-                    "id": f"{phase}-1-1", "title": "标题校验", "roles": ["需求主持人", "测试工程师", "架构师"],
-                    "messages": [], "round": 0, "outcome": "", "summary": "",
-                }])
-                requirements.advance(state, Client(response))
-
-                issue = state["issues"][0]
-                self.assertEqual(candidate_lists, [["R1", "R2", "R3"], ["R1", "R2"], ["R1", "R2"]])
-                self.assertEqual([m["role"] for m in issue["messages"]], ["架构师", "需求主持人", "测试工程师"])
-                self.assertEqual(issue["messages"][-1]["text"], "共享消息数：2")
-                self.assertEqual((issue["round"], issue["outcome"]), (1, "agreed"))
+        改造前的等价风险是「主持人点名失败」；现在没有点名，风险变成
+        「模型给了个读不懂的 level」。两种都必须落到同一件事上：
+        缺票 → 点不了结 → 交人工，而不是被当成默认同意。
+        """
+        state = requirements.start(IDEA, max_rounds=1)
+        state.update(phase="discussion", voters=["产品分析", "测试审查员"], stage={"name": "stance", "round": 1, "cursor": 0})
+        state["ledger"] = [{
+            "index": "D1", "id": "discussion-1-1", "title": "计数上限", "question": "要不要限制",
+            "options": ["限制", "不限制"], "roles": ["产品分析", "测试审查员"], "status": "open",
+            "stances": {}, "exchanges": [], "changes": [], "round": 0, "messages": [], "outcome": "",
+        }]
+        state["issues"] = list(state["ledger"])
+        client = Client(lambda system, context: {"stances": [{"index": "D1", "level": "嗯，还行吧"}]})
+        drive(state, client, lambda s: s["phase"] == "decision")
+        self.assertEqual(state["ledger"][0]["status"], "open")
+        self.assertEqual(state["ledger"][0]["stances"], {})
+        self.assertTrue(state["escalation"]["needed"])
+        self.assertIn("D1", [item["index"] for item in state["escalation"]["points"]])
 
     def test_offline_questions_before_discussion(self):
         state = requirements.start("我想做计数器")
         requirements.advance(state)
         self.assertEqual(state["phase"], "clarification")
-        self.assertFalse(state["issues"])
+        self.assertFalse(state["ledger"])
         requirements.advance(state, answer=IDEA)
-        requirements.advance(state)
-        self.assertEqual(state["phase"], "discussion")
-        for _ in range(8):
-            requirements.advance(state)
-        self.assertEqual(state["phase"], "approved")
+        drive(state, None, lambda s: s["phase"] == "approved")
         self.assertEqual(len(state["spec_version"]), 64)
+        # 离线也要走完账本：讨论 2 点 + 审查 2 点都留在历史里，且全部了结
+        self.assertEqual([(h["index"], h["phase"], h["outcome"]) for h in state["history"]],
+                         [("D1", "discussion", "agreed"), ("D2", "discussion", "agreed"),
+                          ("R1", "review", "agreed"), ("R2", "review", "agreed")])
 
     def test_user_decision_resume_spec_rejection_and_second_review(self):
-        def response(prompt, context):
-            if "判断是否具备" in prompt:
-                return {"question": "请明确计数上限"} if context["cycle"] == 2 and not any(
-                    a["question"] == "请明确计数上限" for a in context["answers"]
-                ) else {"question": ""}
-            if "列出逐个" in prompt:
-                return {"issues": [{"title": "计数功能", "roles": ["产品", "测试"]}]}
-            if "点名下一位" in prompt:
-                return {"role": context["available"][0]}
-            if "群聊记录发言" in prompt:
-                return {"text": "看到发言数：" + str(len(context["issue"]["messages"]))}
-            if "写规格" in prompt:
-                return {"markdown": SPEC}
-            if "总结本议题" in prompt:
-                if context["phase"] == "review" and context["cycle"] == 1:
-                    return {"outcome": "changes", "summary": "缺少计数上限"}
-                return {"outcome": "open", "summary": "仍有分歧", "question": "是否限制次数？"} if (
-                    context["cycle"] == 1 and not context["issue"].get("decision")
-                ) else {"outcome": "agreed", "summary": "通过"}
-            raise AssertionError(prompt)
+        """吵不出结果 → 人工三选一 → 审查退回 → 补需求 → 第二轮通过。
 
+        这条路径里有两处是这次改造的重点，都必须留下痕迹：
+        1) 讨论收不住时不能静默通过，必须停在 decision 等人工选；
+        2) 审查员全票支持也不能让缺验收条件的规格过关（确定性判据独立生效）。
+        """
+        client = LedgerClient(
+            oppose_discussion_cycle=(1,),
+            draft_by_cycle={1: SPEC_WITHOUT_ACCEPTANCE, 2: SPEC},
+            clarify="请明确计数上限",
+        )
         state = requirements.start(IDEA, max_rounds=1)
-        client = Client(response)
-        requirements.advance(state, client)
-        requirements.advance(state, client)
-        self.assertEqual(state["phase"], "decision")
-        self.assertEqual(state["issues"][0]["messages"][1]["text"], "看到发言数：1")
-        requirements.advance(state, client, "暂不限制次数")
-        requirements.advance(state, client)
-        requirements.advance(state, client)
-        requirements.advance(state, client)
-        self.assertEqual(state["phase"], "intake")
-        self.assertEqual(state["feedback"], ["缺少计数上限"])
-        requirements.advance(state, client)
-        self.assertEqual(state["phase"], "clarification")
-        requirements.advance(state, client, "计数上限为 50")
-        for _ in range(6):
-            requirements.advance(state, client)
-        self.assertEqual(state["phase"], "approved")
-        self.assertEqual(len(state["history"]), 4)
+        drive(state, client, lambda s: s["phase"] == "decision")
+        self.assertEqual(state["escalation"]["needed"], True)
+        self.assertEqual(state["escalation"]["default"], "merge_with_dissent")
+        self.assertEqual(len(state["escalation"]["options"]), 3)
+
+        drive(state, client, lambda s: s["phase"] in ("intake", "clarification"))
+        self.assertEqual(state["cycle"], 2)
+        self.assertIn("验收", "；".join(state["feedback"]))
+        # 分歧记录必须原样留在历史里：这是「带着分歧整合」唯一的凭据
+        dissent = [h for h in state["history"] if h.get("status") == "dissent"]
+        self.assertEqual(len(dissent), 2)
+        self.assertIn("刷分风险", dissent[0]["escalation"]["note"])
+
+        drive(state, client, lambda s: s["phase"] == "approved")
+        self.assertEqual(len(state["spec_version"]), 64)
+        self.assertEqual(state["user_decisions"][0]["choice"], "merge_with_dissent")
+        phases = [h["phase"] for h in state["history"]]
+        self.assertEqual(phases.count("discussion"), 4)
+        self.assertEqual(phases.count("review"), 4)
+
+
+def drive_session(session, steps=60):
+    """把会话推进到终态（approved / 有 publication / 需要用户答复）。
+
+    步数不写死：一个角色表态也是一步，写死之后每次调整讨论粒度都要改数字。
+    """
+    for _ in range(steps):
+        phase = session["state"].get("phase")
+        if session.get("publication") or phase in ("approved", "clarification", "decision"):
+            return session
+        payload = {"id": session["id"], "revision": session["revision"]}
+        if phase == "proposal_pick":
+            # 方案必须有人选：空答复会被拒，所以这里显式挑第一个。
+            props = (session["state"].get("debate") or {}).get("proposals") or []
+            if not props:
+                return session
+            payload["answer"] = props[0].get("name") or ""
+        session = app._workflow_session(payload)
+    raise AssertionError(f"会话没推进到终态，停在 {session['state'].get('phase')}")
 
 
 def delivery_result():
@@ -985,13 +1077,15 @@ class SessionTest(unittest.TestCase):
             (root / ".env").write_text("secret", encoding="utf-8")
             (root / "keep.txt").write_text("existing file", encoding="utf-8")
             requirements_session = app._workflow_session({"kind": "requirements", "idea": IDEA, "project_id": pid})
-            for _ in range(9):
-                requirements_session = app._workflow_session(
-                    {"id": requirements_session["id"], "revision": requirements_session["revision"]})
-                if requirements_session.get("publication"):
-                    break
+            requirements_session = drive_session(requirements_session)
             spec_path = root / local_workspace.SPEC_PATH
             self.assertEqual(spec_path.read_text(encoding="utf-8").strip(), requirements_session["state"]["draft"].strip())
+
+            # 第二道门：需求规格（效果图）通过后，还要有一份通过可施工性评审的施工图。
+            # 这条用例原先直接跳到 delivery，等于把「效果图当施工图用」当成正常路径。
+            generated = app._design_generate({"requirements_id": requirements_session["id"], "mode": "template"})
+            self.assertTrue(generated["audit"]["ok"], generated["audit"]["blocking"])
+            app._design_approve({"requirements_id": requirements_session["id"], "note": "骨架评审通过"})
 
             data = {"kind": "delivery", "project_id": pid, "requirements_id": requirements_session["id"],
                     "spec_text": spec_path.read_text(encoding="utf-8"), "template": "data-service"}
@@ -1004,6 +1098,8 @@ class SessionTest(unittest.TestCase):
                 (root / "app.py").write_text("print('verified')\n", encoding="utf-8")
                 state["files"]["app.py"] = ["T-01"]
                 state["status"] = "delivered"
+                # 签收门（ADR-007 S5）：course 档 delivered 之后要有人签收才允许写回
+                delivery.signoff(state, operator="测试签收")
 
             with patch.object(delivery, "advance", side_effect=approve):
                 (root / "app.py").write_text("manual edit", encoding="utf-8")
@@ -1028,8 +1124,7 @@ class SessionTest(unittest.TestCase):
                 app._approved_spec(sid, SPEC.strip(), "")
             old = app._workflow_session({"id": sid, "revision": -1})
             self.assertEqual(old["revision"], session["revision"])
-            for _ in range(9):
-                session = app._workflow_session({"id": sid, "revision": session["revision"]})
+            session = drive_session(session)
             draft = session["state"]["draft"]
             self.assertEqual(app._approved_spec(sid, draft.strip(), ""), draft)
             with self.assertRaisesRegex(ValueError, "内容已修改"):

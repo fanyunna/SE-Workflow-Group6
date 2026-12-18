@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>SE Workflow · 设计规格 → 任务分解 → 编排可视化</title>
+<title>SE Workflow · 想法 → 讨论 → 方案 → 需求规格 → 设计规格 → 编排</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --ink:#1a1e24; --muted:#7a8290; --line:#e8eaee;
@@ -26,14 +26,6 @@
   .brand{display:flex; align-items:baseline; gap:10px; min-width:0}
   .brand b{font-size:15px; letter-spacing:.2px}
   .brand span{color:var(--muted); font-size:12px; white-space:nowrap}
-  .steps{display:flex; gap:4px; margin-left:auto; align-items:center}
-  .step{
-    display:flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
-    color:var(--muted); font-size:12px; white-space:nowrap; cursor:pointer;
-  }
-  .step.on{background:var(--accent-soft); color:var(--accent); font-weight:600}
-  .step i{font-style:normal; width:16px; height:16px; border-radius:50%;
-    display:grid; place-items:center; font-size:10px; border:1px solid currentColor}
   .badge-llm{font-size:11px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted)}
   .badge-llm.on{border-color:#c6d8ff; background:var(--accent-soft); color:var(--accent)}
 
@@ -101,6 +93,10 @@
   table{width:100%; border-collapse:collapse; font-size:12.5px}
   th,td{text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:middle}
   th{font-size:11.5px; color:var(--muted); font-weight:600; position:sticky; top:0; z-index:1; background:var(--panel)}
+  /* 规格表列多，表头和按钮一旦换行就会把「优先级」压成两行，看着像排版坏了 */
+  #specBody table th, #specBody table td button{white-space:nowrap}
+  #specBody table td:first-child{white-space:nowrap}
+  #specBody table span.src{display:inline-block; max-width:132px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
   tr:last-child td{border-bottom:none}
   tbody tr:hover td{background:#fafbfd}
   td.num,th.num{text-align:right; font-family:var(--mono)}
@@ -212,11 +208,6 @@
     box-shadow:0 5px 12px rgba(73,102,216,.25)
   }
   .brand span{font-size:12px; color:#8a93a4}
-  .steps{gap:6px}
-  .step{padding:6px 12px; border:1px solid transparent; border-radius:10px; color:#7d8798; font-size:11.5px}
-  .step.on{background:#f0f3ff; border-color:#e2e8ff; color:#405aca}
-  .step i{width:18px; height:18px; border:0; background:#edf0f5; color:#7a8497; font-size:10px; font-weight:700}
-  .step.on i{background:#526bd8; color:#fff}
   .badge-llm{padding:5px 10px; border-color:#e5e9f0; color:#758096; background:#fafbfc; font-size:10.5px}
   .badge-llm.on{border-color:#dbe3ff; background:#f2f5ff; color:#425dcc}
   main{grid-template-columns:minmax(0,1fr); min-height:0}
@@ -321,41 +312,8 @@
   .hint{font-size:10.5px; color:#8a94a6}
   .kv{grid-template-columns:82px minmax(0,1fr); font-size:11.5px; gap:7px 13px}
   .kv .k{color:#8893a6;font-size:10.5px}
-  .empty:not(.welcome){padding:28px;border:1px solid #e6eaf1;border-radius:13px;background:rgba(255,255,255,.72);color:#7e899d}
-  .empty:not(.welcome):before{content:none}
-  .welcome{
-    position:relative; display:block; width:min(100%,1020px); margin:18px auto;
-    min-height:0; padding:34px 42px 30px; overflow:hidden; text-align:left; color:var(--ink);
-    border:1px solid #e4e9f3; border-radius:18px;
-    background:linear-gradient(112deg,#fff 0%,#fff 46%,#f6f8ff 100%);
-    box-shadow:0 12px 30px rgba(34,51,90,.055)
-  }
-  .welcome:before{content:none}
-  .welcome:after{content:"";position:absolute;right:-110px;top:-170px;width:330px;height:330px;border-radius:50%;background:radial-gradient(circle,rgba(111,132,232,.09),rgba(111,132,232,0) 68%);pointer-events:none}
-  .welcome-copy,.welcome-flow{position:relative;z-index:1}
-  .welcome-copy{max-width:780px}
-  .welcome-kicker{display:flex;align-items:center;gap:8px;color:#7c88a3;font-size:9.5px;font-weight:750;letter-spacing:1.2px}
-  .welcome-kicker i,.welcome-foot i{width:7px;height:7px;border-radius:50%;background:#6e82e7;box-shadow:0 0 0 4px #edf0ff}
-  .welcome-copy h2{margin:17px 0 11px;color:#1b2740;font-size:27px;line-height:1.3;letter-spacing:-.6px;font-weight:750}
-  .welcome-copy p{max-width:510px;margin:0;color:#778398;font-size:12px;line-height:1.85}
-  .welcome-pills{display:flex;flex-wrap:wrap;gap:7px;margin-top:21px}
-  .welcome-pills span{padding:5px 9px;border:1px solid #e7eaf2;border-radius:7px;background:rgba(255,255,255,.8);color:#727e94;font-size:9.5px}
-  .welcome-flow{max-width:760px;margin-top:25px;padding-top:17px;border-top:1px solid #e9edf5;background:transparent}
-  .welcome-flow-title{display:flex;align-items:center;gap:9px;margin:0 0 10px;color:#34425e;font-size:10px}
-  .welcome-flow-title:before{content:"";width:3px;height:12px;border-radius:3px;background:#657be0}
-  .welcome-flow-title span{margin-left:auto;color:#929caf;font-size:9px;font-weight:500}
-  .welcome-step{position:relative;display:grid;grid-template-columns:25px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:12px;row-gap:3px;min-height:54px;padding:5px 0 7px;border:0;border-radius:0;background:transparent}
-  .welcome-number{position:relative;z-index:1;grid-column:1;grid-row:1 / span 2;display:grid;place-items:center;align-self:start;flex:none;width:25px;height:25px;border:1px solid #dfe5fb;border-radius:50%;background:#f2f4ff;color:#5068d3;font-size:8.5px;font-weight:750}
-  .welcome-step-copy{grid-column:2;grid-row:1;display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:1px}
-  .welcome-step-copy b{color:#34415b;font-size:10px}
-  .welcome-step-copy small{color:#929bad;font-size:9px}
-  .welcome-arrow{grid-column:2;grid-row:2;justify-self:start;margin:1px 0 0;padding:2px 7px;border-radius:6px;background:#f6f7fb;color:#778399;font-size:8.5px}
-  .welcome-step.final .welcome-number{border-color:#ccebe2;background:#eef9f5;color:#168477}
-  .welcome-step.final .welcome-arrow{background:#eaf7f2;color:#168477}
-  .welcome-connector{height:9px;margin-left:12px;border-left:1px solid #dbe1ef}
-  .welcome-foot{display:flex;align-items:center;gap:8px;margin:12px 0 0 2px;color:#8792a6;font-size:9px}
-  .welcome-foot i{width:6px;height:6px;box-shadow:none;background:#20a184}
-  #pane-spec:has(#specEmpty:not([style])){display:block;min-height:100%}
+  .empty{padding:28px;border:1px solid #e6eaf1;border-radius:13px;background:rgba(255,255,255,.72);color:#7e899d}
+  .empty:before{content:none}
   .spec-entry{width:min(100%,1020px);margin:0 auto 14px;padding:16px 20px 14px}
   .spec-entry-head,.spec-entry-foot{display:flex;align-items:center;justify-content:space-between;gap:16px}
   .spec-entry-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -372,6 +330,13 @@
   .spec-entry-foot{min-height:31px}
   .spec-entry-actions{display:flex;align-items:center;gap:7px}
   .spec-entry-actions button{height:30px;padding:5px 11px;font-size:10.5px}
+  /* 导入条：放在文本框与「解析并分解」之间，不抢主按钮的位置 */
+  .spec-import{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 9px}
+  .spec-import button{height:30px;padding:5px 11px;font-size:10.5px}
+  .spec-import-hint{color:#8792a6;font-size:9.5px}
+  .spec-import-hint.ok{color:#3f7d4f}
+  .spec-import-hint.err{color:#c0392b}
+  #specPanel.dragging textarea{border-color:#9aa9ec;background:#f4f6ff;box-shadow:inset 0 0 0 1px #c7d0f5}
   .entry-modes{display:flex;gap:7px;margin:12px 0 8px}  .entry-mode{border:1px solid #e0e6f0;background:#f8f9fc;color:#66738a;border-radius:8px;padding:7px 12px;font:inherit;font-size:11px;cursor:pointer}
   .entry-mode.on{border-color:#cbd5fa;background:#eef1ff;color:#4c63d0;font-weight:700}
   .entry-scope{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;padding:7px 11px;border:1px solid #dfe8f8;border-radius:8px;background:#f4f7fd;color:#4a5875;font-size:11px}
@@ -383,6 +348,34 @@
   .idea-panel label{display:block;margin:9px 0 4px;color:#55627a;font-size:10.5px;font-weight:700}
   .idea-panel textarea{min-height:78px;height:78px;font-family:inherit}
   .idea-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+  .idea-action-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  /* 想法细化：勾选项。默认收起，只有点了才展开——想法已经写清楚的人不该被一堆选项挡路。 */
+  .idea-refine{margin-top:6px}
+  .idea-refine>button{background:none;border:none;padding:0;font-size:12px;color:var(--accent);cursor:pointer}
+  .idea-refine>button:hover{text-decoration:underline}
+  .choice-list{margin-top:8px;padding:12px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .choice-grp+.choice-grp{margin-top:10px}
+  .choice-grp>h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:#5b6779}
+  .choice-opts{display:flex;flex-wrap:wrap;gap:6px}
+  .choice-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:9px;border-top:1px dashed #e2e7f0}
+  .choice-foot .hint{flex:1 1 auto;min-width:0}
+  .choice-foot button{background:none;border:none;padding:0;font-size:11.5px;color:#7c8799;cursor:pointer}
+  .choice-foot button:hover{color:var(--accent)}
+  /* 澄清提问的选择题：候选答复 + 「其他（自己写）」。
+     候选只摆出来让他挑，不选就等于没说过——所以提交时仍然是空的就必须拦住。 */
+  .ask-choice{margin:2px 0 6px;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .ask-choice-head{margin:0 0 8px;font-size:11px;color:#7a8494}
+  .ask-choice .choice-opts{gap:7px}
+  .ask-choice .chip{font-size:11.5px;padding:5px 11px}
+  .ask-choice .chip-other{color:#7a8494;border-style:dashed}
+  .ask-choice .chip-other.on{border-style:solid}
+  /* .ask-other 是 label，默认 display:block 会盖掉 hidden 的 display:none，
+     所以必须显式补一条 [hidden]——否则"收起自己写"这条根本不生效。 */
+  .ask-other{display:block;margin-top:9px;font-size:11px;color:#7a8494}
+  .ask-other[hidden]{display:none}
+  .ask-other textarea{display:block;width:100%;margin-top:5px}
+  .task-table-wrap{overflow-x:auto}
+  .task-table-wrap table{min-width:940px}
   .idea-draft{margin-top:16px;padding-top:14px;border-top:1px solid #e7ebf2}
   .disc-sec{margin:10px 0;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
   .eval-verdict.supp2{background:#eef7ff;color:#1d6fb8}
@@ -437,6 +430,10 @@
   .disc-sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
   .disc-sec-title{color:#34415b;font-size:11px;font-weight:700}
   .disc-sec-note{color:#8d93a0;font-size:10px}
+  .conv-badge{margin-left:8px;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:700;vertical-align:1px}
+  .conv-badge.ok{background:#eaf3ec;color:#2f7d4f}
+  .conv-badge.warn{background:#fdf3e3;color:#9a6a13}
+  .conv-badge.bad{background:#fdeaea;color:#a33a3a}
   .disc-role{margin:0 0 8px;padding:8px 10px;border:1px solid #e7ebf2;border-radius:8px;background:#fff}
   .disc-role-tag{display:inline-block;margin-bottom:5px;padding:1px 8px;border-radius:8px;background:#eef1ff;color:#4c63d0;font-size:10px;font-weight:700}
   .disc-point{margin:4px 0;color:#34415b;font-size:11px;line-height:1.65}
@@ -476,17 +473,196 @@
   .eval-verdict{flex:none;margin-top:1px;padding:0 7px;border-radius:8px;font-size:10px;font-weight:700}
   .eval-verdict.support{background:#e5f5ec;color:#1d7a45}
   .eval-verdict.doubt{background:#fdeaea;color:#b03a2e}
+  .dp-row{padding:7px 0;border-bottom:1px dashed #edf0f5}
+  .dp-row:last-child{border-bottom:0}
+  .dp-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .dp-idx{flex:none;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;font-weight:700;color:#4c63d0;background:#eef1fb;border-radius:5px;padding:0 6px}
+  .dp-title{flex:1 1 180px;color:#25334d;font-size:11.5px;font-weight:600;line-height:1.55}
+  .dp-state{flex:none;padding:0 7px;border-radius:8px;font-size:10px;font-weight:700}
+  .dp-state.agreed{background:#e5f5ec;color:#1d7a45}
+  .dp-state.deferred{background:#fdf3e3;color:#9a6a13}
+  .dp-state.open{background:#fdeaea;color:#b03a2e}
+  .dp-tally{margin:4px 0 0;display:flex;flex-wrap:wrap;gap:5px}
+  .dp-chip{padding:0 6px;border-radius:7px;font-size:10px;background:#f1f3f8;color:#4a566b}
+  .dp-chip.lv1{background:#e5f5ec;color:#1d7a45}
+  .dp-chip.lv2{background:#eef4fb;color:#3f6b9a}
+  .dp-chip.lv3{background:#f1f3f8;color:#6b7688}
+  .dp-chip.lv4{background:#fdf3e3;color:#9a6a13}
+  .dp-chip.lv5{background:#fdeaea;color:#b03a2e}
+  .dp-miss{margin:3px 0 0;color:#a33a3a;font-size:10px}
+  .dp-why{margin:4px 0 0;color:#5c6a80;font-size:10.5px;line-height:1.7}
+  .dp-why b{color:#25334d}
+  .dp-exch{margin:5px 0 0;padding:5px 8px;background:#fafbfe;border-left:2px solid #d9e0f2;border-radius:0 5px 5px 0}
+  .dp-exch-item{margin:2px 0;color:#5c6a80;font-size:10px;line-height:1.65}
+  .dp-exch-seq{font-family:ui-monospace,Menlo,monospace;color:#4c63d0;font-size:9.5px;margin-right:4px}
+  .dp-exch-kind{color:#8a6d3b;background:#fdf6e7;border-radius:4px;padding:0 4px;margin:0 3px;font-size:9.5px}
+  .dp-change{margin:3px 0 0;color:#1d7a45;font-size:10px;line-height:1.6}
+  .dp-state.dissent{background:#fdf3e3;color:#9a6a13}
+  .dp-state.ruled{background:#eef1fb;color:#4c63d0}
+  .dp-dissent{margin:4px 0 0;padding:4px 8px;background:#fdf8ee;border-left:2px solid #e6c98a;border-radius:0 5px 5px 0;color:#8a6d3b;font-size:10px;line-height:1.6}
+  .dp-esc{margin:10px 0 0;padding:9px 11px;background:#fdf8ee;border:1px solid #f0dcb4;border-radius:7px}
+  .dp-esc-head{color:#8a5a10;font-size:11.5px;font-weight:700;margin-bottom:4px}
+  .dp-esc-pts{color:#6b5a3a;font-size:10.5px;line-height:1.6;margin-bottom:6px}
+  .dp-esc-note{width:100%;box-sizing:border-box;min-height:46px;height:46px;border:1px solid #e3d3ae;border-radius:5px;padding:5px 7px;font-size:11px;line-height:1.6;font-family:inherit;color:#4a4032;background:#fff;resize:vertical}
+  .dp-esc-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+  .dp-pick{border:1px solid #d8c9a4;background:#fff;color:#7a5a18;border-radius:6px;padding:3px 9px;font-size:10.5px;cursor:pointer;font-family:inherit;height:auto}
+  .dp-pick:hover{background:#fbf3df;border-color:#c9a44e}
+  .dp-pick.primary{border-color:#c9a44e;background:#fdf3e3;color:#8a5a10;font-weight:700}
+  .dp-pick:disabled{opacity:.55;cursor:default}
+  .dp-esc-err{color:#b03a2e;font-size:10px}
+  /* ---- 讨论过程卡片：每一轮一张卡，避免所有轮次糊成一堵字墙 ---- */
+  .dp-tl{display:flex;flex-direction:column;gap:9px}
+  .dp-sum{display:flex;flex-wrap:wrap;gap:6px;padding:9px 11px;border:1px solid #e2e7f0;border-radius:9px;background:#f7f9fd}
+  .dp-sum-item{display:flex;align-items:baseline;gap:4px;padding:2px 9px;border-radius:7px;background:#fff;border:1px solid #e7ebf4}
+  .dp-sum-item b{font-size:13px;color:#25334d;font-family:ui-monospace,Menlo,monospace}
+  .dp-sum-item span{font-size:10.5px;color:#7b8494}
+  .dp-sum-item.ok b{color:#1d7a45}
+  .dp-sum-item.warn b{color:#9a6a13}
+  .dp-sum-item.bad b{color:#b03a2e}
+  .dp-card{border:1px solid #e2e7f0;border-radius:10px;background:#fff;overflow:hidden}
+  .dp-card>summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;list-style:none;background:#fbfcfe;border-bottom:1px solid transparent}
+  .dp-card>summary::-webkit-details-marker{display:none}
+  .dp-card[open]>summary{border-bottom-color:#eef1f7}
+  .dp-card>summary:hover{background:#f5f8fe}
+  .dp-card-no{flex:none;width:19px;height:19px;border-radius:50%;background:#eef1fb;color:#4c63d0;font-size:10.5px;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Menlo,monospace}
+  .dp-card-t{flex:1;font-size:12px;font-weight:700;color:#25334d;min-width:0}
+  .dp-card-meta{flex:none;font-size:10.5px;color:#8d93a0}
+  .dp-card-chev{flex:none;color:#a8b0be;font-size:9px;transition:transform .15s}
+  .dp-card[open] .dp-card-chev{transform:rotate(90deg)}
+  .dp-card-body{padding:10px 12px 12px}
+  /* 轮次卡片网格：一轮一张卡，卡上只放结论与摘要，整轮正文点开弹层读。
+     原来每轮一条折叠行，一屏只放得下两轮，看不出"到底吵到第几轮、哪轮是空的"。 */
+  .dp-rounds{margin:10px 0;padding:11px 13px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe}
+  .dp-rounds-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+  .dp-rounds-t{color:#34415b;font-size:11px;font-weight:700}
+  .round-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(226px,1fr));gap:8px}
+  .round-card{display:flex;flex-direction:column;gap:5px;padding:9px 11px;border:1.5px solid #e2e7f0;border-radius:9px;background:#fff;cursor:pointer;text-align:left;transition:border-color .15s,box-shadow .15s}
+  .round-card:hover{border-color:#9db1ef;box-shadow:0 2px 10px rgba(76,99,208,.08)}
+  .round-card:focus-visible{outline:2px solid #4c63d0;outline-offset:2px}
+  .round-card.off{border-style:dashed;background:#fbfcfe}
+  .round-card-head{display:flex;align-items:center;gap:6px}
+  .round-card-t{flex:1;min-width:0;color:#222c44;font-size:11.5px;font-weight:700}
+  .round-card-meta{color:#8d93a0;font-size:10px}
+  .round-card-list{margin:0;padding-left:14px;color:#5b6b7d;font-size:10.5px;line-height:1.6}
+  .round-card-list span{margin-left:5px;color:#a0a7b4;font-size:9.5px}
+  .round-card-why{color:#9a6a13;font-size:10.5px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .round-card-more{margin-top:auto;padding-top:4px;color:#4c63d0;font-size:10px;font-weight:700}
+  .round-card.off .round-card-more{color:#a0a7b4}
+  /* 轮次详情弹层：卡只负责"概览"，整轮论据在这儿读，不再撑长整页 */
+  .dp-modal{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;background:rgba(23,31,48,.42);overflow:auto}
+  .dp-modal[hidden]{display:none}
+  .dp-modal-panel{display:flex;flex-direction:column;width:min(920px,100%);max-height:calc(100vh - 80px);border-radius:12px;background:#fff;box-shadow:0 18px 48px rgba(16,24,40,.28);overflow:hidden}
+  .dp-modal-head{display:flex;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid #eef1f7;background:#fbfcfe}
+  .dp-modal-t{flex:1;min-width:0;font-size:13px;font-weight:700;color:#25334d}
+  .dp-modal-close{flex:none;width:26px;height:26px;border:1px solid #e3e8f2;border-radius:8px;background:#fff;color:#5b6b7d;font:inherit;font-size:13px;line-height:1;cursor:pointer}
+  .dp-modal-close:hover{border-color:#c3cfe6;color:#25334d}
+  .dp-modal-body{padding:12px 14px 16px;overflow:auto}
+  .dp-role{margin:0 0 8px;padding:9px 11px;border:1px solid #e9edf5;border-left:3px solid #b9c6ee;border-radius:8px;background:#fff}
+  .dp-role:last-child{margin-bottom:0}
+  .dp-role-head{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+  .dp-role-tag{padding:1px 8px;border-radius:7px;background:#eef1ff;color:#4c63d0;font-size:10.5px;font-weight:700}
+  .dp-role-meta{color:#a0a7b4;font-size:10px}
+  .dp-pt-list{display:flex;flex-direction:column;gap:8px}
+  .dp-pt{border:1px solid #e6eaf2;border-radius:9px;background:#fff;padding:9px 11px;border-left-width:3px;border-left-style:solid;border-left-color:#dfe4ee}
+  .dp-pt.open{border-left-color:#d98b7e;background:#fffdfd}
+  .dp-pt.deferred{border-left-color:#e0b062}
+  .dp-pt.agreed{border-left-color:#7fb495}
+  .dp-pt.answered{border-left-color:#7fb495}
+  .dp-state.answered{background:#e9f5f2;color:#0f766e}
+  /* 待定点上的「补一句」：信息缺口靠用户答一句闭合，不靠再吵一轮 */
+  .dp-ask{flex:none;padding:0 8px;height:20px;border-radius:6px;border:1px solid #e0b062;
+    background:#fdf3e3;color:#9a6a13;font-size:11px;cursor:pointer}
+  .dp-ask:hover{background:#fbe9cd}
+  .dp-answer{margin-top:7px;padding:7px 9px;border-radius:7px;background:#e9f5f2;color:#0f766e;
+    font-size:12px;line-height:1.6}
+  .dp-ask-form{margin-top:8px;padding:9px 10px;border:1px solid #e2e7f0;border-radius:8px;background:#fbfcfe}
+  .dp-ask-form textarea{width:100%;min-height:54px;font-size:12.5px;box-sizing:border-box}
+  .dp-ask-form .row{display:flex;gap:8px;align-items:center;margin-top:6px}
+  .dp-ask-form .row .hint{flex:1 1 auto}
+  .dp-pt.dissent{border-left-color:#e0b062}
+  .dp-pt.ruled{border-left-color:#a9b6e8}
+  .dp-pt-head{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+  .dp-pt-meta{margin-left:auto;color:#a0a7b4;font-size:10px;white-space:nowrap}
+  .dp-round{margin:7px 0 0;padding:0 0 0 9px;border-left:2px solid #e8ecf6}
+  .dp-round:first-child{margin-top:6px}
+  .dp-round-head{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+  .dp-round-tag{padding:1px 7px;border-radius:6px;background:#eef1fb;color:#4c63d0;font-size:10px;font-weight:700}
+  .dp-round-meta{color:#a0a7b4;font-size:10px}
+  .dp-ex{margin:0 0 5px;padding:5px 8px;border:1px solid #eef1f7;border-radius:7px;background:#fcfdff}
+  .dp-ex:last-child{margin-bottom:0}
+  .dp-ex-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10px;color:#6b7688}
+  .dp-ex-head b{color:#25334d;font-size:10.5px}
+  .dp-ex-seq{font-family:ui-monospace,Menlo,monospace;color:#8f9ec9;font-size:9.5px}
+  .dp-ex-kind{padding:0 5px;border-radius:4px;background:#fdf6e7;color:#8a6d3b;font-size:9.5px}
+  .dp-ex-body{margin-top:2px;color:#4a566b;font-size:11px;line-height:1.7}
+  /* 交锋轮次卡：一轮一张，点开看整轮；轮内再按决策点分堆，别混成一条长河 */
+  .dp-rp{margin:0 0 11px}
+  .dp-rp:last-child{margin-bottom:0}
+  .dp-rp-head{display:flex;align-items:baseline;gap:7px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px dashed #e8ecf6}
+  .dp-rp-title{font-size:12px;font-weight:650;color:#2a3346}
+  .dp-rp-meta{margin-left:auto;color:#a0a7b4;font-size:10px;white-space:nowrap}
+  /* 点卡片上只留"跳过去"的入口，正文不在这儿重复一遍 */
+  .dp-jump{margin-left:auto;padding:1px 7px;border:1px solid #e3e8f2;border-radius:6px;background:#f7f9fd;color:#5a6780;font:inherit;font-size:10px;white-space:nowrap;cursor:pointer}
+  .dp-jump:hover{border-color:#c3cfe6;background:#eef2fa;color:#3f4c66}
+  .dp-ref{padding:0 4px;border:0;border-radius:4px;background:#eef1fb;color:#4c63d0;font:inherit;font-size:10px;cursor:pointer}
+  .dp-ref:hover{background:#e0e6fa}
+  .dp-ex.hit{background:#fff8e8;border-radius:7px;box-shadow:inset 0 0 0 1px #f2dcb0}
+  .dp-ev{display:flex;gap:8px;align-items:flex-start;margin:0 0 6px;padding:7px 9px;border:1px solid #eef1f7;border-left:3px solid #dfe4ee;border-radius:8px;background:#fff}
+  .dp-ev:last-child{margin-bottom:0}
+  .dp-ev.support{border-left-color:#7fb495}
+  .dp-ev.doubt{border-left-color:#d98b7e}
+  .dp-ev.supp2{border-left-color:#9db1ef}
+  .dp-ev-main{flex:1;min-width:0}
+  .dp-ev-to{color:#8d93a0;font-size:10.5px}
+  .dp-ev-text{margin-top:2px;color:#4a566b;font-size:11px;line-height:1.7}
+  .dp-more{margin-top:7px}
+  .dp-more>summary{display:inline-flex;align-items:center;gap:4px;cursor:pointer;list-style:none;color:#4c63d0;font-size:10.5px}
+  .dp-more>summary::-webkit-details-marker{display:none}
+  .dp-more>summary:hover{text-decoration:underline}
+  .dp-more[open]>summary{margin-bottom:5px}
+  /* 展开/收起两段文案互斥：一直是"展开"的话，点开后不知道还能收回去 */
+  .dp-more>summary .m-close{display:none}
+  .dp-more[open]>summary .m-open{display:none}
+  .dp-more[open]>summary .m-close{display:inline}
+  /* 会话面板里的退回意见与规格正文：跟着卡片一起滚，不再撑破外层 */
+  .wf-list{margin:0;padding-left:18px;color:#8a3a2e;font-size:11px;line-height:1.75}
+  .wf-pre{margin:0;max-height:380px;overflow:auto;padding:10px 12px;background:#fbfcfe;border:1px solid #eef1f7;border-radius:8px;color:#34415b;font-size:11px;line-height:1.75;white-space:pre-wrap}
+  .esc-panel{display:block;margin-top:10px;padding:10px 12px;background:#fdf8ee;border:1px solid #ecdcb8;border-radius:9px}
+  .esc-panel .esc-head{margin:0 0 4px;font-size:11.5px;font-weight:700;color:#8a6d3b}
+  .esc-panel ul{margin:0 0 8px;padding-left:16px;font-size:11px;line-height:1.75;color:#6b5a3a}
+  .esc-panel label{display:block;font-size:10.5px;color:#8a6d3b}
+  .esc-panel textarea{display:block;width:100%;box-sizing:border-box;min-height:0;margin-top:4px;resize:vertical}
+  .esc-panel .idea-actions{justify-content:flex-start;flex-wrap:wrap;margin-top:8px}
+  .design-block{margin:8px 0 0;padding:8px 10px;background:#fafbfe;border:1px solid #e6eaf3;border-radius:8px}
+  .design-issues{margin:6px 0 0;padding-left:16px;color:#8a3a2e;font-size:11px;line-height:1.7}
+  .design-issues.warn{color:#8a6d3b}
+  .design-issues b{font-weight:700;margin-right:2px}
+  /* 缺陷台账：跨轮汇总。`s.issues` 只有当前轮、`s.history` 每轮各一份清单，
+     两处都答不了「这 4 条现在各是什么状态、哪条其实没验过」。 */
+  .dl-card{margin:8px 0;border:1px solid var(--line);border-radius:7px;background:#fff}
+  .dl-card>summary{display:flex;align-items:baseline;gap:8px;padding:7px 10px;cursor:pointer;font-size:11.5px}
+  .dl-card>summary::marker{color:var(--muted)}
+  .dl-t{font-weight:700;color:var(--ink);white-space:nowrap}
+  .dl-m{color:var(--muted);font-size:11px;line-height:1.5}
+  .dl-table{width:100%;border-collapse:collapse;font-size:11px}
+  .dl-table th{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;background:#fafbfc}
+  .dl-table td{padding:6px 8px;border-bottom:1px solid #f2f4f7;vertical-align:top;color:#3c4453}
+  .dl-table tbody tr:last-child td{border-bottom:none}
+  .dl-table tr.is-open td{background:#fffaf7}
+  .dl-n{color:var(--muted);font-family:var(--mono);white-space:nowrap}
+  .dl-path{font-family:var(--mono);font-size:10.5px;color:#5b6472;max-width:180px;word-break:break-all}
+  .dl-msg{line-height:1.6}
+  .dl-span{font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:nowrap}
+  .dl-sev{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#f1f3f6;color:#5b6472;white-space:nowrap}
+  .dl-sev.bad{background:var(--danger-soft);color:var(--danger)}
+  .dl-sev.warn{background:var(--warn-soft);color:var(--warn)}
+  .dl-open{color:var(--danger)}
+  .dl-ok{color:var(--ok)}
+  .dl-weak{color:var(--warn)}
+  .dl-dim{color:var(--muted)}
+  .dl-note{margin:0;padding:7px 10px 8px;font-size:11px;line-height:1.7;color:#8a5310;background:var(--warn-soft);border-top:1px solid #f0dfc4}
   .openq li{margin:3px 0;color:#765b1e;font-size:11px;line-height:1.65}
   .idea-questions{padding:10px 13px;margin:8px 0;background:#fff8e8;border:1px solid #f2e2b8;border-radius:9px;color:#765b1e;font-size:11px;line-height:1.7}
-  .choice-group{padding:9px 0 11px;border-bottom:1px solid #edf0f5}
-  .choice-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}
-  .choice-title{display:block;color:#34415b;font-size:11px;font-weight:700}
-  .choice-select-all{border:0;background:transparent;color:#526bd8;font:inherit;font-size:10px;cursor:pointer;padding:3px 5px}
-  .choice-options{display:flex;flex-direction:column;align-items:stretch;gap:5px}
-  .choice-option{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #e0e6f0;border-radius:8px;background:#fff;color:#52617a;font-size:10.5px;cursor:pointer}
-  .choice-option{width:100%;box-sizing:border-box}
-  .choice-option:has(input:checked){border-color:#9aa9ec;background:#f0f3ff;color:#4c63d0}
-  .choice-option input{accent-color:#526bd8;margin:0}
   .idea-preview{max-height:250px;overflow:auto;margin:8px 0;padding:12px 14px;border:1px solid #e2e7f0;border-radius:10px;background:#fbfcfe;color:#34415b;font-size:11px;line-height:1.7}
   .idea-preview h5{margin:0 0 5px;color:#25334d;font-size:12px}
   .idea-preview p{margin:3px 0 9px;white-space:pre-wrap}
@@ -522,13 +698,12 @@
     main{grid-template-columns:minmax(0,1fr)}
     .panes{padding:18px}
     header{padding:0 18px;gap:12px}
-    .step{padding:5px 8px}
   }
   @media(max-width:760px){
     html,body{height:auto;min-height:100%}
     body{height:auto;min-height:100vh;overflow:auto;grid-template-rows:auto auto}
     header{height:auto;min-height:62px;flex-wrap:wrap;padding:12px 16px}
-    .brand span{display:none}.steps{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+    .brand span{display:none}
     main{grid-template-columns:1fr;min-height:calc(100vh - 62px)}
     .content{min-height:70vh}
     .workflow-config{align-items:stretch;flex-direction:column;gap:0;padding:10px}
@@ -543,10 +718,6 @@
     .panes{padding:13px}
     .card{padding:15px;margin-bottom:12px}
     table{display:block;overflow-x:auto;white-space:nowrap}
-    .welcome{width:100%;margin:8px auto;padding:25px 22px}
-    .welcome-copy h2{font-size:23px}
-    .welcome-flow{margin-top:20px}
-    .welcome-step-copy{flex-direction:column;gap:1px}
     .spec-entry{padding:14px}
     .spec-entry-head{align-items:flex-start;flex-direction:column;gap:8px}
     .spec-entry .chips{justify-content:flex-start}
@@ -556,7 +727,6 @@
   /* Larger, calmer type scale and clearer spacing */
   header{height:70px;gap:24px}
   .brand b{font-size:16px}.brand span{font-size:13px}
-  .steps{gap:8px}.step{font-size:12.5px;padding:7px 12px}.step i{width:20px;height:20px;font-size:11px}
   .badge-llm{font-size:11.5px;padding:6px 11px}
   .workflow-config{gap:0;padding:9px 28px}
   .wf-toggle{font-size:12px;padding:5px 11px}
@@ -588,22 +758,6 @@
   .hint{font-size:11.5px;line-height:1.6}
   .kv{font-size:13px;gap:8px 14px}
   .kv .k{font-size:12px}
-  .welcome{padding:38px 46px 34px}
-  .welcome-kicker{font-size:11px}
-  .welcome-copy h2{font-size:31px;line-height:1.34;margin:19px 0 13px}
-  .welcome-copy p{font-size:14px;line-height:1.85;max-width:650px}
-  .welcome-pills{gap:9px;margin-top:23px}
-  .welcome-pills span{font-size:11px;padding:6px 10px}
-  .welcome-flow{margin-top:28px;padding-top:20px}
-  .welcome-flow-title{font-size:12px;margin-bottom:13px}
-  .welcome-flow-title span{font-size:11px}
-  .welcome-step{min-height:62px;grid-template-columns:31px minmax(0,1fr);column-gap:14px;row-gap:4px}
-  .welcome-number{width:30px;height:30px;font-size:10px}
-  .welcome-step-copy b{font-size:13px}
-  .welcome-step-copy small{font-size:11.5px}
-  .welcome-arrow{font-size:10.5px;padding:4px 9px}
-  .welcome-connector{height:11px;margin-left:14px}
-  .welcome-foot{font-size:11px;margin-top:15px}
   .spec-entry{padding:19px 24px 17px;margin-bottom:17px}
   .spec-entry-title b{font-size:14px}
   .spec-entry-title span,.spec-entry-foot .hint{font-size:11.5px}
@@ -611,10 +765,13 @@
   .spec-entry textarea{min-height:190px;height:190px;font-size:13px;line-height:1.65;margin:14px 0 11px;padding:12px 14px}
   .spec-entry-actions{gap:9px}
   .spec-entry-actions button{height:36px;padding:7px 14px;font-size:12px}
+  .spec-import{margin:2px 0 11px}
+  .spec-import button{height:34px;padding:6px 13px;font-size:12px}
+  .spec-import-hint{font-size:11px}
   .verification-card{padding:20px 24px}
   .history{font-size:12px;gap:7px}
   .history div{padding:7px 0}
-  .empty:not(.welcome){font-size:14px;padding:32px}
+  .empty{font-size:14px;padding:32px}
   .lane{gap:16px;padding:16px 0}
   .lane-id{font-size:11px}.lane-id b{font-size:13px}
   .tchip{font-size:12px;padding:7px 11px}
@@ -632,7 +789,6 @@
   @media(max-width:760px){
     header{height:auto;min-height:66px}
     .brand b{font-size:15px}.brand span{display:none}
-    .step{font-size:11.5px;padding:6px 8px}
     .workflow-config{padding:13px}
     .workflow-config-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .workflow-config-field label{font-size:11px}
@@ -642,10 +798,6 @@
     .tabs{padding:8px 12px 0}.tab{font-size:12.5px;padding:9px 11px}
     .panes{padding:14px}
     .card{padding:16px;margin-bottom:13px}
-    .welcome{padding:28px 23px}
-    .welcome-copy h2{font-size:25px}
-    .welcome-copy p{font-size:13px}
-    .welcome-step{min-height:60px}
     .spec-entry{padding:15px}
     .spec-entry textarea{height:100px;min-height:100px;font-size:12px}
     .spec-entry-head{align-items:flex-start;flex-direction:column;gap:9px}
@@ -660,7 +812,6 @@
   body{font-size:15px;line-height:1.65}
   header{height:74px}
   .brand b{font-size:18px}.brand span{font-size:14px}
-  .steps{gap:10px}.step{font-size:14px;padding:8px 13px}.step i{width:22px;height:22px;font-size:12px}
   .badge-llm{font-size:13px;padding:7px 12px}
   .workflow-config{gap:0;padding:10px 30px}
   .wf-toggle{font-size:12.5px}
@@ -692,22 +843,6 @@
   ul.plain,ul.rationale{font-size:14px;line-height:1.7}
   .kv{font-size:14px;gap:9px 15px}
   .kv .k{font-size:13px}
-  .welcome{padding:40px 48px 36px}
-  .welcome-kicker{font-size:12px}
-  .welcome-copy h2{font-size:36px;line-height:1.34;margin:21px 0 15px}
-  .welcome-copy p{font-size:16px;line-height:1.8;max-width:720px}
-  .welcome-pills{gap:10px;margin-top:25px}
-  .welcome-pills span{font-size:12.5px;padding:7px 11px}
-  .welcome-flow{margin-top:30px;padding-top:22px}
-  .welcome-flow-title{font-size:14px;margin-bottom:15px}
-  .welcome-flow-title span{font-size:12.5px}
-  .welcome-step{min-height:70px;grid-template-columns:35px minmax(0,1fr);column-gap:15px;row-gap:5px}
-  .welcome-number{width:34px;height:34px;font-size:11.5px}
-  .welcome-step-copy b{font-size:15px}
-  .welcome-step-copy small{font-size:13.5px}
-  .welcome-arrow{font-size:12px;padding:5px 10px}
-  .welcome-connector{height:12px;margin-left:16px}
-  .welcome-foot{font-size:13px;margin-top:17px}
   .spec-entry{padding:21px 26px 19px;margin-bottom:19px}
   .spec-entry-title b{font-size:16px}
   .spec-entry-title span,.spec-entry-foot .hint{font-size:13px}
@@ -717,7 +852,7 @@
   .spec-entry-actions button{height:40px;padding:8px 15px;font-size:14px}
   .history{font-size:13.5px;gap:8px}
   .history div{padding:8px 0}
-  .empty:not(.welcome){font-size:15px;padding:34px}
+  .empty{font-size:15px;padding:34px}
   .lane{gap:17px;padding:17px 0}
   .lane-id{font-size:12.5px}.lane-id b{font-size:14.5px}
   .tchip{font-size:13.5px;padding:8px 12px}
@@ -731,7 +866,6 @@
   @media(max-width:760px){
     header{height:auto;min-height:68px}
     .brand b{font-size:16px}.brand span{display:none}
-    .step{font-size:12.5px;padding:7px 9px}
     .workflow-config{padding:14px}
     .workflow-config-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
     .workflow-config-field label{font-size:12.5px}
@@ -741,12 +875,6 @@
     .panes{padding:15px}
     .card{padding:17px;margin-bottom:14px}
     .card > h4{font-size:15.5px}
-    .welcome{padding:29px 24px}
-    .welcome-copy h2{font-size:29px}
-    .welcome-copy p{font-size:14.5px}
-    .welcome-step-copy b{font-size:14px}
-    .welcome-step-copy small{font-size:12.5px}
-    .welcome-arrow{font-size:11px}
     .spec-entry{padding:16px}
     .spec-entry textarea{height:110px;min-height:110px;font-size:13.5px}
     .spec-entry-title b{font-size:15px}
@@ -805,7 +933,33 @@
   .sidebar-link{width:100%;height:38px;padding:0 12px;text-align:left;border:0;background:transparent;color:#596273;border-radius:9px;font-size:12.5px}
   .sidebar-link:hover,.sidebar-link.on{background:#e4e6eb;color:#293247}
   .sidebar-section{display:flex;align-items:center;justify-content:space-between;margin:15px 7px 2px;color:#858c99;font-size:11px;font-weight:700;letter-spacing:.3px}
+  /* 角色区：参会专家是开项目时最先要定的事，排在项目列表上面 */
+  .sidebar-roles{display:flex;flex-wrap:wrap;gap:4px;padding:3px 5px 0}
+  .sidebar-role-act{flex:none;border:0;background:transparent;color:#5a6ea8;font-size:10.5px;font-weight:700;padding:2px 5px;border-radius:5px}
+  .sidebar-role-act:hover{background:#e4e6eb}
+  .role-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 9px;border:1px solid #dde1ea;border-radius:999px;background:#fff;color:#3c465c;font-size:11px;line-height:1.3;height:auto}
+  .role-chip i{width:6px;height:6px;border-radius:50%;background:#6b7ce0;flex:none}
+  .role-chip.def{border-style:dashed;color:#7d8698;background:#f7f8fa}
+  .role-chip.pick{border-style:dashed;border-color:#eedcbe;background:#fdf7ec;color:#9a6b2f;cursor:pointer;font-weight:600}
+  .role-chip.pick:hover{background:#fbf0dd}
+  .role-chip.manage{border-style:dashed;border-color:#cdd6ea;background:#f8f9fc;color:#4a5568;cursor:pointer;font-weight:600;text-align:left;white-space:normal;line-height:1.4}
+  .role-chip.manage:hover{background:#eef1f8;border-color:#aab8d8}
+  /* 模型徽标：只有配过的才画。空着＝跟随默认，画一个「默认」会脏了每一张卡 */
+  .role-model{margin-left:5px;padding:0 5px;border-radius:4px;background:#eef1fb;color:#5a6ea8;font-size:9.5px;font-weight:700;font-style:normal;vertical-align:1px}
+  .role-card b .role-model{font-weight:700}
+  /* 本次会议：谁来看这件事，摆在需求输入最上面一行 */
+  .roster-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 2px;padding:7px 10px;border:1px solid #e6e9f0;border-radius:9px;background:#fafbfe}
+  .roster-label{font-size:11px;font-weight:700;color:#6d7688;letter-spacing:.2px}
+  .roster-warn{font-size:11.5px;font-weight:700;color:#9a6b2f}
+  .roster-hint{flex:1;min-width:120px;font-size:11px;color:#8d94a3;line-height:1.4}
+  .roster-act{margin-left:auto;height:auto;padding:3px 9px;border:1px solid #dde1ea;border-radius:7px;background:#fff;color:#4a5568;font-size:11px;cursor:pointer}
+  .roster-act:hover{background:#f2f5fc;border-color:#b9c6e8}
+  .roster-act.primary{border-color:#8ea5ee;background:#eef3ff;color:#3d54b5;font-weight:700}
   .project-list{max-height:none;gap:3px}
+  /* 任务列表自己滚，路径与页脚钉在下面：任务只会越加越多，
+     让整个侧栏一起滚的话，刚搬到这儿的三行路径马上又被顶出去，
+     等于白搬。列表给个下限，免得只剩一个任务时路径贴在页头下面。 */
+  .app-sidebar>.project-list{flex:1 1 auto;min-height:64px;overflow:auto}
   .project-item{position:relative;height:auto;min-height:38px;padding:8px 10px;border:0;background:transparent;border-radius:8px;color:#515a6a}
   .project-item b{font-size:12.5px;font-weight:550}.project-item small{display:none}
   .project-item:hover{background:#e8eaf0;border-color:transparent}.project-item.on{background:#e1e4eb;border-color:transparent;color:#293247}
@@ -815,6 +969,49 @@
   .project-delete:hover,.project-delete:focus-visible{background:#f8e4e4;color:#962f2f}
   .sidebar-empty{padding:7px 10px;color:#999fac;font-size:11px;line-height:1.5}
   .sidebar-footer{margin-top:auto;padding:12px 8px 2px;border-top:1px solid #dfe2e8;color:#9399a5;font-size:10.5px}
+  /* 角色选择弹层：开项目前的第一件事，不进项目就谈不上讨论 */
+  .role-modal{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:#1d243480}
+  /* display:grid 会盖掉 [hidden] 的 display:none（UA 样式优先级更低），必须显式写回来，
+     否则弹层永远挂在页面上，只是里面是空的。 */
+  .role-modal[hidden]{display:none}
+  .role-dialog{width:min(760px,100%);max-height:min(84vh,720px);display:flex;flex-direction:column;background:#fff;border-radius:16px;box-shadow:0 24px 60px #1d243440;overflow:hidden}
+  .role-dialog-head{padding:18px 22px 12px;border-bottom:1px solid #eceef4}
+  .role-dialog-head h3{margin:0 0 5px;font-size:16px;color:#252d3d}
+  .role-dialog-head p{margin:0;color:#7b8496;font-size:12px;line-height:1.65}
+  .role-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px;padding:16px 22px;overflow:auto;flex:1 1 auto;min-height:0;align-content:start;grid-auto-rows:min-content}
+  .role-card{position:relative;display:flex;flex-direction:column;gap:4px;height:auto;min-height:62px;padding:11px 13px;border:1px solid #e2e6ee;border-radius:11px;background:#fbfcfe;text-align:left;cursor:pointer}
+  .role-card:hover{border-color:#c9d4ee;background:#f6f9ff}
+  .role-card.on{border-color:#8ea5ee;background:#eef3ff;box-shadow:inset 0 0 0 1px #8ea5ee}
+  .role-card b{font-size:13px;color:#2c3547}
+  .role-card span{font-size:11.5px;color:#77808f;line-height:1.55}
+  .role-card em{position:absolute;top:9px;right:10px;font-style:normal;font-size:10px;color:#526bd8}
+  .role-card.off{opacity:.42;cursor:not-allowed}
+  /* 自定义专家：虚线边框和内置卡分开——内置那八个改不了，别让人以为能点进去编辑职责 */
+  .role-card.custom{border-style:dashed;background:#fffdf7;padding-bottom:26px}
+  .role-card.custom.on{border-style:solid;background:#fffaef;box-shadow:inset 0 0 0 1px #d8c489}
+  .role-card.editing{outline:2px solid #526bd8;outline-offset:1px}
+  .role-card .role-acts{position:absolute;right:10px;bottom:7px;display:flex;gap:8px;font-size:10.5px;color:#526bd8}
+  .role-card .role-acts i{font-style:normal;cursor:pointer;padding:1px 4px;border-radius:4px}
+  .role-card .role-acts i:hover{background:#e7ecff}
+  .role-editor{padding:0 22px 14px;border-top:1px solid #eceef4;background:#fbfbfd}
+  .role-editor[hidden]{display:none}
+  .role-editor-note{padding:9px 0 0;color:#6d7688;font-size:11.5px;line-height:1.5}
+  /* 三列：名字 / 职责 / 模型。职责那列弹性，因为它要装整句话。 */
+  .role-editor-fields{display:grid;grid-template-columns:190px minmax(0,1fr) 186px;gap:10px;padding-top:8px;align-items:start}
+  .role-editor-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#6d7688;min-width:0}
+  .role-editor-fields input,.role-editor-fields select{height:34px;padding:7px 9px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;font-family:inherit;font-size:12.5px;color:#2c3547;min-width:0}
+  .role-editor-fields input:disabled,.role-editor-fields textarea:disabled{background:#f3f4f7;color:#8a92a2;cursor:not-allowed}
+  /* 固定高度：不固定的话 textarea 在 flex 列里会被拉到跟左边等高，
+     一个「写一句职责」的框子长到 200px，把底下的角色卡全挤出去。 */
+  .role-editor-fields textarea{height:58px;min-height:58px;padding:7px 9px;border:1px solid #dfe3ec;border-radius:8px;background:#fff;font-family:inherit;font-size:12.5px;color:#2c3547;resize:vertical}
+  .role-editor-fields input:focus,.role-editor-fields select:focus,.role-editor-fields textarea:focus{outline:none;border-color:#8ea5ee;box-shadow:0 0 0 2px #e3eaff}
+  .role-editor-foot{display:flex;align-items:center;gap:9px;margin-top:9px}
+  .role-editor-tip{flex:1;font-size:11.5px;color:#b4552f;line-height:1.5}
+  .role-add{flex:none;padding:0 10px;border:1px dashed #b9c6e8;border-radius:8px;background:#f4f7ff;color:#4056b8;font-size:11.5px;cursor:pointer}
+  .role-add:hover{background:#eaf0ff;border-color:#8ea5ee}
+  .role-dialog-foot{display:flex;align-items:center;gap:9px;padding:12px 22px;border-top:1px solid #eceef4;background:#fbfbfd}
+  .role-dialog-foot .role-count{flex:1;font-size:11.5px;color:#6d7688;line-height:1.5}
+  .role-dialog-foot .role-count b{color:#2c3547}
   .workflow-main:has(#pane-workspace.on)>.workflow-config{display:none}
   .content:has(#pane-workspace.on) .panes{padding:18px 22px}
   .content:has(#pane-workspace.on) #pane-workspace{min-height:100%}
@@ -831,10 +1028,14 @@
   @media(max-width:1050px){main{grid-template-columns:230px minmax(0,1fr)}}
   @media(max-width:760px){
     main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-    .app-sidebar{max-height:150px;padding:9px 11px;overflow:auto;display:grid;grid-template-columns:auto auto minmax(120px,1fr);grid-template-rows:auto auto;align-items:center;gap:5px 8px;border-right:0;border-bottom:1px solid #e1e3e8}
+    /* 窄屏改回纵向排列：多一个「角色」分区之后，横向三列塞不下，
+       强行 grid 会让项目名被压成一个字。竖排 + 项目横向滚动更好读。 */
+    .app-sidebar{max-height:none;padding:9px 11px;display:flex;flex-direction:column;gap:6px;overflow:visible;border-right:0;border-bottom:1px solid #e1e3e8}
     .sidebar-new{height:36px;padding:0 8px;font-size:11px}.sidebar-link{height:34px;padding:0 8px;font-size:11px}
-    .sidebar-section{grid-column:1;grid-row:2;margin:0 4px}.app-sidebar>.project-list{grid-column:2 / 4;grid-row:2;flex-direction:row;max-height:42px;overflow-x:auto;overflow-y:hidden}
-    .project-item{flex:none;max-width:170px;min-height:32px}.sidebar-footer{display:none}.sidebar-project-create{grid-column:1 / 4}
+    .sidebar-section{margin:6px 4px 0}
+    .sidebar-roles{flex-wrap:wrap;max-height:none}
+    .app-sidebar>.project-list{flex:none;flex-direction:row;max-height:44px;overflow-x:auto;overflow-y:hidden}
+    .project-row{flex:none;width:170px}.project-item{flex:none;min-height:32px}.sidebar-footer{display:none}
     .content:has(#pane-workspace.on) .panes{padding:10px}
     .workspace-main{min-height:calc(100vh - 280px)}
     .workspace-files{padding:10px}.workspace-project-head{padding:12px 14px}
@@ -1034,37 +1235,63 @@
     .idea-actions,.idea-confirm{align-items:flex-start;flex-wrap:wrap}
     .plan-hero{padding:14px}
     .hero-actions{gap:6px}
+    /* 编辑器三列在窄屏塞不下：名字和模型各占一行，职责单独一行。 */
+    .role-editor-fields{grid-template-columns:minmax(0,1fr)}
+    .roster-act{margin-left:0}
   }
+  /* 主流程的 11 站：只做一件事——让人一眼看出现在走到哪、还剩几站 */
+  .flowbar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+  .flowstep{font-size:12px;color:var(--muted);padding:2px 9px;border-radius:999px;background:#f1f3f7;white-space:nowrap}
+  .flowstep.done{color:var(--ok);background:var(--ok-soft)}
+  .flowstep.now{color:var(--accent);background:var(--accent-soft);font-weight:600}
+  /* ---------- 方案与评价（单条主流程的第三站） ---------- */
+  .pick-wrap{display:flex;flex-direction:column;gap:12px}
+  .pick-note{margin:0;color:var(--muted);font-size:12.5px}
+  .pick-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+  .pick-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1.5px solid #e2e7f0;border-radius:10px;background:var(--panel)}
+  .pick-card.on{border-color:#4c63d0;background:#f4f6ff}
+  .pick-head{display:flex;align-items:center;gap:8px}
+  .pick-no{width:20px;height:20px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font:600 11px/20px var(--mono);text-align:center;flex:none}
+  .pick-card p{margin:0;font-size:12.5px;color:#3d4553}
+  .pick-card ul{margin:0;padding-left:16px;font-size:12.5px;color:#3d4553}
+  .pick-card ul.bd{color:var(--muted)}
+  .pick-card .pick-act{margin-top:auto;display:flex;gap:8px;align-items:center}
+  .pick-eval{border:1px solid var(--line);border-radius:9px;background:#fbfcfe;padding:10px 12px}
+  .pick-eval table{width:100%;border-collapse:collapse;font-size:12.5px}
+  .pick-eval th{text-align:left;color:var(--muted);font-weight:500;padding:3px 8px 3px 0;white-space:nowrap}
+  .pick-eval td{padding:3px 8px 3px 0;vertical-align:top;border-top:1px solid var(--line)}
+  .pick-verdict{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--ok-soft);color:var(--ok);white-space:nowrap}
+  .pick-verdict.no{background:var(--danger-soft);color:var(--danger)}
 </style>
 </head>
 <body>
 <header>
+  <!-- 页头原来挂着一排「1 规格解析 / 2 任务分解 / 3 编排可视化」。那三步是旧模型：
+       新的主流程有 11 站，这三步只是其中后段的三站，而且页签里已经一字不差地有一份。
+       进度由流程条负责（在会话卡里，跟着 phase 走），页头只留一句完整的链路概览。 -->
   <div class="brand">
     <b>SE Workflow</b>
-    <span>设计规格 → PM 任务分解 → 执行编排 → 可视化</span>
-  </div>
-  <div class="steps">
-    <div class="step" id="st1"><i>1</i>规格解析</div>
-    <div class="step" id="st2"><i>2</i>任务分解</div>
-    <div class="step" id="st3"><i>3</i>编排可视化</div>
+    <span>想法 → 多体讨论 → 方案评价 → 需求规格 → 设计规格 → 任务编排 → 执行交付</span>
   </div>
   <span class="badge-llm" id="llmBadge">LLM 检测中</span>
 </header>
 
 <main>
   <aside class="app-sidebar">
-    <button class="sidebar-new" id="showCreateProjectBtn"><span class="sidebar-new-icon">＋</span><span>新建项目</span></button>
+    <button class="sidebar-new" id="showCreateProjectBtn"><span class="sidebar-new-icon">＋</span><span>新建任务</span></button>
     <div class="sidebar-project-create" id="sidebarProjectCreate">
-      <input id="projectName" type="text" placeholder="项目名称" aria-label="项目名称">
+      <input id="projectName" type="text" placeholder="任务名称" aria-label="任务名称">
       <input id="workspacePath" type="text" placeholder="本地文件夹绝对路径" aria-label="本地文件夹绝对路径">
       <button id="pickWorkspaceBtn" type="button">选择本地文件夹…</button>
       <label><input type="checkbox" id="createWorkspace"> 路径不存在时新建文件夹</label>
-      <div class="idea-actions"><button class="primary" id="createProjectBtn" type="button">打开项目</button>
-      <button id="bindWorkspaceBtn" type="button" hidden>绑定当前项目</button></div>
+      <div class="idea-actions"><button class="primary" id="createProjectBtn" type="button">打开任务</button>
+      <button id="bindWorkspaceBtn" type="button" hidden>绑定当前任务</button></div>
     </div>
     <button class="sidebar-link on" id="workflowNav">▦　SE Workflow 工作流</button>
-    <div class="sidebar-section"><span>项目</span></div>
-    <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取项目…</div></div>
+    <div class="sidebar-section sec-roles"><span>专家</span><button class="sidebar-role-act" id="editRolesBtn" type="button">管理</button></div>
+    <div class="sidebar-roles" id="roleList"><div class="sidebar-empty">正在读取专家库…</div></div>
+    <div class="sidebar-section sec-projects"><span>任务</span></div>
+    <div class="project-list" id="projectList"><div class="sidebar-empty">正在读取任务…</div></div>
     <div class="sidebar-footer">SE Workflow · 本地工作区</div>
   </aside>
   <div class="content">
@@ -1081,6 +1308,7 @@
         <div class="workflow-config-field"><label for="strategy">编排策略</label><select id="strategy"></select></div>
         <div class="workflow-config-field"><label for="maxParallel">并行上限</label><input type="number" id="maxParallel" value="3" min="1" max="8"></div>
         <div class="workflow-config-field"><label for="wipLimit">单角色上限</label><input type="number" id="wipLimit" value="2" min="0" max="8"></div>
+        <div class="workflow-config-field"><label for="orchProfile">规模档位</label><select id="orchProfile"><option value="auto" selected>自动判定</option><option value="small">小（≤12 任务、单模块，串行）</option><option value="large">大（多模块，按策略并行）</option></select></div>
         <div class="workflow-config-field"><label for="autoReview">评审任务</label><select id="autoReview"><option value="off" selected>关</option><option value="on">开（编码→测试→评审）</option></select></div>
       </div>
       <div class="workflow-config-action"><span class="hint" id="strategyHint"></span><button class="primary" id="rePlanBtn" disabled>按当前策略重新编排</button></div>
@@ -1092,7 +1320,7 @@
       <button type="button" class="tab" data-pane="tasks">任务分解 <span class="n" id="nTask"></span></button>
       <button type="button" class="tab" data-pane="plan">编排与可视化 <span class="n" id="nPlan"></span></button>
       <button type="button" class="tab" data-pane="runs">运行与复盘</button>
-      <button type="button" class="tab" data-pane="workspace" disabled>项目文件与对话</button>
+      <button type="button" class="tab" data-pane="workspace" disabled>任务文件与对话</button>
     </div>
 
     <div class="panes">
@@ -1102,9 +1330,12 @@
             <div class="spec-entry-title"><b>需求输入</b><span>可以先说想法，也可以直接提交已有规格</span></div>
             <div class="chips" id="exampleChips"></div>
           </div>
-          <div class="tpl-bar"><span class="tpl-label">项目类型模板</span><div class="chips" id="templateChips"></div></div>
-          <div class="hint" id="tplHint" style="margin-top:4px">选一个项目类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。</div>
+          <div class="tpl-bar"><span class="tpl-label">任务类型模板</span><div class="chips" id="templateChips"></div></div>
+          <div class="hint" id="tplHint" style="margin-top:4px">选一个任务类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。</div>
           <div class="entry-scope" id="entryScope"></div>
+          <!-- 本次会议：谁来看这件事。选择动作发生在「新建任务」流程里（以及这里补选），
+               侧栏的「专家」只负责管库（谁能被请），不负责选人。 -->
+          <div class="roster-bar" id="rosterBar"></div>
           <div class="entry-modes">
             <button class="entry-mode on" id="ideaModeBtn" type="button">先说产品想法</button>
             <button class="entry-mode" id="specModeBtn" type="button">我已有设计规格</button>
@@ -1112,13 +1343,16 @@
           <div class="idea-panel" id="ideaPanel">
             <label for="ideaText">你想做什么？</label>
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
-            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">主持人会按需追问，再逐议题讨论和审查规格。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><button class="primary" id="makeDraftBtn" type="button">开始需求分析</button></div>
+            <div class="idea-refine" id="ideaRefine">
+              <button type="button" id="ideaRefineBtn">想法还比较粗？列几组选项让我勾</button>
+              <div class="choice-list" id="ideaChoices" hidden></div>
+            </div>
+            <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">先追问缺的信息，再让专家讨论、出方案、互相评价，选定方案后生成需求规格。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="primary" id="makeDraftBtn" type="button">开始</button></span></div>
             <section id="requirementsSession" aria-live="polite" hidden></section>
             <button id="resumeRequirements" type="button">继续已有需求会话</button>
             <div class="idea-draft" id="ideaDraftPanel" hidden>
               <b>讨论记录与待确认的规格草稿</b>
               <div class="idea-discussion" id="ideaDiscussion" hidden></div>
-              <div id="ideaChoices"></div>
               <div class="idea-questions" id="ideaQuestions" hidden></div>
               <div class="idea-actions"><span class="idea-status">选项变化后，规格摘要会自动更新。</span></div>
               <div class="idea-preview" id="ideaDraftPreview"></div>
@@ -1126,29 +1360,19 @@
             </div>
           </div>
           <div id="specPanel" hidden>
-            <textarea id="specText" placeholder="# 产品：示例产品&#10;## 项目目标&#10;描述目标用户和要解决的问题&#10;## 功能模块&#10;### 模块名称&#10;- 可独立验收的产品需求"></textarea>
-            <button type="button" id="readWorkspaceSpec" hidden>读取工作区设计规格</button>
+            <textarea id="specText" placeholder="# 产品：示例产品&#10;## 任务目标&#10;描述目标用户和要解决的问题&#10;## 功能模块&#10;### 模块名称&#10;- 可独立验收的产品需求"></textarea>
+            <!-- 规格通常早就写在某个 md 里了，让人再粘一遍既费事又容易粘漏；两条来源并排：
+                 本地文件（不需要绑定工作区）+ 已绑定工作区里约定的那份。 -->
+            <div class="spec-import">
+              <button type="button" id="specFileBtn">从本地文件导入</button>
+              <input type="file" id="specFilePicker" accept=".md,.markdown,.mdown,.txt,.text,.rst,.adoc,.json,.yaml,.yml" hidden>
+              <button type="button" id="readWorkspaceSpec" hidden>读取工作区设计规格</button>
+              <span class="spec-import-hint" id="specFileHint">支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框</span>
+            </div>
             <div class="spec-entry-foot">
               <span class="hint">更换产品只需更换规格文本，无需修改工作流代码。</span>
               <div class="spec-entry-actions"><button class="ghost" id="clearBtn">清空</button><button class="primary" id="runBtn">解析并分解</button></div>
             </div>
-          </div>
-        </div>
-        <div class="empty welcome" id="specEmpty">
-          <div class="welcome-copy">
-            <div class="welcome-kicker"><i></i> SE WORKFLOW STUDIO</div>
-            <h2>从产品想法<br>生成开发任务计划</h2>
-            <p>先用自然语言描述想法，检查并确认规格草稿，再生成可追溯的开发任务、依赖关系和执行批次；也可直接使用 Markdown / JSON。</p>
-            <div class="welcome-pills"><span>自然语言草稿</span><span>Markdown / JSON</span><span>确认后再分解</span></div>
-          </div>
-          <div class="welcome-flow">
-            <div class="welcome-flow-title"><b>工作流路径</b><span>3 个阶段</span></div>
-            <div class="welcome-step"><span class="welcome-number">01</span><span class="welcome-step-copy"><b>设计规格</b><small>提取需求与约束</small></span><span class="welcome-arrow">结构化需求</span></div>
-            <div class="welcome-connector"></div>
-            <div class="welcome-step"><span class="welcome-number">02</span><span class="welcome-step-copy"><b>PM 任务分解</b><small>形成有出处的开发任务</small></span><span class="welcome-arrow">可审核任务集</span></div>
-            <div class="welcome-connector"></div>
-            <div class="welcome-step final"><span class="welcome-number">03</span><span class="welcome-step-copy"><b>任务编排</b><small>依赖分析与批次规划</small></span><span class="welcome-arrow">依赖图与执行批次</span></div>
-            <div class="welcome-foot"><i></i> 无需配置模型密钥，可直接体验规则模式</div>
           </div>
         </div>
         <div id="specBody" style="display:none"></div>
@@ -1171,15 +1395,15 @@
       <div class="pane" id="pane-workspace">
         <div class="workspace">
           <section class="workspace-main">
-            <div class="workspace-project-head"><div><h2 id="workspaceProjectName">选择一个项目</h2><p id="workspaceProjectMeta">创建项目后，可在项目内持续对话并管理资料</p></div><span class="context-count" id="contextCount">0 个上下文文件</span></div>
+            <div class="workspace-project-head"><div><h2 id="workspaceProjectName">选择一个任务</h2><p id="workspaceProjectMeta">创建任务后，可在任务内持续对话并管理资料</p></div><span class="context-count" id="contextCount">0 个上下文文件</span></div>
             <div class="workspace-files">
-            <div class="file-head"><span>项目文件</span><span id="fileCount">0</span></div>
+            <div class="file-head"><span>任务文件</span><span id="fileCount">0</span></div>
             <div class="file-add"><input id="fileName" type="text" placeholder="文件名，如 notes.md"><button id="addTextFileBtn">新建文本</button><button id="uploadFileBtn">上传文件</button><input id="filePicker" type="file" hidden multiple></div>
-            <div class="file-list" id="fileList"><div class="hint">先创建或选择一个项目</div></div>
-            <div class="workspace-note">勾选文件后，发送消息时只会把这些文件内容附加给已配置的模型。本地保存的项目不会自动上传。</div>
+            <div class="file-list" id="fileList"><div class="hint">先创建或选择一个任务</div></div>
+            <div class="workspace-note">勾选文件后，发送消息时只会把这些文件内容附加给已配置的模型。本地保存的任务不会自动上传。</div>
             </div>
-            <div class="workspace-chat" id="workspaceChat"><div class="chat-welcome"><b>项目对话</b><span>在这里讨论需求、代码或开发计划。你可以从上方勾选文件，作为本次对话的参考资料。</span></div></div>
-            <div class="chat-compose"><textarea id="chatInput" placeholder="向项目助手提问…（Ctrl / ⌘ + Enter 发送）"></textarea><div class="chat-compose-foot"><span class="hint" id="chatStatus">选择项目后开始对话</span><button class="primary" id="sendChatBtn" disabled>发送</button></div></div>
+            <div class="workspace-chat" id="workspaceChat"><div class="chat-welcome"><b>任务对话</b><span>在这里讨论需求、代码或开发计划。你可以从上方勾选文件，作为本次对话的参考资料。</span></div></div>
+            <div class="chat-compose"><textarea id="chatInput" placeholder="向任务助手提问…（Ctrl / ⌘ + Enter 发送）"></textarea><div class="chat-compose-foot"><span class="hint" id="chatStatus">选择任务后开始对话</span><button class="primary" id="sendChatBtn" disabled>发送</button></div></div>
           </section>
         </div>
       </div>
@@ -1218,6 +1442,14 @@ const state = {
   events: [], planDiff: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
+  // 参会专家：roles 是任务显式选定的 key；rolesImplicit 表示这个任务根本没有 roles 字段
+  // （老存档），此时按默认四专家显示，但不算「用户选过」。
+  // customRoles 与 expertModels 是**全局专家库**：跨任务共享，跟项目管理弹层走，
+  // 不再是「本任务自己加的人」——新建任务时项目还不存在，名单只能来自库。
+  roles: [], rolesImplicit: false, roleCatalog: [], defaultRoles: [], customRoles: [],
+  legacyRoles: [],   // 老存档 entry.custom_roles：只读、只用于显示与选人，不回写专家库
+  expertModels: {}, modelChoices: [], defaultModel: "",
+  roleBounds: {min: 2, max: 6}, maxCustom: 6,
   heatMode: "off", runEventsCache: null,
   templateKey: "", templates: [],
   edgeMode: "all", viewMode: "kind", dagDir: "s", expandedGroups: {},
@@ -1225,11 +1457,12 @@ const state = {
 };
 let ideaDraftBase = "";
 let ideaDraftCurrent = "";
-let ideaChoiceSchema = [];
-let ideaChoicesApplied = false;
-let ideaChoiceRevision = 0;
-let ideaApplyTimer = null;
 let ideaDraftPreviewData = null;
+// 想法细化：选项来自 /api/idea-choices，只存用户亲手勾的那些。
+// 键与 questions 的 key 对齐（users/features/platform/scope），拼进 details 时按这个顺序。
+let ideaChoices = [];
+let ideaSelections = {};
+let ideaChoicesFor = "";
 let ideaDiscussionData = null;
 let ideaSelectedProposal = "";
 let ideaDrafting = false;
@@ -1272,9 +1505,14 @@ async function api(path, body) {
 
 
 const workflowLabels = {intake:"澄清需求", clarification:"等待补充需求", discussion:"需求议题讨论",
+  proposals:"多体讨论与方案", proposal_pick:"等你选方案",
   review:"独立审查", decision:"等待议题裁决", approved:"规格审查通过",
   execute:"执行任务", repair:"编排修复", waiting:"等待用户处理", delivered:"审查通过，交付可用"};
 const workflowBusy = {requirements:false, delivery:false};
+// 账本状态的中文说法。和讨论层同一套语义：dissent / ruled 是"能往下走但不算一致"，
+// 不能和 agreed 混成一个"通过"。
+const workflowStatusLabels = {open:"未了结", agreed:"已了结", deferred:"待定（缺信息）",
+  answered:"缺口已补", dissent:"已了结（带分歧）", ruled:"已裁决"};
 let approvedRequirements = null;
 
 function workflowKey(kind) {
@@ -1286,41 +1524,380 @@ function canRetryWorkflowStage(s) {
     s.can_resume_acceptance_review;
 }
 
+// 一条主流程的 11 站。以前这里只有 3 站（解析/分解/编排），想法到规格那段
+// 藏在两个按钮后面，谁也说不清走到哪了。
+const FLOW_STEPS = ["想法", "多体讨论", "建设方案", "多方评价", "需求规格", "设计规格",
+  "设计审查", "开发任务", "任务编排", "执行", "交付"];
+const FLOW_AT = {intake: 0, clarification: 0, proposals: 1, discussion: 1, decision: 1,
+  proposal_pick: 3, review: 4, approved: 5};
+function flowBarMarkup(phase) {
+  const at = Object.prototype.hasOwnProperty.call(FLOW_AT, phase) ? FLOW_AT[phase] : 0;
+  return '<div class="flowbar">' + FLOW_STEPS.map((name, i) =>
+    '<span class="flowstep' + (i < at ? " done" : i === at ? " now" : "") + '">' +
+    esc(name) + '</span>').join("") + '</div>';
+}
+
+// 方案与评价是这条主流程里唯一必须由人拍板的地方：讨论可以自己跑，方案不能。
+// 所以这一屏只做一件事——把 2–3 个方案并排放好，点一个就定稿。
+function proposalPickMarkup(s) {
+  const d = s.debate || {};
+  const props = d.proposals || [];
+  const evals = d.evaluations || [];
+  const picked = s.selected_proposal || "";
+  const card = (p, i) => {
+    const name = p.name || ("方案 " + (i + 1));
+    const caps = (p.capabilities || []).slice(0, 6);
+    const bd = (p.boundary || []).slice(0, 4);
+    return '<div class="pick-card' + (name === picked ? " on" : "") + '">' +
+      '<div class="pick-head"><span class="pick-no">' + (i + 1) + '</span><b>' + esc(name) + '</b></div>' +
+      (p.goal ? '<p>' + esc(p.goal) + '</p>' : "") +
+      (caps.length ? '<ul>' + caps.map(c => "<li>" + esc(c) + "</li>").join("") + '</ul>' : "") +
+      (bd.length ? '<ul class="bd">' + bd.map(c => "<li>" + esc(/^不含/.test(c) ? c : "不含 " + c) + "</li>").join("") + '</ul>' : "") +
+      (p.conditions ? '<p class="pick-note">' + esc(p.conditions) + '</p>' : "") +
+      '<div class="pick-act"><button type="button" class="primary" data-pick-proposal="' + esc(name) + '">选这个方案</button>' +
+      (name === picked ? '<span class="pick-note">已选</span>' : "") + '</div></div>';
+  };
+  const rows = evals.length ? '<div class="pick-eval"><table><thead><tr><th>角色</th><th>方案</th><th>结论</th><th>意见</th></tr></thead><tbody>' +
+    evals.map(e => '<tr><td>' + esc(e.role || "") + '</td><td>' + esc(e.proposal || "") + '</td>' +
+      '<td><span class="pick-verdict' + (/反对|不/.test(e.verdict || "") ? " no" : "") + '">' + esc(e.verdict || "") + '</span></td>' +
+      '<td>' + esc(e.comment || "") + '</td></tr>').join("") + '</tbody></table></div>' : "";
+  return '<div class="pick-wrap"><p class="pick-note">这次讨论出了 ' + props.length + ' 个方案、' +
+    evals.length + ' 条评价。选定一个，规格按它定稿；没选之前不会往下走。</p>' +
+    '<div class="pick-grid">' + props.map(card).join("") + '</div>' + rows +
+    '<input type="hidden" data-workflow-answer value=""></div>';
+}
+
+// 澄清提问：候选答复 + 最后一项「其他（自己写）」。
+// 候选来自行业模板或主持人，只摆在桌上让他挑：不选就等于没说过，选了什么原话进规格。
+// 自己写那项是必需的出口——候选再全也会有不合适的时候，没有出口就只剩乱选或放弃。
+function clarifyMarkup(s) {
+  const opts = s.question_options || [];
+  // 没有候选（例如退回补充时那句"请根据审查意见补充需求：…"）就退回文本框：
+  // 那种问题本来就不是选择题，硬凑选项只会凑出四个都不对的答案。
+  if (!opts.length) return '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>';
+  const multi = !!s.question_multi;
+  return '<div class="ask-choice" data-ask-choice' + (multi ? ' data-multi="1"' : '') + '>' +
+    '<p class="ask-choice-head">' + (multi
+      ? "可以选多项，用「；」连起来算一条答复；都不合适就点最后一项自己写"
+      : "选一个最接近的；都不合适就点最后一项自己写") + '</p>' +
+    '<div class="choice-opts">' +
+    opts.map(v => '<button type="button" class="chip" data-clarify-opt="' + esc(v) + '">' + esc(v) + '</button>').join("") +
+    '<button type="button" class="chip chip-other" data-clarify-other="1">其他（自己写）</button>' +
+    '</div>' +
+    '<label class="ask-other" data-clarify-box hidden>自己写<textarea data-clarify-text rows="2" placeholder="一句话就够；这段会原文写进规格对应章节"></textarea></label>' +
+    '<input type="hidden" data-workflow-answer value="">' +
+    '</div>';
+}
+
+// 勾选结果拼成一句话塞进隐藏答复框——推进链路只认那一个框，
+// 不为选择题再开一条提交路径：多一条路径就是多一套状态同步。
+function syncClarifyAnswer(wrap) {
+  const box = wrap.querySelector("[data-workflow-answer]");
+  const picked = [...wrap.querySelectorAll("[data-clarify-opt].on")].map(b => b.dataset.clarifyOpt);
+  const typedBox = wrap.querySelector("[data-clarify-box]");
+  const typed = typedBox && !typedBox.hidden ? (wrap.querySelector("[data-clarify-text]")?.value || "").trim() : "";
+  if (box) box.value = picked.concat(typed ? [typed] : []).join("；");
+}
+
+function toggleClarifyOpt(btn) {
+  const wrap = btn.closest("[data-ask-choice]");
+  const multi = wrap.dataset.multi === "1";
+  const on = !btn.classList.contains("on");
+  if (!multi) {
+    wrap.querySelectorAll("[data-clarify-opt]").forEach(b => b.classList.remove("on"));
+    // 单选里选了候选，就是放弃了"自己写"：两个答案同时亮着，用户不知道该交哪个。
+    const other = wrap.querySelector("[data-clarify-other]");
+    const typedBox = wrap.querySelector("[data-clarify-box]");
+    if (other) other.classList.remove("on");
+    if (typedBox) { typedBox.hidden = true; const t = wrap.querySelector("[data-clarify-text]"); if (t) t.value = ""; }
+  }
+  btn.classList.toggle("on", on);
+  syncClarifyAnswer(wrap);
+}
+
+function toggleClarifyOther(btn) {
+  const wrap = btn.closest("[data-ask-choice]");
+  const typedBox = wrap.querySelector("[data-clarify-box]");
+  if (!typedBox) return;
+  const open = typedBox.hidden;
+  typedBox.hidden = !open;
+  btn.classList.toggle("on", open);
+  if (open && wrap.dataset.multi !== "1") {
+    wrap.querySelectorAll("[data-clarify-opt]").forEach(b => b.classList.remove("on"));
+  }
+  const text = wrap.querySelector("[data-clarify-text]");
+  if (open) text?.focus();
+  else if (text) text.value = "";
+  syncClarifyAnswer(wrap);
+}
+
+function defectLedgerMarkup(ledger) {
+  // 台账是「跨轮」的账：`s.issues` 只看当前这一轮，`s.history` 是每轮各一张清单，
+  // 两处都答不了「这 4 条现在各是什么状态」。有台账才有这张总表。
+  const items = (ledger && ledger.items) || [];
+  if (!items.length) return "";
+  const sm = (ledger && ledger.summary) || {};
+  const openN = sm.open || 0;
+  const weak = sm.unverified_closed || 0;
+  const reopened = sm.reopened || 0;
+  const churn = sm.churn || 0;
+  const head = "共 " + (sm.total || items.length) + " 条 · 未关 " + openN + " · 已关 " + (sm.closed || 0) +
+    (weak ? "（" + weak + " 条仅有「本轮未再报出」，无证据）" : "") +
+    (reopened ? " · 关了又开 " + reopened : "") +
+    (churn ? " · 同文件一关一开 " + churn : "");
+  const sev = s => s === "blocking" ? '<span class="dl-sev bad">阻断</span>'
+    : s === "warning" ? '<span class="dl-sev warn">提醒</span>'
+    : '<span class="dl-sev">' + esc(s || "—") + '</span>';
+  const rows = items.map((it, n) => {
+    const closed = it.status === "closed";
+    const closure = it.closure || {};
+    const verified = closure.strength === "verified";
+    // 结案依据要写清「凭什么」：有证据是这条真的被验过，仅未再报出只是这轮没人提它。
+    const basis = closed
+      ? (verified ? '<span class="dl-ok">有证据</span>（按' +
+          (closure.matched_by === "criterion" ? "验收条件" : "文件路径") + '）'
+        : '<span class="dl-weak">仅未再报出</span>')
+      : '<span class="dl-dim">—</span>';
+    const span = closed ? (it.opened_cycle + " → " + it.closed_cycle) : (it.opened_cycle + " → 未关");
+    return '<tr class="' + (closed ? "" : "is-open") + '">' +
+      '<td class="dl-n">' + (n + 1) + '</td>' +
+      '<td>' + (closed ? "已关" : '<b class="dl-open">未关</b>') + '</td>' +
+      '<td>' + sev(it.severity) + '</td>' +
+      '<td class="dl-path">' + esc(it.path || "—") + '</td>' +
+      '<td class="dl-msg">' + esc(it.message || "") + '</td>' +
+      '<td class="dl-span">' + esc(span) + (it.reopened_count ? "（重开 " + it.reopened_count + "）" : "") + '</td>' +
+      '<td>' + basis + '</td></tr>';
+  }).join("");
+  return '<details class="dl-card"' + (openN || weak ? " open" : "") + '>' +
+    '<summary><span class="dl-t">缺陷台账</span><span class="dl-m">' + esc(head) + '</span></summary>' +
+    '<table class="dl-table"><thead><tr><th>#</th><th>状态</th><th>严重度</th><th>位置</th>' +
+    '<th>问题</th><th>轮次</th><th>结案依据</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    (weak ? '<p class="dl-note">「仅未再报出」不等于修好：本轮没有任何指向这一条的通过证据，' +
+      '只是审查没再提到它。要当核销用，得按条复验。</p>' : "") +
+    (churn ? '<p class="dl-note">同文件一关一开：改这处的同时把那处改坏了。继续自动返工大概率还在原地，' +
+      '该换实现思路或放宽该条要求。</p>' : "") +
+    '</details>';
+}
+
 function workflowMarkup(session) {
   const s = session.state;
   const phase = s.phase || s.status;
   const terminal = phase === "approved" || phase === "delivered";
-  const waiting = ["clarification", "decision", "waiting"].includes(phase);
+  const waiting = ["clarification", "decision", "waiting", "proposal_pick"].includes(phase);
   const retryStage = canRetryWorkflowStage(s);
+  // 选择题独立成块，不能塞进右下的 .idea-actions 那一行：那一行要和
+  // 「授权写入路径」「提交答复」并排，选项挤在 400px 里会折成两行两三列，
+  // 用户得横着读完再竖着读，比文本框还费劲。
+  const choiceBlock = phase === "clarification" && !retryStage ? clarifyMarkup(s) : "";
+  // 讨论吵不出结果时，这里给的是三选一而不是一个自由文本框：
+  // 自由文本框会被当成"用户同意了"，而选哪种处理方式决定了分歧写不写进方案。
+  const escalation = phase === "decision" && s.escalation && s.escalation.needed ? s.escalation : null;
+  // 独立成块，不能塞进 .idea-actions（那是 flex 行）：多块内容会被压成一行。
+  const escalatePanel = '<div class="esc-panel"><p class="esc-head">请选择处理方式</p><ul>' + (escalation?.points || []).map(p => '<li>' + esc(p.index + " " + p.title) +
+      '　' + esc(Object.entries(p.tally || {}).map(([label, count]) => label + " " + count).join(" · ") || "无票") +
+      '　交锋 ' + esc(p.exchange_count || 0) + ' 条</li>').join("") + '</ul>' +
+    // 这个框有三种用途，必须写清楚哪一句会去哪：选「整合/裁决」时它是分歧记录，
+    // 选「再吵一轮」时它是插进下一轮的一句话。不说清，用户只会把它当备注，
+    // 然后奇怪「我明明说了，专家下一轮还是吵同一件事」。
+    '<label>分歧记录 / 裁决依据 / 想对专家说的一句<textarea data-workflow-answer rows="2" placeholder="选「带着分歧整合」或「授权裁决」时必填；选「再吵一轮」时，写在这里的话会作为下一轮的输入交给专家"></textarea></label>' +
+    '<div class="idea-actions">' + (escalation?.options || []).map(o =>
+      '<button type="button" data-escalate="' + esc(o.key) + '"' + (o.key === escalation.default ? ' class="primary"' : '') +
+      ' title="' + esc(o.note || o.effect || '') + '">' +
+      esc(o.label) + (o.requires ? '（须填理由）' : '') + '</button>').join("") + '</div></div>';
   const controls = session.publish_error ? '<button type="button" data-workflow-action="advance">重试写回</button>' :
     terminal ? (phase === "approved"
-    ? '<button type="button" class="primary" data-workflow-action="handoff">将通过审查的规格送入编排</button>'
-    : '<a data-workflow-download>下载已审查的交付文件</a>')
+    ? '<button type="button" class="primary" data-workflow-action="handoff">通过施工图评审后送入编排</button>'
+    : (s.can_signoff
+      ? '<button type="button" class="primary" data-workflow-action="signoff">签收并写回项目</button>'
+      : '<a data-workflow-download>下载已审查的交付文件</a>'))
+    : escalation ? escalatePanel
+    : phase === "proposal_pick" ? '<p class="hint">先在上面的方案里选一个：空着点继续，等于替你把第一个方案定了。</p>'
     : s.can_resume
       ? '<button type="button" class="primary" data-workflow-action="resume">继续执行</button>'
-      : (waiting && !retryStage ? '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>' : '')
+      : (waiting && !retryStage
+          // 有选项时答案就在上面的选择题里，这里不再放一个空文本框：
+          // 两个入口都会"提交一条答复"，用户会不知道该填哪个。
+          ? (choiceBlock ? "" : '<label>答复<textarea data-workflow-answer rows="3"></textarea></label>')
+          + '<label>授权写入路径（可选，只放开这些文件）<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
+          : '')
         + '<button type="button" class="primary" data-workflow-action="advance">' +
         (s.can_resume_acceptance_review ? "核对验收证据" :
           s.can_retry_review ? "重新审查" : s.can_retry_acceptance ? "重试当前批次" :
           retryStage ? "重试当前阶段" : waiting ? "提交答复" : "继续") + '</button>'
-        + (s.can_pause && !waiting ? '<button type="button" data-workflow-action="pause">暂停</button>' : '');
+        + (s.can_pause && !waiting ? '<button type="button" data-workflow-action="pause">暂停</button>' : '')
+        + (s.can_deliver_with_issues ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '');
   let details;
-  if (session.kind === "requirements") {
+  if (session.kind === "requirements" && phase === "proposal_pick") {
+    details = proposalPickMarkup(s);
+  } else if (session.kind === "requirements") {
     const issues = new Map([...s.history, ...s.issues].map(item => [item.id, item]));
-    details = [...issues.values()].map(i => '<details ' + (!i.outcome ? 'open' : '') + '><summary>' +
-      esc((i.id.startsWith("review-") ? "审查 · " : "需求 · ") + i.title + " · " + i.round + " 轮") + '</summary>' +
-      '<p>' + esc(i.roles.join("、")) + '</p>' + i.messages.map(m => '<p><b>' + esc(m.role) +
-      '</b>　' + esc(m.text) + '</p>').join("") + (i.summary ? '<p><b>议题结论</b>　' + esc(i.summary) + '</p>' : '') +
-      '</details>').join("") +
-      (s.feedback.length ? '<p><b>规格退回意见</b>　' + esc(s.feedback.join("；")) + '</p>' : '') +
-      (s.draft ? '<details ' + (terminal ? 'open' : '') + '><summary>设计规格</summary><pre style="white-space:pre-wrap">' +
-        esc(s.draft) + '</pre></details>' : '');
+    const points = [...issues.values()];
+    // 讨论点（D）和评审点（R）分开成两张卡：它们是两个阶段，
+    // 混在一个列表里时只能靠标题前缀区分，扫一眼分不清哪些还没定。
+    const discuss = points.filter(i => !i.id.startsWith("review-"));
+    const reviews = points.filter(i => i.id.startsWith("review-"));
+    const isOpen = i => (i.status || i.outcome || "open") === "open";
+    // 只有还活着的点能补答复：`issues` 是当前账本，`history` 是以前轮次归档的。
+    // 归档的点早就被清出账本了，给它一个「补一句」按钮，点下去只会拿到 404——
+    // 一个按了必然失败的按钮，比没有这个按钮更伤人。
+    const liveIds = new Set((s.issues || []).map(i => String(i.id)));
+    const openN = points.filter(isOpen).length;
+    // 缺票要按「同一阶段的投票人并集」算，不能用 s.voters：那是当前阶段的并集，
+    // 拿它去看上一阶段归档的点，会把早就投过票的人误报成缺票。
+    const votersOf = list => [...new Set(list.flatMap(i => i.roles || []))];
+    // 交锋正文搬到「第 N 轮交锋」卡里，这里只算归堆与回跳用；正文在卡片上重复一遍
+    // 等于把"乱"换个位置，不是变清楚。
+    const exRounds = exchangeRounds(discuss);
+
+    // 一个决策点一张小卡：结论（状态 + 谁反对为什么）在前，吵了什么收进"展开"。
+    // 全部摊开会立刻退回原来那堵字墙，而字墙的代价是没人看。
+    const pointCard = (p, voters) => {
+      // 状态直接取账本，不从"有没有结论"反推：未了结的点也可能有交锋记录，
+      // 反推出来的状态会在"吵过但没结论"时显示成已了结。
+      const status = p.status || p.outcome || "open";
+      const rows = p.stance_rows || [];
+      const exs = p.exchanges || [];
+      const voted = new Set(rows.map(r => r.voter));
+      const missing = (voters || []).filter(v => !voted.has(v));
+      const chips = rows.map(r => '<span class="dp-chip lv' + (r.level || 0) + '">' +
+        esc(r.voter) + ' · ' + esc(r.label) + '</span>').join("");
+      // 保留意见一人一行。原来用全角空格拼成一整段，连读时分不清谁说了什么。
+      const why = rows.filter(r => r.reason && r.level !== 1)
+        .map(r => '<div class="dp-why"><b>' + esc(r.voter) + '</b>（' + esc(r.label) + '）：' + esc(r.reason) + '</div>').join("");
+      const miss = missing.length ? '<div class="dp-miss">缺票：' + esc(missing.join("、")) + '（缺票不算通过）</div>' : "";
+      // 结论只在已了结时显示：未了结时上面已经逐人列了原因，再来一句摘要是重复。
+      const concl = status !== "open" && p.summary
+        ? '<div class="dp-why"><b>结论</b>　' + esc(p.summary) + '</div>' : "";
+      // 未了结但又没列出任何人反对、也不缺票时，卡片会空着——把摘要兜在这里，
+      // 免得出现一张只有标题、看不出为什么没定的卡。
+      const fallback = status === "open" && !why && !missing.length && p.summary
+        ? '<div class="dp-why">' + esc(p.summary) + '</div>' : "";
+      const dissent = p.escalation
+        ? '<div class="dp-dissent">' + esc(p.escalation.label || "人工处理") +
+          (p.escalation.by ? " · " + esc(p.escalation.by) : "") + "：" + esc(p.escalation.note || "") + '</div>' : "";
+      // 交锋记录：编号是归因凭据，改立场时"因为哪句话"要指得出来。
+      // 正文已搬到轮次卡，这里只留一个跳过去的入口。
+      const roundKeys = [...new Set(exs.map(e => Number(e.round || 0)))].sort((a, b) => a - b);
+      const roundCount = roundKeys.filter(k => k > 0).length;
+      // 待定点的含义是"全员都说要更多信息，问过一轮还是缺"——缺的那件事只有用户知道。
+      // 工作流页和规格页看到的是同一个点，但账本存在两处（会话 state / 项目 entry），
+      // 所以两边的入口得各自接上；只做一边，用户会以为这个页面坏了。
+      const answerBlock = p.user_answer
+        ? '<div class="dp-answer"><b>你补充</b>　' + esc(p.user_answer) + '</div>' : "";
+      const askBtn = status === "deferred" && !p.user_answer && liveIds.has(String(p.id))
+        ? '<button type="button" class="dp-ask" data-ask-point="' + esc(p.index || "") +
+          '" title="专家缺的就是这一条，你答一句这个点就闭合">补一句</button>' : "";
+      return '<div class="dp-pt ' + esc(status) + '">' +
+        '<div class="dp-pt-head"><span class="dp-idx">' + esc(p.index || "") + '</span>' +
+        '<span class="dp-title">' + esc(p.title) + '</span>' +
+        '<span class="dp-state ' + esc(status) + '">' + esc(workflowStatusLabels[status] || status) + '</span>' +
+        askBtn +
+        (exs.length ? '<button type="button" class="dp-jump" data-goto-round="' + roundKeys[0] +
+          '" title="跳到这一轮的交锋记录">' + (roundCount ? roundCount + ' 轮 · ' : "") + exs.length + ' 条交锋 ›</button>' : "") + '</div>' +
+        (chips ? '<div class="dp-tally">' + chips + '</div>' : "") + miss + why + fallback + concl + dissent + answerBlock + '</div>';
+    };
+
+    const cards = [];
+    if (discuss.length) cards.push({
+      // 只在还有没定的点时默认展开：进了审查阶段，讨论过程已经归档，
+      // 再把它摊在最上面等于让用户先滚过一整屏旧内容才看到当前要判的事。
+      slug: "ledger", open: discuss.some(isOpen),
+      title: "讨论决策点 · 逐点表决",
+      meta: discuss.length + " 点 · " + discuss.filter(isOpen).length + " 未了结",
+      body: '<div class="dp-pt-list">' + discuss.map(p => pointCard(p, votersOf(discuss))).join("") + '</div>',
+    });
+    // 每轮交锋各一张卡，紧跟决策点：先看"哪些点定了"，再看"没定的怎么吵的"。
+    // 没有交锋时它自己返回空数组，不会多出一张空卡。
+    roundCardStages(exRounds, s.debate_rounds).forEach(c => cards.push(c));    if (reviews.length) cards.push({
+      slug: "review", open: reviews.some(isOpen),
+      title: "评审判定点 · 规格能不能过",
+      meta: reviews.length + " 点 · " + reviews.filter(isOpen).length + " 未了结",
+      body: '<div class="dp-pt-list">' + reviews.map(p => pointCard(p, votersOf(reviews))).join("") + '</div>',
+    });
+    // 退回意见是这一轮被卡住的直接原因，必须看得见，不能收进折叠。
+    if (s.feedback.length) cards.push({
+      slug: "feedback", open: true,
+      title: "规格退回意见",
+      meta: s.feedback.length + " 条",
+      body: '<ul class="wf-list">' + s.feedback.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>',
+    });
+    // 标题别写死"评审通过"：审查还没结束就挂这句话，等于替审查先下了结论。
+    if (s.draft) cards.push({
+      slug: "draft", open: terminal,
+      title: "需求规格（效果图" + (terminal ? " · 评审通过" : " · 待审查") + "）",
+      meta: s.draft.length + " 字",
+      body: '<pre class="wf-pre">' + esc(s.draft) + '</pre>',
+    });
+
+    // 交锋轮次在档案页也摊成卡片网格（与想法页同一套长相）：一轮一张，
+    // 整轮论据放进 <template> 跟着卡片走，点开才塞进弹层——档案页篇幅本来就长，
+    // 再让每轮各占一条可展开的长行，等于把"吵了几轮"压到看不见。
+    const roundOnly = cards.filter(c => /^round-/.test(c.slug));
+    if (roundOnly.length) {
+      const at = cards.findIndex(c => /^round-/.test(c.slug));
+      const exN = roundOnly.reduce((n, c) => n + (c.total || 0), 0);
+      cards.splice(at, roundOnly.length, { raw:
+        '<div class="dp-rounds"><div class="dp-rounds-head">' +
+        '<span class="dp-rounds-t">交锋轮次 · 点卡片看细节</span>' +
+        '<span class="disc-sec-note">' + roundOnly.length + ' 轮 · ' + exN + ' 条论据</span></div>' +
+        '<div class="round-cards">' + roundOnly.map(c => roundCardHtml(c, true)).join("") + '</div></div>' });
+    }
+
+    details = '<div class="dp-sum">' +
+      '<span class="dp-sum-item"><b>' + discuss.length + '</b><span>决策点</span></span>' +
+      (reviews.length ? '<span class="dp-sum-item"><b>' + reviews.length + '</b><span>评审点</span></span>' : "") +
+      '<span class="dp-sum-item' + (openN ? " bad" : " ok") + '"><b>' + openN + '</b><span>未了结</span></span>' +
+      '<span class="dp-sum-item ok"><b>' + (points.length - openN) + '</b><span>已了结</span></span>' +
+      (s.feedback.length ? '<span class="dp-sum-item warn"><b>' + s.feedback.length + '</b><span>退回意见</span></span>' : "") +
+      '</div>' +
+      '<div class="dp-tl">' + (() => {
+        let no = 0;
+        return cards.map(c => c.raw ? c.raw :
+          '<details class="dp-card" data-stage="' + c.slug + '"' + (c.open ? " open" : "") + '>' +
+          '<summary><span class="dp-card-no">' + (++no) + '</span>' +
+          '<span class="dp-card-t">' + esc(c.title) + '</span>' + (c.badge || "") +
+          '<span class="dp-card-meta">' + esc(c.meta || "") + '</span>' +
+          '<span class="dp-card-chev">▶</span></summary>' +
+          '<div class="dp-card-body">' + c.body + '</div></details>').join("");
+      })() + '</div>' +
+      // 第二道门：效果图之后还要有一份施工图。这块在会话渲染后异步补上，
+      // 因为施工图状态存在会话目录里，跟着会话编号查。
+      // 只在规格通过之后才出现：审查还没过就挂一个"读取中"，等于先问用户要施工图。
+      (phase === "approved" ? '<div data-design-block class="design-block"><p class="hint">正在读取设计规格状态…</p></div>' : '');
   } else {
-    details = '<p>计划 v' + esc(s.plan.version) + '　已执行 ' + s.done.length + ' / ' + s.tasks.length +
+    details = (s.diff_view && s.diff_view.total
+        ? '<div style="background:#fff7e8;border:1px solid #f0d9a8;border-radius:6px;padding:8px 10px;margin-bottom:8px">' +
+          '<p style="margin:0 0 4px"><b>需要你决策的 ' + s.diff_view.total + ' 条</b></p><ul style="margin:0;padding-left:18px">' +
+          s.diff_view.rows.map(r => '<li>' + esc([
+            r.kind === 'decision' ? '待决策' : (r.kind === 'issue' ? '问题' : (r.kind === 'warning' ? '警告' : '未验证')), r.task, r.text
+          ].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul>' +
+          (s.diff_view.hidden ? '<p style="margin:4px 0 0;color:#8a7a55">仅显示前 ' + s.diff_view.rows.length +
+            ' 条，其余 ' + s.diff_view.hidden + ' 条已折叠</p>' : '') + '</div>'
+        : '') +
+      '<p>计划 v' + esc(s.plan.version) + '　已执行 ' + s.done.length + ' / ' + s.tasks.length +
       ' 个任务　规格版本 ' + esc(s.spec_version.slice(0, 12)) + '</p>' +
+      (s.gate_profile ? '<p>交付档位 ' + esc({demo:"演示", course:"课程作业"}[s.gate_profile] || s.gate_profile) +
+        (s.signoff ? '　已由 ' + esc(s.signoff.by) + ' 于 ' + esc((s.signoff.at || "").slice(0, 19).replace("T", " ")) + ' 签收'
+                   : (s.can_signoff ? '　<b style="color:#b26a00">待人工签收</b>' : '')) + '</p>' : '') +
+      (s.known_issue_count ? '<p style="color:#b03a2e">带 ' + s.known_issue_count +
+        ' 条已知问题交付（人工放行，可在复盘里逐条追溯）</p>' : '') +
+      (s.blocking_issue_count ? '<p style="color:#b03a2e">当前有 ' + s.blocking_issue_count +
+        ' 条阻断级问题（契约/篡改测试/规格漂移），必须先修复，不能带问题交付</p>' : '') +
+      (s.metrics ? '<p style="color:#7b879b">返工 ' + s.metrics.repair_rounds + ' 轮　越界写入 ' +
+        s.metrics.scope_violations + ' 次　篡改测试 ' + s.metrics.test_tampered + ' 次　执行类验收 ' +
+        (s.metrics.criterion_with_exec_check_rate == null ? '—'
+          : Math.round(s.metrics.criterion_with_exec_check_rate * 100) + '%') +
+        (s.metrics.repair_scope ? '　返工范围 ' + (s.metrics.repair_scope === 'global' ? '全量' : '一层下游') +
+          (s.metrics.repair_scope_tasks != null ? '（' + s.metrics.repair_scope_tasks + ' 个任务）' : '') : '') +
+        (s.metrics.context_chars_max ? '　上下文峰值 ' + s.metrics.context_chars_max + ' 字符' : '') + '</p>' : '') +
+      (s.evidence ? '<p style="color:#7b879b">证据包 通过 ' + s.evidence.passed.length +
+        ' / 未过 ' + s.evidence.failed.length + ' / 人工决策 ' + s.evidence.decisions.length +
+        ' / 阻断风险 ' + s.evidence.risks.length +
+        (s.evidence.truncated ? '（已截断）' : '') + '　规格指纹 ' + esc(s.evidence.spec.version || '—') + '</p>' : '') +
       (s.review_progress ? '<p>审查已完成 ' + s.review_progress.completed + ' 项，剩余 ' +
         s.review_progress.remaining + ' 项</p>' : '') +
       (s.acceptance_remaining ? '<p>待核对验收登记 ' + esc(s.acceptance_remaining) + ' 项</p>' : '') +
+      defectLedgerMarkup(s.defect_ledger) +
       (s.issues.length ? '<ul>' + s.issues.map(i => '<li>' +
         esc([(i.task_ids || []).join("、"), i.criterion, i.path, i.message].filter(Boolean).join(" · ")) + '</li>').join("") + '</ul>' : '') +
       ((s.execution_failures || []).length ? '<details><summary>执行失败的工具记录</summary><ul>' +
@@ -1347,13 +1924,14 @@ function workflowMarkup(session) {
       (s.user_decisions || []).map(d => '<p>' + esc("第 " + d.cycle + " 轮用户答复 · " + d.question + " · " + d.answer) + '</p>').join("") +
       (phase === "waiting" && s.waiting_for_tests ? '<label><input type="checkbox" data-workflow-tests> 信任本次代码并允许构建、启动和测试</label>' : '');
   }
-  return '<div class="card"><h4>' + esc(workflowLabels[phase] || phase) + ' · 第 ' + s.cycle +
-    ' 轮</h4>' + (s.question ? '<p>' + esc(s.question) + '</p>' : '') +
+  return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") +
+    '<h4>' + esc(workflowLabels[phase] || phase) + (phase === "proposal_pick" ? "" : ' · 第 ' + s.cycle + ' 轮') + '</h4>' + (s.question ? '<p>' + esc(s.question) + '</p>' : '') +
     (session.publish_error ? '<p>' + esc(session.publish_error) +
       '。请在本地保留自己的修改。恢复受影响文件后可重试写回，或用当前文件发起新一轮执行。</p>' : '') +
     (session.publication ? '<p>已写入 ' + esc(session.workspace_path) + '</p><ul>' +
       session.publication.files.map(f => '<li>' + esc(f) + '</li>').join("") + '</ul>' : '') + details +
-    '<div class="idea-actions">' + controls + '</div><p data-workflow-error role="status"></p></div>';
+    choiceBlock + (escalation ? controls : '<div class="idea-actions">' + controls + '</div>') +
+    '<p data-workflow-error role="status"></p></div>';
 }
 
 function showWorkflowSession(container, session) {
@@ -1361,27 +1939,171 @@ function showWorkflowSession(container, session) {
   container.innerHTML = workflowMarkup(session);
   const download = container.querySelector("[data-workflow-download]");
   if (download) download.href = API_BASE + "/api/workflow-artifacts?id=" + encodeURIComponent(session.id);
+  if (session.kind === "requirements" && (session.state.phase || "") === "approved") loadDesign(session.id, container);
   container.onclick = event => {
+    // 轮次卡：卡上是摘要，整轮正文在 <template> 里，点开才塞进弹层。
+    const roundCard = event.target.closest(".round-card[data-round]");
+    if (roundCard) { openRoundCard(roundCard, ""); return; }
+    // 待定点「补一句」：表单就地展开。这一下不能整块重渲染——用户刚滚到这个点，
+    // 重渲染会把位置弹回顶部，等于让他再找一次。
+    const askBtn = event.target.closest("[data-ask-point]");
+    if (askBtn) { openWorkflowAnswer(askBtn, container, session); return; }
+    // 决策点上的「N 轮 · M 条交锋 ›」：滚到那一轮再把弹层打开。
+    const jumpRound = event.target.closest("[data-goto-round]");
+    if (jumpRound) {
+      const card = container.querySelector('.round-card[data-round="round-' + jumpRound.dataset.gotoRound + '"]');
+      if (card) {
+        card.scrollIntoView({ block: "center", behavior: "smooth" });
+        openRoundCard(card, "");
+      }
+      return;
+    }
+    // 选方案：把方案名塞进隐藏答复框，再走同一条推进链路——
+    // 单独开一个接口就会多一套状态同步，而这里只是"带一句话往前走"。
+    const pickName = event.target.closest("[data-pick-proposal]")?.dataset.pickProposal;
+    if (pickName) {
+      const box = container.querySelector("[data-workflow-answer]");
+      if (box) box.value = pickName;
+      driveWorkflow("requirements", container, session);
+      return;
+    }
+    // 澄清选择题：只改隐藏答复框的值，不整块重渲染——重渲染会把刚勾中的项
+    // 和"自己写"里输入到一半的字一起冲掉，焦点也会跳回顶部。
+    const clarifyOpt = event.target.closest("[data-clarify-opt]");
+    if (clarifyOpt) { toggleClarifyOpt(clarifyOpt); return; }
+    const clarifyOther = event.target.closest("[data-clarify-other]");
+    if (clarifyOther) { toggleClarifyOther(clarifyOther); return; }
+    const escalateKey = event.target.closest("[data-escalate]")?.dataset.escalate;
+    if (escalateKey) {
+      // 拼成「key：理由」交给服务端解析。纯文本答复会被当成默认的"带着分歧整合"，
+      // 所以这里必须把用户点的按钮显式带过去，不能只传理由。
+      const box = container.querySelector("[data-workflow-answer]");
+      const note = (box?.value || "").trim();
+      if (box) box.value = escalateKey + "：" + note;
+      driveWorkflow("requirements", container, session);
+      return;
+    }
     const action = event.target.closest("[data-workflow-action]")?.dataset.workflowAction;
     if (action === "handoff") {
+      // 第二道门在前端也拦一次：不是不信任服务端，而是别让人点完才看到一句报错。
+      const design = designStates[session.id];
+      if (!design || design.phase !== "approved") {
+        const box = container.querySelector("[data-workflow-error]");
+        if (box) box.textContent = design
+          ? "设计规格（施工图）还没评审通过，不能送入编排。"
+          : "还没有设计规格（施工图）。先点「生成施工图」，补齐阻断项后评审通过。";
+        return;
+      }
       approvedRequirements = {id:session.id, text:session.state.draft.trim()};
       $("#specText").value = session.state.draft;
       setEntryMode("spec");
       run();
     }
+    if (action === "design-generate") generateDesign(session.id, container);
+    if (action === "design-approve") approveDesign(session.id, container);
     if (action === "advance") driveWorkflow(session.kind, container, session);
-    if (action === "pause" || action === "resume") toggleWorkflow(session.kind, container, session, action);
+    if (action === "pause" || action === "resume" || action === "signoff" || action === "deliver_with_issues") toggleWorkflow(session.kind, container, session, action);
   };
+  // 「自己写」边打边同步：提交时只读隐藏框，所以输入中途也得跟上，
+  // 否则用户打完字直接点提交，交上去的还是空的。
+  container.oninput = event => {
+    const text = event.target.closest("[data-clarify-text]");
+    if (text) syncClarifyAnswer(text.closest("[data-ask-choice]"));
+  };
+  // 卡片是 div 不是 button（里面要放 badge 与列表），键盘得自己接一下。
+  container.onkeydown = event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const card = event.target.closest(".round-card[data-round]");
+    if (!card) return;
+    event.preventDefault();
+    openRoundCard(card, "");
+  };
+}
+
+const designStates = {};
+
+async function loadDesign(sid, container) {
+  try {
+    const data = await api("/api/design-spec?id=" + encodeURIComponent(sid));
+    designStates[sid] = data.design || null;
+  } catch (e) {
+    designStates[sid] = null;
+  }
+  const host = container.querySelector("[data-design-block]");
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
+}
+
+function designMarkup(design) {
+  const phaseLabel = { draft: "有阻断项 · 不可施工", review: "待评审", approved: "评审通过" };
+  if (!design) {
+    return '<p class="hint">还没有设计规格（施工图）。需求规格说明「做成什么样」，施工图说明「怎么搭」——' +
+      '模块接口、数据模型、任务级验收映射都要在这里定，编排器才有依据拆任务。</p>' +
+      '<div class="idea-actions"><button type="button" class="primary" data-workflow-action="design-generate">生成施工图</button></div>';
+  }
+  const audit = design.audit || {};
+  const stats = audit.coverage || {};
+  const badge = '<span class="dp-state ' + (design.phase === "approved" ? "agreed" : design.phase === "draft" ? "open" : "deferred") + '">' +
+    esc(phaseLabel[design.phase] || design.phase) + '</span>';
+  const blocking = (audit.blocking || []).length
+    ? '<ul class="design-issues">' + audit.blocking.map(i => '<li><b>阻断</b>　' + esc(i.detail) + '</li>').join("") + '</ul>' : '';
+  const warnings = (audit.warnings || []).length
+    ? '<ul class="design-issues warn">' + audit.warnings.map(i => '<li><b>提醒</b>　' + esc(i.detail) + '</li>').join("") + '</ul>' : '';
+  const cover = '承接 ' + (stats.covered || 0) + '/' + (stats.requirement_modules || 0) + ' 个需求模块 · ' +
+    (stats.design_modules || 0) + ' 个设计模块 · ' + (stats.acceptance_rows || 0) + ' 条验收映射';
+  const mode = design.mode === "template" ? "离线骨架（未调用模型）" : "模型生成";
+  const fallback = design.fallback ? '<p class="hint">模型生成失败，已退回骨架：' + esc(design.fallback) + '</p>' : '';
+  const actions = design.phase === "approved"
+    ? '<button type="button" data-workflow-action="design-generate">重新生成</button>'
+    : '<button type="button" data-workflow-action="design-generate">重新生成</button>' +
+      '<button type="button" class="primary" data-workflow-action="design-approve"' + (audit.ok ? '' : ' disabled') + '>评审通过</button>' +
+      '<input type="text" data-design-note placeholder="评审意见（可选）" style="flex:1;min-width:160px">';
+  return '<p><b>设计规格（施工图）</b>　' + badge + '　<span class="hint">' + esc(mode) + ' · ' + esc(cover) + '</span></p>' +
+    fallback + blocking + warnings +
+    (design.note ? '<p class="hint">评审意见：' + esc(design.note) + '</p>' : '') +
+    '<details><summary>查看施工图</summary><pre style="white-space:pre-wrap">' + esc(design.markdown || "") + '</pre></details>' +
+    '<div class="idea-actions">' + actions + '</div>';
+}
+
+async function generateDesign(sid, container) {
+  const host = container.querySelector("[data-design-block]");
+  if (host) host.innerHTML = '<p class="hint">正在生成施工图（模型调用需要十几秒）…</p>';
+  try {
+    const data = await api("/api/design-spec", {requirements_id: sid});
+    designStates[sid] = {phase: data.phase, markdown: data.markdown, audit: data.audit,
+      mode: data.mode, fallback: data.fallback, note: ""};
+  } catch (e) {
+    if (host) host.innerHTML = '<p class="hint">生成失败：' + esc(e.message) + '</p>';
+    return;
+  }
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
+}
+
+async function approveDesign(sid, container) {
+  const note = container.querySelector("[data-design-note]")?.value || "";
+  const host = container.querySelector("[data-design-block]");
+  try {
+    await api("/api/design-approve", {requirements_id: sid, note: note});
+    designStates[sid] = {...(designStates[sid] || {}), phase: "approved", note: note};
+  } catch (e) {
+    const box = container.querySelector("[data-workflow-error]");
+    if (box) box.textContent = e.message;
+    return;
+  }
+  if (host) host.innerHTML = designMarkup(designStates[sid]);
 }
 
 async function toggleWorkflow(kind, container, session, action) {
   if (workflowBusy[kind]) return;
   workflowBusy[kind] = true;
   const status = container.querySelector("[data-workflow-error]");
-  if (status) status.textContent = action === "pause" ? "正在暂停…" : "正在继续…";
+  if (status) status.textContent = action === "pause" ? "正在暂停…" :
+    action === "signoff" ? "正在签收并写回…" :
+    action === "deliver_with_issues" ? "正在带已知问题交付…" : "正在继续…";
   let applied = false;
   try {
-    session = await api("/api/workflow-session", {id:session.id, revision:session.revision, action});
+    session = await api("/api/workflow-session", {id:session.id, revision:session.revision, action,
+      ...(action === "signoff" ? {answer: "页面签收"} : {}),
+      ...(action === "deliver_with_issues" ? {answer: (container.querySelector("[data-workflow-answer]")?.value || "确认带已知问题交付")} : {})});
     showWorkflowSession(container, session);
     applied = true;
   } catch (error) {
@@ -1397,8 +2119,17 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
   workflowBusy[kind] = true;
   const key = workflowKey(kind);
   let answer = container.querySelector("[data-workflow-answer]")?.value || "";
+  // 选择题没勾就点提交：就地提示，不发请求。发过去后端也只会回一句「请先填写答复」，
+  // 白等一次往返，而这里明明已经知道他什么都没选。
+  if (container.querySelector("[data-ask-choice]") && !answer.trim()) {
+    const tip = container.querySelector("[data-workflow-error]");
+    if (tip) tip.textContent = "先选一个选项；都不合适就点最后一项「其他（自己写）」。";
+    workflowBusy[kind] = false;
+    return;
+  }
+  const grantPaths = (container.querySelector("[data-contract-grant]")?.value || "").trim();
   const allowTests = container.querySelector("[data-workflow-tests]")?.checked || false;
-  if (allowTests && session?.state.waiting_for_tests && !answer.trim()) answer = "允许执行项目命令和测试";
+  if (allowTests && session?.state.waiting_for_tests && !answer.trim()) answer = "允许执行任务命令和测试";
   const progress = container.querySelector("[data-workflow-error]");
   let retryPublish = Boolean(session?.publish_error);
   let retryStage = session ? Boolean(canRetryWorkflowStage(session.state)) : false;
@@ -1409,7 +2140,7 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       localStorage.setItem(key, session.id);
     } else if (!session) {
       const id = localStorage.getItem(key);
-      if (!id) throw new Error("当前项目没有已保存的会话。");
+      if (!id) throw new Error("当前任务没有已保存的会话。");
       session = await api("/api/workflow-session?id=" + encodeURIComponent(id));
       if (key === workflowKey(kind) && container.isConnected) showWorkflowSession(container, session);
       return;
@@ -1417,7 +2148,7 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
     while (key === workflowKey(kind) && container.isConnected) {
       showWorkflowSession(container, session);
       const phase = session.state.phase || session.state.status;
-      const waiting = ["clarification", "decision", "waiting"].includes(phase);
+      const waiting = ["clarification", "decision", "waiting", "proposal_pick"].includes(phase);
       if ((["approved", "delivered"].includes(phase) && !retryPublish) ||
           (canRetryWorkflowStage(session.state) ? !retryStage : waiting && !answer.trim())) break;
       retryPublish = false;
@@ -1426,7 +2157,8 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       message.textContent = "正在处理…";
       const revision = session.revision;
       const response = await api("/api/workflow-session", {id:session.id, revision,
-        answer:waiting ? answer : "", allow_tests:waiting && allowTests});
+        answer:waiting ? answer : "", allow_tests:waiting && allowTests,
+        ...(waiting && grantPaths ? {contract_grants:grantPaths} : {})});
       if (response.stale && response.revision === revision) {
         session = response;
         showWorkflowSession(container, session);
@@ -1459,11 +2191,121 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
   }
 }
 
+// ── 想法细化：一句话 → 勾几组选项，把想法说具体 ──────────────────────
+// 选项只按想法里的行业关键词给候选，一项都不勾也能直接开始。
+// 关键在顺序：勾选发生在讨论之前，所以走独立的轻接口，
+// 不能挂在 /api/draft-spec 上——那个要等讨论跑完（20–60 秒）才返回选项，
+// 用户就成了"先看一群人讨论完，再回头补需求"。
+async function loadIdeaChoices() {
+  const box = $("#ideaChoices");
+  if (!box.hidden) { box.hidden = true; return; }
+  const idea = $("#ideaText").value.trim();
+  if (idea.length < 3) {
+    $("#ideaDraftStatus").textContent = "先写一句你想做什么，再列选项。";
+    $("#ideaText").focus();
+    return;
+  }
+  if (!ideaChoices.length || ideaChoicesFor !== idea) {
+    const btn = $("#ideaRefineBtn");
+    btn.disabled = true;
+    btn.textContent = "正在列选项…";
+    try {
+      const data = await api("/api/idea-choices", {idea});
+      ideaChoices = data.choices || [];
+      ideaSelections = {};
+      ideaChoicesFor = idea;
+    } catch (e) {
+      $("#ideaDraftStatus").textContent = e.message;
+      return;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = box.hidden ? "想法还比较粗？列几组选项让我勾" : "收起选项";
+    }
+  }
+  box.hidden = !ideaChoices.length;
+  renderIdeaChoices();
+}
+
+function renderIdeaChoices() {
+  const box = $("#ideaChoices");
+  box.innerHTML = ideaChoices.map(q => {
+    const cur = ideaSelections[q.key];
+    const isOn = v => q.type === "multiple"
+      ? (Array.isArray(cur) && cur.indexOf(v) >= 0)
+      : cur === v;
+    const opts = (q.options || []).map(v =>
+      '<button type="button" class="chip' + (isOn(v) ? " on" : "") + '" data-ck="' + esc(q.key) +
+      '" data-cv="' + esc(v) + '">' + esc(v) + "</button>").join("");
+    return '<div class="choice-grp"><h4>' + esc(q.title || q.key) +
+      '</h4><div class="choice-opts">' + opts + "</div></div>";
+  }).join("") +
+    '<div class="choice-foot"><span class="hint">' + (choiceCount()
+      ? "已勾 " + choiceCount() + " 项，会按「目标 / 功能 / 约束」附在想法后面，讨论时专家都看得到"
+      : "一项不勾也能直接开始；勾了就等于替自己把想法补具体") +
+    '</span><button type="button" data-clear="1">清空</button></div>';
+  box.hidden = false;
+  box.querySelectorAll("[data-ck]").forEach(btn => {
+    btn.onclick = () => { toggleChoice(btn.dataset.ck, btn.dataset.cv); };
+  });
+  const clear = box.querySelector("[data-clear]");
+  if (clear) clear.onclick = () => { ideaSelections = {}; renderIdeaChoices(); };
+}
+
+function toggleChoice(key, value) {
+  const q = ideaChoices.find(x => x.key === key);
+  if (!q) return;
+  if (q.type === "multiple") {
+    const cur = Array.isArray(ideaSelections[key]) ? ideaSelections[key].slice() : [];
+    const at = cur.indexOf(value);
+    if (at >= 0) cur.splice(at, 1); else cur.push(value);
+    ideaSelections[key] = cur;
+  } else {
+    // 单选也要能取消：选错了只能清空全部的话，用户会干脆不去碰它。
+    ideaSelections[key] = ideaSelections[key] === value ? "" : value;
+  }
+  renderIdeaChoices();
+}
+
+function choiceValues(key) {
+  const v = ideaSelections[key];
+  const raw = Array.isArray(v) ? v : (v ? [v] : []);
+  // 「暂不确定」是给用户留的出口，不是需求内容，不能写进规格。
+  return raw.filter(x => x && x !== "暂不确定");
+}
+
+function choiceCount() {
+  return ideaChoices.reduce((n, q) => n + choiceValues(q.key).length, 0);
+}
+
+function ideaChoiceDetails(idea) {
+  // 想法改过就作废旧勾选：把 A 想法的勾选安到 B 上，比不勾更糟。
+  if (!ideaChoices.length || ideaChoicesFor !== idea) return "";
+  const lines = [];
+  const users = choiceValues("users");
+  const features = choiceValues("features");
+  if (users.length) lines.push("目标：主要给 " + users.join("、") + " 使用");
+  if (features.length) lines.push("功能：" + features.join("；"));
+  const constraints = [];
+  const platform = choiceValues("platform");
+  const scope = choiceValues("scope");
+  if (platform.length) constraints.push("首期平台 " + platform.join("、"));
+  if (scope.length) constraints.push("范围 " + scope.join("、"));
+  if (constraints.length) lines.push("约束：" + constraints.join("；"));
+  return lines.join("\n");
+}
+
+// 需求工作流只吃一段文本，勾选结果就按它能认的「目标/功能/约束：」前缀接上去。
+// 这样离线澄清不会再问一遍已经答过的（_offline_missing 认的就是这几个前缀）。
+function ideaWithChoices(idea) {
+  const details = ideaChoiceDetails(idea);
+  return details ? idea + "\n" + details : idea;
+}
+
 function startRequirements() {
   if (!requireWorkspace()) return;
   $("#ideaDraftPanel").hidden = true;
   return driveWorkflow("requirements", $("#requirementsSession"), null, {
-    idea:$("#ideaText").value.trim(), project_id:state.project?.id, template:state.templateKey,
+    idea: ideaWithChoices($("#ideaText").value.trim()), project_id:state.project?.id, template:state.templateKey,
     max_rounds:Number($("#issueRoundLimit").value),
   });
 }
@@ -1472,7 +2314,7 @@ function requireWorkspace() {
   if (state.project?.workspace_path) return true;
   $("#sidebarProjectCreate").classList.add("on");
   $("#workspacePath").focus();
-  logEvent("warn", "project", "工作区", "请选择或新建本地项目目录后继续。");
+  logEvent("warn", "project", "工作区", "请选择或新建本地目录后继续。");
   setLogExpanded(true);
   return false;
 }
@@ -1487,14 +2329,19 @@ function showDeliveryStart() {
   }
   container.hidden = false;
   container.innerHTML = '<div class="card"><h4>执行与独立审查</h4>' +
-    '<p>项目命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任项目代码。</p>' +
+    '<p>任务命令在临时副本运行，使用当前系统账户的权限。开启前请确认你信任要执行的代码。</p>' +
     '<label><input type="checkbox" data-workflow-tests> 允许运行构建、启动和测试命令</label>' +
+    '<label>交付档位 <select data-gate-profile>' +
+      '<option value="course" selected>课程作业（交付后需人工签收才写回）</option>' +
+      '<option value="demo">演示（跑通即可，跳过签收）</option>' +
+    '</select></label>' +
+    '<p class="hint">档位只影响“谁放行交付”，不影响代码生成：课程作业必须在审查通过后由人点一次“签收并写回项目”。</p>' +
     '<div class="idea-actions"><button type="button" class="primary" data-start-delivery>开始新的执行</button>' +
     '<button type="button" data-resume-delivery>查看已有执行</button></div><p data-workflow-error role="status"></p></div>';
   container.onclick = event => {
     if (event.target.closest("[data-resume-delivery]")) {
       if (!localStorage.getItem(workflowKey("delivery"))) {
-        container.querySelector("[data-workflow-error]").textContent = "当前项目没有已保存的执行。";
+        container.querySelector("[data-workflow-error]").textContent = "当前任务没有已保存的执行。";
         return;
       }
       driveWorkflow("delivery", container);
@@ -1505,6 +2352,7 @@ function showDeliveryStart() {
         spec_text:specText, project_id:state.project?.id, template:state.templateKey,
         requirements_id:approvedRequirements?.text === specText ? approvedRequirements.id : undefined,
         allow_tests:container.querySelector("[data-workflow-tests]").checked, orchestrate:readOrchestrate(),
+        gate_profile:container.querySelector("[data-gate-profile]").value,
         decompose:{granularity:$("#granularity").value, auto_review_task:$("#autoReview").value === "on"},
         tasks:state.tasks, plan:state.plan,
       });
@@ -1568,9 +2416,18 @@ function updateWfSummary() {
   const el = $("#wfSummary");
   if (!el) return;
   const txt = s => s && s.selectedIndex >= 0 ? s.options[s.selectedIndex].text : "";
+  // 小档位强制串行（后端 apply_profile 会压成 max_parallel=1），界面上把并行上限同步锁掉，避免说了不算
+  const small = $("#orchProfile") && $("#orchProfile").value === "small";
+  const parallel = $("#maxParallel");
+  if (parallel) {
+    if (small) { parallel.dataset.keep = parallel.dataset.keep || parallel.value; parallel.value = "1"; parallel.disabled = true; }
+    else if (parallel.disabled) { parallel.value = parallel.dataset.keep || "3"; parallel.disabled = false; }
+  }
   const parts = [];
   const gv = txt($("#granularity")); if (gv) parts.push(gv.split("（")[0]);
   const sv = $("#strategy").value ? txt($("#strategy")) : ""; if (sv) parts.push(sv);
+  const pv = $("#orchProfile") ? txt($("#orchProfile")).split("（")[0] : "";
+  if (pv) parts.push(pv);
   parts.push(`并行 ${$("#maxParallel").value || 3}`, `单角色 ${$("#wipLimit").value || 2}`, `评审 ${$("#autoReview").value === "on" ? "开" : "关"}`);
   el.textContent = parts.join(" · ");
 }
@@ -1579,9 +2436,9 @@ $("#wfToggle").onclick = () => {
   const open = $("#workflowConfig").classList.toggle("open");
   $("#wfBody").hidden = !open;
 };
-["granularity", "strategy", "maxParallel", "wipLimit", "autoReview"].forEach(id => $("#" + id).addEventListener("change", updateWfSummary));
+["granularity", "strategy", "maxParallel", "wipLimit", "autoReview", "orchProfile"].forEach(id => $("#" + id).addEventListener("change", updateWfSummary));
 
-/* ---------------- M4 项目类型模板 ---------------- */
+/* ---------------- M4 任务类型模板 ---------------- */
 let strategyList = [];
 
 async function loadTemplates(strategies) {
@@ -1614,14 +2471,14 @@ function selectTemplate(key) {
   document.querySelectorAll("#templateChips [data-tpl]").forEach(c => c.classList.toggle("on", c.dataset.tpl === key));
   renderTplHint();
   updateWfSummary();
-  logEvent("info", "template", "切换", `已应用项目模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
+  logEvent("info", "template", "切换", `已应用任务模板「${t.name || key}」：配置已按模板预置，提交后阶段序列会真实变化`);
 }
 
 function renderTplHint() {
   const el = $("#tplHint");
   if (!el) return;
   const t = (state.templates || []).find(x => x.key === state.templateKey);
-  if (!t) { el.textContent = "选一个项目类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。"; return; }
+  if (!t) { el.textContent = "选一个任务类型，分解粒度、评审开关、并行策略与阶段序列会按模板预置；也可手动改。"; return; }
   const st = t.stages || {};
   el.textContent = `${t.description || ""}（收敛：${st.converge === false ? "跳过" : "开启"}｜闸门：${(t.gates || []).join("/") || "—"}）`;
 }
@@ -1652,7 +2509,20 @@ async function run(requireCompleteSpec = false) {
     if (approvedRequirements?.text === text) payload.requirements_id = approvedRequirements.id;
     logEvent("info", "input", "提交", "规格已提交，等待解析");
     const data = await api("/api/run", payload);
-    if (!data.ok) { logEvent("error", "run", "失败", data.error || "未知错误"); setBusy(false); return; }
+    if (!data.ok) {
+      if (data.blocked) {
+        // 门禁拦住不等于"跑挂了"：规格和任务都已经拆好，缺的是需求承接。
+        // 照常渲染结果，让规格页把断链清单摆出来，比丢一句"未知错误"有用得多。
+        applyResult(data);
+        state.plannedSpecText = text;
+        state.runId = data.run_id || "";
+        logEvent("error", "run", "门禁拦截", data.message || "需求追溯未通过，计划未生成");
+        pushHistory(data);
+        saveWorkflow();
+        return;
+      }
+      logEvent("error", "run", "失败", data.error || "未知错误"); setBusy(false); return;
+    }
     applyResult(data);
     state.plannedSpecText = text;
     lastRunTrace = data.trace || null;
@@ -1666,11 +2536,10 @@ async function run(requireCompleteSpec = false) {
     logEvent("error", "run", "失败", e.message);
     if (requireCompleteSpec) {
       setEntryMode("idea");
-      ideaChoicesApplied = false;
       $("#ideaConfirmCheck").checked = false;
-      $("#ideaConfirmCheck").disabled = true;
+      $("#ideaConfirmCheck").disabled = false;
       $("#ideaRunBtn").disabled = true;
-      $("#ideaDraftStatus").textContent = e.message + " 请调整上方选项；规格摘要会自动更新。";
+      $("#ideaDraftStatus").textContent = e.message + " 请补充规格后重新生成。";
     }
     if (e.network) {
       logEvent("warn", "run", "重试", "3 秒后自动重试一次，无需刷新页面");
@@ -1686,11 +2555,13 @@ function readOrchestrate() {
     strategy: $("#strategy").value,
     max_parallel: parseInt($("#maxParallel").value || "3", 10),
     per_role_wip_limit: parseInt($("#wipLimit").value || "2", 10),
+    profile: $("#orchProfile")?.value || "auto",
   };
 }
 
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
+  state.traceGate = data.trace_gate || null;
   if (!keepTab) { state.impactReqId = null; state.failIds = []; state.doneIds = []; state.replanCount = 0; }
   state.coverage = data.coverage; state.validation = data.validation || null; state.meta = data.meta || state.meta;
   if (data.meta && data.meta.llm) updateLlmBadge(data.meta.llm);
@@ -1726,24 +2597,35 @@ function setEntryMode(mode) {
   scheduleEntrySave();
 }
 
-async function makeIdeaDraft(proposal) {
+async function makeIdeaDraft(proposal, standalone) {
   const idea = $("#ideaText").value.trim();
   proposal = typeof proposal === "string" ? proposal.slice(0, 120) : "";
+  standalone = standalone === true;
   const status = $("#ideaDraftStatus");
   if (!idea) { status.textContent = "先写一句你想做什么。"; $("#ideaText").focus(); return; }
+  // 参会专家没定就直接开会，等于让系统替用户决定「该由谁来看这件事」。
+  // 先让他选，别等 20 秒后拿回一份四个陌生人开的会。
+  if (state.project && !state.roles.length && !state.rolesImplicit) {
+    status.textContent = "这个任务还没定参会专家：先选 2–6 位，再开始讨论。";
+    openRolePicker("select");
+    return;
+  }
   if (state.busy || ideaDrafting) return;
   ideaDrafting = true;
   $("#makeDraftBtn").disabled = true;
+  if ($("#debateDraftBtn")) $("#debateDraftBtn").disabled = true;
+  const who = (state.roles.length ? state.roles : state.defaultRoles).map(roleName).join("、") || "参会专家";
   status.textContent = proposal
     ? "已选定方案，正在按该方案重新生成规格…（约 10 秒）"
-    : "正在组织多角色讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
+    : standalone
+      ? who + " 正在各自独立发言、再互相评审，然后生成规格与建设方案…（约 20–60 秒，中途不返回进度）"
+      : "正在组织多位专家讨论、比较建设方案…（约 10 秒；失败会自动退回模板）";
   try {
-    const data = await api("/api/draft-spec", {idea, proposal, template: state.templateKey || undefined});
+    // details 是用户在选项里亲手勾的那些，作为「用户补充」进主持人上下文；
+    // 没勾就是空串，行为和以前完全一致。
+    const data = await api("/api/draft-spec", {idea, details: ideaChoiceDetails(idea), proposal, project_id: state.project?.id || undefined, template: state.templateKey || undefined});
     ideaDraftBase = data.draft_markdown || "";
     ideaDraftCurrent = ideaDraftBase;
-    ideaChoiceSchema = data.choice_questions || [];
-    ideaChoicesApplied = false;
-    ideaChoiceRevision++;
     ideaDraftPreviewData = data.preview || null;
     lastTrace = data.trace || null;
     lastDraftRunId = data.run_id || "";
@@ -1755,32 +2637,32 @@ async function makeIdeaDraft(proposal) {
     const keptDecisions = ideaDiscussionData && Array.isArray(ideaDiscussionData.decisions)
       ? ideaDiscussionData.decisions.filter(x => x && newNames.has(x.proposal))
       : [];
-    ideaDiscussionData = {discussion: data.discussion, proposals: data.proposals, evaluations: data.evaluations, open_questions: data.open_questions, critiques: data.critiques || [], debate_meta: data.debate_meta || null, rebuttals: data.rebuttals || [], consensus: data.consensus || null, converge_mode: data.converge_mode || "", decisions: keptDecisions} || null;
+    ideaDiscussionData = {discussion: data.discussion, proposals: data.proposals, evaluations: data.evaluations, open_questions: data.open_questions, critiques: data.critiques || [], debate_meta: data.debate_meta || null, rebuttals: data.rebuttals || [], consensus: data.consensus || null, converge_mode: data.converge_mode || "", decisions: keptDecisions, decision_points: data.decision_points || null, decision_points_md: data.decision_points_md || "", decision_settle: data.decision_settle || null, ledger_error: data.ledger_error || "", ledger_warning: data.ledger_warning || "", debate_rounds: data.debate_rounds || [], escalation: data.escalation || null} || null;
     ideaSelectedProposal = data.selected_proposal || proposal || "";
     if (proposal) recordDecision(ideaSelectedProposal, "确认", (decisionOf(ideaDiscussionData, ideaSelectedProposal) || {}).reason || "");
     renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
-    renderIdeaChoices(ideaChoiceSchema);
     $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
     const warning = data.warning ? " · " + esc(data.warning) : "";
     const stat = data.stats ? "（" + data.stats.modules + " 个模块 / " + data.stats.requirements + " 条需求" + (data.elapsed ? "，" + data.elapsed + "s" : "") + "）" : "";
     const hint = data.source === "llm"
-      ? "下面是模型按你的描述生成的规格：核对模块是否覆盖、有没有多余，可直接改规格文本后重新生成预览。"
-      : "请通过上方选项补充信息；未选择的内容不会被当成已确认需求。";
+      ? "下面是模型按你的描述生成的规格：核对模块是否覆盖、有没有多余。"
+      : "未配置模型时只做结构引导，不会替你编造功能。";
     $("#ideaQuestions").innerHTML = "<b>" + esc(data.mode || "规则模板") + stat + warning + "</b><div>" + hint + "</div>";
     $("#ideaQuestions").hidden = false;
     $("#ideaDraftPanel").hidden = false;
     $("#ideaConfirmCheck").checked = false;
-    $("#ideaConfirmCheck").disabled = true;
+    $("#ideaConfirmCheck").disabled = false;
     $("#ideaRunBtn").disabled = true;
-    status.textContent = ideaChoiceSchema.some(group => group.key === "features")
-      ? "选择主要用户、第一版功能、平台和范围；预览会随选择自动更新。"
-      : "规格已生成。可直接确认，也可选一下使用者/平台/范围补充约束。";
+    status.textContent = standalone
+      ? "已生成：下方可依次查看各专家的独立观点、互评、建设方案与共识。勾选确认后进入任务分解。"
+      : "规格已生成。核对下方模块与需求，勾选确认后进入任务分解。";
     scheduleEntrySave();
   } catch (e) {
     status.textContent = e.message;
   } finally {
     ideaDrafting = false;
     $("#makeDraftBtn").disabled = false;
+    if ($("#debateDraftBtn")) $("#debateDraftBtn").disabled = false;
   }
 }
 
@@ -1793,7 +2675,7 @@ function renderTraceBar() {
   const calls = Array.isArray(t.llm_calls) ? t.llm_calls : [];
   const total = calls.reduce((s, c) => s + (c.duration_ms || 0), 0);
   const failed = calls.filter(c => c.ok === false).length;
-  const stageName = {idea_to_spec: "想法→讨论→规格", decompose_orchestrate: "分解·编排", project_chat: "项目问答"}[t.stage] || t.stage || "";
+  const stageName = {idea_to_spec: "想法→讨论→规格", decompose_orchestrate: "分解·编排", project_chat: "任务问答"}[t.stage] || t.stage || "";
   const parts = ["<b>链路追踪</b>", "<span class=\"tt\">#" + esc(t.trace_id || "") + "</span>"];
   if (stageName) parts.push("<span class=\"tt\">" + esc(stageName) + "</span>");
   if (calls.length) parts.push("<span class=\"tt\">模型调用 " + calls.length + " 次 · 合计 " + fmt(total) + (failed ? " · 失败 " + failed : "") + "</span>");
@@ -1831,16 +2713,156 @@ function recordDecision(name, action, reason) {
   scheduleEntrySave();
 }
 
+// 交锋按轮归堆：账本把 exchanges 挂在各自决策点下，看"第 2 轮吵了什么"
+// 得把每个点逐个展开再自己拼——轮次是讨论的主轴，得能按轮取出来。
+function exchangeRounds(points) {
+  const byRound = new Map();
+  (points || []).forEach(p => (p.exchanges || []).forEach(e => {
+    const k = Number(e.round || 0);
+    if (!byRound.has(k)) byRound.set(k, []);
+    byRound.get(k).push({ ex: e, point: p });
+  }));
+  const seqRound = new Map();
+  byRound.forEach((list, k) => list.forEach(({ ex }) => seqRound.set(String(ex.seq || ""), k)));
+  return { byRound, seqRound };
+}
+
+// 一轮一张卡。两个面板共用：同一套轮次在两处长得不一样，比不分轮还乱。
+function roundCardStages(exRounds, debateRounds) {
+  const declared = (Array.isArray(debateRounds) ? debateRounds : []).filter(r => r && typeof r === "object");
+  const keys = new Set();
+  declared.forEach(r => keys.add(Number(r.round || 0)));
+  exRounds.byRound.forEach((_, k) => keys.add(Number(k)));
+  return [...keys].sort((a, b) => a - b).map(k => {
+    const list = exRounds.byRound.get(k) || [];
+    const info = declared.find(r => Number(r.round || 0) === k) || {};
+    const slug = "round-" + k;
+    const title = k ? "第 " + k + " 轮交锋" : "未标注轮次的交锋";
+    if (!list.length) {
+      // 没开成的轮次也留一张卡：否则"只吵了一轮"看着像"本来就只该一轮"。
+      const why = info.skipped || info.stop || info.error || "这一轮没有产出论据";
+      return { slug, title, open: false, meta: "", off: true, why, total: 0, changedN: 0, picks: [],
+               badge: "<span class=\"conv-badge warn\">未开</span>",
+               body: "<div class=\"dp-why\">这一轮没有开：" + esc(why) + "</div>" };
+    }
+    const byPoint = new Map();
+    list.forEach(({ ex, point }) => {
+      const key = String(point.index || point.id || "");
+      if (!byPoint.has(key)) byPoint.set(key, { point, items: [] });
+      byPoint.get(key).items.push(ex);
+    });
+    const changedN = (info.changed || []).length;
+    const picks = [...byPoint.values()].map(({ point, items }) => ({
+      no: point.index || point.id || "", title: point.title || "", n: items.length,
+    }));
+    const body = [...byPoint.values()].map(({ point, items }) => {
+      // 编号可能没有（工作流的讨论点只有 id），空着会留一个空胶囊，干脆不画。
+      const no = point.index || point.id || "";
+      return "<div class=\"dp-rp\"><div class=\"dp-rp-head\">" +
+        (no ? "<span class=\"dp-idx\">" + esc(no) + "</span>" : "") +
+        "<span class=\"dp-rp-title\">" + esc(point.title || "") + "</span>" +
+        "<span class=\"dp-rp-meta\">" + items.length + " 条</span></div>" +
+        items.map(e => "<div class=\"dp-ex\" data-seq=\"" + esc(e.seq || "") + "\">" +
+          "<div class=\"dp-ex-head\"><span class=\"dp-ex-seq\">" + esc(e.seq || "") + "</span>" +
+          "<b>" + esc(e.speaker || "") + "</b>" + (e.target ? "<span>→ " + esc(e.target) + "</span>" : "") +
+          "<span class=\"dp-ex-kind\">" + esc(e.kind_label || e.kind || "") + "</span></div>" +
+          "<div class=\"dp-ex-body\">" + esc(e.content || "") + "</div></div>").join("") + "</div>";
+    }).join("");
+    return { slug, title, open: false, total: list.length, changedN, picks, meta: byPoint.size + " 个决策点" + (changedN ? " · " + changedN + " 次改立场" : ""),
+             badge: "<span class=\"conv-badge ok\">" + list.length + " 条论据</span>",
+             body: "<div class=\"disc-sec-note\" style=\"margin-bottom:9px\">这一轮只吵还有分歧的点；改立场必须指名被哪条论据说服</div>" + body };
+  });
+}
+
+// 卡上放什么：标题 + 条数 + 前三个决策点（带"这轮在这个点上吵了几条"）+ 打开入口。
+// 不在这张卡里铺论据正文——一铺就把网格撑成全页长条，卡片的意义没了。
+// `withBody` 把整轮 HTML 塞进 <template>：档案页没有 JS 侧的轮次数据，
+// 让正文跟着卡片走，点开时直接从 DOM 里取，不用再挂一份全局表。
+function roundCardHtml(st, withBody) {
+  const list = (st.picks || []).slice(0, 3).map(p =>
+    "<li>" + esc((p.no ? p.no + " " : "") + (p.title || "")) +
+    (p.n ? "<span>" + p.n + " 条</span>" : "") + "</li>").join("");
+  const more = (st.picks || []).length > 3
+    ? "查看全部 " + st.picks.length + " 个点 ›" : "查看细节 ›";
+  return "<div class=\"round-card" + (st.off ? " off" : "") + "\" data-round=\"" + esc(st.slug) + "\"" +
+    " role=\"button\" tabindex=\"0\" aria-label=\"" + esc(st.title) + "：查看细节\">" +
+    "<div class=\"round-card-head\"><span class=\"round-card-t\">" + esc(st.title) + "</span>" + (st.badge || "") + "</div>" +
+    (st.meta ? "<div class=\"round-card-meta\">" + st.meta + "</div>" : "") +
+    (st.off
+      ? "<div class=\"round-card-why\">" + esc(st.why || "这一轮没有产出论据") + "</div>"
+      : (list ? "<ul class=\"round-card-list\">" + list + "</ul>" : "")) +
+    "<div class=\"round-card-more\">" + more + "</div>" +
+    (withBody ? "<template class=\"round-body\">" + (st.body || "") + "</template>" : "") +
+    "</div>";
+}
+
+// 轮次详情弹层：卡上只有摘要，整轮论据放这儿读。两个面板共用一份。
+// 每次打开都重建 innerHTML——正文里带 data-seq，重开时高亮与滚动都得重新挂。
+function openRoundModal(st, seq) {
+  if (!st) return;
+  let modal = document.getElementById("dpRoundModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "dpRoundModal";
+    modal.className = "dp-modal";
+    modal.hidden = true;
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = "<div class=\"dp-modal-panel\" role=\"dialog\" aria-modal=\"true\" aria-label=\"" + esc(st.title) + "\">" +
+    "<div class=\"dp-modal-head\"><span class=\"dp-modal-t\">" + esc(st.title) + "</span>" + (st.badge || "") +
+    "<button type=\"button\" class=\"dp-modal-close\" data-close=\"1\" aria-label=\"关闭\">✕</button></div>" +
+    "<div class=\"dp-modal-body\">" + (st.body || "") + "</div></div>";
+  modal.hidden = false;
+  document.body.style.overflow = "hidden";
+  const onKey = (ev) => { if (ev.key === "Escape") close(); };
+  function close() {
+    modal.hidden = true;
+    modal.innerHTML = "";
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", onKey);
+  }
+  modal.onclick = (ev) => {
+    if (ev.target === modal || (ev.target.closest && ev.target.closest("[data-close]"))) close();
+  };
+  document.addEventListener("keydown", onKey);
+  modal.querySelector(".dp-modal-close").focus();
+  // "因 D2-E2"指到的原话要能看见：滚到那一条并高亮，跟折叠时代一致。
+  if (seq) {
+    const hit = modal.querySelector(".dp-ex[data-seq=\"" + seq + "\"]");
+    if (hit) {
+      hit.scrollIntoView({ block: "center" });
+      hit.classList.add("hit");
+      setTimeout(() => hit.classList.remove("hit"), 1800);
+    }
+  }
+}
+
+// 卡片张开：整轮 HTML 就挂在卡内的 <template> 上，取出来塞进弹层。
+// 两个面板都走这一条路，免得一处查表、一处取模板，改一边忘一边。
+function openRoundCard(card, seq) {
+  if (!card) return;
+  const tpl = card.querySelector("template.round-body");
+  const titleEl = card.querySelector(".round-card-t");
+  openRoundModal({
+    title: titleEl ? titleEl.textContent : "轮次细节",
+    badge: (card.querySelector(".round-card-head .conv-badge") || {}).outerHTML || "",
+    body: tpl ? tpl.innerHTML : "",
+  }, seq);
+}
+
 function renderDiscussion(d, selected) {
   const box = $("#ideaDiscussion");
   if (!d || !d.discussion || !d.discussion.length) { box.hidden = true; box.innerHTML = ""; return; }
-  const roles = d.discussion.map(role =>
-    "<div class=\"disc-role\"><span class=\"disc-role-tag\">" + esc(role.role) + "</span>" +
-    role.points.map(p => "<div class=\"disc-point\">" + esc(p.content) +
-      (p.basis ? "<span class=\"basis\">　依据：" + esc(p.basis) + "</span>" : "") +
-      renderRisk(p.risk) + "</div>"
-    ).join("") + "</div>"
-  ).join("");
+  const roles = d.discussion.map(role => {
+    const pts = role.points || [];
+    // 每角色一张卡、观点编号、依据单独一行：原来角色名和正文挤在一列，
+    // "谁说的第几条、依据是什么"要读到句尾才分得清。
+    return "<div class=\"dp-role\"><div class=\"dp-role-head\"><span class=\"dp-role-tag\">" + esc(role.role) + "</span>" +
+      "<span class=\"dp-role-meta\">" + pts.length + " 条观点</span></div>" +
+      pts.map((p, i) => "<div class=\"disc-point\"><b>" + (i + 1) + ".</b> " + esc(p.content) +
+        (p.basis ? "<div class=\"basis\">依据：" + esc(p.basis) + "</div>" : "") +
+        renderRisk(p.risk) + "</div>").join("") + "</div>";
+  }).join("");
   const proposals = (d.proposals || []).map(p => {
     const on = selected && p.name === selected ? " on" : "";
     const dec = decisionOf(d, p.name);
@@ -1860,18 +2882,23 @@ function renderDiscussion(d, selected) {
       (dec && dec.action !== "确认" ? "<input class=\"prop-reason\" data-reason=\"" + esc(p.name) + "\" placeholder=\"理由（可选，记入决策记录）\" value=\"" + esc(dec.reason || "") + "\">" : "");
     return html + "</div>";
   }).join("");
-  const evals = (d.evaluations || []).map(ev =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + (ev.verdict === "支持" ? "support" : "doubt") + "\">" + esc(ev.verdict) + "</span>" +
-    "<span><b>" + esc(ev.role) + "</b> → " + esc(ev.proposal) + "　" + esc(ev.comment) + renderRisk(ev.risk) + "</span></div>"
-  ).join("");
+  // 互评 / 评价 / 回应 三段原来都是同一种 `role → 目标 + 一长句` 的行，
+  // 三块挨在一起分不出是哪一轮。统一成卡片：左侧色条标立场，头一行只放
+  // 立场 + 谁 + 对谁，正文单独一行——扫一眼能看出"谁对谁、什么态度"。
   const stanceCls = s => s === "支持" ? "support" : s === "反驳" ? "doubt" : "supp2";
+  const evCard = (badge, cls, who, to, text, risk) =>
+    "<div class=\"dp-ev " + cls + "\"><span class=\"eval-verdict " + cls + "\">" + esc(badge) + "</span>" +
+    "<div class=\"dp-ev-main\"><div><b>" + esc(who) + "</b>" +
+    (to ? "<span class=\"dp-ev-to\">" + esc(to) + "</span>" : "") + "</div>" +
+    "<div class=\"dp-ev-text\">" + esc(text) + renderRisk(risk) + "</div></div></div>";
   const critiques = (d.critiques || []).map(rb =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + stanceCls(rb.stance) + "\">" + esc(rb.stance) + "</span>" +
-    "<span><b>" + esc(rb.role) + "</b> → 评 " + esc(rb.target_role) + "　" + esc(rb.content) + renderRisk(rb.risk) + "</span></div>"
+    evCard(rb.stance, stanceCls(rb.stance), rb.role, "→ 评 " + rb.target_role, rb.content, rb.risk)
   ).join("");
   const rebuttals = (d.rebuttals || []).map(rb =>
-    "<div class=\"eval-row\"><span class=\"eval-verdict " + stanceCls(rb.stance) + "\">" + esc(rb.stance) + "</span>" +
-    "<span><b>" + esc(rb.role) + "</b> → 回应 " + esc(rb.target_role) + "　" + esc(rb.content) + renderRisk(rb.risk) + "</span></div>"
+    evCard(rb.stance, stanceCls(rb.stance), rb.role, "→ 回应 " + rb.target_role, rb.content, rb.risk)
+  ).join("");
+  const evals = (d.evaluations || []).map(ev =>
+    evCard(ev.verdict, ev.verdict === "支持" ? "support" : "doubt", ev.role, "→ " + ev.proposal, ev.comment, ev.risk)
   ).join("");
   const cons = d.consensus || {};
   const agreed = (cons.agreed || []).length ? "<ul class=\"openq\">" + cons.agreed.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
@@ -1885,27 +2912,249 @@ function renderDiscussion(d, selected) {
     ? "<div class=\"cons-sug\">共识建议：<b>" + esc(sug.proposal) + "</b>　" + esc(sug.reason || "") +
       (sug.proposal === selected ? "（已选定）" : " <button class=\"prop-act\" type=\"button\" id=\"adoptConsensusBtn\">采纳建议</button>") + "</div>"
     : "";
-  const convergeMode = d.converge_mode ? "<span class=\"disc-sec-note\">收敛方式：" + esc(d.converge_mode) + "</span>" : "";
-  const consensusSec = (agreed || diverged || sugHtml)
-    ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">共识决策（收敛结果）</span>" + convergeMode + "</div>" + agreed + diverged + sugHtml + "</div>"
-    : "";
+  // 收敛状态：原先只有"收敛方式"一个标签，有没有真收敛看不出来
+  const convBadge = (() => {
+    if (!cons || typeof cons.converged !== "boolean") return "";
+    const nh = Number(cons.need_human || 0), ur = Number(cons.unresolved || 0);
+    if (!sug.proposal) return "<span class=\"conv-badge bad\">未收敛：没有推荐方案</span>";
+    if (!cons.converged) return "<span class=\"conv-badge bad\">未完全收敛 · " + ur + " 项未给处理方式</span>";
+    if (nh) return "<span class=\"conv-badge warn\">已收敛 · " + nh + " 项待你拍板</span>";
+    return "<span class=\"conv-badge ok\">已收敛</span>";
+  })();
+  // 收敛结论的头部徽章由组装阶段挂在卡片头上，这里只算状态
   const decisions = (Array.isArray(d.decisions) ? d.decisions : []).map(x =>
     "<div class=\"dec-row\"><span class=\"dec-act dec-" + esc(x.action) + "\">" + esc(x.action) + "</span><span>" + esc(x.proposal) +
     (x.reason ? "　理由：" + esc(x.reason) : "") + "</span></div>"
   ).join("");
   const openq = (d.open_questions || []).length ? "<ul class=\"openq\">" + d.open_questions.map(q => "<li>" + esc(q) + "</li>").join("") + "</ul>" : "";
   const flowNote = (d.debate_meta && d.debate_meta.flow) ? " · " + esc(d.debate_meta.flow) : "";
+  // 交锋按轮归堆，两处都要用：决策点卡只留"跳过去"的入口，轮次卡才是正文的家。
+  // 原来每一轮都嵌在各自决策点的折叠里，想知道"第 2 轮吵了什么"，得把每个点
+  // 逐个展开、再自己把同轮的拼起来——轮次是讨论的主轴，就该各占一张卡。
+  const exRounds = exchangeRounds((d.decision_points && d.decision_points.points) || []);
+  // 决策点账本：讨论对象是 D1…Dn 而不是整篇规格，闭合由确定性判据算，不看模型自称"已达成共识"
+  const LV_CLS = { "支持": "lv1", "有保留支持": "lv2", "弃权": "lv3", "需更多信息": "lv4", "反对": "lv5" };
+  const ledgerSec = (() => {
+    if (d.ledger_error) {
+      return { badge: "<span class=\"conv-badge bad\">未生成账本</span>", meta: "",
+               body: "<div class=\"dp-why\">" + esc(d.ledger_error) + "</div>", esc: "" };
+    }
+    const led = d.decision_points;
+    if (!led || !(led.points || []).length) return null;
+    const st = led.stats || {};
+    const openN = Number(st.open || 0), defN = Number(st.deferred || 0);
+    const disN = Number(st.dissent || 0), rulN = Number(st.ruled || 0);
+    // 未了结 / 带分歧 / 已裁决是三件不同的事，不能都并进"已收敛"
+    const headBadge = openN
+      ? "<span class=\"conv-badge bad\">" + openN + " 点未了结</span>"
+      : (disN ? "<span class=\"conv-badge warn\">" + disN + " 点带分歧放行</span>"
+        : (rulN ? "<span class=\"conv-badge warn\">" + rulN + " 点由主持人裁决</span>"
+          : (defN ? "<span class=\"conv-badge warn\">表态已闭合 · " + defN + " 点待定</span>"
+            : "<span class=\"conv-badge ok\">全部了结</span>")));
+    // 多轮交锋的账：吵了几轮、摆了几条论据、谁因为哪条改了立场
+    const rounds = Array.isArray(d.debate_rounds) ? d.debate_rounds : [];
+    const debated = rounds.filter(r => r.exchanges);
+    const skipped = rounds.filter(r => r.skipped || r.error);
+    const roundsNote = rounds.length
+      ? " ｜ 交锋 " + debated.length + " 轮 · 论据 " + (st.exchanges || 0) + " 条 · 立场变化 " + (st.changed_stances || 0) + " 次"
+        + (skipped.length ? " · 第 " + skipped[0].round + " 轮未开：" + esc(skipped[0].skipped || skipped[0].error) : "")
+      : "";
+    const note = "共 " + (st.points || 0) + " 点 · 已了结 " + (st.agreed || 0) + " · 待定 " + defN +
+      (disN ? " · 带分歧 " + disN : "") + (rulN ? " · 已裁决 " + rulN : "") + " · 未了结 " + openN +
+      " ｜ 规则 " + esc(led.rule || "") + "（" + esc(led.rule_text || "") + "）· 参会 " + (led.voters || []).length + " 人" +
+      roundsNote + (d.ledger_warning ? " ｜ " + esc(d.ledger_warning) : "");
+    const LV_LABEL = { 1: "支持", 2: "有保留支持", 3: "弃权", 4: "需更多信息", 5: "反对" };
+    const rows = led.points.map(p => {
+      const chips = Object.keys(p.tally || {}).map(label =>
+        "<span class=\"dp-chip " + (LV_CLS[label] || "") + "\">" + esc(label) + " " + p.tally[label] + "</span>"
+      ).join("") || "<span class=\"dp-chip\">无有效表态</span>";
+      const miss = (p.missing || []).length
+        ? "<div class=\"dp-miss\">尚未表态（缺票不算通过）：" + esc(p.missing.join("、")) + "</div>" : "";
+      // 一人一行：原来用全角空格拼成一整段，三个人的理由连读，看不出谁说了什么
+      const why = (p.stances || []).filter(s => s.reason && s.level !== 1)
+        .map(s => "<div><b>" + esc(s.voter) + "</b>（" + esc(s.label) + "）：" + esc(s.reason) + "</div>").join("");
+      // 交锋记录：编号是归因凭据，改立场时"因为哪句话"要指得出来。
+      // 正文已搬到「第 N 轮交锋」卡里，这里只算条数，留一个跳过去的入口——
+      // 同一段论据在一个页面上出现两次，等于把"乱"换了个位置。
+      const exs = p.exchanges || [];
+      const roundKeys = [...new Set(exs.map(e => Number(e.round || 0)))].sort((a, b) => a - b);
+      const changed = (p.changes || []).length
+        ? "<div class=\"dp-change\">立场变化：" + p.changes.map(c =>
+            esc(c.voter || "") + " " + esc(LV_LABEL[c.from] || c.from) + " → " + esc(LV_LABEL[c.to] || c.to) +
+            (c.because
+              ? "（因 <button type=\"button\" class=\"dp-ref\" data-goto-ex=\"" + esc(c.because) +
+                "\" data-round=\"" + (exRounds.seqRound.has(String(c.because)) ? exRounds.seqRound.get(String(c.because)) : "") +
+                "\">" + esc(c.because) + "</button>）"
+              : "（未指明依据）") +
+            (c.reason ? "：" + esc(c.reason) : "")).join("　") + "</div>"
+        : "";
+      const dissentNote = p.escalation
+        ? "<div class=\"dp-dissent\">" + esc(p.escalation.label || "人工处理") +
+          (p.escalation.by ? " · " + esc(p.escalation.by) : "") + "：" + esc(p.escalation.note || "") + "</div>"
+        : "";
+      // 过程默认收起：卡片上先给"结论 + 为什么没定"，要看吵了什么再展开。
+      // 已了结的点连"为什么没定"也收起来——它已经定了，保留意见属于过程，不该占主视线。
+      const settled = p.status === "agreed";
+      const whyHtml = why ? "<div class=\"dp-why\">" + why + "</div>" : "";
+      const parts = [];
+      const labels = [];
+      if (settled && whyHtml) { parts.push(whyHtml); labels.push("保留意见"); }
+      if (changed) { parts.push(changed); labels.push("立场变化"); }
+      const more = parts.length
+        ? "<details class=\"dp-more\"><summary><span class=\"m-open\">展开" + labels.join(" + ") +
+          "</span><span class=\"m-close\">收起</span></summary>" + parts.join("") + "</details>" : "";
+      const roundCount = roundKeys.filter(k => k > 0).length;
+      // 待定点的含义是"全员都说要更多信息，问过一轮还是缺"——缺的那件事只有用户知道。
+      // 所以给一个直接答的入口；补完就闭合，不用再吵一轮。
+      // 已答过的点必须把答复原文显示出来，否则补完之后这张卡看不出发生过什么，
+      // 用户会以为自己没提交成功，然后再答一遍。
+      const answerBlock = p.user_answer
+        ? "<div class=\"dp-answer\"><b>你补充</b>　" + esc(p.user_answer) + "</div>" : "";
+      const askBtn = p.status === "deferred" && !p.user_answer
+        ? "<button type=\"button\" class=\"dp-ask\" data-ask-point=\"" + esc(p.index) +
+          "\" title=\"专家缺的就是这一条，你答一句这个点就闭合\">补一句</button>" : "";
+      return "<div class=\"dp-pt " + esc(p.status) + "\">" +
+        "<div class=\"dp-pt-head\"><span class=\"dp-idx\">" + esc(p.index) + "</span>" +
+        "<span class=\"dp-title\">" + esc(p.title) + "</span>" +
+        "<span class=\"dp-state " + esc(p.status) + "\">" + esc(p.status_label) + "</span>" +
+        askBtn +
+        (exs.length
+          ? "<button type=\"button\" class=\"dp-jump\" data-goto-round=\"" + roundKeys[0] + "\" title=\"跳到这一轮的交锋记录\">" +
+            (roundCount ? roundCount + " 轮 · " : "") + exs.length + " 条交锋 ›</button>"
+          : "") +
+        "</div><div class=\"dp-tally\">" + chips + "</div>" + miss +
+        (settled ? "" : whyHtml) + dissentNote + more + answerBlock + "</div>";
+    }).join("");
+    // 吵不出结果时的人工三选一：允许带分歧往下走，但不允许分歧消失——
+    // 所以「整合」和「裁决」都要求写分歧记录，没填就提交不了。
+    const esc3 = d.escalation && d.escalation.needed ? (() => {
+      const pts = (d.escalation.points || []).map(p => esc(p.index) + " " + esc(p.title)).join("；");
+      const opts = (d.escalation.options || []).map(o => {
+        const need = o.requires ? " data-need=\"1\"" : "";
+        return "<button type=\"button\" class=\"dp-pick" + (o.key === d.escalation.default ? " primary" : "") +
+          "\" onclick=\"pickEscalation('" + esc(o.key) + "')\"" + need + " title=\"" + esc(o.effect) + "\">" +
+          esc(o.label) + (o.key === d.escalation.default ? " · 默认" : "") + "</button>";
+      }).join("");
+      // 标题由卡片头承担（含问题原话），这里不再重复一遍，只留"怎么选"的提示
+      return "<div class=\"dp-esc\"><div class=\"dp-esc-pts\">" +
+        "选一种处理方式；「整合」和「裁决」都会把分歧写进账本，不会让分歧消失</div>" +
+        "<div class=\"dp-esc-pts\">" + pts + "</div>" +
+        "<textarea class=\"dp-esc-note\" id=\"dpEscNote\" rows=\"2\" placeholder=\"分歧记录（选「整合」或「裁决」必填）：这些点为什么统一不了、反对方的原话\"></textarea>" +
+        "<div class=\"dp-esc-actions\">" + opts + "<span class=\"dp-esc-err\" id=\"dpEscErr\"></span></div></div>";
+    })() : "";
+    return { badge: headBadge, meta: (st.points || 0) + " 点",
+             body: "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">" + note + "</div>" +
+                   "<div class=\"dp-pt-list\">" + rows + "</div>",
+             esc: esc3 };
+  })();
+  // ---- 组装：一个阶段一张卡，编号连续、可折叠 ----
+  // 折叠状态要跨重渲染保留：改一次取舍就会整体重绘，不记的话每次都被弹回收起/展开默认值。
+  const openState = {};
+  box.querySelectorAll("details[data-stage]").forEach(el => { openState[el.dataset.stage] = el.open; });
+  const stages = [];
+  const addStage = (slug, title, badge, meta, body, open) => {
+    if (body) stages.push({ slug, title, badge: badge || "", meta: meta || "", body, open: !!open });
+  };
+  // 每一轮交锋各占一张卡：轮次是讨论的主轴，摊在时间线上才看得出"吵了几轮、每轮谁说了什么"。
+  const roundStages = roundCardStages(exRounds, d.debate_rounds);
+  const stAll = (d.decision_points && d.decision_points.stats) || {};
+  const debatedN = (Array.isArray(d.debate_rounds) ? d.debate_rounds : []).filter(r => r.exchanges).length;
+  const pointN = (d.discussion || []).reduce((n, r) => n + (r.points || []).length, 0);
+  const sumItem = (n, label, cls) => n
+    ? "<span class=\"dp-sum-item" + (cls ? " " + cls : "") + "\"><b>" + n + "</b><span>" + label + "</span></span>" : "";
+  const overview = "<div class=\"dp-sum\">" +
+    sumItem((d.discussion || []).length, "专家") + sumItem(pointN, "独立观点") +
+    sumItem(stAll.points || 0, "决策点") + sumItem(stAll.agreed || 0, "已了结", "ok") +
+    sumItem(stAll.deferred || 0, "待定", "warn") + sumItem(stAll.dissent || 0, "带分歧", "warn") +
+    sumItem(stAll.ruled || 0, "已裁决", "warn") + sumItem(stAll.open || 0, "未了结", "bad") +
+    sumItem(debatedN, "交锋轮") + sumItem(stAll.exchanges || 0, "论据") +
+    (d.escalation && d.escalation.needed ? sumItem((d.escalation.points || []).length, "待你决定", "warn") : "") +
+    "</div>";
+  // 待你决定置顶：它是唯一卡住流程的东西，不该埋在第三屏之后
+  const escCard = (d.escalation && d.escalation.needed && ledgerSec && ledgerSec.esc)
+    ? "<details class=\"dp-card\" data-stage=\"escalation\" open><summary>" +
+      "<span class=\"dp-card-no\" style=\"background:#fdf3e3;color:#8a5a10\">!</span>" +
+      "<span class=\"dp-card-t\">待你决定 · " + esc(d.escalation.question) + "</span>" +
+      "<span class=\"dp-card-chev\">▶</span></summary><div class=\"dp-card-body\">" + ledgerSec.esc + "</div></details>"
+    : "";
+  // 过程类（发言 / 互评 / 评价 / 回应）默认收起：它们篇幅最长、但结论已经体现在决策点和方案里。
+  // 默认展开的只有"要你判断的"：待你决定、决策点、方案、收敛、你的取舍、未决问题。
+  addStage("views", "独立发言 · 各专家各说各的", "",
+    (d.discussion || []).length + " 专家 · " + pointN + " 条观点",
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">参会专家由本任务决定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</div>" + roles, false);
+  if (ledgerSec) addStage("ledger", "决策点与逐点表决", ledgerSec.badge, ledgerSec.meta, ledgerSec.body, true);
+  // 交锋轮次与互评：摊成卡片网格，点开弹层看整轮。原来每轮一条折叠行，
+  // 轮次一多就变成一列"第 N 轮交锋"，看不出哪轮是空的、哪轮最凶。
+  const processCards = roundStages.slice();
+  const critList = d.critiques || [];
+  if (critList.length) {
+    processCards.push({
+      slug: "critiques", title: "第一轮互评 · 看了别人的发言后表态", off: false, meta: "",
+      badge: "<span class=\"conv-badge ok\">" + critList.length + " 条</span>",
+      picks: critList.slice(0, 3).map(rb => ({
+        title: rb.role + " → 评 " + (rb.target_role || "") + "：" + (rb.stance || ""), n: 0,
+      })),
+      body: critiques,
+    });
+  }
+  const roundsBlock = processCards.length
+    ? "<div class=\"dp-rounds\"><div class=\"dp-rounds-head\">" +
+      "<span class=\"dp-rounds-t\">交锋与互评 · 点卡片看细节</span>" +
+      "<span class=\"disc-sec-note\">" + roundStages.length + " 轮交锋 · " + critList.length + " 条互评</span></div>" +
+      "<div class=\"round-cards\">" + processCards.map(c => roundCardHtml(c, true)).join("") + "</div></div>"
+    : "";
+  if (roundsBlock) stages.push({ raw: roundsBlock });
+  addStage("proposals", "建设方案 · 点击卡片选定", "", (d.proposals || []).length + " 个",
+    "<div class=\"disc-sec-note\" style=\"margin-bottom:7px\">只有选定的方案会进入规格；不合适可暂缓或不采纳</div>" +
+    "<div class=\"prop-cards\">" + proposals + "</div>", true);
+  addStage("evals", "多方评价 · 对方案的分歧与风险", "", (d.evaluations || []).length + " 条", evals, false);
+  addStage("rebuttals", "第二轮回应 · 互相回应走向收敛", "", (d.rebuttals || []).length + " 条", rebuttals, false);
+  addStage("consensus", "收敛结论", convBadge, d.converge_mode ? esc("收敛方式：" + d.converge_mode) : "",
+    (agreed || diverged || sugHtml) ? agreed + diverged + sugHtml : "", true);
+  addStage("decisions", "你的取舍 · 决策记录", "", (d.decisions || []).length + " 条", decisions, true);
+  addStage("openq", "未决问题 · 需你拍板", "", (d.open_questions || []).length + " 条", openq, true);
+  const cardHtml = (s, i) => {
+    if (s.raw) return s.raw;            // 卡片网格自带外框，不再套一层折叠行
+    const open = Object.prototype.hasOwnProperty.call(openState, s.slug) ? openState[s.slug] : s.open;
+    return "<details class=\"dp-card\" data-stage=\"" + s.slug + "\"" + (open ? " open" : "") + ">" +
+      "<summary><span class=\"dp-card-no\">" + i + "</span>" +
+      "<span class=\"dp-card-t\">" + esc(s.title) + "</span>" + s.badge +
+      (s.meta ? "<span class=\"dp-card-meta\">" + s.meta + "</span>" : "") +
+      "<span class=\"dp-card-chev\">▶</span></summary>" +
+      "<div class=\"dp-card-body\">" + s.body + "</div></details>";
+  };
+  let no = 0;
   box.innerHTML =
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">多体讨论（观点清单）</span><span class=\"disc-sec-note\">四角色固定，观点带依据、风险等级、触发条件与是否需裁决" + flowNote + "</span></div>" + roles + "</div>" +
-    (critiques ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">第一轮互评（看了别人的独立发言后表态）</span><span class=\"disc-sec-note\">每条点名对象与立场；反驳需给替代建议</span></div>" + critiques + "</div>" : "") +
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">建设方案（点击卡片选定；不合适可暂缓或不采纳）</span><span class=\"disc-sec-note\">只有选定的方案会进入规格</span></div><div class=\"prop-cards\">" + proposals + "</div></div>" +
-    "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">多方评价（分歧与风险）</span></div>" + evals + "</div>" +
-    (rebuttals ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">第二轮回应（互相回应，走向收敛）</span><span class=\"disc-sec-note\">每条回应点名对象与立场；反驳需给替代建议</span></div>" + rebuttals + "</div>" : "") +
-    consensusSec +
-    (decisions ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">决策记录（你的取舍）</span></div>" + decisions + "</div>" : "") +
-    (openq ? "<div class=\"disc-sec\"><div class=\"disc-sec-head\"><span class=\"disc-sec-title\">未决问题（需你拍板）</span></div>" + openq + "</div>" : "") +
+    "<div class=\"dp-tl\">" + overview + escCard +
+    stages.map(s => cardHtml(s, s.raw ? 0 : ++no)).join("") + "</div>" +
     "<div class=\"disc-export\"><button type=\"button\" id=\"exportDiscussionBtn\">导出讨论与评价记录（Markdown）</button></div>";
   box.hidden = false;
+  // 轮次详情：卡上只有摘要，整轮论据在 <template> 里，点开塞进弹层（两个面板同一条路）。
+  const openRound = (slug, seq) => openRoundCard(
+    box.querySelector('.round-card[data-round="' + slug + '"]'), seq);
+  box.querySelectorAll(".round-card[data-round]").forEach(card => {
+    const go = () => openRound(card.dataset.round, "");
+    card.onclick = go;
+    card.onkeydown = (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); }
+    };
+  });
+  // 从决策点跳到它那一轮：打开那一轮的弹层。
+  box.querySelectorAll("[data-goto-round]").forEach(btn => btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openRound("round-" + btn.dataset.gotoRound, "");
+  });
+  // 立场变化里的"因 D2-E2"要能点：编号是归因凭据，指不到原话就只剩一个空编号。
+  box.querySelectorAll("[data-goto-ex]").forEach(btn => btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openRound("round-" + btn.dataset.round, btn.dataset.gotoEx);
+  });
+  // 待定点「补一句」：表单就地展开，不整块重渲染——用户刚滚到这个点，
+  // 重渲染会把位置弹回顶部，等于让他再找一次。
+  box.querySelectorAll("[data-ask-point]").forEach(btn => btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openAnswerForm(btn);
+  });
   box.querySelectorAll(".prop-card").forEach(card => card.onclick = (ev) => {
     if (ev.target && ev.target.closest("button,input")) return;
     selectProposal(card.dataset.proposal);
@@ -1923,6 +3172,141 @@ function renderDiscussion(d, selected) {
   if (exportBtn) exportBtn.onclick = exportDiscussion;
   const adoptBtn = box.querySelector("#adoptConsensusBtn");
   if (adoptBtn && sug.proposal) adoptBtn.onclick = (ev) => { ev.stopPropagation(); selectProposal(sug.proposal); };
+}
+
+// 待定点的答复入口。待定的意思是"全员都说需要更多信息，问过一轮还是缺"，
+// 缺的那件事只有用户知道——所以补一句就闭合，不需要再吵一轮；
+// 但答案必须同时进规格，不然任务分解时照样没人知道，用户等于白答。
+function openAnswerForm(btn) {
+  const point = btn.dataset.askPoint || "";
+  const card = btn.closest(".dp-pt");
+  if (!card || card.querySelector(".dp-ask-form")) return;
+  if (!state.project || !state.project.id) {
+    $("#ideaDraftStatus").textContent = "先选一个任务，答复才能存进它的规格。";
+    return;
+  }
+  btn.disabled = true;
+  const form = document.createElement("div");
+  form.className = "dp-ask-form";
+  form.innerHTML = '<textarea maxlength="800" placeholder="写下这一条。专家缺的就是这个事实，答完这个点就不再挂着。"></textarea>' +
+    '<div class="row"><span class="hint">答复会写进规格的「约束」，任务分解按它执行。</span>' +
+    '<button type="button" class="ghost" data-cancel="1">取消</button>' +
+    '<button type="button" class="primary" data-send="1">提交答复</button></div>';
+  card.appendChild(form);
+  const ta = form.querySelector("textarea");
+  const hint = form.querySelector(".hint");
+  ta.focus();
+  form.querySelector("[data-cancel]").onclick = () => { form.remove(); btn.disabled = false; };
+  form.querySelector("[data-send]").onclick = async () => {
+    const answer = ta.value.trim();
+    if (!answer) { ta.focus(); return; }
+    const send = form.querySelector("[data-send]");
+    send.disabled = true;
+    send.textContent = "提交中…";
+    try {
+      const data = await api("/api/decision-answer", {
+        project_id: state.project.id, point_index: point, answer,
+      });
+      if (ideaDiscussionData && data.decision_points) {
+        ideaDiscussionData.decision_points = data.decision_points;
+      }
+      if (data.draft_current) {
+        ideaDraftCurrent = data.draft_current;
+        if (!ideaDraftBase) ideaDraftBase = data.draft_current;
+      }
+      if (data.preview) {
+        ideaDraftPreviewData = data.preview;
+        $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
+        $("#ideaDraftPanel").hidden = false;
+      }
+      renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
+      scheduleEntrySave();
+    } catch (e) {
+      send.disabled = false;
+      send.textContent = "提交答复";
+      hint.textContent = e.message;
+    }
+  };
+}
+
+// 工作流页的「补一句」。和规格页那条路长得一样，但提交的编号不同：
+// 那边提交 project_id（账本在项目 entry 里），这里提交会话 id（账本在会话 state 里）。
+// 接口返回的是整份会话视图，所以直接重渲染——这个阶段会话已经停下等答复，
+// 重渲染不会像讨论页那样把用户滚到一半的位置弹走（卡片会折叠回原位，靠 open 属性）。
+function openWorkflowAnswer(btn, container, session) {
+  const point = btn.dataset.askPoint || "";
+  const card = btn.closest(".dp-pt");
+  if (!card || card.querySelector(".dp-ask-form")) return;
+  if (!point) return;
+  btn.disabled = true;
+  const form = document.createElement("div");
+  form.className = "dp-ask-form";
+  form.innerHTML = '<textarea maxlength="800" placeholder="写下这一条。专家缺的就是这个事实，答完这个点就不再挂着。"></textarea>' +
+    '<div class="row"><span class="hint">答复会写进规格的「约束」，任务分解按它执行。</span>' +
+    '<button type="button" class="ghost" data-cancel="1">取消</button>' +
+    '<button type="button" class="primary" data-send="1">提交答复</button></div>';
+  card.appendChild(form);
+  const ta = form.querySelector("textarea");
+  const hint = form.querySelector(".hint");
+  ta.focus();
+  form.querySelector("[data-cancel]").onclick = () => { form.remove(); btn.disabled = false; };
+  form.querySelector("[data-send]").onclick = async () => {
+    const answer = ta.value.trim();
+    if (!answer) { ta.focus(); return; }
+    const send = form.querySelector("[data-send]");
+    send.disabled = true;
+    send.textContent = "提交中…";
+    try {
+      const data = await api("/api/workflow-point-answer", {
+        id: session.id, point_index: point, answer,
+      });
+      showWorkflowSession(container, data);
+    } catch (e) {
+      send.disabled = false;
+      send.textContent = "提交答复";
+      hint.textContent = e.message;
+    }
+  };
+}
+
+// 人工三选一：把选择发回后端落成账本状态，再重渲染。
+// 前端只负责传"选了什么 + 分歧记录"，状态合法性由 discussion.apply_escalation 判定——
+// 校验放在前端就等于没有校验，脚本绕过一次分歧就没了。
+let dpEscBusy = false;
+async function pickEscalation(key) {
+  if (dpEscBusy) return;
+  const errEl = document.getElementById("dpEscErr");
+  const noteEl = document.getElementById("dpEscNote");
+  const note = noteEl ? noteEl.value.trim() : "";
+  const led = ideaDiscussionData && ideaDiscussionData.decision_points;
+  if (!led || !(led.points || []).length) return;
+  if (key === "continue_debate") {
+    // 想法草稿这条路径一次跑完，没有轮次游标可放宽，后端也不再提供这个选项；
+    // 留这条兜住旧页面缓存里的按钮，别让用户点了没反应。
+    if (errEl) errEl.textContent = "这里没有可放宽的轮次，请选择整合或裁决";
+    return;
+  }
+  if (!note) {
+    if (errEl) errEl.textContent = "「" + (key === "merge_with_dissent" ? "带着分歧整合" : "授权主持人裁决") + "」必须写明分歧记录";
+    return;
+  }
+  dpEscBusy = true;
+  document.querySelectorAll(".dp-pick").forEach(b => b.disabled = true);
+  try {
+    const data = await api("/api/escalate", {report: led, choice: key, note: note, decider: "用户"});
+    if (data.report) {
+      ideaDiscussionData.decision_points = data.report;
+      ideaDiscussionData.decision_points_md = data.markdown || ideaDiscussionData.decision_points_md;
+      ideaDiscussionData.escalation = {needed: false, points: [], options: [], question: "", default: "", reason: "已按你的选择处理"};
+      renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
+      scheduleEntrySave();
+    }
+  } catch (e) {
+    if (errEl) errEl.textContent = e.message || "处理失败";
+    document.querySelectorAll(".dp-pick").forEach(b => b.disabled = false);
+  } finally {
+    dpEscBusy = false;
+  }
 }
 
 async function selectProposal(name) {
@@ -1956,6 +3340,7 @@ function buildDiscussionMarkdown() {
         (rb.risk && typeof rb.risk === "object" && rb.risk.content ? "（风险：" + rb.risk.content + "）" : ""));
     });
   }
+  if (d.decision_points_md) { lines.push("", String(d.decision_points_md).trim()); }
   lines.push("", "## 建设方案");
   (d.proposals || []).forEach(p => {
     lines.push("", "### " + p.name, "- 目标：" + (p.goal || ""));
@@ -2011,32 +3396,6 @@ function exportDiscussion() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function renderIdeaChoices(groups) {
-  $("#ideaChoices").innerHTML = groups.map(group => {
-    const kind = group.type === "multiple" ? "checkbox" : "radio";
-    const options = (group.options || []).map(value => "<label class=\"choice-option\"><input type=\"" + kind + "\" name=\"idea-" + esc(group.key) + "\" value=\"" + esc(value) + "\"><span>" + esc(value) + "</span></label>").join("");
-    const selectAll = group.type === "multiple" ? "<button class=\"choice-select-all\" type=\"button\" data-select-all=\"" + esc(group.key) + "\">一键全选</button>" : "";
-    return "<section class=\"choice-group\"><div class=\"choice-head\"><span class=\"choice-title\">" + esc(group.title) + "</span>" + selectAll + "</div><div class=\"choice-options\">" + options + "</div></section>";
-  }).join("");
-}
-
-function updateSelectAllLabels() {
-  $("#ideaChoices").querySelectorAll("[data-select-all]").forEach(button => {
-    const inputs = Array.from(document.querySelectorAll("input[name=\"idea-" + button.dataset.selectAll + "\"]"))
-      .filter(input => input.value !== "暂不确定");
-    button.textContent = inputs.length && inputs.every(input => input.checked) ? "取消全选" : "一键全选";
-  });
-}
-
-function readIdeaChoices() {
-  const result = {};
-  ideaChoiceSchema.forEach(group => {
-    const selected = Array.from(document.querySelectorAll("input[name=\"idea-" + group.key + "\"]:checked")).map(input => input.value);
-    result[group.key] = group.type === "multiple" ? selected : (selected[0] || "");
-  });
-  return result;
-}
-
 function renderIdeaPreview(spec) {
   if (!spec) return "<div class=\"preview-empty\">正在生成规格摘要…</div>";
   const reqs = spec.requirements || [];
@@ -2045,33 +3404,11 @@ function renderIdeaPreview(spec) {
   const features = Object.entries(groups).map(([name, items]) => "<h5>" + esc(name) + "</h5><ul>" + items.map(r => "<li>" + esc(r.text) + "</li>").join("") + "</ul>").join("");
   const constraints = (spec.constraints || []).length ? "<h5>平台与范围</h5><ul>" + spec.constraints.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
   return "<h5>" + esc(spec.product || "未命名产品") + "</h5><p>目标：" + esc(spec.goal || "尚未填写") + "</p>" +
-    (features || "<div class=\"preview-empty\">还没有确定的第一版功能。请勾选上方功能选项，系统会自动写入规格。</div>") + constraints;
-}
-
-async function applyIdeaChoices() {
-  const status = $("#ideaDraftStatus");
-  const revision = ++ideaChoiceRevision;
-  try {
-    const data = await api("/api/confirm-spec-draft", {
-      idea: $("#ideaText").value.trim(), base_markdown: ideaDraftBase, selections: readIdeaChoices(), choice_questions: ideaChoiceSchema,
-    });
-    if (revision !== ideaChoiceRevision) return;
-    ideaDraftCurrent = data.draft_markdown || "";
-    ideaDraftPreviewData = data.preview || null;
-    $("#ideaDraftPreview").innerHTML = renderIdeaPreview(data.preview);
-    scheduleEntrySave();
-    ideaChoicesApplied = true;
-    $("#ideaConfirmCheck").checked = false;
-    $("#ideaConfirmCheck").disabled = !data.can_confirm;
-    $("#ideaRunBtn").disabled = true;
-    status.textContent = data.can_confirm
-      ? "规格已按选择更新。请确认后勾选，再进入任务分解。"
-      : "还没有明确的功能需求。勾选至少一项第一版功能后，规格会自动更新。";
-  } catch (e) { status.textContent = e.message; }
+    (features || "<div class=\"preview-empty\">还没有识别到功能需求，请补充描述后重新生成。</div>") + constraints;
 }
 
 function confirmIdeaDraft() {
-  if (!$("#ideaConfirmCheck").checked || !ideaChoicesApplied) return;
+  if (!$("#ideaConfirmCheck").checked) return;
   const draft = ideaDraftCurrent.trim();
   if (!draft) { $("#ideaDraftStatus").textContent = "草稿为空，请先补充规格内容。"; return; }
   // 人明确确认这一刻才写入决策记录，供导出与追溯
@@ -2108,15 +3445,23 @@ function pushHistory(data) {
 /* ---------------- 规格面板 ---------------- */
 function renderSpec() {
   const s = state.spec;
-  $("#specEmpty").style.display = "none";
   $("#specBody").style.display = "block";
   if (!s) return;
   const qs = s.questions || [];
   const blockQ = qs.filter(q => q.severity === "blocking");
+  // 追溯门禁把计划拦下来时，必须说清"缺哪一条"，否则用户只看到一个没生成的计划。
+  const gate = state.traceGate;
+  const gateBanner = (gate && gate.blocked)
+    ? `<div class="banner err"><b>需求追溯未通过，计划未生成</b>（${gate.reasons.length} 处断链）`
+      + `<ul style="margin:6px 0 0 16px;padding:0">${gate.reasons.slice(0, 5).map(r => `<li>${esc(r.message)}</li>`).join("")}</ul>`
+      + (gate.reasons.length > 5 ? `<div style="margin-top:4px">…另有 ${gate.reasons.length - 5} 处</div>` : "")
+      + `</div>`
+    : "";
   const coverMap = {};
   state.tasks.forEach(t => (t.source_refs || []).forEach(r => { coverMap[r.req_id] = (coverMap[r.req_id] || 0) + 1; }));
 
   $("#specBody").innerHTML = `
+    ${gateBanner}
     ${blockQ.length ? `<div class="banner err">有 ${blockQ.length} 个阻断性缺项：${blockQ.map(q => esc(q.question)).join("；")}</div>` : ""}
     <div class="card">
       <h4>产品与目标<span class="sub">${esc(s.source_format)} · ${s.raw_chars} 字符 · ${s.version}</span></h4>
@@ -2129,15 +3474,22 @@ function renderSpec() {
     </div>
 
     <div class="card">
-      <h4>结构化需求<span class="sub">每条都带出处，任务必须引用到这里才会被判定为"已确认"</span></h4>
+      <h4>结构化需求<span class="sub">${(() => {
+        const fn = (s.requirements || []).filter(r => (r.kind || "functional") === "functional");
+        const withQuote = fn.filter(r => (r.quote || "").trim()).length;
+        return `功能需求 ${fn.length} 条，其中 ${withQuote} 条能指回你的原话；指不回去的就是模型自己加的，编排前会被拦下`;
+      })()}</span></h4>
       <table>
-        <thead><tr><th style="width:60px">编号</th><th style="width:104px">模块</th><th>需求</th><th style="width:56px">优先级</th><th style="width:64px">行号</th><th style="width:76px">任务覆盖</th><th style="width:62px">追踪</th></tr></thead>
+        <thead><tr><th style="width:60px">编号</th><th style="width:104px">模块</th><th>需求</th><th style="width:150px">你的原话</th><th style="width:56px">优先级</th><th style="width:64px">行号</th><th style="width:76px">任务覆盖</th><th style="width:62px">追踪</th></tr></thead>
         <tbody>
         ${(s.requirements || []).map(r => `
           <tr>
             <td class="src">${esc(r.req_id)}</td>
             <td>${esc(r.module || "—")}${r.kind !== "functional" ? ` <span class="tag">${r.kind === "non_functional" ? "非功能" : r.kind === "constraint" ? "约束" : "验收"}</span>` : ""}</td>
             <td>${esc(r.text)}</td>
+            <td>${(r.quote || "").trim()
+              ? `<span class="src" title="${esc(r.quote)}">「${esc(r.quote)}」</span>`
+              : (r.kind || "functional") === "functional" ? `<span class="tag pending">无出处</span>` : `<span class="src">—</span>`}</td>
             <td><span class="tag p${(r.priority || "P1")[1]}">${esc(r.priority)}</span></td>
             <td class="src" title="${esc(r.section)}">${r.line ? "L" + r.line : "—"}</td>
             <td class="num">${coverMap[r.req_id] ? coverMap[r.req_id] + " 条" : "<span class='tag pending'>未覆盖</span>"}</td>
@@ -2250,10 +3602,10 @@ function renderTasks() {
       改完角色/人日/依赖后，去「编排与可视化」点重新编排。
     </div>
     ${pending.length ? `<div class="banner warn">待确认任务不会进入执行计划：${pending.map(t => esc(t.task_id + " " + (t.pending_reason || ""))).join("；")}</div>` : ""}
-    <div class="card" style="padding:0">
+    <div class="card task-table-wrap" style="padding:0">
       <table>
         <thead><tr>
-          <th style="width:64px">编号</th><th>任务</th>
+          <th style="width:64px">编号</th><th style="min-width:240px">任务</th>
           <th style="width:100px">角色</th><th style="width:70px">优先级</th><th style="width:64px">人日</th>
           <th style="width:150px">依赖</th><th style="width:72px">状态</th><th style="width:104px">出处</th><th style="width:36px"></th>
         </tr></thead>
@@ -2313,7 +3665,23 @@ async function rePlan() {
     const data = await api("/api/reorchestrate", {
       spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate(),
     });
-    if (!data.ok) { logEvent("error", "orchestrate", "重排失败", data.error || ""); return; }
+    if (!data.ok) {
+      if (data.blocked) {
+        // 删任务删断了覆盖：把断链清单摆到规格页。这里刻意不走 applyResult——
+        // 它会用 data.plan（null）覆盖掉 state.plan，而这次重排是"被拒绝"，
+        // 旧计划仍然有效，不能因为一次没通过的修订就把现役计划清空。
+        state.traceGate = data.trace_gate || null;
+        state.spec = data.spec || state.spec;
+        state.tasks = data.tasks || state.tasks;
+        renderSpec(); renderTasks(); updateCounts();
+        switchTab("spec");
+        logEvent("error", "orchestrate", "门禁拦截", data.message || "需求追溯未通过，未生成新版本");
+        saveWorkflow();
+        return;
+      }
+      logEvent("error", "orchestrate", "重排失败", data.error || "");
+      return;
+    }
     applyResult(data, true);
     switchTab("plan");
     renderPlanDiff(data.plan_diff);
@@ -2324,10 +3692,11 @@ async function rePlan() {
 }
 
 function renderPlan() {
+  const p = state.plan;
+  // 门禁拦住时 plan 为 null：这时该显示空态提示，而不是留一块空白面板。
+  if (!p) { $("#planEmpty").style.display = ""; $("#planBody").style.display = "none"; return; }
   $("#planEmpty").style.display = "none";
   $("#planBody").style.display = "block";
-  const p = state.plan;
-  if (!p) return;
   const st = p.stats || {};
   const byId = Object.fromEntries(state.tasks.map(t => [t.task_id, t]));
   const critSet = new Set(p.critical_path || []);
@@ -3077,14 +4446,14 @@ async function loadWorkflowHistory() {
   try {
     const {sessions} = await api("/api/workflow-history?id=" + encodeURIComponent(pid));
     if (pid !== state.project?.id) return;
-    box.innerHTML = '<h4>项目交付过程</h4><p>这里记录真实的需求和交付会话。演练记录可在下方运行复盘查看。</p>' +
+    box.innerHTML = '<h4>任务交付过程</h4><p>这里记录真实的需求和交付会话。演练记录可在下方运行复盘查看。</p>' +
       (sessions.length ? '<label>工作流会话 <select data-session-id>' + sessions.map(item =>
         '<option value="' + esc(item.id) + '">' + esc([
           item.kind === "requirements" ? "需求分析" : "执行与交付",
           workflowLabels[item.status] || (item.status === "publish" ? "等待写回" : item.status),
           item.spec_version?.slice(0, 12), formatLocalTime(item.updated_at)
         ].filter(Boolean).join(" · ")) + '</option>').join("") + '</select></label> ' +
-        '<button type="button" data-show-session>查看会话</button><div data-session-detail></div>' : '<p>当前项目还没有工作流会话。</p>');
+        '<button type="button" data-show-session>查看会话</button><div data-session-detail></div>' : '<p>当前任务还没有工作流会话。</p>');
     const button = box.querySelector("[data-show-session]");
     if (!button) return;
     button.onclick = async () => {
@@ -3163,7 +4532,7 @@ function renderRunMetrics(review) {
 
 /* ---------------- M3 可视化：Span 瀑布 / 甘特双条 / DAG 热力 ---------------- */
 const STAGE_COLOR = {idea:"#7c5cff", converge:"#5b8def", discussion:"#5b8def", parse:"#0f9d8f", decompose:"#2f6fed", quality:"#8a6d3b", orchestrate:"#c2761b", execute:"#3a7d44", replan:"#d64541", chat:"#0f9d8f"};
-const STAGE_ZH = {idea:"想法生成", converge:"二轮收敛", discussion:"多体讨论", parse:"规格解析", decompose:"任务分解", quality:"质量校验", orchestrate:"任务编排", execute:"执行推进", replan:"动态重排", chat:"项目问答"};
+const STAGE_ZH = {idea:"想法生成", converge:"二轮收敛", discussion:"多体讨论", parse:"规格解析", decompose:"任务分解", quality:"质量校验", orchestrate:"任务编排", execute:"执行推进", replan:"动态重排", chat:"任务问答"};
 const ACTOR_ZH = {system:"系统", human:"人工", "spec-parser":"解析器", "pm-agent":"PM", orchestrator:"编排器", executor:"执行器", quality:"质检"};
 
 function fmtDur(ms) {
@@ -3773,10 +5142,6 @@ function updateCounts() {
   $("#nSpec").textContent = state.spec ? state.spec.requirements.length + " 条需求" : "";
   $("#nTask").textContent = state.tasks.length ? state.tasks.length + " 条" : "";
   $("#nPlan").textContent = state.plan ? state.plan.batches.length + " 批次" : "";
-  const done = state.spec ? 1 : 0;
-  $("#st1").classList.toggle("on", !!state.spec);
-  $("#st2").classList.toggle("on", !!state.tasks.length);
-  $("#st3").classList.toggle("on", !!state.plan);
 }
 
 function switchTab(name) {
@@ -3810,6 +5175,7 @@ $("#refreshRunsBtn").onclick = loadRuns;
 $("#runSelect").onchange = () => openRunReview();
 $("#showCreateProjectBtn").onclick = () => { const box = $("#sidebarProjectCreate"); box.classList.toggle("on"); if (box.classList.contains("on")) $("#projectName").focus(); };
 $("#workflowNav").onclick = () => { switchTab("spec"); $("#workflowNav").classList.add("on"); };
+$("#editRolesBtn").onclick = () => openExpertLibrary();
 $("#createProjectBtn").onclick = createProject;
 $("#bindWorkspaceBtn").onclick = () => createProject(true);
 $("#pickWorkspaceBtn").onclick = async () => {
@@ -3836,6 +5202,111 @@ $("#readWorkspaceSpec").onclick = async () => {
   } catch (error) { alert(error.message); }
 };
 $("#projectName").addEventListener("keydown", e => { if (e.key === "Enter") createProject(); });
+
+/* ---------------- 已有设计规格：从本地文件导入 ----------------
+   规格一般早就写在某个 md 里，逼人再粘一遍既费事又容易粘漏。
+   走前端 FileReader：不要求先绑定工作区，粘完照样能直接解析分解。
+   本地文件只进文本框，不上传、不落盘——要不要存进任务资料由用户自己决定。 */
+const SPEC_FILE_MAX = 400000;  // 跟后端「工作区规格过大」同一条线，免得导进来再说太大
+const SPEC_FILE_EXTS = ["md", "markdown", "mdown", "txt", "text", "rst", "adoc", "json", "yaml", "yml"];
+
+function setSpecFileHint(text, kind) {
+  const el = $("#specFileHint");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "spec-import-hint" + (kind ? " " + kind : "");
+}
+
+function readTextFile(file, encoding) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("文件读不出来"));
+    reader.readAsText(file, encoding);
+  });
+}
+
+async function readSpecFileText(file) {
+  let text = await readTextFile(file, "utf-8");
+  // 记事本另存为 ANSI 的文件是 GBK，按 UTF-8 读会整片变成替换字符。看到替换字符就按 GBK 再读一次，
+  // 中文规格里出现 U+FFFD 基本只可能是编码不对，不会是「文件里本来就有这个符号」。
+  if (text.includes("\uFFFD")) {
+    try {
+      const gbk = await readTextFile(file, "gbk");
+      if (!gbk.includes("\uFFFD")) text = gbk;
+    } catch (e) { /* 浏览器不认这个编码标签，就用 UTF-8 的结果 */ }
+  }
+  return text.replace(/^\uFEFF/, "");  // Windows 记事本会给 UTF-8 加 BOM，带着它首行标题会认不出来
+}
+
+async function loadSpecFile(file) {
+  if (!file) return;
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  if (!SPEC_FILE_EXTS.includes(ext)) {
+    setSpecFileHint("「" + file.name + "」不是文本格式。请先把规格另存为 .md 或 .txt 再导入。", "err");
+    return;
+  }
+  if (file.size > SPEC_FILE_MAX) {
+    setSpecFileHint("「" + file.name + "」超过 400KB，规格太长没法直接解析，请只截设计规格正文。", "err");
+    return;
+  }
+  let text = "";
+  try {
+    text = await readSpecFileText(file);
+  } catch (error) {
+    setSpecFileHint("读取「" + file.name + "」失败：" + error.message, "err");
+    return;
+  }
+  if (!text.trim()) {
+    setSpecFileHint("「" + file.name + "」是空文件。", "err");
+    return;
+  }
+  const current = $("#specText").value.trim();
+  if (current && current !== text.trim() &&
+      !window.confirm("文本框里已经有规格了，用「" + file.name + "」整段覆盖？")) {
+    setSpecFileHint("已取消导入，文本框里的内容没动。");
+    return;
+  }
+  $("#specText").value = text;
+  $("#specText").dispatchEvent(new Event("input"));  // 让草稿保存、按钮状态都跟着刷新
+  // 换了规格文本，之前评审通过的那份就作废：否则它会被当成「已批准」给新规格放行。
+  if (approvedRequirements && String(approvedRequirements.text || "").trim() !== text.trim()) approvedRequirements = null;
+  setSpecFileHint("已导入「" + file.name + "」· " + text.length + " 字", "ok");
+  logEvent("info", "input", "规格", "从本地文件导入设计规格：" + file.name);
+}
+
+$("#specFileBtn").onclick = () => $("#specFilePicker").click();
+$("#specFilePicker").onchange = e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";  // 清掉选中项，同一个文件改完再选还能触发 change
+  loadSpecFile(file);
+};
+
+// 拖拽导入：拖到面板任意位置都行，不用精确落在文本框上。
+(function bindSpecDrop() {
+  const panel = $("#specPanel");
+  const hasFiles = e => Boolean(e.dataTransfer) && Array.from(e.dataTransfer.types || []).includes("Files");
+  ["dragenter", "dragover"].forEach(type => panel.addEventListener(type, e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();  // 不拦的话浏览器会直接把文件当页面打开
+    panel.classList.add("dragging");
+  }));
+  panel.addEventListener("dragleave", e => {
+    if (panel.contains(e.relatedTarget)) return;  // 在面板内部换目标不算离开
+    panel.classList.remove("dragging");
+  });
+  panel.addEventListener("drop", e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    panel.classList.remove("dragging");
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (e.dataTransfer.files.length > 1) {
+      setSpecFileHint("一次只导入一份规格，已取「" + file.name + "」。", "err");
+    }
+    loadSpecFile(file);
+  });
+})();
+
 $("#addTextFileBtn").onclick = createTextFile;
 $("#uploadFileBtn").onclick = () => $("#filePicker").click();
 $("#filePicker").onchange = uploadFiles;
@@ -3847,12 +5318,17 @@ $("#filePreview").onclick = e => { if (e.target.id === "filePreview") $("#filePr
 $("#ideaModeBtn").onclick = () => setEntryMode("idea");
 $("#specModeBtn").onclick = () => setEntryMode("spec");
 $("#makeDraftBtn").onclick = startRequirements;
+$("#ideaRefineBtn").onclick = loadIdeaChoices;
 $("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
-  ideaChoiceRevision++;
-  clearTimeout(ideaApplyTimer);
-  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaChoicesApplied = false; ideaDraftPreviewData = null;
+  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
+  // 想法一改，针对旧想法列的选项就作废：留着它，勾选会被安到新想法上。
+  if (ideaChoices.length && ideaChoicesFor !== $("#ideaText").value.trim()) {
+    ideaChoices = []; ideaSelections = {}; ideaChoicesFor = "";
+    $("#ideaChoices").hidden = true; $("#ideaChoices").innerHTML = "";
+    $("#ideaRefineBtn").textContent = "想法还比较粗？列几组选项让我勾";
+  }
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaDraftPanel").hidden = true;
   $("#ideaConfirmCheck").checked = false;
@@ -3862,26 +5338,6 @@ $("#ideaText").addEventListener("input", () => {
 });
 $("#specText").addEventListener("input", scheduleEntrySave);
 $("#ideaConfirmCheck").onchange = () => { $("#ideaRunBtn").disabled = !$("#ideaConfirmCheck").checked || state.busy; };
-$("#ideaChoices").onchange = () => {
-  updateSelectAllLabels();
-  ideaChoiceRevision++;
-  clearTimeout(ideaApplyTimer);
-  ideaChoicesApplied = false;
-  $("#ideaConfirmCheck").checked = false;
-  $("#ideaConfirmCheck").disabled = true;
-  $("#ideaRunBtn").disabled = true;
-  $("#ideaDraftStatus").textContent = "正在根据你的选择更新规格…";
-  ideaApplyTimer = setTimeout(applyIdeaChoices, 180);
-};
-$("#ideaChoices").onclick = e => {
-  const button = e.target.closest("[data-select-all]");
-  if (!button) return;
-  const inputs = Array.from(document.querySelectorAll("input[name=\"idea-" + button.dataset.selectAll + "\"]"));
-  const selectable = inputs.filter(input => input.value !== "暂不确定");
-  const select = !(selectable.length && selectable.every(input => input.checked));
-  inputs.forEach(input => { input.checked = select && input.value !== "暂不确定"; });
-  $("#ideaChoices").dispatchEvent(new Event("change", {bubbles:true}));
-};
 $("#ideaRunBtn").onclick = confirmIdeaDraft;
 $("#runBtn").onclick = () => run(false);
 $("#rePlanBtn").onclick = rePlan;
@@ -3889,11 +5345,11 @@ $("#rePlanMiniBtn").onclick = rePlan;
 function syncReplanMini() { $("#rePlanMiniBtn").hidden = $("#rePlanBtn").disabled; }
 new MutationObserver(syncReplanMini).observe($("#rePlanBtn"), {attributes: true, attributeFilter: ["disabled"]});
 syncReplanMini();
-$("#clearBtn").onclick = () => { $("#specText").value = ""; };
+$("#clearBtn").onclick = () => {
+  $("#specText").value = "";
+  setSpecFileHint("支持 .md / .markdown / .txt 等文本文件，也可以把文件拖进上面的文本框");
+};
 $("#loghead").onclick = () => setLogExpanded($("#logbar").classList.contains("collapsed"));
-$("#st1").onclick = () => switchTab("spec");
-$("#st2").onclick = () => switchTab("tasks");
-$("#st3").onclick = () => switchTab("plan");
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     if ($("#ideaPanel").hidden) run(false);
@@ -3901,6 +5357,7 @@ document.addEventListener("keydown", e => {
   }
 });
 boot();
+loadRoleCatalog();
 loadProjects();
 
 /* ---------------- 输入区归属：每个项目存自己的草稿 ---------------- */
@@ -3911,30 +5368,34 @@ function renderEntryScope() {
   $("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path);
   if (state.project) {
     box.className = "entry-scope";
-    box.innerHTML = "<b>当前项目：" + esc(state.project.name) + "</b><span class=\"scope-tip\">" +
-      esc(state.project.workspace_path || "此项目尚未绑定本地目录。可通过左侧「新建项目」打开绑定表单。") + "</span>";
+    box.innerHTML = "<b>当前任务：" + esc(state.project.name) + "</b><span class=\"scope-tip\">" +
+      esc(state.project.workspace_path || "此任务尚未绑定本地目录。可通过左侧「新建任务」打开绑定表单。") + "</span>";
   } else {
     box.className = "entry-scope warn";
-    box.innerHTML = "<b>未选择项目</b><span class=\"scope-tip\">打开或新建本地工作区后可以进行需求分析和产品交付。</span>";
+    box.innerHTML = "<b>未选择任务</b><span class=\"scope-tip\">打开或新建本地工作区后可以进行需求分析和产品交付。</span>";
   }
 }
 
 function collectEntry() {
-  return {
+  const entry = {
     mode: $("#ideaPanel").hidden ? "spec" : "idea",
     idea_text: $("#ideaText").value,
     spec_text: $("#specText").value,
     draft_markdown: ideaDraftBase || "",
     draft_current: ideaDraftCurrent || "",
     preview: ideaDraftPreviewData || null,
-    choice_questions: ideaChoiceSchema || [],
-    choices_applied: !!ideaChoicesApplied,
     discussion: ideaDiscussionData || null,
     selected_proposal: ideaSelectedProposal || "",
     last_trace: lastTrace || null,
     last_run_trace: lastRunTrace || null,
     saved_at: new Date().toISOString(),
   };
+  // roles 只在「用户真的选过」时写盘。老存档没有这个字段，一旦被自动保存顺手补成
+  // 空数组，后端就会把它当成「新建未选」并拦下讨论——一个改标题的动作不该锁死任务。
+  // custom_roles 不再写了：专家定义住在全局专家库（data/experts.json），
+  // 任务只记「请了谁」。老存档里那份由后端在保存 entry 时原样保留，不会被这次覆盖抹掉。
+  if (!state.rolesImplicit) entry.roles = state.roles.slice();
+  return entry;
 }
 
 function scheduleEntrySave() {
@@ -3958,8 +5419,7 @@ async function flushEntrySave() {
 function restoreEntry(entry) {
   const e = entry && typeof entry === "object" ? entry : null;
   restoringEntry = true;
-  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaChoiceSchema = [];
-  ideaChoicesApplied = false; ideaDraftPreviewData = null; ideaChoiceRevision++;
+  ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
   $("#ideaDiscussion").hidden = true; $("#ideaDiscussion").innerHTML = "";
   $("#ideaConfirmCheck").checked = false;
@@ -3968,28 +5428,28 @@ function restoreEntry(entry) {
   $("#ideaDraftPanel").hidden = true;
   $("#ideaQuestions").hidden = true;
   $("#ideaDraftPreview").innerHTML = "";
-  $("#ideaChoices").innerHTML = "";
   setEntryMode(e && e.mode === "spec" ? "spec" : "idea");
   $("#ideaText").value = e && typeof e.idea_text === "string" ? e.idea_text : "";
+  // 换项目时选项一律重来：勾选属于"这一次的想法"，不能跟着项目漂。
+  ideaChoices = []; ideaSelections = {}; ideaChoicesFor = "";
+  $("#ideaChoices").hidden = true; $("#ideaChoices").innerHTML = "";
+  if ($("#ideaRefineBtn")) $("#ideaRefineBtn").textContent = "想法还比较粗？列几组选项让我勾";
   if (e && typeof e.spec_text === "string") $("#specText").value = e.spec_text;
   if (e && e.draft_markdown) {
     ideaDraftBase = e.draft_markdown;
     ideaDraftCurrent = e.draft_current || e.draft_markdown;
     ideaDraftPreviewData = e.preview || null;
-    ideaChoiceSchema = Array.isArray(e.choice_questions) ? e.choice_questions : [];
-    ideaChoicesApplied = !!e.preview;
-    renderIdeaChoices(ideaChoiceSchema);
     $("#ideaDraftPreview").innerHTML = renderIdeaPreview(ideaDraftPreviewData);
     $("#ideaDraftPanel").hidden = false;
     $("#ideaQuestions").hidden = false;
-    $("#ideaQuestions").innerHTML = "<b>已恢复这个项目上次的规格草稿</b><div>可以继续用选项补信息，确认后直接进入任务分解。</div>";
+    $("#ideaQuestions").innerHTML = "<b>已恢复这个任务上次的规格草稿</b><div>核对模块与需求，确认后直接进入任务分解。</div>";
     $("#ideaConfirmCheck").disabled = false;
     if (e.discussion && typeof e.discussion === "object") {
       ideaDiscussionData = e.discussion;
       ideaSelectedProposal = typeof e.selected_proposal === "string" ? e.selected_proposal : "";
       renderDiscussion(ideaDiscussionData, ideaSelectedProposal);
     }
-    $("#ideaDraftStatus").textContent = "已恢复「" + (state.project ? state.project.name : "当前项目") + "」的草稿。";
+    $("#ideaDraftStatus").textContent = "已恢复「" + (state.project ? state.project.name : "当前任务") + "」的草稿。";
     lastTrace = e.last_trace || null;
     lastRunTrace = e.last_run_trace || null;
     renderTraceBar();
@@ -4016,17 +5476,400 @@ async function loadProjects() {
 }
 function renderProjectList() {
   const box = $("#projectList");
-  if (!state.projects.length) { box.innerHTML = '<div class="sidebar-empty">还没有项目。点击上方“新建项目”开始。</div>'; return; }
-  box.innerHTML = state.projects.map(p => `<div class="project-row"><button type="button" class="project-item ${state.project?.id === p.id ? "on" : ""}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>更新于 ${esc(formatLocalTime(p.updated_at))}</small></button><button type="button" class="project-delete" data-id="${esc(p.id)}" aria-label="${esc("删除项目 " + p.name)}">删除</button></div>`).join("");
+  if (!state.projects.length) { box.innerHTML = '<div class="sidebar-empty">还没有任务。点击上方“新建任务”开始。</div>'; return; }
+  box.innerHTML = state.projects.map(p => `<div class="project-row"><button type="button" class="project-item ${state.project?.id === p.id ? "on" : ""}" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><small>更新于 ${esc(formatLocalTime(p.updated_at))}</small></button><button type="button" class="project-delete" data-id="${esc(p.id)}" aria-label="${esc("删除任务 " + p.name)}">删除</button></div>`).join("");
   box.querySelectorAll(".project-item").forEach(b => b.onclick = () => openProject(b.dataset.id, {showWorkflow: true}));
   box.querySelectorAll(".project-delete").forEach(b => b.onclick = () => deleteProject(b));
   renderEntryScope();
+  renderRoleList();
+}
+/* ---------------- 专家库 + 本次会议 ---------------- */
+// 两层，别混：
+//   专家库（全局）＝ 有哪些专家、叫什么、盯什么、用哪个模型。跨任务共享。
+//   本次会议（任务级）＝ 这次请了谁。只存 key。
+// 为什么必须分开：新建任务时项目还不存在，而「先定请谁」恰恰发生在创建之前；
+// 名单如果只能挂在项目上，用户就得先建一个空任务再回去补选人。
+//
+// 目录里的八个只是常见视角。真实项目经常缺一个人（食堂档口阿姨、实验室管理员），
+// 所以库里允许自己加：名字 + 一句职责。职责不是备注，它就是这位专家的发言立场。
+async function loadRoleCatalog() {
+  try {
+    const data = await api("/api/experts");
+    state.roleCatalog = Array.isArray(data.roles) ? data.roles : [];
+    state.defaultRoles = Array.isArray(data.default) ? data.default : [];
+    state.roleBounds = {min: Number(data.min) || 2, max: Number(data.max) || 6};
+    state.maxCustom = Number(data.max_custom) || 6;
+    state.customRoles = (Array.isArray(data.custom) ? data.custom : [])
+      .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
+      .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                  model: typeof r.model === "string" ? r.model : ""}));
+    state.expertModels = (data.models && typeof data.models === "object") ? data.models : {};
+    state.modelChoices = Array.isArray(data.model_choices) ? data.model_choices : [];
+    state.defaultModel = data.default_model || "";
+  } catch (_) {
+    state.roleCatalog = [];
+    state.defaultRoles = [];
+  }
+  renderRoleList();
+  renderRosterBar();
+}
+function allRoles() {
+  const custom = state.customRoles.map(r => ({
+    key: r.key, name: r.name, group: "自定义", desc: r.duty || "", duty: r.duty || "",
+    model: r.model || "", custom: true,
+  }));
+  const builtin = state.roleCatalog.map(r => ({
+    ...r, model: state.expertModels[r.key] || r.model || "", custom: false,
+  }));
+  // 老存档带来的定义排在最后：它们不在库里，前端也不写回库，
+  // 但只要还有任务请着这几位，就得认得出名字、选得中人。
+  return builtin.concat(custom).concat(state.legacyRoles || []);
+}
+function findRole(key) {
+  return allRoles().find(r => r.key === key) || null;
+}
+function roleName(key) {
+  const found = findRole(key);
+  return found ? found.name : String(key || "");
+}
+function roleDuty(key) {
+  const found = findRole(key);
+  return found ? (found.duty || found.desc || "") : "";
+}
+// 模型徽标：空＝跟随默认，不画（画了会让每张卡都变脏）。
+function modelBadge(model) {
+  if (!model) return "";
+  const short = model === "deepseek-reasoner" ? "推理" : model === "deepseek-chat" ? "快" : model;
+  return '<span class="role-model" title="这一位用 ' + esc(model) + ' 发言">' + esc(short) + "</span>";
+}
+function renderRoleList() {
+  const box = $("#roleList");
+  if (!box) return;
+  // 专家库与任务无关，没选任务时也能管：这正是「先管库、再建任务」的顺序。
+  const builtin = state.roleCatalog.length;
+  const custom = state.customRoles.length;
+  const parts = [builtin ? builtin + " 位内置" : "8 位内置"];
+  if (custom) parts.push(custom + " 位自定义");
+  box.innerHTML = '<button type="button" class="role-chip manage" id="roleListManage">' +
+    "<i></i>专家库 · " + esc(parts.join(" · ")) + " ›</button>";
+  const btn = $("#roleListManage");
+  if (btn) btn.onclick = () => openExpertLibrary();
+}
+/* —— 本次会议：任务级名单，显示在需求输入上方 —— */
+// 不放在侧栏「专家」里，是因为那块现在只回答「库里有哪些人」。
+// 「这次请了谁」是任务属性，跟任务名一样，应该出现在任务内容里。
+function renderRosterBar() {
+  const box = $("#rosterBar");
+  if (!box) return;
+  if (!state.project) { box.innerHTML = ""; return; }
+  const explicit = state.roles.length > 0;
+  const keys = explicit ? state.roles : (state.rolesImplicit ? state.defaultRoles : []);
+  if (!keys.length) {
+    box.innerHTML = '<span class="roster-warn">还没定参会专家</span>' +
+      '<span class="roster-hint">不选人就没法开会——谁来看这件事，决定了会讨论出什么</span>' +
+      '<button type="button" class="roster-act primary" id="rosterPick">选专家</button>';
+  } else {
+    const chips = keys.map(k => {
+      const role = findRole(k);
+      return '<span class="role-chip" title="' + esc(roleDuty(k)) + '"><i></i>' + esc(roleName(k)) +
+        modelBadge(role ? role.model : "") + "</span>";
+    }).join("");
+    box.innerHTML = '<span class="roster-label">本次会议' + (explicit ? "" : "（默认）") + "</span>" + chips +
+      '<button type="button" class="roster-act" id="rosterPick">调整</button>';
+  }
+  const btn = $("#rosterPick");
+  if (btn) btn.onclick = () => openRolePicker("select");
+}
+let roleDraft = [];
+let roleEditKey = "";
+let roleModalMode = "select";     // select＝给这次任务选人；manage＝管专家库
+let rolePickerTransient = false;  // 一次性选择（新建任务流程）：结果交给调用方，不写当前任务
+let roleModalResolve = null;      // 新建任务流程里等用户选完人（Promise 的出口）
+let roleModalBound = false;
+function bindRoleModal() {
+  if (roleModalBound) return;
+  roleModalBound = true;
+  $("#roleCancelBtn").onclick = () => cancelRoleModal();
+  $("#roleSaveBtn").onclick = () => saveRoles();
+  $("#roleAddBtn").onclick = () => openRoleEditor("");
+  $("#roleEditCancelBtn").onclick = () => closeRoleEditor();
+  $("#roleEditSaveBtn").onclick = () => commitRole();
+  $("#roleModal").onclick = event => { if (event.target === $("#roleModal")) cancelRoleModal(); };
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("#roleModal").hidden) {
+      // 先关编辑器再关弹层：Esc 一下把整个会都关掉，用户就白填了职责。
+      if (!$("#roleEditor").hidden) closeRoleEditor();
+      else cancelRoleModal();
+    }
+  });
+}
+function openExpertLibrary() {
+  openRolePicker("manage");
+}
+function openRolePicker(mode, preselect, transient) {
+  bindRoleModal();
+  closeRoleEditor();
+  roleModalMode = mode === "manage" ? "manage" : "select";
+  // 新建任务时用「一次性」选择：这次结果由调用方带进 /api/projects，
+  // 不能顺手写进当前正打开的那个任务——用户是在建新任务，不是改旧的。
+  rolePickerTransient = transient === true;
+  // 选人模式的初值：
+  //   新建任务（还没有项目）或显式传了名单 → 就用传进来的（通常为空，逼用户先看一眼）；
+  //   已有任务 → 带上当前名单；
+  //   老存档没有 roles 字段 → 预填默认四专家，改起来省事。
+  if (Array.isArray(preselect)) roleDraft = preselect.slice();
+  else if (!state.project) roleDraft = [];
+  else roleDraft = state.roles.length ? state.roles.slice() : (state.rolesImplicit ? state.defaultRoles.slice() : []);
+  renderRoleGrid();
+  renderModalChrome();
+  $("#roleModal").hidden = false;
+}
+// 新建任务流程：弹窗选人，选完 resolve(keys)，取消 resolve(null)。
+function askRoster() {
+  return new Promise(resolve => {
+    roleModalResolve = resolve;
+    openRolePicker("select", [], true);
+  });
+}
+// 两种模式的标题、说明、按钮都不同：管库时不存在「用这几位开会」，
+// 留着那颗按钮会让用户以为在给某个任务选人——而管理入口跟任务无关。
+function renderModalChrome() {
+  const manage = roleModalMode === "manage";
+  $("#roleDialogTitle").textContent = manage ? "专家库" : "这次请哪些专家";
+  $("#roleDialogDesc").innerHTML = manage
+    ? "这里只管「库里有哪些人」：叫什么、盯什么、用哪个大模型。内置八位的职责写在系统里改不了，但每位都能单独配模型——" +
+      "挑刺那位用推理模型、其余用快模型，是最省钱的分工。<br>选谁开会不在这里，在新建任务时（或任务里的「本次会议」）选。"
+    : "参会专家决定这场讨论从哪些角度看问题：选「测试工程师」就会有人追问怎么验，选「商业分析」就会有人追问谁付钱。" +
+      "库里没有的视角（食堂档口阿姨、实验室管理员）点「新增专家」自己加，写清它上班时盯什么——那句话会直接变成它的发言立场。";
+  $("#roleSaveBtn").textContent = manage ? "完成" : "用这几位开会";
+  $("#roleCancelBtn").hidden = manage;
+}
+function renderRoleGrid() {
+  const manage = roleModalMode === "manage";
+  const {min, max} = state.roleBounds;
+  const card = r => {
+    const on = !manage && roleDraft.includes(r.key);
+    // 已满员只挡「加人」，不挡「配模型 / 改职责」——否则想调一位的模型还得先踢一个人出去。
+    const off = !manage && !on && roleDraft.length >= max;
+    const acts = manage
+      ? (r.custom
+          ? '<span class="role-acts"><i data-act="edit">改职责</i><i data-act="del">删除</i></span>'
+          : '<span class="role-acts"><i data-act="model">配模型</i></span>')
+      : "";
+    return '<div class="role-card' + (on ? " on" : "") + (off ? " off" : "") + (r.custom ? " custom" : "") +
+      (roleEditKey && roleEditKey === r.key ? " editing" : "") +
+      '" role="button" tabindex="0" data-role-key="' + esc(r.key) + '"' + (off ? ' aria-disabled="true"' : "") + ">" +
+      (on ? "<em>已选</em>" : "") +
+      "<b>" + esc(r.name) + modelBadge(r.model) + "</b><span>" +
+      esc(r.custom ? (r.desc || "还没写职责") : (r.group + " · " + r.desc)) + "</span>" +
+      acts +
+      "</div>";
+  };
+  // 管理模式只画库内的（内置 + 自定义）：老存档带来的那几位不在库里，
+  // 摆在这里会跟「库里共 8 位内置」的计数打架。选人模式才需要它们。
+  const rows = manage ? allRoles().filter(r => !r.legacy) : allRoles();
+  $("#roleGrid").innerHTML = rows.map(card).join("");
+  $("#roleGrid").querySelectorAll(".role-card").forEach(el => {
+    const key = el.dataset.roleKey;
+    el.onclick = event => {
+      const act = event.target.closest("[data-act]");
+      if (act) {
+        // 操作按钮在卡片内部：不拦住冒泡，点「删除」会顺手把这个人选上。
+        event.stopPropagation();
+        if (act.dataset.act === "del") deleteCustomRole(key);
+        else openRoleEditor(key);   // 「改职责」与「配模型」共用同一个编辑器
+        return;
+      }
+      if (manage) openRoleEditor(key);   // 管理模式下点卡片＝编辑这一位
+      else toggleRole(key);
+    };
+    el.onkeydown = event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); el.click(); }
+    };
+  });
+  if (manage) {
+    // 管理模式不显示「已选几位」：库里的数量不是会议规模，
+    // 把 8 当成「选了 8 位」会让人以为要开一个八人会议。
+    $("#roleCount").innerHTML = "库里共 <b>" + state.roleCatalog.length + "</b> 位内置" +
+      (state.customRoles.length ? " + <b>" + state.customRoles.length + "</b> 位自定义" : "") +
+      " · 模型改了立即生效，下一次讨论就用新的";
+    $("#roleSaveBtn").disabled = false;
+    return;
+  }
+  const n = roleDraft.length;
+  const customCount = state.customRoles.length;
+  $("#roleCount").innerHTML = n < min
+    ? "已选 <b>" + n + "</b> 位，至少还要再选 <b>" + (min - n) + "</b> 位"
+    : "已选 <b>" + n + "</b> 位" + (customCount ? "（含自定义 " + customCount + " 位）" : "") +
+      " · 每位专家每轮各 1 次独立调用，共 " + n * 3 + " 次左右";
+  $("#roleSaveBtn").disabled = n < min;
+}
+function toggleRole(key) {
+  const at = roleDraft.indexOf(key);
+  if (at >= 0) roleDraft.splice(at, 1);
+  else if (roleDraft.length < state.roleBounds.max) roleDraft.push(key);
+  renderRoleGrid();
+}
+/* —— 自定义专家：名字 + 职责 —— */
+// 职责必填不是形式主义：它会被拼成这位角色的发言立场（roles.stance_for）。
+// 留空的话，模型只知道「有个叫店长的人在场」，说的话跟默认角色没区别——
+// 界面上看不出来，用户只会觉得「加了个角色，一点用都没有」。
+function newCustomKey() {
+  const taken = new Set(allRoles().map(r => r.key));
+  let key = "";
+  do { key = "x" + Math.random().toString(16).slice(2, 8).padEnd(6, "0"); } while (taken.has(key));
+  return key;
+}
+function openRoleEditor(key) {
+  roleEditKey = key || "";
+  const existing = key ? findRole(key) : null;
+  const builtin = !!(existing && !existing.custom);
+  $("#roleEditorName").value = existing ? existing.name : "";
+  $("#roleEditorName").disabled = builtin;
+  $("#roleEditorDuty").value = existing ? (existing.duty || existing.desc || "") : "";
+  $("#roleEditorDuty").disabled = builtin;
+  renderModelOptions(existing ? (existing.model || "") : "");
+  // 内置专家的职责写在代码目录里（它就是这位的立场），改不了；能改的只有模型。
+  // 不写清这一点，用户会以为自己改了「测试工程师」的职责，其实什么都没发生。
+  $("#roleEditorNote").textContent = builtin
+    ? "「" + existing.name + "」是内置专家：职责写死在系统里（那句话就是它的发言立场），只能改模型。"
+    : "职责会被拼成这位专家的发言立场——它决定这个人往哪儿看，不提供事实。";
+  $("#roleEditorTip").textContent = "";
+  $("#roleEditor").hidden = false;
+  renderRoleGrid();
+  if (!builtin) $("#roleEditorName").focus();
+}
+function renderModelOptions(selected) {
+  const current = state.defaultModel || "全局默认";
+  const items = [{key: "", label: "跟随默认（" + current + "）"}].concat(
+    state.modelChoices.map(m => ({key: m.key, label: m.key + (m.desc ? " · " + m.desc : "")}))
+  );
+  // 存了但已不在清单里的模型（改过 .env、或从旧存档读出来）：列出来但标明「不在清单」，
+  // 直接吞掉会让人以为配置丢了，实际是后端本来就会丢弃它。
+  if (selected && !state.modelChoices.some(m => m.key === selected)) {
+    items.push({key: selected, label: selected + " · 不在当前清单，保存后会被清空"});
+  }
+  $("#roleEditorModel").innerHTML = items.map(
+    m => '<option value="' + esc(m.key) + '">' + esc(m.label) + "</option>"
+  ).join("");
+  $("#roleEditorModel").value = selected || "";
+}
+function closeRoleEditor() {
+  roleEditKey = "";
+  const box = $("#roleEditor");
+  if (box) box.hidden = true;
+  for (const id of ["#roleEditorName", "#roleEditorDuty"]) {
+    const el = $(id);
+    if (el) { el.disabled = false; el.value = ""; }
+  }
+}
+function commitRole() {
+  const tip = $("#roleEditorTip");
+  const model = $("#roleEditorModel").value || "";
+  const existing = roleEditKey ? findRole(roleEditKey) : null;
+  // 内置专家：只改模型。名称与职责是代码里的定义，改了也不会进提示词。
+  if (existing && !existing.custom) {
+    if (model) state.expertModels[roleEditKey] = model;
+    else delete state.expertModels[roleEditKey];
+    closeRoleEditor();
+    renderRoleGrid();
+    renderRosterBar();
+    persistExperts();
+    return;
+  }
+  const name = $("#roleEditorName").value.trim().replace(/\s+/g, " ").slice(0, 20);
+  const duty = $("#roleEditorDuty").value.trim().replace(/\s+/g, " ").slice(0, 120);
+  if (!name) { tip.textContent = "给它起个名字——讨论记录里要用这个名字称呼发言人。"; return; }
+  if (!duty) { tip.textContent = "写一句它上班时盯什么，比如「只关心早高峰人手够不够、排队多长」。"; return; }
+  const clash = allRoles().find(r => r.key !== roleEditKey && r.name === name);
+  if (clash) { tip.textContent = "已经有叫「" + name + "」的专家了，换个名字，或者直接选它。"; return; }
+  if (roleEditKey) {
+    const item = state.customRoles.find(r => r.key === roleEditKey);
+    if (item) { item.name = name; item.duty = duty; item.model = model; }
+  } else {
+    if (state.customRoles.length >= state.maxCustom) {
+      tip.textContent = "最多 " + state.maxCustom + " 位自定义专家，先删掉一个不用的。";
+      return;
+    }
+    const key = newCustomKey();
+    state.customRoles.push({key, name, duty, model});
+    // 新建即选中：加一位专家就是为了让它开会发言，还得再点一下纯属多余。
+    if (roleModalMode !== "manage" && roleDraft.length < state.roleBounds.max) roleDraft.push(key);
+  }
+  closeRoleEditor();
+  renderRoleGrid();
+  persistExperts();
+}
+async function persistExperts() {
+  // 专家库是全局的，改一下就该落盘一次——不设「保存」按钮，
+  // 否则用户关掉弹层就以为存了，下次开会用的还是旧职责。
+  try {
+    const data = await api("/api/experts", {
+      models: state.expertModels,
+      custom: state.customRoles.map(r => ({key: r.key, name: r.name, duty: r.duty, model: r.model || ""})),
+    });
+    if (Array.isArray(data.custom)) {
+      state.customRoles = data.custom
+        .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
+        .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                    model: typeof r.model === "string" ? r.model : ""}));
+    }
+    if (data.models && typeof data.models === "object") state.expertModels = data.models;
+    renderRoleGrid();
+    renderRoleList();
+    renderRosterBar();
+  } catch (e) {
+    const tip = $("#roleEditorTip");
+    if (tip) tip.textContent = "专家库没保存成功：" + e.message + "（本地改动会在刷新后丢失）";
+  }
+}
+function deleteCustomRole(key) {
+  const item = state.customRoles.find(r => r.key === key);
+  if (!item) return;
+  if (!window.confirm("从专家库里删除「" + item.name + "」？已经请了它的任务里，那一位会显示不出来。")) return;
+  state.customRoles = state.customRoles.filter(r => r.key !== key);
+  roleDraft = roleDraft.filter(k => k !== key);
+  if (roleEditKey === key) closeRoleEditor();
+  renderRoleGrid();
+  persistExperts();
+}
+function cancelRoleModal() {
+  $("#roleModal").hidden = true;
+  closeRoleEditor();
+  rolePickerTransient = false;
+  // 新建任务流程在等这个结果：返回 null 表示「不选了」，调用方据此放弃创建。
+  const resolve = roleModalResolve;
+  roleModalResolve = null;
+  if (resolve) resolve(null);
+}
+async function saveRoles() {
+  if (roleModalMode === "manage") { cancelRoleModal(); return; }
+  if (roleDraft.length < state.roleBounds.min) return;
+  const picks = roleDraft.slice();
+  const resolve = roleModalResolve;
+  const transient = rolePickerTransient;
+  roleModalResolve = null;
+  rolePickerTransient = false;
+  $("#roleModal").hidden = true;
+  closeRoleEditor();
+  if (state.project && !transient) {
+    state.roles = picks;
+    state.rolesImplicit = false;
+    state.project.entry = {...(state.project.entry || {}), roles: picks.slice()};
+    renderRoleList();
+    renderRosterBar();
+    $("#ideaDraftStatus").textContent = "本次会议：" + picks.map(roleName).join("、") +
+      "。写一句想法，这几位会各自独立发言。";
+    await flushEntrySave();
+  }
+  // 没有项目（新建任务流程）：结果交给调用方，由它带进 /api/projects。
+  if (resolve) resolve(picks);
 }
 async function deleteProject(button) {
   const id = button.dataset.id;
   const project = state.projects.find(p => p.id === id);
   if (!project) return;
-  if (!window.confirm(`删除项目「${project.name}」？项目将从列表移除，平台记录会归档，本地工作区及其文件会保留。`)) return;
+  if (!window.confirm(`删除任务「${project.name}」？任务将从列表移除，平台记录会归档，本地工作区及其文件会保留。`)) return;
   button.disabled = true;
   try {
     await api("/api/project/delete", {project_id: id});
@@ -4078,10 +5921,18 @@ async function createProject(bindExisting = false) {
   const btn = $("#createProjectBtn"); btn.disabled = true;
   $("#bindWorkspaceBtn").disabled = true;
   try {
+    // 新建任务先定「请谁」：这是任务的第一个决定，不是建完之后补的一项设置。
+    // 放在这里还有一个实际原因——讨论的参会名单是要随任务存下来的，
+    // 建完之后再补选，中间这段时间任务处于「点了就说没选人」的半坏状态。
+    let roster = null;
+    if (!bindExisting) {
+      roster = await askRoster();
+      if (roster === null) return;   // 取消了选人：不建任务
+    }
     const options = {workspace_path:workspacePath, create_workspace:$("#createWorkspace").checked};
     const data = bindExisting
       ? await api("/api/project/workspace", {project_id:state.project.id, ...options})
-      : await api("/api/projects", {name, ...options});
+      : await api("/api/projects", {name, roles: roster, ...options});
     input.value = ""; path.value = ""; $("#createWorkspace").checked = false;
     $("#sidebarProjectCreate").classList.remove("on");
     await loadProjects();
@@ -4103,12 +5954,31 @@ async function openProject(id, {showWorkflow = false} = {}) {
       state.plannedSpecText = "";
     }
     state.project = data; state.selectedContext = new Set();
+    const entryRoles = data.entry && Array.isArray(data.entry.roles) ? data.entry.roles.filter(k => typeof k === "string") : [];
+    state.roles = entryRoles;
+    // 自定义专家现在住在全局库里，换任务不该换人。老存档的 entry.custom_roles 是历史定义，
+    // 只用来「认得出这几位是谁」——并进库里显示，但不写回库，也不参与保存。
+    state.legacyRoles = (data.entry && Array.isArray(data.entry.custom_roles) ? data.entry.custom_roles : [])
+      .filter(r => r && typeof r.key === "string" && typeof r.name === "string" && r.name)
+      .map(r => ({key: r.key, name: r.name, duty: typeof r.duty === "string" ? r.duty : "",
+                  desc: typeof r.duty === "string" ? r.duty : "",
+                  model: "", custom: true, legacy: true}))
+      .filter(r => !state.customRoles.some(c => c.key === r.key));
+    // 有 roles 键 = 用户选过的任务（哪怕是空）；没有 = 老存档，按默认四专家显示。
+    state.rolesImplicit = !(data.entry && Object.prototype.hasOwnProperty.call(data.entry, "roles"));
+    renderRoleList();
+    renderRosterBar();
     $('.tab[data-pane="workspace"]').disabled = false;
     renderProjectList(); renderProject(); renderEntryScope();
     restoreWorkflow(data.workflow);
     restoreEntry(data.entry);
     if (showWorkflow) switchTab(state.plan ? "plan" : "spec");
     loadRuns();
+    // 兜底：任务还没有参会专家（老流程建的空任务）时，进来的第一件事就是选人。
+    if (!state.roles.length && !state.rolesImplicit) {
+      $("#ideaDraftStatus").textContent = "这个任务还没定参会专家：先选 2–6 位，再写想法。";
+      openRolePicker("select");
+    }
   } catch (e) {
     $("#chatStatus").textContent = e.message;
     if (showWorkflow) {
@@ -4134,7 +6004,7 @@ async function saveWorkflow() {
   };
   try {
     await api("/api/project/workflow", {project_id: state.project.id, workflow: wf});
-    logEvent("info", "project", "保存", `工作流状态已存入项目「${state.project.name}」`);
+    logEvent("info", "project", "保存", `工作流状态已存入任务「${state.project.name}」`);
   } catch (e) { logEvent("warn", "project", "保存", "未能保存工作流状态：" + e.message); }
 }
 
@@ -4162,9 +6032,10 @@ function restoreWorkflow(wf) {
 function resetWorkflow() {
   state.plannedSpecText = "";
   state.spec = null; state.tasks = []; state.plan = null; state.coverage = null; state.validation = null; state.meta = null;
+  state.traceGate = null;
   state.planDiff = null; state.selected = null; state.impactReqId = null; state.simIndex = -1;
   $("#specText").value = "";
-  $("#specEmpty").removeAttribute("style"); $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";
+  $("#specBody").style.display = "none"; $("#specBody").innerHTML = "";
   $("#taskEmpty").removeAttribute("style"); $("#taskBody").style.display = "none"; $("#taskBody").innerHTML = "";
   $("#planEmpty").removeAttribute("style"); $("#planBody").style.display = "none"; $("#planBody").innerHTML = "";
   $("#rePlanBtn").disabled = true;
@@ -4187,8 +6058,8 @@ function renderProject() {
 function updateContextCount() { const n = state.selectedContext.size; $("#contextCount").textContent = `${n} 个上下文文件`; }
 function renderChat(messages) {
   const box = $("#workspaceChat");
-  if (!messages.length) { box.innerHTML = '<div class="chat-welcome"><b>开始这个项目的第一次对话</b><span>历史会跟随项目保存在本机。只有勾选的文件会作为本轮上下文发送给模型。</span></div>'; }
-  else { box.innerHTML = messages.map(m => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}"><small>${m.role === "user" ? "你" : "项目助手"}${m.context_files && m.context_files.length ? " · 参考：" + esc(m.context_files.join("、")) : ""}</small>${esc(m.content)}</div>`).join(""); }
+  if (!messages.length) { box.innerHTML = '<div class="chat-welcome"><b>开始这个任务的第一次对话</b><span>历史会跟随任务保存在本机。只有勾选的文件会作为本轮上下文发送给模型。</span></div>'; }
+  else { box.innerHTML = messages.map(m => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}"><small>${m.role === "user" ? "你" : "任务助手"}${m.context_files && m.context_files.length ? " · 参考：" + esc(m.context_files.join("、")) : ""}</small>${esc(m.content)}</div>`).join(""); }
   box.scrollTop = box.scrollHeight;
 }
 async function previewFile(name) {
@@ -4196,7 +6067,7 @@ async function previewFile(name) {
   catch (e) { alert(e.message); }
 }
 async function saveProjectFile(name, content) {
-  if (!state.project) { alert("请先创建或选择一个项目"); return; }
+  if (!state.project) { alert("请先创建或选择一个任务"); return; }
   const projectId = state.project.id;
   const data = await api("/api/project/files", {project_id:projectId, name, content});
   if (state.project?.id === projectId) { state.project = data.project; renderProject(); }
@@ -4209,7 +6080,7 @@ async function createTextFile() {
 }
 async function uploadFiles() {
   const picker = $("#filePicker"), files = [...(picker.files || [])];
-  if (!state.project) { alert("请先创建或选择一个项目"); picker.value = ""; return; }
+  if (!state.project) { alert("请先创建或选择一个任务"); picker.value = ""; return; }
   const supported = /\.(md|txt|json|py|html|css|js|ts|tsx|jsx|yml|yaml|xml|csv|log|toml|ini|java|c|cpp|h|sql|sh|bat)$/i;
   for (const file of files) {
     if (file.size > 1_000_000) { alert(`${file.name} 超过 1 MB，已跳过`); continue; }
@@ -4220,7 +6091,7 @@ async function uploadFiles() {
 }
 function updateChatButton() {
   $("#sendChatBtn").disabled = !state.project || state.chatBusy || !$("#chatInput").value.trim();
-  $("#chatStatus").textContent = state.project ? (state.chatBusy ? "正在生成回复…" : "仅发送消息和已勾选文件内容") : "选择项目后开始对话";
+  $("#chatStatus").textContent = state.project ? (state.chatBusy ? "正在生成回复…" : "仅发送消息和已勾选文件内容") : "选择任务后开始对话";
 }
 async function sendProjectMessage() {
   if (!state.project || state.chatBusy) return;
@@ -4240,5 +6111,40 @@ async function sendProjectMessage() {
   } finally { state.chatBusy = false; updateChatButton(); }
 }
 </script>
+<div class="role-modal" id="roleModal" hidden>
+  <div class="role-dialog" role="dialog" aria-modal="true" aria-labelledby="roleDialogTitle">
+    <div class="role-dialog-head">
+      <h3 id="roleDialogTitle">这次请哪些专家</h3>
+      <p id="roleDialogDesc">参会专家决定这场讨论从哪些角度看问题。</p>
+    </div>
+    <div class="role-grid" id="roleGrid"></div>
+    <div class="role-editor" id="roleEditor" hidden>
+      <div class="role-editor-note" id="roleEditorNote"></div>
+      <div class="role-editor-fields">
+        <label>专家名称
+          <input type="text" id="roleEditorName" maxlength="20" placeholder="例如：食堂档口阿姨" autocomplete="off">
+        </label>
+        <label>它负责盯什么（必填，会写进讨论提示词）
+          <textarea id="roleEditorDuty" maxlength="120" rows="2"
+            placeholder="例如：只关心学生几点下课、出餐排队多久、菜不够时怎么补、剩菜怎么算钱"></textarea>
+        </label>
+        <label class="role-editor-model">用哪个大模型
+          <select id="roleEditorModel"></select>
+        </label>
+      </div>
+      <div class="role-editor-foot">
+        <span class="role-editor-tip" id="roleEditorTip"></span>
+        <button type="button" id="roleEditCancelBtn">取消</button>
+        <button type="button" class="primary" id="roleEditSaveBtn">保存这位专家</button>
+      </div>
+    </div>
+    <div class="role-dialog-foot">
+      <button type="button" class="role-add" id="roleAddBtn">＋ 新增专家</button>
+      <span class="role-count" id="roleCount"></span>
+      <button type="button" id="roleCancelBtn">取消</button>
+      <button type="button" class="primary" id="roleSaveBtn">用这几位开会</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

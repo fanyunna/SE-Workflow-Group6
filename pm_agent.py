@@ -76,11 +76,13 @@ LAYER_META = {
 SYSTEM_PROMPT = """你是资深产品经理（PM Agent），负责把产品设计规格拆解为开发任务。
 严格要求：
 1. 只输出 JSON 数组，不要任何解释、不要 Markdown 代码块。
-2. 每个元素字段：task_id / title / description / module / kind / deliverable / acceptance_criteria(数组) / depends_on(数组) / suggested_role / estimate_days(数字) / priority(P0|P1|P2) / source_refs(数组)。
+2. 每个元素字段：task_id / title / description / module / kind / deliverable / acceptance_criteria(数组) / depends_on(数组) / suggested_role / estimate_days(数字) / priority(P0|P1|P2) / source_refs(数组) / files_allowed(数组)。
 3. kind 取值只能是 contract|backend|frontend|data|test|ops|doc；suggested_role 只能是 pm|backend|frontend|qa|devops|design。
 4. source_refs 里每个元素形如 {"req_id": "R-001"}，req_id 必须来自输入规格中真实存在的需求编号；没有出处的任务不要编造，直接不要输出。
 5. depends_on 只能引用本次输出中存在的 task_id，禁止出现环。
-6. 任务要边界清晰：单个任务 0.5–2 人日，必须给出交付物和可判定的验收标准。"""
+6. 任务要边界清晰：单个任务 0.5–2 人日，必须给出交付物和可判定的验收标准。
+7. files_allowed 必须是本任务真正需要写入的路径 glob（例如 ["ledger/*.py","tests/test_entry.py"]），越界写入会被直接拒绝；一个任务只允许触碰自己交付所需的文件，跨模块改动请拆成多个任务。
+8. 写测试的任务（kind=test）必须给出可增长的测试目录范围，例如 ["tests/**"] 或 ["tests/test_<模块>*.py"]，不要只写一个精确文件名——否则一旦后续要求"新增一个证据文件"，该任务会因契约互斥而无法完成；不允许改动的既有文件请放进 files_forbidden。"""
 
 
 class PMAgent:
@@ -91,12 +93,15 @@ class PMAgent:
 
     # ------------------------------------------------------------ 入口
 
-    def decompose(self, spec: DesignSpec) -> Tuple[List[Task], Dict[str, Any]]:
-        meta: Dict[str, Any] = {"mode": "rule", "llm_error": "", "llm_tasks": 0, "rule_tasks": 0}
+    def decompose(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> Tuple[List[Task], Dict[str, Any]]:
+        # design 是已评审的施工图。有它就让模型照着模块接口和验收映射拆任务，
+        # 没有就只能从需求文档自己猜边界——两条路的产物质量不一样，所以要在 meta 里留痕。
+        meta: Dict[str, Any] = {"mode": "rule", "llm_error": "", "llm_tasks": 0, "rule_tasks": 0,
+                                "design_spec": bool(design)}
         llm_tasks: List[Task] = []
         if self.llm is not None:
             try:
-                llm_tasks = self._llm_tasks(spec)
+                llm_tasks = self._llm_tasks(spec, design=design)
                 meta["llm_tasks"] = len(llm_tasks)
                 meta["mode"] = "llm"
                 self.emit("decompose", "info", f"LLM 返回 {len(llm_tasks)} 条可用任务（已通过结构校验）")
@@ -311,11 +316,38 @@ class PMAgent:
         self.emit("decompose", "info", f"评审闭环：追加 {len(tests)} 条实现评审任务（依赖同模块联调测试）")
         return out
 
-    def _llm_tasks(self, spec: DesignSpec) -> List[Task]:
+    def _design_payload(self, design: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """施工图里只挑拆任务用得上的字段：模块接口、数据模型、验收映射。
+
+        整篇 Markdown 塞进提示词没有意义——模型需要的是「这个模块对外给什么接口、
+        怎么算做完」，不是排版。
+        """
+        if not isinstance(design, dict):
+            return {}
+        modules = []
+        for module in design.get("modules") or []:
+            if not isinstance(module, dict):
+                continue
+            modules.append({
+                "name": module.get("name") or "",
+                "duty": module.get("duty") or "",
+                "interfaces": [str(item) for item in module.get("interfaces") or []][:8],
+                "data": [str(item) for item in module.get("data") or []][:8],
+                "deps": [str(item) for item in module.get("deps") or []][:8],
+            })
+        return {
+            "runtime": design.get("runtime") or {},
+            "modules": modules,
+            "models": design.get("models") or [],
+            "acceptance_map": design.get("acceptance_map") or [],
+        }
+
+    def _llm_tasks(self, spec: DesignSpec, design: Optional[Dict[str, Any]] = None) -> List[Task]:
         payload = self._spec_payload(spec)
         user = json.dumps(
             {
                 "spec": payload,
+                "design_spec": self._design_payload(design),
                 "config": {
                     "granularity": self.cfg.granularity,
                     "role_pool": self.cfg.role_pool,
@@ -350,6 +382,10 @@ class PMAgent:
                 raise LLMError(f"第 {index} 条任务的验收标准或依赖项格式错误")
             if not all(isinstance(ref, dict) and isinstance(ref.get("req_id"), str) for ref in item["source_refs"]):
                 raise LLMError(f"第 {index} 条任务 source_refs 格式错误")
+            # 写入范围是契约的一部分：类型错了直接判分解失败，缺失则退化为"未声明"（见 _run_worker 注释）。
+            for key in ("files_allowed", "files_forbidden"):
+                if key in item and not (isinstance(item[key], list) and all(isinstance(x, str) for x in item[key])):
+                    raise LLMError(f"第 {index} 条任务字段 {key} 格式错误，须为字符串数组")
 
         valid_req = set(spec.requirement_ids())
         out: List[Task] = []
@@ -392,6 +428,8 @@ class PMAgent:
                     acceptance_criteria=[str(c) for c in crit if str(c).strip()],
                     depends_on=[str(d) for d in (item.get("depends_on") or []) if str(d).strip()],
                     suggested_role=role,
+                    files_allowed=[str(p).strip() for p in (item.get("files_allowed") or []) if str(p).strip()][:20],
+                    files_forbidden=[str(p).strip() for p in (item.get("files_forbidden") or []) if str(p).strip()][:20],
                     estimate_days=self.cfg.clamp(days),
                     priority=pri,
                     source_refs=refs,
@@ -501,6 +539,8 @@ def _drafts_to_tasks(drafts: List[Dict[str, Any]], spec: DesignSpec) -> List[Tas
                 acceptance_criteria=list(d["acceptance"]),
                 depends_on=deps,
                 suggested_role=d["role"],
+                files_allowed=[str(p).strip() for p in (d.get("files_allowed") or []) if str(p).strip()][:20],
+                files_forbidden=[str(p).strip() for p in (d.get("files_forbidden") or []) if str(p).strip()][:20],
                 estimate_days=d["days"],
                 priority=d["priority"],
                 source_refs=list(d["refs"]),
