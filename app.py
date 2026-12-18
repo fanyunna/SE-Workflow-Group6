@@ -1048,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
                                "entry": {"roles": _clean_roster(body.get("roles"))},
                                "release_profile": release_key}
                     if root:
-                        project["workspace_path"] = str(root)
+                        project["workspace_path"] = _display_path(body.get("workspace_path"), root)
                     _save_project(project)
                 return self._json({"ok": True, "project": _project_view(project)})
 
@@ -1064,11 +1064,13 @@ class Handler(BaseHTTPRequestHandler):
                         # 否则只能去改 project.json。
                         # 旧工作区里属于本任务的产物要跟着走：只搬登记过的（baseline 里的已交付文件
                         # + 规格落盘），不搬用户自己的东西；目标已存在同名文件一律不覆盖。
-                        if os.path.normcase(os.path.abspath(bound)) == os.path.normcase(str(root)):
+                        # 同一个目录的两种写法（8.3 短名 / 目录联接 / 大小写）要当成「没变」，
+                        # 否则只是换个写法也会触发一次换绑搬运。root 可能仍是用户给的原写法，两边都 resolve。
+                        if os.path.normcase(str(Path(bound).resolve())) == os.path.normcase(str(Path(root).resolve())):
                             return self._json({"ok": True, "project": _project_view(project), "unchanged": True})
                         carried = _carry_artifacts(Path(bound), root,
                                                    list(project.get("baseline") or {}) + [local_workspace.SPEC_PATH])
-                        project["workspace_path"] = str(root)
+                        project["workspace_path"] = _display_path(body.get("workspace_path"), root)
                         # baseline 重建为新目录里实际存在的那些文件，否则之后每次交付都会误判「文件被外部改过」
                         project["baseline"] = carried["baseline"]
                         project["workspace_previous"] = bound
@@ -1082,7 +1084,7 @@ class Handler(BaseHTTPRequestHandler):
                     previous = Path(_project_dir(project["id"])) / "files"
                     files = [file.name for file in previous.iterdir() if file.is_file()] if previous.is_dir() else []
                     local_workspace.publish(root, previous, {}, files)
-                    project.update(workspace_path=str(root), updated_at=_now())
+                    project.update(workspace_path=_display_path(body.get("workspace_path"), root), updated_at=_now())
                     _save_project(project)
                 return self._json({"ok": True, "project": _project_view(project)})
 
@@ -2824,7 +2826,29 @@ def _register_workspace(body, pid):
         other = Path(project["workspace_path"])
         if local_workspace.within(candidate, other) or local_workspace.within(other, candidate):
             raise ValueError("该目录与另一个任务的工作区重叠")
-    return root or local_workspace.directory(body.get("workspace_path"), create=True)
+    root = root or local_workspace.directory(body.get("workspace_path"), create=True)
+    # 校验用 resolve() 后的真实目录，返回给调用方的保持用户给的那个写法：
+    # 短名/目录联接在重启后仍有效，把它换成展开后的长路径会让「绑的是这个目录」对不上号。
+    return Path(_display_path(body.get("workspace_path"), root))
+
+
+def _display_path(value, root):
+    """用户给的哪个写法就存哪个写法。
+
+    directory() 返回的是 resolve() 之后的真实路径，直接写进 project.json 会让
+    「我绑的是这个目录」对不上号：GitHub runner 的临时目录形如
+    C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\...（8.3 短名），resolve() 会展开成
+    runneradmin，于是存档路径、用户给的路径、断言用的路径三个字符串互不相等。
+    短名和目录联接都是稳定的，存原样即可；只要它 resolve 后确实指向同一个目录就当合法。
+    """
+    raw = str(value or "").strip()
+    if raw:
+        try:
+            if Path(raw).resolve() == root:
+                return str(Path(raw))
+        except OSError:
+            pass
+    return str(root)
 
 
 def _carry_artifacts(old_root, new_root, names):

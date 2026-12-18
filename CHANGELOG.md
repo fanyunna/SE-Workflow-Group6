@@ -3,7 +3,15 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
-## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据
+## 2026-12-18（第十三条）· CI 只在 runner 上红的那几条：8.3 短名把同一个目录判成两个
+
+- **起因**：`hw2-orchestration` 推上去后 GitHub Actions（`windows-latest` × Python 3.10/3.13）稳定红 4 条（`test_project_rebind` 3 条 + `test_workflow_sessions.test_delete_project_archives_platform_data_and_preserves_workspace`），本地同一份代码全绿。本地复现办法：用目录联接造 `temp_link → real_temp`，再把 `TEMP/TMP/HOME/USERPROFILE` 指过去，等价于 runner 的 `C:\Users\RUNNER~1\AppData\Local\Temp`。复现后 traceback 显示两边只差 `temp_link` 与 `real_temp`。
+- **根因**：`local_workspace.directory()` 返回 `Path(...).resolve()` 之后的**真实**路径，`/api/projects`、`/api/project/workspace`（首绑与换绑）都把它原样写进 `project.json`；而测试断言的是**用户传进来的那个字符串**。runner 的临时目录是 8.3 短名，`resolve()` 会展开成 `runneradmin`，于是存档路径、请求路径、断言路径三个字符串互不相等 → 必红。同一根因的另一半：换绑接口判「目录没变」用的是 `os.path.abspath()`（不展开短名/联接），只改写法也会被判成换绑。
+- **修法**：新增 `_display_path()`——**用户给的哪个写法就存哪个写法**，前提是它 `resolve()` 之后确实是同一个目录（否则回落真实路径）。三处写入点（`/api/projects` 建项、换绑、首绑）统一走它；`_register_workspace()` 的值对校验仍用 resolve 后的目录，返回值保留原写法；「目录没变」的判断改成两边都 `resolve()` 再 `normcase()` 比。产品语义上这也更对：界面上显示的就是用户当初选的那个路径，不会莫名其妙变成长名。
+- **验收**：模拟 CI 环境（junction + 临时 TEMP/HOME）`python -X utf8 -m unittest discover -s tests` → **1111 条 / 0 失败 / 63.7s**（修前同环境 4 条失败）；本机正常环境 **1111 条 / 0 失败 / 62.5s**。本轮代码只动 `app.py`（+29 −5），不动任何测试文件——问题在产品，改测试等于放松验收。
+- **前两轮同源修复（已提交）**：`394289f` workflow 装 `pytest/behave/selenium` 并把失败用例清单回放到日志尾部（原先只有「缺依赖」提示，看不出哪条红）；`e672c29` `_bound_root()` 先 `resolve()` 再比，否则兜底校验自己就把合法目录判成「工作区路径已指向其他目录」。
+
+
 
 - **起因**：`git merge main` 后用真实会话核对，发现四处「界面说一套、磁盘是另一套」。① `POST /api/project/external-suite` 只把 `external_suite` 字符串写进 project/session，**从不调 `stage_external_suite()`**——会话里写着 `ordering-contract`，工作区里只有旧的 `exam/`，审查按「卷子不存在」判失败，而界面显示「已挂载」。② `_external_suite_status()` 只要有 target 就报 `attached`，不校验目录是否真在。③ 挂卷按钮绕过 `_check_external_suite()`（拒 `tests/`、拒 local-web）两条硬校验，要等审查轮才炸。④ 规格第 8 章已改结构化验收表，但 `start()` 的 SPEC-AC 仍读被 `render_line()` 拍平的 `spec["acceptance"]`，「验证方式/优先级」两列丢失。
 - **挂卷接口改成真搬**：`app.py` 里先 `validate_external_suite()`（无效直接 400 且不写 project），再 `stage_external_suite(..., replace=True)` 落盘，旧目录名与新名不同则 `shutil.rmtree` 并回传 `removed_previous`；`external_baseline` 置空、`external_notes` 保留末 10 条；成功之后才 `_save_project()`。`stage_external_suite()` 新增 `replace` 参数（默认 False，不破坏开会话时的既有语义）。
