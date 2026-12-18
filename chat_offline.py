@@ -70,6 +70,7 @@ def find_requirement(spec_text: str, rid: str) -> Optional[Dict[str, Any]]:
 
 def _next_rid(spec_text: str) -> str:
     numbers = [int(m.group(1)) for m in re.finditer(r"\bR-?(\d{3,})\b", spec_text, re.I)]
+    numbers.extend(int(n) for n in re.findall(r"<!-- req-high-water: (\d{1,12}) -->", spec_text))
     return f"R-{max(numbers, default=0) + 1:03d}"
 
 

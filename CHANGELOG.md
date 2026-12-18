@@ -3,7 +3,7 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
-## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据（未提交）
+## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据
 
 - **起因**：`git merge main` 后用真实会话核对，发现四处「界面说一套、磁盘是另一套」。① `POST /api/project/external-suite` 只把 `external_suite` 字符串写进 project/session，**从不调 `stage_external_suite()`**——会话里写着 `ordering-contract`，工作区里只有旧的 `exam/`，审查按「卷子不存在」判失败，而界面显示「已挂载」。② `_external_suite_status()` 只要有 target 就报 `attached`，不校验目录是否真在。③ 挂卷按钮绕过 `_check_external_suite()`（拒 `tests/`、拒 local-web）两条硬校验，要等审查轮才炸。④ 规格第 8 章已改结构化验收表，但 `start()` 的 SPEC-AC 仍读被 `render_line()` 拍平的 `spec["acceptance"]`，「验证方式/优先级」两列丢失。
 - **挂卷接口改成真搬**：`app.py` 里先 `validate_external_suite()`（无效直接 400 且不写 project），再 `stage_external_suite(..., replace=True)` 落盘，旧目录名与新名不同则 `shutil.rmtree` 并回传 `removed_previous`；`external_baseline` 置空、`external_notes` 保留末 10 条；成功之后才 `_save_project()`。`stage_external_suite()` 新增 `replace` 参数（默认 False，不破坏开会话时的既有语义）。
@@ -11,7 +11,7 @@
 - **结构化验收真正进执行链路**：`start()` 优先从 `spec["acceptance_items"]` 派生 SPEC-AC，`id` 仍为 `SPEC-AC{n}` 保兼容，新增 `method / priority / spec_item_id / precondition / expected`；无结构化条目时回落老 bullets（旧存档不被新规则判死）。
 - **course 档强制检查类型显式化**：新增 `DEFAULT_COURSE_CHECKS = ("unit", "smoke", "browser")`，`gate_profile == "course"` 且未显式声明时默认生效；原口径只活在 `product_checks.validate_manifest` 的隐含默认里，说不清「到底强制了哪几类」。
 - **缺陷台账逐条补证据（不改写历史）**：`defect_ledger.build()` 新增 `resolutions` 参数与 `apply_resolutions()`，把逐条核销结论叠在投影之上而不是伪造一轮审查记录。三条护栏：只关 `open` 条目；核销之后又出现（`reopened_at` 更晚）或最后出现轮次晚于核销轮次的一律不认；`verified` 只能来自真实复跑，其余一律 `unverified` 并写明「为什么算关」。会话侧落 `state["defect_resolutions"]`。
-- **68 条的核销结果**：**63 条 verified / 5 条未关**。6 条前端 `.js` 的 ES module 假警告 → 重跑当前 `syntax_error()`（落临时文件、`.mjs`/`.cjs` 双检）全部通过；43 条「测试引用未匹配到唯一通过的方法」→ AST 先确认方法确实存在，再用 `unittest -v` 的逐条记录证明其通过（101 条用例全绿）；11 条「需求缺通过的行为测试」→ 逐条绑定到具体用例（R-001…R-010）。未关的 5 条：smoke/browser 两类检查的连带项（等复跑）、R-011「微信公众号服务通知推送」（**既没有用例也没有实现**，不编证据）。
+- **68 条的核销结果**：**65 条 verified / 3 条未关**。6 条前端 `.js` 的 ES module 假警告 → 重跑当前 `syntax_error()`（落临时文件、`.mjs`/`.cjs` 双检）全部通过；43 条「测试引用未匹配到唯一通过的方法」→ AST 先确认方法确实存在，再用 `unittest -v` 的逐条记录证明其通过（101 条用例全绿）；11 条「需求缺通过的行为测试」→ 逐条绑定到具体用例（R-001…R-010）。未关的 3 条：browser 检查（首次运行需下载 Chromium 314MB，未完成）、清单命令 browser 无通过记录、R-011「微信公众号服务通知推送」（**既没有用例也没有实现**，不编证据）。
 - **顺带修掉的 5 个产品缺陷**（点餐程序工作区）：① 种子从不建店家账号，登录接口对首次手机号一律建成 `customer`，店家端后台所有写操作都会 403 → `seeds/seed_data.py` 增 `seed_merchant()` 并在 `verify_seed()` 里校验 `role=merchant`；② `ensure_today_slots()` 只补今天，顾客查明天的可约时段永远是空 → 改 `ensure_slots_until(目标日期)`，查哪天补到哪天（幂等）；③ 订单超时关闭后支付统一返回 409，契约要 422 → 记住「本次被超时关掉」的订单 id，单独返回 422；④ 验证码锁定分支只写「次数过多」，与契约「账号已锁定」不符 → 改文案；⑤ `tests/`、`server/` 不是包，`python -m unittest discover -s tests` 永远报 `Start directory is not importable` → 各补 `__init__.py`，命令改 `-s tests -t tests` 并新增 `unit-server`（`workflow-checks.json`）。
 - **观测层容错**：`_session_view()` 对非法会话号（单测假会话、损坏记录）不再因 `_session_path()` 抛 `ValueError` 整页崩，降级为「没有工作区」。
 - **数据修复**：需求会话 `e9579964…` 的 `workspace_path` 从 `D:\Desktop\计科2401` 改为 `D:\Desktop\点餐程序2`（与执行会话、`project.json` 对齐，改前已备份）。工作区补 `README.md`（安装/种子/启动/四类检查/账号表/目录结构），对应缺陷「缺少项目启动说明」。
@@ -293,6 +293,29 @@
 - **改法**：①`start()` 增加 `external_suite`（或环境变量 `SE_WORKFLOW_EXTERNAL_SUITE`），state 记 `external_suite / external_baseline / external_blocks`；②新增 `_external_baseline()`：首次冻结 sha256，之后**新增、修改、删除都算动卷**；③`_in_external_suite()` 让写入该目录一律被拒，且**不适用「授权放开」**——放开等于让被考的人改考卷；④`_local_review()` 整卷跑一次，结论只挂退出码；⑤`metrics.BLOCKING_REASONS` 加 `external_suite_failed / external_tampered`。
 - **四个判断**：①**空卷子必须判负**——退出码 0 但一条用例都没收集到时按失败处理，否则"把卷子删空"就是最省力的过关方式；②降级不能用 `unittest discover`：它只递归带 `__init__.py` 的包目录，而卷子是只读的，不能为了让发现器高兴往别人题库里塞文件，改为 `-c` 脚本递归加载；③`_tests_baseline` 只比对已有文件、允许执行期新增，这个宽松**不能**照抄到外部卷子（注释里写清了差别）；④玩具题库每个都必须带 `naive` 实现，没有"必挂"的对照组，就证明不了卷子会判负。
 - **验收**：`py -3 run_tests.py` **692 条全绿**（676 + `test_flow2_external_suite` 16 条）；`py -3 benchmarks/toys/run_toys.py` 输出三行表「calc/money/todo 参考实现全过、笨实现全拦」，退出码 0；故意把 `money` 的 decimal 换成 `round()` 后整卷被判 `external_suite_failed` 且为 blocking。基线快照写在 `docs/评测基线.txt`。
+
+## 2026-12-18 · 需求规格 V2 第一轮 · 质量检查和定位
+
+- 统一模板与解析器的占位语判断，审批拦截重复编号，重复内容、模糊需求和模糊验收只提示。新增只读报告、九章状态、行定位和 Markdown 报告下载。
+- 新增 spec_quality.py、web/spec-panel.js、tests/test_spec_quality.py。修改 doc_templates.py、spec_parser.py、requirements_workflow.py、run_tests.py。共享 app.py 和 web/index.html 只接入规格资源、检查接口和按钮。
+- 验收：改前 950 项通过。第一轮质量、模板、解析和编辑共 97 项通过。Edge 样例 9/9、7 条需求，点击第五章定位到接口需求。
+- 建议提交 `feat(spec): 统一需求质量检查并提供可定位的质量报告`。
+
+## 2026-12-18 · 需求规格 V2 第二轮 · 章节编辑与稳定编号
+
+- 章节编辑保留相邻正文，缺章可补入，未保存退出提醒。结构化编辑、会话和离线新增沿用历史最大编号，删除最高号后在 Markdown 注释中保存编号上限。解析时保留范围说明。
+- 修改 spec_edit.py、spec_parser.py、requirements_workflow.py、chat_offline.py、web/spec-panel.js 和 tests/test_spec_quality.py。共享 contracts.py 追加可选字段 section_notes 和 req_high_water，app.py、web/index.html 接入章节修订与会话保存。
+- 验收：118 项通过，覆盖删除最高编号并重新解析后新增。Edge 单独编辑接口章，新增 R-008，保留相邻章节。
+- 建议提交 `feat(spec): 支持章节编辑并保留历史最大需求编号`。
+
+## 2026-12-18 · 需求规格 V2 第三轮 · 版本恢复与文档导出
+
+- 按项目或需求会话记录不同正文的快照，可查看、与当前正文对比、恢复为新版本。会话恢复沿用修订号校验、审批、工作区写回与施工图过期流程。无项目的临时输入只在本页保存历史。
+- Markdown 保留原文和范围说明，旧列表导出补编号。新增标准库 Word 导出和浏览器打印排版，包含封面、目录和页码。导出前确认检查结果，未批准或未保存时标记草稿。合并同一空章占位提示，审批错误显示位置。
+- 新增 spec_document.py。修改 spec_edit.py、spec_parser.py、spec_quality.py、requirements_workflow.py、web/spec-panel.js、tests/test_spec_quality.py。共享 app.py 负责快照持久化、查询、比较、恢复和 Word 接口，web/index.html 接入导出及已批准规格保存。
+- 验收：使用可用的 Python 3.12.16 运行 run_tests.py，959 项全部通过（基线 950 项）。Edge 在独立会话验证章节修改、R-008 差异、恢复后保留三个版本、报告与 Markdown、Word 下载、打印页目录和九章。Word 样例经 python-docx 重读和 XML 检查，未在桌面 Word 中逐页核对，未实际打印。原 .venv 未改。
+- 建议提交 `feat(spec): 增加文档历史对比恢复及 Word 和打印导出`。
+
 ## 2026-12 · 右侧对话升级为「流程助手」：不配模型也能定位并改规格，确认后自动重排下游
 
 - **现象**：用户说明对项目的期待——右边必须有一个对话，用户能提问、能提修改意见；WF 要自动定位、自动修改，整个流程动态可改。页面右侧其实已有「需求对话」窄栏，但它只认需求规格，没配模型时基本报「请配置在线模型后使用对话修订」；即使配了模型，写明的 `R-xxx` 也要等模型慢吞吞地理解，且确认后只更新规格、把施工图标旧，不会自动重排任务。

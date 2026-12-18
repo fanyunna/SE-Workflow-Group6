@@ -219,6 +219,7 @@ def apply_spec_edit(state, draft):
         raise ValueError("规格内容不能为空")
     if len(text) > 100_000:
         raise ValueError("规格内容过长（最多 100000 字）")
+    text = spec_edit.number_draft(str(state.get("draft") or ""), text)
     parsed = parse_spec(text)
     if not parsed.requirements:
         raise ValueError("规格里没有解析出需求条目，请保留「## 功能模块 / ### 模块名 / - 需求」结构")
@@ -239,7 +240,7 @@ def apply_spec_edit(state, draft):
         state["feedback"] = []
     else:
         state["feedback"] = issues
-    return {"issues": issues, "phase": phase}
+    return {"issues": issues, "phase": phase, "changes": spec_edit.compare_requirements(before, text)}
 
 
 def advance(state, client=None, answer=""):
@@ -1048,28 +1049,17 @@ def _draft_context(state):
 
 
 def _review_issues(text, require_template=False):
-    parsed = parse_spec(text)
-    problems = [q.question for q in parsed.questions if q.severity == "blocking"]
-    if not parsed.acceptance:
-        problems.append("规格须有明确的验收条件")
-    # 第 8 章结构化验收：表格模式必须每行可判定（编号/动作/期望齐全、编号不重复），
-    # 否则到命题那一步只能靠猜。老格式（自然语言列表）不报错——旧存档不能被新规则判死。
-    problems.extend(acceptance_items.problems(text))
-    if require_template:
-        # 新模板的确定性门禁：九章缺一章、或某章只剩「（待补充）」占位语，都不算合格文档。
-        # 离线/兜底路径由 doc_templates.offline_doc_sections 与 KIND_NOTE_TEXTS 显式补齐，
-        # 不会被这条卡死；老会话没有 template_required 标记，照旧放行。
-        structure = doc_templates.requirements_structure(text)
-        if structure["missing"]:
-            problems.append("规格须按《需求规格说明书》模板写，缺少章节："
-                            + "、".join(structure["missing"]))
-        if structure["empty"]:
-            problems.append("规格须按《需求规格说明书》模板写，以下章节还是空的（只有占位语）："
-                            + "、".join(structure["empty"]))
-        if structure.get("empty_subs"):
-            problems.append("规格须按《需求规格说明书》模板写，以下小节还是空的（只有占位语）："
-                            + "、".join(structure["empty_subs"]))
-    return list(dict.fromkeys(problems))
+    from spec_quality import inspect_spec
+    errors = []
+    for item in inspect_spec(text, require_template)["issues"]:
+        if item["level"] == "error":
+            location = f"{item['chapter']} 第{item['line']}行：" if item["line"] else ""
+            errors.append(location + item["reason"])
+    # main 的 spec_quality 只管「有没有验收条件」，不管第 8 章表格每行是否可判定。
+    # 命题阶段靠这张表，行里缺编号/动作/期望就没法判，所以把结构化验收补回来；
+    # 老格式（自然语言列表）由 acceptance_items.problems 自己放行，不会误杀旧存档。
+    errors.extend(acceptance_items.problems(text))
+    return list(dict.fromkeys(errors))
 
 
 def _draft(state, client):

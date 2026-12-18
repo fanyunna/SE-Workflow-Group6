@@ -65,6 +65,7 @@ from idea_to_spec import (
 from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
 import spec_edit
+import spec_quality
 import discussion_obs
 import attention
 import chat_offline
@@ -742,6 +743,8 @@ class Handler(BaseHTTPRequestHandler):
                 if file.stat().st_size > 400_000:
                     raise ValueError("工作区规格过大")
                 return self._json({"ok": True, "text": file.read_text(encoding="utf-8")})
+            if path == "/spec-panel.js":
+                return self._serve_file(os.path.join(WEB, "spec-panel.js"), "text/javascript; charset=utf-8")
             if path in ("/", "/index.html"):
                 return self._serve_file(os.path.join(WEB, "index.html"), "text/html; charset=utf-8")
             if path == "/api/ping":
@@ -1444,6 +1447,56 @@ class Handler(BaseHTTPRequestHandler):
                 blocking = [q.to_dict() for q in parsed.questions if q.severity == "blocking"]
                 return self._json({"ok": True, "draft_markdown": markdown, "preview": parsed.to_dict(), "can_confirm": not blocking, "blocking_questions": blocking})
 
+            if path == "/api/spec/docx":
+                import spec_document
+                content = spec_document.word_document(body.get("spec_text"), body.get("version"))
+                return self._send(200, content,
+                                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                  "requirements.docx")
+            if path == "/api/spec/history":
+                if not self._local_request():
+                    return self._json({"ok": False, "error": "请从本机页面查看版本"}, 403)
+                if body.get("id"):
+                    owner = _read_session_for_sandbox(body["id"])
+                    current = owner["state"].get("draft")
+                else:
+                    owner = _read_project(_project_id(body.get("project_id")))
+                    current = (owner.get("entry") or {}).get("spec_text")
+                snapshots = list(owner.get("spec_versions", []))
+                if not snapshots and current:
+                    snapshots.append({"text": current, "at": owner.get("updated_at", "")})
+                return self._json({"ok": True, "versions": snapshots})
+
+            if path == "/api/spec/compare":
+                import workflow_revision
+                before, after = body.get("before"), body.get("after")
+                if not all(isinstance(t, str) and len(t) <= 100_000 for t in (before, after)):
+                    raise ValueError("比较内容无效")
+                return self._json({"ok": True, "changes": spec_edit.compare_requirements(before, after),
+                                   "diff": workflow_revision.difference(before, after)})
+
+            if path == "/api/spec/revise":
+                try:
+                    before = str(body.get("before") or "")
+                    draft = str(body.get("draft") or "").strip()
+                    if not draft or max(len(draft), len(before)) > 100_000:
+                        raise ValueError("规格内容不能为空或超过 100000 字")
+                    draft = spec_edit.number_draft(before, draft)
+                    spec = parse_spec(draft)
+                    if not spec.requirements:
+                        raise ValueError("请至少保留一条需求")
+                    return self._json({"ok": True, "spec_text": draft, "spec": spec.to_dict(),
+                                       "changes": spec_edit.compare_requirements(before, draft)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
+            if path == "/api/spec/quality":
+                try:
+                    report = spec_quality.inspect_spec(body.get("spec_text"), body.get("require_template", True))
+                    return self._json({"ok": True, "report": report})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+
             if path == "/api/spec/parse":
                 # 对话确认改动后，把新 Markdown 重新解析成结构化规格，供自动重排使用。
                 try:
@@ -1694,6 +1747,11 @@ class Handler(BaseHTTPRequestHandler):
                     previous = project.get("entry") or {}
                     if "custom_roles" not in entry and previous.get("custom_roles"):
                         entry = {**entry, "custom_roles": previous["custom_roles"]}
+                    previous_text = previous.get("spec_text") or ""
+                    new_text = entry.get("spec_text") or ""
+                    if new_text != previous_text and isinstance(new_text, str) and len(new_text) <= 100_000:
+                        _record_spec(project, previous_text)
+                        _record_spec(project, new_text)
                     project["entry"] = entry
                     project["updated_at"] = _now()
                     _save_project(project)
@@ -1987,7 +2045,7 @@ def _session_view(session):
         state["diff_view"] = delivery_workflow.diff_view(session["state"], warnings=warnings)
         if state.get("status") == "waiting" or state.get("phase") in {"waiting", "clarification", "decision"}:
             state["guidance"] = delivery_workflow.waiting_guidance(state)
-    result = {"ok": True, **{key: value for key, value in session.items() if key not in {"baseline", "conversation_draft"}}, "state": state}
+    result = {"ok": True, **{key: value for key, value in session.items() if key not in {"baseline", "conversation_draft", "spec_versions"}}, "state": state}
     draft = session.get("conversation_draft")
     if draft and draft.get("revision") == session["revision"]:
         result["conversation_preview"] = {key: value for key, value in draft.items() if key not in {"draft", "original"}}
@@ -2104,6 +2162,20 @@ def _word_revision_acceptance(workspace):
         return json.loads(result.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return {"ok": False, "error": str(error)[:500]}
+
+
+def _record_spec(owner, text):
+    if not isinstance(text, str) or not text.strip():
+        return
+    versions = owner.setdefault("spec_versions", [])
+    if not versions or versions[-1]["text"].strip() != text.strip():
+        versions.append({"text": text, "at": _now()})
+
+
+def _save_spec_session(path, session):
+    if session["kind"] == "requirements":
+        _record_spec(session, session["state"].get("draft"))
+    _write_json(str(path / "state.json"), session)
 
 
 def _workflow_session(body):
@@ -2266,7 +2338,7 @@ def _workflow_session(body):
             session = {"id": sid, "project_id": pid, "kind": kind, "revision": 0, "state": state,
                        "run_id": rec.run_id if rec else "", "requirements_id": requirements_id,
                        "workspace_path": str(workspace) if workspace else "", "baseline": baseline, "updated_at": _now()}
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             if kind == "delivery":
                 if rec:
                     rec.save_artifact("delivery-spec.json", {"version": state["spec_version"], "text": spec_text})
@@ -2279,6 +2351,21 @@ def _workflow_session(body):
             raise ValueError("答复过长")
         rec, _ = _attach_run(session["run_id"])
         action = str(body.get("action") or "").strip().lower()
+        if session["kind"] == "requirements":
+            _record_spec(session, state.get("draft"))
+            if action == "restore-spec":
+                index = body.get("index")
+                versions = session.get("spec_versions", [])
+                if type(index) is not int or not 0 <= index < len(versions):
+                    raise ValueError("规格版本不存在")
+                draft = versions[index]["text"]
+                if draft.strip() == state.get("draft", "").strip():
+                    raise ValueError("已是当前版本")
+                problems = requirements_workflow._review_issues(draft, state.get("template_required"))
+                if problems:
+                    raise ValueError("此版本未通过规格检查：" + "；".join(problems))
+                body = {"draft": draft}
+                action = "edit-spec"
         if action == "takeover":
             if session["kind"] != "delivery":
                 raise ValueError("仅交付会话支持任务接管")
@@ -2287,7 +2374,7 @@ def _workflow_session(body):
                                                  checks=body.get("checks"), recorder=rec)
             session["revision"] += 1
             session["updated_at"] = _now()
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             _emit_run(rec, "workflow.step", stage=session["kind"],
                       data={"phase": "takeover", "revision": session["revision"]})
             return {**_session_view(session), "takeover": summary}
@@ -2448,7 +2535,7 @@ def _workflow_session(body):
                        "impact": impact, "locations": locations, "revision": session["revision"],
                        "reply": plan.get("reply") if isinstance(plan.get("reply"), str) else ""}
             session["conversation_draft"] = preview
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             return {key: value for key, value in preview.items() if key not in {"draft", "original"}}
         if action == "confirm-conversation-edit":
             pending = session.get("conversation_draft") or {}
@@ -2481,7 +2568,7 @@ def _workflow_session(body):
                 session.pop("conversation_draft", None)
                 session["revision"] += 1
                 session["updated_at"] = _now()
-                _write_json(str(path / "state.json"), session)
+                _save_spec_session(path, session)
                 return {**_session_view(session), "edited_target": target}
         if action == "confirm-word-linkage":
             pending = state.get("word_linkage_preview") or {}
@@ -2513,10 +2600,10 @@ def _workflow_session(body):
             state.pop("word_linkage_preview", None)
             session["revision"] += 1
             session["updated_at"] = _now()
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             verification = _word_revision_acceptance(workspace)
             state["word_revision_acceptance"] = {**verification, "revision": session["revision"], "test_ids": pending["test_ids"]}
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             return _session_view(session)
         if action == "edit-spec":
             # 需求规格（效果图）的人工修改：这里是「已生成的需求规格」的正门——
@@ -2581,7 +2668,7 @@ def _workflow_session(body):
                     if preview:
                         state["word_linkage_preview"] = {**preview, "token": uuid.uuid4().hex,
                                                          "revision": session["revision"]}
-            _write_json(str(path / "state.json"), session)
+            _save_spec_session(path, session)
             _emit_run(rec, "workflow.step", stage="requirements",
                       data={"phase": "edit-spec", "revision": session["revision"]})
             return {**_session_view(session), "edit": result}
@@ -2624,7 +2711,7 @@ def _workflow_session(body):
                 rec.save_artifact("approved-spec.json", {"version": state["spec_version"], "text": state["draft"]})
         else:
             def _checkpoint(_state=None):
-                _write_json(str(path / "state.json"), session)
+                _save_spec_session(path, session)
             try:
                 delivery_workflow.advance(state, path / "workspace", Pipeline(_PLAN_CFG), _orchestrate_cfg(state["orchestrate"]),
                                           client, rec, answer, allow_tests=body.get("allow_tests") is True,
@@ -2684,7 +2771,7 @@ def _workflow_session(body):
                 phase = "publish"
         session["revision"] += 1
         session["updated_at"] = _now()
-        _write_json(str(path / "state.json"), session)
+        _save_spec_session(path, session)
         _emit_run(rec, "workflow.step", stage=session["kind"], data={"phase": phase, "revision": session["revision"]})
         if phase in {"approved", "delivered"}:
             _finish_run(rec, "ok")
@@ -2794,6 +2881,7 @@ def _project_file(project, name):
 
 
 def _project_view(project):
+    project = {k: v for k, v in project.items() if k != "spec_versions"}
     root = _bound_root(project)
     if not root:
         return project
