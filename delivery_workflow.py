@@ -22,6 +22,7 @@ from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
 from contracts import augment_task_scope
+import acceptance_items
 import discussion_obs
 import defect_ledger
 import metrics
@@ -91,6 +92,12 @@ EXTERNAL_COVERAGE_MIN_RATIO = 0.6
 # 交付档位（ADR-007 S5）：demo=跑通即可、跳过签收；course=必须人工签收才写回与允许打包。
 # 不再设 serious：它此前与 course 行为完全相同，只是标签不同，留着会让"更严格"变成假承诺。
 GATE_PROFILES = ("demo", "course")
+# 课程档默认强制检查类型（范围取宽）：unit 证明"函数级行为对"，smoke 证明"起来不崩"，
+# browser 证明"界面真能点"——三条覆盖交付里最容易被模型用文字糊弄的三类。
+# 之所以显式声明而不是只靠 product_checks 的隐含默认：空列表曾经让"课程档到底强制什么"
+# 变成一句只能看代码才知道的答案，答辩/交接时说不清。prototype 项目没有 setup/build，
+# 所以这两个不列为强制（local-web 档由 profile 的 required_checks 自己声明）。
+DEFAULT_COURSE_CHECKS = ("unit", "smoke", "browser")
 MAX_TAKEOVER_FILES = 200
 PAUSE_REASON_DEFAULT = "用户暂停"
 # 单任务产出预算（ADR-007 D3）：把"AI 能写多大"变成可判定的上限，而不是提示词里的请求。
@@ -255,6 +262,15 @@ def _check_external_suite(suite, release_key):
                          "跑分用原型模式，验收用本地成品，二选一")
 
 
+def validate_external_suite(suite, release_key="prototype"):
+    """对外入口：挂卷按钮走的不是 start()，但必须过同一条校验。
+
+    否则「卷子不能放 tests/」「本地成品不能挂卷子」这两道只在开始执行时生效，
+    走按钮挂上去的配置要等审查阶段才炸——那时人已经以为挂好了。
+    """
+    _check_external_suite(suite, release_key)
+
+
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
           external_suite=None, release_profile=None, required_check_kinds=None, design=None):
     spec = result["spec"]
@@ -266,8 +282,24 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
         tid = task["task_id"]
         criteria.extend(_criterion(f"{tid}-AC{i}", tid, text, "plan", task.get("source_refs", []))
                         for i, text in enumerate(task["acceptance_criteria"], 1))
-    criteria.extend(_criterion(f"SPEC-AC{i}", "", text, "spec", [])
-                    for i, text in enumerate(spec["acceptance"], 1))
+    # 规格级验收：优先用第 8 章的结构化条目（编号/前置/动作/期望/验证方式/优先级）。
+    # 以前这里只读 spec["acceptance"]——那是把表格拍平成一行后的文本，验证方式和优先级
+    # 两列在进入执行链路的一刻就丢了，于是"怎么验"只能靠模型自己猜。
+    # id 仍按序号生成 SPEC-AC{n}（不再带条目编号里的连字符），保证老会话的 checks 键可对齐；
+    # 第 8 章自己的编号另存 spec_item_id，供追溯矩阵与证据引用。
+    structured = [item for item in (spec.get("acceptance_items") or []) if isinstance(item, dict)]
+    if structured:
+        for i, item in enumerate(structured, 1):
+            criterion = _criterion(f"SPEC-AC{i}", "", acceptance_items.render_line(item), "spec", [])
+            criterion["method"] = str(item.get("verify") or "").strip() or "审查证据"
+            criterion["priority"] = str(item.get("priority") or "").strip()
+            criterion["spec_item_id"] = str(item.get("id") or "").strip()
+            criterion["precondition"] = str(item.get("precondition") or "").strip()
+            criterion["expected"] = str(item.get("expected") or criterion["text"]).strip()
+            criteria.append(criterion)
+    else:
+        criteria.extend(_criterion(f"SPEC-AC{i}", "", text, "spec", [])
+                        for i, text in enumerate(spec["acceptance"], 1))
     # 施工图验收映射是「验证标准单一来源」：有施工图时，把每条映射派生为可引用的验收条件，
     # Worker 只能引用这些条件登记检查，不能自己另造"算对"的标准。
     if isinstance(design, dict) and design:
@@ -292,6 +324,12 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
     release = release_profile if isinstance(release_profile, dict) else {"key": "prototype"}
     suite = str(external_suite or os.environ.get(EXTERNAL_SUITE_ENV) or "").replace("\\", "/").strip().strip("/")
     _check_external_suite(suite, release.get("key"))
+    profile = gate_profile if gate_profile in GATE_PROFILES else "course"
+    # 课程档没显式声明强制检查类型时，落到宽口径默认（unit + smoke + browser）。
+    # demo 档保持空：演示只求跑通，不该因为缺一场浏览器验收就判失败。
+    kinds = list(required_check_kinds or [])
+    if not kinds and profile == "course":
+        kinds = list(DEFAULT_COURSE_CHECKS)
     return {"status": "execute", "spec_text": spec_text, "spec_version": freeze["sha256"],
             "spec_freeze": freeze,
             "spec": spec, "tasks": tasks, "plan": result["plan"], "criteria": criteria, "checks": {},
@@ -305,9 +343,9 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             "review_digest": "", "review_keys": [], "stall_rounds": 0,
             "paused": False, "pause_reason": "", "paused_at": "", "paused_batch": None,
             # 档位（ADR-007 S5）：demo 不要求签收，course 必须人工签收才放行写回与打包
-            "gate_profile": gate_profile if gate_profile in GATE_PROFILES else "course",
+            "gate_profile": profile,
             "release_profile": release,
-            "required_check_kinds": list(required_check_kinds or []),
+            "required_check_kinds": kinds,
             "signoff": None, "impact_scope": [],
             # 外部卷子（ADR-008）：路径相对工作区根；baseline 首次审查时冻结，blocks 记被拒写入。
             "external_suite": suite,
@@ -1178,7 +1216,7 @@ def _tests_baseline(state, root):
     return baseline, tampered
 
 
-def stage_external_suite(root, source, target=None):
+def stage_external_suite(root, source, target=None, replace=False):
     """把配置里的卷子源目录搬进工作区，返回 (工作区相对目录名, 说明)。
 
     为什么必须搬：`external_suite` 是**工作区相对路径**，审查时找的是 `root / suite`。
@@ -1187,6 +1225,9 @@ def stage_external_suite(root, source, target=None):
 
     规矩三条：目标必须在工作区内（不许 `..` 跳出去）；目标已存在就不覆盖（重开会话
     不该把上次的卷子再盖一遍）；缓存目录不搬（否则搬进来的 pyc 立刻算"动卷"）。
+
+    `replace=True` 只给"人主动换卷子"用：目标目录已存在时先整个删掉再搬。默认 False
+    保留"已有就不覆盖"的旧语义，避免重开会话时把上次的卷子悄悄换成另一份。
     """
     root = Path(root).resolve()
     name = str(target or "").replace("\\", "/").strip("/")
@@ -1206,11 +1247,16 @@ def stage_external_suite(root, source, target=None):
         source = Path(__file__).resolve().parent / source
     if not source.is_dir():
         return None, "外部卷子源目录不存在：%s" % source
+    replaced = False
     if dest.is_dir() and any(dest.iterdir()):
-        return name, "工作区里已有 %s，未覆盖（要换卷子请先删掉这个目录）" % name
+        if not replace:
+            return name, "工作区里已有 %s，未覆盖（要换卷子请先删掉这个目录）" % name
+        shutil.rmtree(dest)
+        replaced = True
     shutil.copytree(source, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*EXTERNAL_IGNORE))
     count = sum(1 for path in dest.rglob("*") if path.is_file())
-    return name, "已把卷子 %s 搬进工作区 %s/（%d 个文件）" % (source, name, count)
+    verb = "已替换" if replaced else "已把"
+    return name, "%s卷子 %s 搬进工作区 %s/（%d 个文件）" % (verb, source, name, count)
 
 
 def _external_files(root, suite):
@@ -3131,7 +3177,8 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         state["history"].append({"cycle": state["cycle"], "evidence": evidence, "issues": issues})
         # 缺陷台账（旁路投影）：每轮从历次快照重算，所以老会话升级上来也能立刻看到"第几条开着"。
         # 只写 state 与事件，不参与判定；判定用的是下面 review.result 与停滞/振荡两处。
-        state["defect_ledger"] = defect_ledger.build(state["history"])
+        state["defect_ledger"] = defect_ledger.build(
+            state["history"], resolutions=state.get("defect_resolutions"))
         _emit(recorder, "review.ledger", stage="review", actor="review-agent",
               status="warn" if state["defect_ledger"]["summary"]["open"] else "ok",
               data=defect_ledger.summary(state["defect_ledger"]))

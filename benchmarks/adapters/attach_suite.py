@@ -28,6 +28,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -105,8 +106,33 @@ def _suite_files(path):
     return list(path.rglob("test_*.py")), list(path.rglob("*.feature"))
 
 
+_PYTEST_CASE = re.compile(r"^\s*def\s+test\w*\s*\(", re.M)
+_BEHAVE_CASE = re.compile(r"^\s*Scenario(?: Outline)?\s*:", re.M)
+
+
+def count_cases(tests, features):
+    """数"用例条数"，不是文件个数。
+
+    `cases` 以前直接给 `len(tests)+len(features)`，一份 10 条断言的卷子和一份
+    1 条断言的卷子都显示"1"，人自然觉得卷子没意义。这里按真实定义数，
+    数不出来（文件读不了）就退回文件数，且不抛异常——清单页不该因为一个坏文件整页崩。
+    """
+    total = 0
+    for path in tests:
+        try:
+            total += len(_PYTEST_CASE.findall(path.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            total += 1
+    for path in features:
+        try:
+            total += len(_BEHAVE_CASE.findall(path.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            total += 1
+    return total or (len(tests) + len(features))
+
+
 def discover_suites():
-    """扫题库，返回可挂的卷子清单（题名、相对路径、类型、粗估用例数）。"""
+    """扫题库，返回可挂的卷子清单（题名、相对路径、类型、用例条数、文件数）。"""
     suites = []
     for root in (REPO / "benchmarks" / "external", REPO / "benchmarks" / "toys",
                  REPO / "benchmarks" / "suites"):
@@ -127,7 +153,8 @@ def discover_suites():
                 "name": candidate.parent.name.lower(),
                 "path": str(candidate.relative_to(REPO)).replace("\\", "/"),
                 "kind": "behave" if features and not tests else "pytest",
-                "cases": len(tests) + len(features),
+                "cases": count_cases(tests, features),
+                "files": len(tests) + len(features),
             })
     return suites
 

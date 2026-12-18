@@ -3,6 +3,22 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据（未提交）
+
+- **起因**：`git merge main` 后用真实会话核对，发现四处「界面说一套、磁盘是另一套」。① `POST /api/project/external-suite` 只把 `external_suite` 字符串写进 project/session，**从不调 `stage_external_suite()`**——会话里写着 `ordering-contract`，工作区里只有旧的 `exam/`，审查按「卷子不存在」判失败，而界面显示「已挂载」。② `_external_suite_status()` 只要有 target 就报 `attached`，不校验目录是否真在。③ 挂卷按钮绕过 `_check_external_suite()`（拒 `tests/`、拒 local-web）两条硬校验，要等审查轮才炸。④ 规格第 8 章已改结构化验收表，但 `start()` 的 SPEC-AC 仍读被 `render_line()` 拍平的 `spec["acceptance"]`，「验证方式/优先级」两列丢失。
+- **挂卷接口改成真搬**：`app.py` 里先 `validate_external_suite()`（无效直接 400 且不写 project），再 `stage_external_suite(..., replace=True)` 落盘，旧目录名与新名不同则 `shutil.rmtree` 并回传 `removed_previous`；`external_baseline` 置空、`external_notes` 保留末 10 条；成功之后才 `_save_project()`。`stage_external_suite()` 新增 `replace` 参数（默认 False，不破坏开会话时的既有语义）。
+- **状态不再掩盖不一致**：`_external_suite_status()` 新增 `workspace` 入参，「有名字、没目录」报 `attached_missing`；前端该状态标红并把按钮文案改成「重新挂一次」。
+- **结构化验收真正进执行链路**：`start()` 优先从 `spec["acceptance_items"]` 派生 SPEC-AC，`id` 仍为 `SPEC-AC{n}` 保兼容，新增 `method / priority / spec_item_id / precondition / expected`；无结构化条目时回落老 bullets（旧存档不被新规则判死）。
+- **course 档强制检查类型显式化**：新增 `DEFAULT_COURSE_CHECKS = ("unit", "smoke", "browser")`，`gate_profile == "course"` 且未显式声明时默认生效；原口径只活在 `product_checks.validate_manifest` 的隐含默认里，说不清「到底强制了哪几类」。
+- **缺陷台账逐条补证据（不改写历史）**：`defect_ledger.build()` 新增 `resolutions` 参数与 `apply_resolutions()`，把逐条核销结论叠在投影之上而不是伪造一轮审查记录。三条护栏：只关 `open` 条目；核销之后又出现（`reopened_at` 更晚）或最后出现轮次晚于核销轮次的一律不认；`verified` 只能来自真实复跑，其余一律 `unverified` 并写明「为什么算关」。会话侧落 `state["defect_resolutions"]`。
+- **68 条的核销结果**：**63 条 verified / 5 条未关**。6 条前端 `.js` 的 ES module 假警告 → 重跑当前 `syntax_error()`（落临时文件、`.mjs`/`.cjs` 双检）全部通过；43 条「测试引用未匹配到唯一通过的方法」→ AST 先确认方法确实存在，再用 `unittest -v` 的逐条记录证明其通过（101 条用例全绿）；11 条「需求缺通过的行为测试」→ 逐条绑定到具体用例（R-001…R-010）。未关的 5 条：smoke/browser 两类检查的连带项（等复跑）、R-011「微信公众号服务通知推送」（**既没有用例也没有实现**，不编证据）。
+- **顺带修掉的 5 个产品缺陷**（点餐程序工作区）：① 种子从不建店家账号，登录接口对首次手机号一律建成 `customer`，店家端后台所有写操作都会 403 → `seeds/seed_data.py` 增 `seed_merchant()` 并在 `verify_seed()` 里校验 `role=merchant`；② `ensure_today_slots()` 只补今天，顾客查明天的可约时段永远是空 → 改 `ensure_slots_until(目标日期)`，查哪天补到哪天（幂等）；③ 订单超时关闭后支付统一返回 409，契约要 422 → 记住「本次被超时关掉」的订单 id，单独返回 422；④ 验证码锁定分支只写「次数过多」，与契约「账号已锁定」不符 → 改文案；⑤ `tests/`、`server/` 不是包，`python -m unittest discover -s tests` 永远报 `Start directory is not importable` → 各补 `__init__.py`，命令改 `-s tests -t tests` 并新增 `unit-server`（`workflow-checks.json`）。
+- **观测层容错**：`_session_view()` 对非法会话号（单测假会话、损坏记录）不再因 `_session_path()` 抛 `ValueError` 整页崩，降级为「没有工作区」。
+- **数据修复**：需求会话 `e9579964…` 的 `workspace_path` 从 `D:\Desktop\计科2401` 改为 `D:\Desktop\点餐程序2`（与执行会话、`project.json` 对齐，改前已备份）。工作区补 `README.md`（安装/种子/启动/四类检查/账号表/目录结构），对应缺陷「缺少项目启动说明」。
+- **卷子清单不再只说文件数**：`attach_suite.count_cases()` 数 `def test_` 与 `Scenario:`，`cases` 改报条数、另给 `files`；前端文案「N 条用例（M 个文件）」；覆盖率标题改「需求可执行覆盖率」，与「验收条件可执行占比」区分开。
+- **验收**：新增 `tests/test_suite_mount_wiring.py` 16 条（真搬目录、换卷子清旧目录、`tests` 目标拒绝且 project 不被写、local-web 拒绝、`attached_missing/attached/none` 三态、`replace` 语义、SPEC-AC 带 method/priority、course 默认三类、用例条数），已并入 `run_tests.py` 流程层；全量 `run_tests.py`（`SE_WORKFLOW_OFFLINE=1`）**1102 条 / 失败 0 / 76.06s**（合并基线 1086）。
+- **合并 main 带进来的 6 个提交**（`bdd21b6`…`85dcc58`，+401 行）：一键执行支持带失败证据的定向返工；施工图验收映射派生 DESIGN-AC 并禁止 Worker 自定义验收标准；业务验收绑定真实证据；交付链路接入施工图约束；语法检查器不可用时按跳过处理（不算语法错）；观测层 V1.5 与施工图结论注入写码链路。冲突两处已人工合并：`delivery_workflow.start()` 形参合并为 `external_suite, release_profile, required_check_kinds, design`（少任一个即 NameError）；`quality_checks.syntax_error()` 的 `.js` 分支保留本分支的 `_node_error()`、未装 node 时取 main 的「跳过」语义。
+
 ## 2026-12-18（第十一条）· 规格第 8 章改结构化验收表，挂卷子改成「列出来点一下」（未提交）
 
 - **起因（用户原话）**：「卷子 5 条只覆盖 3 类验收条件，金额那条只验了规则可读，没验满减先减、打包费后加的实际结果」+「人不会写卷子，三步操作太麻烦」。选了方案 A（治本）：把验收标准从「一句自然语言」改成「编号 / 前置条件 / 动作 / 期望结果 / 验证方式 / 优先级」六列表格，让每条验收自带可判定结果；同时把挂卷子从手打路径改成列清单点选。

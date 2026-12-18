@@ -2517,12 +2517,16 @@ function workflowMarkup(session) {
   // 一缺就整行消失，等于按钮又不见了。有 project_id 就给出入口。
   const suiteKnown = !!s.external_suite_status;
   const suiteTarget = suiteKnown ? s.external_suite_status.target : (s.external_suite || "");
+  // attached_missing = 配置里挂着名字、工作区里没有这个目录。按"已挂载"上色会让人
+  // 以为没事，审查时才炸；这里单独标红，按钮也改成"重新挂一次"。
+  const suiteMissing = suiteKnown && s.external_suite_status.state === "attached_missing";
   const suiteHint = suiteKnown ? s.external_suite_status.hint
     : (suiteTarget ? "外部卷子：" + suiteTarget : "外部卷子：未挂");
+  const suiteColor = suiteMissing ? "#b4232a" : (suiteTarget ? "#7b879b" : "#8a6d3b");
   const suiteBar = (session.project_id || suiteKnown)
-    ? '<p class="suite-bar" style="color:' + (suiteTarget ? "#7b879b" : "#8a6d3b") + '">' +
+    ? '<p class="suite-bar" style="color:' + suiteColor + '">' +
       esc(suiteHint) + ' <button type="button" class="ghost" data-workflow-action="mount-suite">' +
-      (suiteTarget ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></p>'
+      (suiteMissing ? "重新挂一次" : (suiteTarget ? "换一份卷子" : "给这个项目挂一份卷子")) + '</button></p>'
     : '';
   return '<div class="card">' + (session.kind === "requirements" ? flowBarMarkup(phase) : "") + localNotice + suiteBar +
     '<h4>' + esc(workflowLabels[phase] || phase) + (phase === "proposal_pick" ? "" : ' · 第 ' + s.cycle + ' 轮') + '</h4>' + (s.question && !guide ? '<p>' + esc(s.question) + '</p>' : '') +
@@ -2729,7 +2733,8 @@ function showWorkflowSession(container, session) {
           '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-top:1px solid #eaeef2">' +
             '<code style="flex:1 1 300px;word-break:break-all">' + esc(item.path) + '</code>' +
             '<span style="color:#57606a;font-size:12px">' + esc(item.name) + ' · ' +
-              esc(item.kind) + ' · ' + Number(item.cases || 0) + ' 个用例文件</span>' +
+              esc(item.kind) + ' · ' + Number(item.cases || 0) + ' 条用例（' +
+              Number(item.files || item.cases || 0) + ' 个文件）</span>' +
             '<button type="button" data-suite-path="' + esc(item.path) + '">挂这个</button>' +
           '</div>').join("");
         const panel = document.createElement("div");
@@ -4711,7 +4716,7 @@ function renderSpec() {
       <h4>需求覆盖检查<span class="sub">映射覆盖与可执行覆盖分开统计，并列出待确认和缺失字段</span></h4>
       <div class="stats">
         <div class="stat"><b>${Math.round((state.coverage?.coverage_ratio || 0) * 100)}%</b><span>需求映射覆盖率</span></div>
-        <div class="stat"><b>${Math.round((state.coverage?.executable_coverage_ratio || 0) * 100)}%</b><span>可执行覆盖率</span></div>
+        <div class="stat"><b>${Math.round((state.coverage?.executable_coverage_ratio || 0) * 100)}%</b><span>需求可执行覆盖率</span></div>
         <div class="stat"><b>${state.coverage?.missing_requirements?.length || 0}</b><span>未覆盖需求</span></div>
         <div class="stat"><b>${state.coverage?.pending_only_requirements?.length || 0}</b><span>仅待确认需求</span></div>
         <div class="stat"><b>${state.coverage?.duplicate_tasks?.length || 0}</b><span>疑似重复任务</span></div>
@@ -7642,7 +7647,7 @@ async function openProjectSuitePicker(bar) {
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:4px 0">' +
         '<code style="word-break:break-all">' + esc(item.path) + '</code>' +
         '<span style="color:#57606a">' + esc(item.name) + ' · ' + esc(item.kind) + ' · ' +
-          Number(item.cases || 0) + ' 个用例文件</span>' +
+          Number(item.cases || 0) + ' 条用例（' + Number(item.files || item.cases || 0) + ' 个文件）</span>' +
         '<button type="button" data-project-suite-path="' + esc(item.path) + '">挂这个</button>' +
       '</div>').join("");
     slot.innerHTML = '<div data-suite-picker style="margin-top:6px;max-height:220px;overflow:auto;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff">' +

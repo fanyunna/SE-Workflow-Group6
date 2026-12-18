@@ -376,15 +376,23 @@ def _auto_external_suite(project: dict, spec_text: str, project_dir):
         return "", ""
 
 
-def _external_suite_status(session: dict, state: dict) -> dict:
+def _external_suite_status(session: dict, state: dict, workspace=None) -> dict:
     """没挂卷子时，说清是哪一种没挂。
 
     以前外部卷子为空，前端只显示一行「未知 / N 条验收条件」，人看不出
     是"这个项目本来就没有卷子"、"有卷子但目录被移走"、还是"这份规格从没登记过"，
     于是自然要问：卷子的意义何在？三种情况的处置完全不同，必须分开说。
+
+    `attached_missing` 是补上的第四种：配置里写着卷子名、工作区里却没有这个目录。
+    以前这里只要有名字就报「已挂载」，结果界面一片绿、审查时却按"卷子不存在"判失败，
+    最费解的一种不一致就是从这儿长出来的。给 workspace 才做这项核对。
     """
     target = str(state.get("external_suite") or "").strip()
     if target:
+        if workspace is not None and not (Path(workspace) / target).is_dir():
+            return {"state": "attached_missing", "target": target,
+                    "hint": "配置里挂着外部卷子 %s，但工作区里没有这个目录；审查会按"
+                            "「卷子不存在」判失败。重新挂一次卷子会把目录搬进来。" % target}
         return {"state": "attached", "target": target,
                 "hint": "外部卷子已挂载：%s（判分只看卷子退出码）" % target}
     pid = str(session.get("project_id") or "")
@@ -1086,6 +1094,11 @@ class Handler(BaseHTTPRequestHandler):
                     sys.path.insert(0, str(adapters))
                 import attach_suite
                 source = str(body.get("suite_source") or "").replace("\\", "/").strip().strip("/")
+                # 这三个在 `if source` 外初始化：下面无论有没有换卷子都要引用它们拼返回值。
+                sid = str(body.get("session_id") or "").strip()
+                staged = ""
+                session_note = ""
+                removed = ""
                 if source:
                     repo = Path(__file__).resolve().parent
                     src = Path(source)
@@ -1099,8 +1112,39 @@ class Handler(BaseHTTPRequestHandler):
                     if not target:
                         # 填 .../<任务名>/tests 时用任务名当卷子名，避免界面上显示成「已挂上 tests」
                         target = src.parent.name if src.name in ("tests", "test") else src.name
+                    # 先把会话侧做完（同一条校验 + 真把目录搬进工作区），全部成功才落 project。
+                    # 以前这里只写 project/state 里的字符串，工作区里没有对应目录，
+                    # 于是界面报「已挂载」、审查却按「卷子目录不存在」判失败——
+                    # 这种不一致只能靠人肉比对磁盘才发现，必须在写入端就堵掉。
+                    if sid:
+                        with _session_lock(sid):
+                            session = _read_session_for_sandbox(sid)
+                            if session.get("project_id") == pid:
+                                state = session.setdefault("state", {})
+                                release_key = str((state.get("release_profile") or {}).get("key") or "prototype")
+                                try:
+                                    delivery_workflow.validate_external_suite(target, release_key)
+                                except ValueError as exc:
+                                    return self._json({"ok": False, "error": str(exc)}, 400)
+                                root = _session_path(sid) / "workspace"
+                                staged, session_note = delivery_workflow.stage_external_suite(
+                                    root, src, target, replace=True)
+                                if not staged:
+                                    return self._json({"ok": False, "error": session_note}, 400)
+                                previous = str(state.get("external_suite") or "").strip()
+                                if previous and previous != staged:
+                                    old = (root / previous).resolve()
+                                    if str(old).startswith(str(root.resolve()) + os.sep) and old.is_dir():
+                                        shutil.rmtree(old, ignore_errors=True)
+                                        removed = previous
+                                state["external_suite"] = staged
+                                state["external_baseline"] = None  # 换了卷子，旧基线作废
+                                notes = state.setdefault("external_notes", [])
+                                notes.append(session_note)
+                                del notes[:-10]
+                                _write_json(str(_session_path(sid) / "state.json"), session)
                     project["external_suite_source"] = source
-                    project["external_suite"] = target
+                    project["external_suite"] = staged or target
                     project["updated_at"] = _now()
                     _save_project(project)
                 fingerprint = attach_suite.spec_fingerprint(project, project_dir=str(project_dir))
@@ -1110,17 +1154,16 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("register"):
                     result["register"] = attach_suite.register(project, project_dir=str(project_dir))
                 applied = project.get("external_suite") if project.get("external_suite_source") else ""
+                # 会话侧在上面的搬迁里已经写好（含 staged 目录名与作废旧基线），这里只回填结果，
+                # 不再重复写一次 state——重复写会把 staged 覆盖回 project 的 target，等于白搬。
+                if staged:
+                    result["session_applied"] = sid
+                    result["session_note"] = session_note
+                    if removed:
+                        result["removed_previous"] = removed
+                workspace = _session_path(sid) / "workspace" if (sid and applied) else None
                 result["external_suite_status"] = _external_suite_status(
-                    {"project_id": pid}, {"external_suite": applied})
-                # 已经开着的编排会话也顺手接上，否则用户得等下一轮才生效。
-                sid = str(body.get("session_id") or "").strip()
-                if sid and applied:
-                    with _session_lock(sid):
-                        session = _read_session_for_sandbox(sid)
-                        if session.get("project_id") == pid:
-                            session.setdefault("state", {})["external_suite"] = applied
-                            _write_json(str(_session_path(sid) / "state.json"), session)
-                            result["session_applied"] = sid
+                    {"project_id": pid}, {"external_suite": applied}, workspace=workspace)
                 return self._json(result)
 
             if path == "/api/project/delete":
@@ -1908,7 +1951,15 @@ def _session_view(session):
         # 判据用记录本身的形状：没跑过卷子的记录一定是 collected=-1 且 ok=False；
         # 真跑通但数不出用例数的是 collected=-1 且 ok=True，那种要照常显示。
         # 卷子状态（为什么有/没有卷子）单独给一条，前端据此决定怎么说话。
-        state["external_suite_status"] = _external_suite_status(session, state)
+        # 带上会话工作区：配置里有名字但目录不存在时要说 `attached_missing`，
+        # 否则界面显示"已挂载"、审查按"卷子不存在"判失败，正好是最难自查的那种。
+        # 会话编号不是合法 UUID 时（单测里的假会话、损坏记录）只当"没有工作区"，
+        # 不能让它把整个会话视图带崩——视图是只读观测，缺路径最多少一条状态。
+        try:
+            scr_workspace = _session_path(session["id"]) / "workspace" if session.get("id") else None
+        except ValueError:
+            scr_workspace = None
+        state["external_suite_status"] = _external_suite_status(session, state, workspace=scr_workspace)
         for round_info in reversed(session["state"].get("history") or []):
             coverage = next((entry for entry in round_info.get("evidence") or []
                              if entry.get("kind") == "external_coverage"
