@@ -110,7 +110,7 @@ function renderSpecComparison(root, result, version, unsaved) {
 function qualityChanges(before, after) {
   function keys(r) {
     return [
-      ...r.coverage.rows.filter(x=>!x.ids.length).map(x=>["QC-16",x.source]),
+      ...r.coverage.rows.filter(x=>x.pending).map(x=>[x.status,x.source_id,x.missing,x.changed]),
       ...r.issues.map(i=>[i.rule_id,i.req_id,i.chapter,i.reason,i.original_text]),
       ...r.risks.map(i=>[i.rule_id,i.level,i.reason,i.items.map(x=>[x.id,x.priority,x.text])])
     ].map(k=>JSON.stringify(k));
@@ -141,7 +141,9 @@ function recheckFeedback(before, after) {
 }
 
 function riskFeedback(r) {
-  const pending=r.coverage.pending?`<div>上游原话有 ${r.coverage.pending} 项关联待确认，请在质量报告第五部分核对。</div>`:"";
+  const pending=r.coverage.pending?`<div><b>有 ${r.coverage.pending} 条原始需求需要核对</b>　请检查规格是否已包含这些要求。核对不影响保存和审批。
+    <button data-now>立即核对</button> <button data-help>什么是需求关联？</button></div>`:
+    r.coverage.available?"<div>✓ 原始需求已核对，无待处理事项。</div>":"";
   if (!r.comparison_available) return "变更风险检查未执行 · 暂无可比较的保存版本"+pending;
   const list=r.risks.map(risk=>{
     const counts=new Map();
@@ -152,6 +154,78 @@ function riskFeedback(r) {
   }).join("");
   return `<span>比较基准 · ${esc(r.baseline.source)} · ${esc(r.baseline.version)}　变更风险 ${r.risk_count} 项（不阻断审批）</span>
     <button data-risk-diff>查看变化详情</button>${list}${pending}`;
+}
+
+const scratchCoverage=new Map();
+const coverageCSS=`
+.spec-review .trace-panel {margin-top:12px;line-height:1.65;overflow-wrap:anywhere}
+.spec-review .trace-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.spec-review .trace-bar input,.spec-review .trace-bar select,.spec-review .trace-reason {min-width:0;max-width:100%;padding:8px;border:1px solid #b7ccd3;border-radius:6px;background:white;color:#183547}
+.spec-review .trace-bar input {flex:1;min-width:min(190px,100%)}
+.spec-review .trace-card {background:#edf7f5;padding:14px;border-radius:10px;margin:10px 0}
+.spec-review .trace-card progress {width:100%;height:12px;accent-color:#126966}
+.spec-review .trace-line {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-bottom:1px solid #dae4ea;padding:12px 4px}
+.spec-review .trace-line small {display:block;color:#4d6577}
+.spec-review .trace-line b {color:#126454}
+.spec-review .trace-line b[data-pending=true] {color:#975600}
+.spec-review .trace-line b[data-state=关联失效] {color:#ac3024}
+.spec-review .trace-line b[data-state=待复核] {color:#7444a5}
+.spec-review .trace-line b[data-state=人工关联] {color:#195699}
+.spec-review .trace-choice {display:flex;align-items:baseline;gap:7px;cursor:pointer;padding:5px 2px}
+.spec-review .trace-choice input {width:auto;height:auto;flex:none;accent-color:#155b60}
+.spec-review .trace-options {max-height:26vh;overflow:auto;border:1px solid #d5e1e6;border-radius:8px;padding:8px}
+.spec-review .trace-options small {display:block;color:#785008}
+.spec-review .trace-reason {width:100%}
+.spec-review.trace-modal {width:min(680px,94vw);overflow-wrap:anywhere;line-height:1.6}
+.spec-review.trace-modal [role=alert] {color:#9e351b}
+`;
+
+function traceModal(parent,title,html) {
+  const modal=document.createElement("dialog");
+  modal.className="spec-review trace-modal";
+  modal.innerHTML=`<header><strong>${title}</strong><button data-cancel>关闭</button></header>${html}`;
+  parent.append(modal);
+  modal.onclose=()=>modal.remove();
+  modal.querySelector("[data-cancel]").onclick=()=>modal.close();
+  modal.showModal();
+  return modal;
+}
+
+function traceHelp(parent) {
+  traceModal(parent,"什么是需求关联？",`<p>需求关联用来核对最初提出的要求能否在规格说明书中找到对应内容，也叫需求追溯。</p>
+    <div class="trace-card">例如，用户希望学生可以扫码签到，对应的规格是 R-008 学生扫描二维码完成签到。</div>
+    <ol><li>阅读原始需求，核对时间、数量和权限。</li><li>查看推荐，或按编号、关键词搜索全部需求。</li>
+    <li>勾选所有对应条目。缺少的要求请标记待补充，背景和标题可以选择无需关联。</li>
+    <li>点击确认并保存。以后可修改或撤销，正文变更后请重新检测。</li></ol>
+    <p>关联状态只用于核对，不影响保存和审批。</p>`);
+}
+
+function traceList(root,c,filter,query,temporary) {
+  const stats=Object.entries(c.counts).map(([k,v])=>esc(k)+" "+v+" 条").join("　");
+  const progress=!c.available?"未执行 · 暂无原始需求":!c.total?"暂无可统计需求":"关联进度 "+c.progress+"%";
+  root.innerHTML=`<div class="trace-bar"><strong>原始需求核对</strong><button data-help>什么是需求关联？</button></div>
+    <div>逐条检查原始要求，选择对应的规格编号或说明处理方式。${temporary?"未关联项目，确认记录仅保留在本页。":""}</div>
+    <div class="trace-card"><b>${progress}</b>　有效需求 ${c.total}　已关联 ${c.linked}　待处理 ${c.pending}
+      ${c.total?`<progress aria-label="关联进度" max="${c.total}" value="${c.linked}"></progress>`:""}
+      <div>${stats}</div><small>进度只表示已建立的追溯关系，不代表功能完成率。</small></div>
+    <div class="trace-bar"><select aria-label="关联状态">${["全部","待处理","已关联","自动关联","人工关联","待确认","待补充","待复核","关联失效","本期不涉及","无需关联"].map(s=>`<option>${s}</option>`).join("")}</select>
+    <input type="search" aria-label="搜索原始需求" placeholder="搜索原始需求或编号"></div><div data-trace-list></div>`;
+  const select=root.querySelector("select"), search=root.querySelector("input");
+  select.value=filter;
+  search.value=query;
+  function draw() {
+    const rows=c.rows.map((r,i)=>{
+      if (!(select.value==="全部" || select.value===r.status || (select.value==="待处理"&&r.pending) ||
+            (select.value==="已关联"&&["自动关联","人工关联"].includes(r.status)))) return "";
+      if (!(r.source+" "+r.ids.join(" ")).toLowerCase().includes(search.value.trim().toLowerCase())) return "";
+      return `<div class="trace-line"><div><b data-pending="${r.pending}" data-state="${esc(r.status)}">${esc(r.status)}</b>　${esc(r.source)}
+        <small>${esc(r.ids.join("、")||r.reason||"尚未关联")} ${esc(r.confirmed_at)}</small></div>
+        <button data-review="${i}">${r.pending?"去核对":r.manual?"修改关联":"查看"}</button></div>`;
+    }).join("");
+    root.querySelector("[data-trace-list]").innerHTML=rows || (select.value==="待处理"&&!c.pending?"✓ 所有待处理事项已核对完成":"没有符合条件的条目");
+  }
+  select.onchange=search.oninput=draw;
+  draw();
 }
 
 async function openCurrentSpec(exportMarkdown) {
@@ -178,6 +252,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   dialog.innerHTML = `
     <style>
       ${qualitySheetCSS}
+      ${coverageCSS}
       .spec-review [hidden] {display:none!important}
       .spec-review header {min-height:0;height:auto;box-shadow:none;padding-bottom:12px}
       .spec-review header button[aria-pressed] {transition:none;background:white;color:#244759}
@@ -209,9 +284,10 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       @media(max-width:650px){.spec-review .review-grid {grid-template-columns:1fr}.spec-review nav {display:grid;grid-template-columns:repeat(3,1fr)}}
     </style>
     <header><strong>需求规格质量检查</strong><button data-editor aria-pressed="true">章节编辑</button>
-    <button data-report aria-pressed="false">质量报告</button><button data-check>重新检测</button><button data-close>关闭</button></header>
+    <button data-report aria-pressed="false">质量报告</button><button data-trace aria-pressed="false">需求关联</button><button data-check>重新检测</button><button data-close>关闭</button></header>
     <div data-feedback hidden aria-live="polite"></div>
     <div data-risks hidden></div>
+    <section class="trace-panel" data-trace-view hidden></section>
     <div data-report-view hidden>
       <div class="qr-tools">导出质量报告
         <button data-format="md">Markdown</button><button data-format="docx">Word</button>
@@ -355,12 +431,16 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   const detail = i => [i.level === "error" ? "✕ 阻断" : "△ 建议", i.chapter, i.req_id,
     i.line && "第"+i.line+"行", i.reason, i.advice].filter(Boolean).join(" · ");
   let checkedText = null, generation = 0;
-  function setView(preview) {
+  function setView(preview,tracking=false) {
     status.textContent = "";
+    trace.hidden=!tracking;
+    el("[data-risks]").hidden=tracking||checkedText!==collect();
+    el("[data-feedback]").hidden=true;
+    el("[data-trace]").setAttribute("aria-pressed",String(tracking));
     el("[data-report-view]").hidden = !preview;
-    el("[data-summary]").hidden = el(".review-grid").hidden = footer.hidden = preview;
+    el("[data-summary]").hidden = el(".review-grid").hidden = footer.hidden = preview||tracking;
     el("[data-report]").setAttribute("aria-pressed",String(preview));
-    el("[data-editor]").setAttribute("aria-pressed",String(!preview));
+    el("[data-editor]").setAttribute("aria-pressed",String(!preview&&!tracking));
     dialog.scrollTop = 0;
   }
   function jump(index) {
@@ -373,6 +453,8 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     showChapter(report.chapters.find(c=>c.name===item.chapter),item.line);
   }
   el("[data-risks]").onclick=async e=>{
+    if(e.target.closest("[data-help]")) return traceHelp(dialog);
+    if(e.target.closest("[data-now]")) return openTrace("待处理");
     if (!e.target.closest("[data-risk-diff]") || !report?.baseline) return;
     if (checkedText!==collect()) {status.textContent="正文已修改，请重新检测";return;}
     const base=report.baseline, after=checkedText;
@@ -389,6 +471,120 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       if (view.open) renderSpecComparison(root,result,base.source+" · "+base.version,after!==saved);
     } catch(err) {root.textContent=err.message;}
   };
+  const trace=el("[data-trace-view]");
+  const scratchIdea=session||projectId?"":($("#ideaText")?.value||"");
+  const scratchKey=scratchIdea;
+  const traceContext=()=>session?{id:session.id}:projectId?{project_id:projectId}:
+    {saved_text:saved,idea_text:scratchIdea,scratch_store:scratchCoverage.get(scratchKey),
+     previous_text:scratchVersions.at(-1)?.text===saved?scratchVersions.at(-2)?.text:null};
+  function drawTrace(filter="全部",query="") {
+    traceList(trace,report.coverage,filter,query,!projectId&&!session);
+  }
+  async function openTrace(filter) {
+    if (await check()) {
+      setView(false,true);
+      drawTrace(filter);
+    }
+  }
+  el("[data-trace]").onclick=()=>openTrace("全部");
+  trace.onclick=e=>{
+    if(e.target.closest("[data-help]")) return traceHelp(dialog);
+    const action=e.target.closest("[data-review]");
+    if(action) reviewSource(report.coverage.rows[Number(action.dataset.review)]);
+  };
+  async function reviewSource(row) {
+    const current=report;
+    const c=current.coverage;
+    const options=new Map(c.targets.map(t=>[t.id,t]));
+    const actions=["人工关联","待补充","本期不涉及","无需关联"];
+    const labels=["已包含在现有需求中","需求尚未补充，前往编辑","本期暂不涉及该需求","背景说明或标题，无需关联"];
+    const initial=row.manual&&actions.includes(row.status)?row.status:"人工关联";
+    const previous=row.ids.map(id=>{
+      const t=options.get(id);
+      if(row.missing.includes(id)) return `<p>${esc(id)} · 已删除或编号冲突，请重新选择。原内容：${esc(row.originals[id])}</p>`;
+      const old=row.changed.includes(id)?(row.originals[id]&&row.originals[id]!==t?.text?
+        `原内容：${esc(row.originals[id])}<br>当前内容：`:"请核对原始需求与当前内容的约束差异："):"";
+      return `<p>${esc(id)} · ${old}${esc(t?.text)}</p>`;
+    }).join("");
+    const modal=traceModal(dialog,"原始需求核对",`<div class="trace-card"><b>${esc(row.status)}</b>　${esc(row.source)}
+      ${previous}${row.confirmed_at?`<small>上次确认 ${esc(row.confirmed_at)}</small>`:""}</div>
+      <div>${actions.map((a,i)=>`<label class="trace-choice"><input type="radio" name="action" value="${a}" ${a===initial?"checked":""}>${labels[i]}</label>`).join("")}</div>
+      <div data-pick><div class="trace-bar"><input type="search" aria-label="搜索规格需求" placeholder="按编号、内容或模块搜索"><span data-count></span></div>
+        <div class="trace-options"></div><small>仅可选择有唯一显式编号的需求，推荐项需自行勾选。</small></div>
+      <label>处理说明<input class="trace-reason" maxlength="1000" placeholder="本期不涉及时必填"></label>
+      <div role="alert"></div>
+      <div class="trace-bar"><button class="primary" data-commit>确认并保存</button>
+      ${row.manual?'<button data-reset>撤销确认</button>':""}
+      <button data-edit>前往编辑</button><button data-log>查看历史版本</button><button data-dismiss>取消</button></div>`);
+    const q=s=>modal.querySelector(s), error=q("[role=alert]");
+    if(row.status==="待复核") q("[data-commit]").textContent="确认仍然适用";
+    q(".trace-reason").value=row.manual?row.reason:"";
+    const selected=new Set(row.ids.filter(id=>options.has(id)));
+    const search=q("input[type=search]");
+    let hints=[];
+    function draw() {
+      const query=search.value.trim().toLowerCase();
+      const ranked=new Map(hints.map(h=>[h.id,h]));
+      const sorted=new Set([...ranked.keys(),...options.keys()]);
+      q(".trace-options").innerHTML=[...sorted].map(id=>{
+        const t=options.get(id), hint=ranked.get(id);
+        if(!t||![id,t.text,t.module].join(" ").toLowerCase().includes(query)) return "";
+        return `<label class="trace-choice"><input type="checkbox" value="${esc(id)}" ${selected.has(id)?"checked":""}>
+          <span>${esc(id)} · ${esc(t.module)}　${esc(t.text)}
+          ${hint?`<small>推荐依据：${esc(hint.reason)}　${esc(hint.warning)}</small>`:""}</span></label>`;
+      }).join("")||"没有可选需求，请检查编号或调整搜索词。";
+      q("[data-count]").textContent="已选 "+selected.size+" 条";
+    }
+    const action=()=>q("input[name=action]:checked").value;
+    modal.onchange=e=>{
+      if(e.target.type==="checkbox"){
+        if(e.target.checked) selected.add(e.target.value); else selected.delete(e.target.value);
+        q("[data-count]").textContent="已选 "+selected.size+" 条";
+      }
+      q("[data-pick]").hidden=action()!=="人工关联";
+      q("[data-commit]").textContent="确认并保存";
+    };
+    q("[data-pick]").hidden=initial!=="人工关联";
+    search.oninput=draw;
+    draw();
+    q("[data-dismiss]").onclick=()=>modal.close();
+    function edit() {
+      modal.close();setView(false);
+      const target=options.get(row.ids.find(id=>options.has(id)));
+      showChapter(null,target?.line);
+    }
+    q("[data-edit]").onclick=edit;
+    q("[data-log]").hidden=el("[data-history]").hidden;
+    q("[data-log]").onclick=()=>{modal.close();el("[data-history]").click();};
+    if(dirty()) error.textContent="正文尚未保存。可预览和勾选，请先保存正文再确认。";
+    let pending=false;
+    async function submit(reset) {
+      if(pending) return;
+      if(dirty()||checkedText!==collect()) {error.textContent="请先保存正文并重新检测，当前编辑内容已保留。";return;}
+      const reason=q(".trace-reason").value.trim(), choice=action();
+      if(!reset&&choice==="人工关联"&&!selected.size) {error.textContent="请至少选择一条需求。";return;}
+      if(!reset&&choice==="本期不涉及"&&!reason) {error.textContent="请填写本期不涉及的原因。";return;}
+      if(reset&&!confirm("撤销本条人工处理并恢复自动判断？")) return;
+      pending=true;
+      try {
+        const result=await api("/api/spec/coverage/"+(reset?"reset":"confirm"),{
+          ...traceContext(),spec_text:checkedText,spec_version:current.version,revision:c.revision,
+          source_id:row.source_id,status:choice,requirement_ids:[...selected],reason});
+        if(!result.ok) throw new Error(result.error||"保存失败");
+        if(result.scratch_store) scratchCoverage.set(scratchKey,result.scratch_store);
+        modal.close();
+        checkedText=null;
+        if(await check() && !reset && choice==="待补充") edit();
+      }catch(e){error.textContent=e.message;}
+      finally{pending=false;}
+    }
+    q("[data-commit]").onclick=()=>submit(false);
+    if(q("[data-reset]")) q("[data-reset]").onclick=()=>submit(true);
+    try {
+      const data=await api("/api/spec/coverage",{...traceContext(),spec_text:checkedText,source_id:row.source_id});
+      if(modal.open && data.spec_version===current.version) {hints=data.suggestions||[];draw();}
+    }catch(e){error.textContent="暂时无法推荐，可手动搜索。"+e.message;}
+  }
   async function check(includeReport=false, manual=false) {
     const request = ++generation;
     const hasScratch = scratchVersions.at(-1)?.text === saved;
@@ -397,15 +593,14 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     status.textContent = "";
     try {
       const checked = text;
-      const context = session ? {id:session.id} : projectId ? {project_id:projectId} :
-        {saved_text:saved,previous_text:hasScratch?scratchVersions.at(-2)?.text:null};
+      const context = traceContext();
       const data = await api("/api/spec/quality", {spec_text:checked,
         ...context,include_baseline:true,
         project_name:session && session.project_id !== projectId ? "" : state.project?.name,
         include_report:includeReport, require_template:session ? !!session.state.template_required : true});
       if (request !== generation || !dialog.open) return false;
       if (checked !== collect()) {status.textContent="正文已变化，请重新检测";return false;}
-      if (!data.report?.change_summary || (includeReport && !data.report.formats))
+      if (!data.report?.coverage?.targets || (includeReport && !data.report.formats))
         throw new Error("质量报告服务版本过旧，请重启项目服务并刷新页面。");
       const previous=report;
       checkedText = checked;
@@ -417,7 +612,9 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
         dialog.scrollTop=0;
       } else if (previous?.version!==report.version) feedback.hidden=true;
       el("[data-risks]").innerHTML=riskFeedback(report);
-      el("[data-risks]").hidden=false;
+      el("[data-risks]").hidden=trace.hidden===false;
+      el("[data-trace]").textContent="需求关联"+(report.coverage.pending?" ("+report.coverage.pending+")":"");
+      if(trace.hidden===false) drawTrace(trace.querySelector("select")?.value,trace.querySelector("input")?.value);
       if (includeReport) el(".quality-sheet").innerHTML = qualitySheet(report);
       el("[data-summary]").textContent = (report.legacy ? "旧格式兼容模式 · " : "") +
         "章节完整度 "+report.complete+"/9　需求 "+report.total+" 条　阻断 "+report.errors+" 项　建议 "+report.warnings+" 项";
@@ -433,7 +630,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
   }
   el("[data-check]").onclick = () => check(!el("[data-report-view]").hidden,true);
   el("[data-report]").onclick = async () => {
-    if ((report?.formats && checkedText===collect()) || await check(true)) setView(true);
+    if (await check(true)) setView(true);
   };
   el("[data-editor]").onclick = el("[data-return]").onclick = () => setView(false);
   el(".quality-sheet").onclick = e => {
@@ -542,7 +739,7 @@ const qualitySheetCSS = `
 .quality-sheet [data-tone=error] {color:#a13023;background:#fff0eb}
 .quality-sheet [data-tone=warning] {color:#89530c;background:#fff6d8}
 .quality-sheet [data-tone=ok] {color:#08694a;background:#e8f6ef}
-.quality-sheet .qr-cards {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.quality-sheet .qr-cards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .quality-sheet .qr-cards div {border:1px solid #d9e5eb;border-radius:10px;padding:12px}
 .quality-sheet .qr-cards b {display:block;font-size:20px}
 .quality-sheet table {width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;margin:0 0 12px;font-size:13px}

@@ -66,6 +66,7 @@ from llm import DeepSeekClient, LLMError
 from spec_parser import parse_spec
 import spec_edit
 import spec_quality
+import spec_coverage
 import discussion_obs
 import attention
 import chat_offline
@@ -1494,44 +1495,15 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
 
-            if path == "/api/spec/quality":
+            if path in ("/api/spec/quality", "/api/spec/coverage", "/api/spec/coverage/confirm",
+                        "/api/spec/coverage/reset"):
+                if (body.get("id") or body.get("project_id") or path != "/api/spec/quality") and not self._local_request():
+                    return self._json({"ok": False, "error": "请从本机页面核对需求"}, 403)
                 try:
-                    from spec_risk import choose_baseline
-                    text = body.get("spec_text")
-                    upstream = []
-                    if body.get("id") or body.get("project_id"):
-                        if not self._local_request():
-                            return self._json({"ok": False, "error": "请从本机页面检查历史版本"}, 403)
-                        if body.get("id"):
-                            owner = _read_session_for_sandbox(body["id"])
-                            state = owner["state"]
-                            saved = state.get("draft")
-                            upstream = [state.get("idea")]
-                            for key in ("answers", "user_decisions"):
-                                upstream.extend(a.get("answer") for a in state.get(key) or [] if isinstance(a, dict))
-                        else:
-                            pid = _project_id(body["project_id"])
-                            owner = _read_project(pid)
-                            upstream = _user_words(pid)
-                            saved = (owner.get("entry") or {}).get("spec_text")
-                        versions = owner.get("spec_versions", [])
-                    else:
-                        saved = body.get("saved_text")
-                        previous = body.get("previous_text")
-                        versions = [{"text": previous}] if isinstance(previous, str) else []
-                    baseline = choose_baseline(text, saved, versions)
-                    if baseline and not (body.get("id") or body.get("project_id")):
-                        baseline["source"] = "本页保存稿" if baseline["text"] == saved else "本页上一版本"
-                    report = spec_quality.inspect_spec(text, body.get("require_template", True),
-                                                       body.get("project_name"), baseline=baseline, upstream=upstream)
-                    if baseline and body.get("include_baseline"):
-                        report["baseline"]["text"] = baseline["text"]
-                    if body.get("include_report"):
-                        import spec_report
-                        report["formats"] = spec_report.formats(report)
-                    return self._json({"ok": True, "report": report})
+                    result = _spec_review(path, body)
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
+                return self._json(result)
 
             if path == "/api/spec/parse":
                 # 对话确认改动后，把新 Markdown 重新解析成结构化规格，供自动重排使用。
@@ -1806,6 +1778,79 @@ class Handler(BaseHTTPRequestHandler):
         with open(fp, "rb") as f:
             # _send 自带 Cache-Control: no-store，页面迭代后刷新即生效
             self._send(200, f.read(), ctype)
+
+
+def _spec_review(path, body):
+    """关联写入和对应的正文保存共用锁，读取不创建任何记录。"""
+    sid, pid = body.get("id"), body.get("project_id")
+    if sid and pid:
+        raise ValueError("请选择单一需求来源")
+    if sid:
+        folder = _session_path(sid)
+    elif pid:
+        folder = Path(_project_dir(pid))
+    else:
+        folder = None
+    if path.endswith(("/confirm", "/reset")) and folder:
+        with (_session_lock(sid) if sid else _WORKSPACE_LOCK):
+            return _spec_review_result(path, body, folder)
+    return _spec_review_result(path, body, folder)
+
+
+def _spec_review_result(path, body, folder):
+    from spec_risk import choose_baseline
+    sid, pid = body.get("id"), body.get("project_id")
+    writing = path.endswith(("/confirm", "/reset"))
+    if folder:
+        if sid:
+            owner = _read_session_for_sandbox(sid)
+            if owner.get("kind", "requirements") != "requirements":
+                raise ValueError("请选择需求会话")
+            state = owner["state"]
+            saved = state.get("draft")
+            upstream = [state.get("idea")]
+            for key in ("answers", "user_decisions"):
+                upstream.extend(a.get("answer") for a in state.get(key) or [] if isinstance(a, dict))
+        else:
+            owner = _read_project(pid)
+            upstream = _user_words(pid)
+            saved = (owner.get("entry") or {}).get("spec_text")
+        versions = owner.get("spec_versions", [])
+        file = folder / "spec_coverage.json"
+        store = json.loads(file.read_text(encoding="utf8")) if file.exists() else {}
+        scope = ("session:" + sid) if sid else ("project:" + pid)
+    else:
+        saved = body.get("saved_text")
+        previous = body.get("previous_text")
+        versions = [{"text": previous}] if isinstance(previous, str) else []
+        scope = "scratch"
+        upstream = [body.get("idea_text")]
+        store = body.get("scratch_store") or {}
+    spec_coverage.validate_store(store)
+    text = body.get("spec_text", saved)
+    if writing and (not isinstance(saved, str) or not saved.strip() or not isinstance(text, str)
+                    or saved.replace("\r\n", "\n") != text.replace("\r\n", "\n")):
+        raise ValueError("正文尚未保存或已更新，请先保存或重新加载正文")
+    baseline = choose_baseline(text, saved, versions)
+    if baseline and not folder:
+        baseline["source"] = "本页保存稿" if baseline["text"] == saved else "本页上一版本"
+    report = spec_quality.inspect_spec(text, body.get("require_template", True), body.get("project_name"),
+                                      baseline=baseline, upstream=upstream, scope=scope, store=store)
+    coverage = report["coverage"]
+    if writing:
+        updated = spec_coverage.update(store, coverage, body, report["version"], path.endswith("/reset"))
+        if folder:
+            _write_json(str(file), updated)
+        return {"ok": True, "revision": updated["revision"], "scratch_store": None if folder else updated}
+    if path == "/api/spec/coverage":
+        return {"ok": True, "coverage": coverage, "spec_version": report["version"],
+                "suggestions": spec_coverage.suggestions(coverage, body.get("source_id"))}
+    if baseline and body.get("include_baseline"):
+        report["baseline"]["text"] = baseline["text"]
+    if body.get("include_report"):
+        import spec_report
+        report["formats"] = spec_report.formats(report)
+    return {"ok": True, "report": report}
 
 
 def _session_path(sid):

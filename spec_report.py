@@ -90,13 +90,27 @@ def build_report(report):
     if not details:
         details.append({"text": "本次已执行的规则未发现阻断问题或优化建议。"})
     coverage = r["coverage"]
-    if coverage["available"]:
-        details.append(table(["上游原话", "关联规格需求", "状态"],
-                             [[row["source"], "、".join(row["ids"]) or "—", row["status"]]
-                              for row in coverage["rows"]], heading="上游需求关联核对"))
-        details.append(dict(text="仅核对明确的原话或正文一致的条目。待确认不代表需求缺失。"))
+    if not coverage["available"]:
+        progress = "未执行"
+        trace = [dict(text="需求关联检查未执行，缺少可验证的原始需求。")]
     else:
-        details.append(dict(text="上游需求关联检查未执行，缺少可验证的来源。"))
+        progress = f'{coverage["progress"]:g}%' if coverage["total"] else "暂无可统计需求"
+        matrix = []
+        for row in coverage["rows"]:
+            links = [rid + ("（失效）" if rid in row["missing"] else "（待复核）" if rid in row["changed"] else "")
+                     for rid in row["ids"]]
+            method = "人工确认" if row["manual"] else "自动分类" if row["status"] == "无需关联" else (
+                "自动匹配" if links else "未匹配")
+            matrix.append([row["source"], "、".join(links) or "—", method, row["status"],
+                           " · ".join(filter(None, (row["reason"], row["confirmed_at"]))) or "—"])
+        trace = [dict(text=f'有效原始需求 {coverage["total"]} 条，已关联 {coverage["linked"]} 条，'
+                           f'待处理 {coverage["pending"]} 条。关联进度 {progress}。'),
+                 dict(text="、".join(f"{k} {n} 条" for k, n in coverage["counts"].items())),
+                 table(["原始需求", "关联编号", "关联方式", "当前状态", "说明及确认时间"], matrix,
+                       heading="需求追溯矩阵"),
+                 dict(text="每条原始需求只统计一次。本期不涉及与无需关联不计入分母。关联进度不代表功能完成率。")]
+    overview["headers"].append("关联进度")
+    overview["rows"][0].append(progress)
     skipped = [q["rule_id"] for q in r["rule_results"] if q["status"] == "skipped"]
     notes = [dict(text=r["conclusion"])]
     if r["legacy"]:
@@ -116,8 +130,9 @@ def build_report(report):
                         dict(text="类型和优先级按全部已解析需求统计。模块占比仅统计功能需求。")]],
                     ["4. 质量规则检查明细", [rules]],
                     ["5. 问题详情与修改建议", details],
-                    ["6. 需求变更风险分析", risk_blocks(r)],
-                    ["7. 综合检查结论", notes]])
+                    ["6. 需求追溯与关联分析", trace],
+                    ["7. 需求变更风险分析", risk_blocks(r)],
+                    ["8. 综合检查结论", notes]])
 
 
 def markdown(doc):
@@ -145,7 +160,9 @@ def markdown(doc):
 def word_table(headers, rows):
     # 6.5 英寸可用宽度，按栏分配，长文本自动换行。
     widths = {2: [2000, 7360], 3: [4680, 2340, 2340], 4: [2700, 2220, 2220, 2220],
-              5: [1220, 3140, 1800, 1280, 1920]}[len(headers)]
+              5: [1220, 3140, 1800, 1280, 1920], 6: [1760, 1450, 1450, 1450, 1450, 1800]}[len(headers)]
+    if headers[0] == "原始需求":
+        widths = [3010, 1560, 1240, 1240, 2310]
     borders = "".join(f'<w:{edge} w:val="single" w:sz="4" w:color="D9D9D9"/>'
                       for edge in ("top", "bottom", "left", "right", "insideH", "insideV"))
     parts = [f'<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>'

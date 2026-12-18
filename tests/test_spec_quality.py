@@ -90,9 +90,9 @@ class TraceQualityTest(unittest.TestCase):
         result = inspect_spec(CLEAN, upstream=["快速点餐；能备注口味", "未知来源", "快速点餐"])
         self.assertEqual(result["coverage"]["pending"], 1)
         self.assertEqual([i["ids"] for i in result["coverage"]["rows"]], [["R-001"], ["R-002"], []])
-        self.assertEqual(result["rule_results"][-1]["status"], "pending")
-        self.assertEqual(inspect_spec(CLEAN)["rule_results"][-1]["status"], "skipped")
-        self.assertEqual(inspect_spec(CLEAN, upstream=["快速点餐"])["rule_results"][-1]["status"], "ok")
+        self.assertEqual(result["rule_results"][15]["status"], "pending")
+        self.assertEqual(inspect_spec(CLEAN)["rule_results"][15]["status"], "skipped")
+        self.assertEqual(inspect_spec(CLEAN, upstream=["快速点餐"])["rule_results"][15]["status"], "ok")
 
     def test_risk_export(self):
         result = inspect_spec(DELETED, baseline=choose_baseline(DELETED, CLEAN, []),
@@ -101,8 +101,8 @@ class TraceQualityTest(unittest.TestCase):
         with ZipFile(BytesIO(b64decode(out["docx"]))) as z:
             word = "".join(ElementTree.fromstring(z.read("word/document.xml")).itertext())
         for text in [out["markdown"], word, json.dumps(out["document"], ensure_ascii=False)]:
-            for phrase in ["功能模块被删除：点餐", "QC-16", "高风险", "R-002", "上游需求关联核对",
-                           "已关联", "待确认", "需求变更风险分析", result["baseline"]["version"]]:
+            for phrase in ["功能模块被删除：点餐", "QC-16", "高风险", "R-002", "需求追溯矩阵",
+                           "已关联", "关联失效", "需求变更风险分析", result["baseline"]["version"]]:
                 self.assertIn(phrase, text)
 
     def test_empty_subsection_still_blocks(self):
@@ -252,11 +252,11 @@ class ReportTest(unittest.TestCase):
         report = inspect_spec(CLEAN)
         self.assertEqual(report["metadata"]["project_name"], "食堂点餐")
         self.assertEqual(report["conclusion"], "自动检查通过")
-        self.assertEqual(len(report["rule_results"]), 16)
+        self.assertEqual(len(report["rule_results"]), 19)
         self.assertTrue(all(q["status"] == "ok" for q in report["rule_results"][:11]))
         self.assertTrue(all(q["status"] == "skipped" for q in report["rule_results"][11:14]))
         doc = spec_report.build_report(report)
-        self.assertEqual(len(doc["sections"]), 7)
+        self.assertEqual(len(doc["sections"]), 8)
         self.assertEqual(len(doc["sections"][1][1][0]["rows"]), 9)
         self.assertIn("未发现阻断", spec_report.markdown(doc))
 
@@ -312,7 +312,7 @@ class ReportTest(unittest.TestCase):
             body = "".join(root.itertext())
             self.assertIn("食堂 | <A>", body)
             for value in (r["metadata"]["checked_at"], r["version"], r["conclusion"],
-                          "QC-09", "WARN-001", "系统正常运行", "6. 需求变更风险分析", "7. 综合检查结论"):
+                          "QC-09", "WARN-001", "系统正常运行", "6. 需求追溯与关联分析", "7. 需求变更风险分析", "8. 综合检查结论"):
                 self.assertIn(value, body)
                 self.assertIn(value, formats["markdown"])
 

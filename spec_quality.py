@@ -6,6 +6,7 @@ import re
 
 import doc_templates as templates
 import spec_risk
+import spec_coverage
 from spec_parser import parse_spec
 
 
@@ -25,11 +26,14 @@ RULES = {
     "QC-13": ("核心需求删除检查", "risk"),
     "QC-14": ("一般需求删除检查", "risk"),
     "QC-15": ("验收标准引用一致性检查", "warning"),
-    "QC-16": ("上游需求关联覆盖检查", "pending"),
+    "QC-16": ("原始需求关联覆盖检查", "pending"),
+    "QC-17": ("已关联需求有效性检查", "pending"),
+    "QC-18": ("已关联需求内容变更检查", "pending"),
+    "QC-19": ("待补充需求检查", "pending"),
 }
 
 
-def inspect_spec(text, require_template=True, project_name="", *, baseline=None, upstream=()):
+def inspect_spec(text, require_template=True, project_name="", *, baseline=None, upstream=(), scope="", store=None):
     if not isinstance(text, str) or len(text) > 100_000:
         raise ValueError("请输入不超过 100000 字的规格正文")
     spec = parse_spec(text)
@@ -106,7 +110,9 @@ def inspect_spec(text, require_template=True, project_name="", *, baseline=None,
     numbered = require_template and spec_risk.numbering(source, issue)
     items = spec_risk.inventory(text, spec)
     references = spec_risk.check_references(source, positions, items, issue)
-    coverage = spec_risk.coverage(spec, items, upstream)
+    coverage = spec_coverage.build(spec, items, upstream, scope=scope, records=(store or {}).get("records"),
+                                   previous=baseline and baseline["text"])
+    coverage["revision"] = (store or {}).get("revision", 0)
     analysis = spec_risk.analyze(spec, items, baseline)
     errors = sum(i["level"] == "error" for i in issues)
     incomplete = set(structure["missing"] + structure["empty"])
@@ -125,7 +131,8 @@ def inspect_spec(text, require_template=True, project_name="", *, baseline=None,
     for risk in analysis["risks"]:
         if risk["rule_id"] == "QC-12":
             counts.update("QC-13" if item["priority"] == "P0" else "QC-14" for item in risk["items"])
-    counts["QC-16"] = coverage["pending"]
+    for code, state in zip(("QC-16", "QC-17", "QC-18", "QC-19"), ("待确认", "关联失效", "待复核", "待补充")):
+        counts[code] = coverage["counts"].get(state, 0)
     chapter_counts = Counter(i["chapter"] for i in issues)
     for c in chapters:
         name = c["name"]
@@ -135,8 +142,12 @@ def inspect_spec(text, require_template=True, project_name="", *, baseline=None,
     skipped = set()
     if not references:
         skipped.add("QC-15")
-    if not coverage["available"]:
-        skipped.add("QC-16")
+    if not coverage["total"]:
+        skipped.update(("QC-16", "QC-19"))
+    if not any(r["ids"] for r in coverage["rows"]):
+        skipped.update(("QC-17", "QC-18"))
+    elif not counts["QC-18"] and not any(r["originals"] for r in coverage["rows"]):
+        skipped.add("QC-18")
     if not numbered:
         skipped.add("QC-11")
     if not analysis["comparison_available"]:
@@ -162,8 +173,13 @@ def inspect_spec(text, require_template=True, project_name="", *, baseline=None,
     conclusion = {"error": "自动检查未通过，需要修改", "warning": "自动检查通过，建议优化", "ok": "自动检查通过"}[status]
     if not errors and analysis["risks"]:
         conclusion = "规则检查通过，存在变更风险，建议人工确认"
+    if errors and analysis["risks"]:
+        conclusion += " · 存在变更风险"
     if coverage["pending"]:
-        conclusion += " · 上游关联待确认"
+        conclusion += " · " + "、".join(f"{k} {coverage['counts'][k]} 项" for k in spec_coverage.PENDING
+                                         if coverage["counts"].get(k))
+    elif coverage["total"]:
+        conclusion += " · 需求关联完整"
     if not require_template:
         conclusion = "旧版兼容模式 · " + conclusion
     return dict(**analysis, coverage=coverage, metadata=metadata, statistics=statistics, rule_results=rules, conclusion=conclusion,

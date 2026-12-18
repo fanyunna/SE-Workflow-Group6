@@ -61,25 +61,6 @@ def check_references(lines, positions, items, issue):
     return checked
 
 
-def coverage(spec, items, words):
-    """仅完整匹配上游语句和原话或正文。部分重合不能证明覆盖。"""
-    links = defaultdict(set)
-    for r, item in zip(spec.requirements, items):
-        if item["id"]:
-            for s in (r.quote, r.text):
-                if s:
-                    links[s.strip(" 。；")].add(item["id"])
-    sources = {}
-    for word in words:
-        if isinstance(word, str):
-            for part in re.split(r"[\n。；;]+", word):
-                s = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", part).strip()
-                if s:
-                    sources[s] = sorted(links.get(s, ()))
-    rows = [dict(source=s, ids=ids, status="已关联" if ids else "待确认") for s, ids in sources.items()]
-    return dict(rows=rows, pending=sum(not i["ids"] for i in rows), available=bool(rows))
-
-
 def choose_baseline(text, saved, versions):
     """打开已保存稿时回看前一份不同内容。编辑中的稿件始终和保存稿比较。"""
     if not isinstance(text, str) or not isinstance(saved, str) or not saved.strip():
