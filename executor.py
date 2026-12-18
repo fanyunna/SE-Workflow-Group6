@@ -175,13 +175,30 @@ def _design_block(design: Optional[Dict[str, Any]], task: Dict[str, Any]) -> str
     return "\n".join(lines) + "\n\n"
 
 
-def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None) -> str:
+def _feedback_block(feedback: Optional[List[Dict[str, Any]]]) -> str:
+    """把上轮验证失败的证据转成写码 prompt 的返工要求；没有就返回空串。"""
+    if not isinstance(feedback, list) or not feedback:
+        return ""
+    lines = ["【返工要求（上一轮验证未通过，必须逐条修复）】"]
+    for item in feedback:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("id") or "某项验证").strip()
+        detail = str(item.get("detail") or item.get("message") or "未通过").strip()
+        lines.append(f"- {name}：{detail}")
+    lines.append("这些失败来自真实验证，不要只改文案；请修正可验证的行为、DOM、接口或数据。")
+    return "\n".join(lines) + "\n\n"
+
+
+def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> str:
     acs = "\n".join(f"- {a}" for a in (task.get("acceptance_criteria") or [])) or "-（无）"
     peers = "\n".join(existing) or "（暂无，你是最先实现的）"
     design_block = _design_block(design, task)
+    feedback_block = _feedback_block(feedback)
     return (
         f"项目形态：{kind}。\n\n【项目规格摘要】\n{spec_text[:4000]}\n\n"
         f"{design_block}"
+        f"{feedback_block}"
         f"【你负责的任务】\n"
         f"编号：{task.get('task_id')}\n标题：{task.get('title')}\n"
         f"角色：{task.get('suggested_role')}\n描述：{task.get('description')}\n"
@@ -242,8 +259,8 @@ def _template_content(task: Dict[str, Any], file_path: str, kind: str) -> str:
 
 # ---------------------------------------------------------------- LLM 生成
 
-def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], design: Optional[Dict[str, Any]] = None) -> List[Tuple[str, str]]:
-    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing, design=design))
+def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[str, str]]:
+    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing, design=design, feedback=feedback))
     files = data.get("files") if isinstance(data, dict) else None
     if not isinstance(files, list) or not files:
         raise ValueError("模型未返回 files 列表")
@@ -392,6 +409,7 @@ def execute(
     verify: bool = True,
     browser: bool = False,
     evidence: Optional[List[Dict[str, Any]]] = None,
+    feedback: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """按计划批次真实执行：逐任务生成文件并落盘。
 
@@ -400,6 +418,8 @@ def execute(
     不算失败也不算完成，后续可续跑（done_ids 机制）。
     evidence 是交付链路绑定的业务验收证据；缺省时业务验收按未完成记录，
     不能靠"未验证"的占位蒙混过关。
+    feedback 是上一轮验证失败的证据；传入后注入每个任务的写码 prompt，
+    让调用方能"测试失败 → 带原因重新生成"做定向返工（验证由调用方执行）。
     """
     os.makedirs(out_dir, exist_ok=True)
     kind = detect_project_kind(spec_text)
@@ -463,7 +483,7 @@ def execute(
                     elif single_file:
                         content = client.chat([
                             {"role": "system", "content": "实现指定任务，直接输出指定主文件的完整内容。"},
-                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True, design=design)},
+                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True, design=design, feedback=feedback)},
                         ]).strip()
                         fenced = re.fullmatch(r"```[^\n]*\n(.*?)\n```", content, flags=re.S)
                         if fenced and main_file.rsplit(".", 1)[-1] != "md":
@@ -475,7 +495,7 @@ def execute(
                         prompt = spec_text
                         if error:
                             prompt = "上轮检查失败，请修正并重新提交完整文件：" + error + "\n" + spec_text
-                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design)
+                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design, feedback=feedback)
                     # 占位符拦截：真实生成的文件里若残留 dom_placeholders/TODO 等未填标记，
                     # 当作本次生成失败走重试，避免草案占位符泄漏到最终产物。
                     if client is not None:
@@ -540,6 +560,7 @@ def execute(
         "failed_task_ids": failed,
         "retried_task_ids": retried,
         "deferred_task_ids": deferred,
+        "rework_feedback": feedback if isinstance(feedback, list) else None,
     }
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -558,4 +579,5 @@ def execute(
         "deferred_task_ids": deferred,
         "assembled": assembled,
         "mode": manifest["mode"],
+        "rework_feedback": feedback if isinstance(feedback, list) else None,
     }

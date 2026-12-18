@@ -1365,6 +1365,8 @@ class Handler(BaseHTTPRequestHandler):
                     browser=body.get("browser") is not False and self._local_request(),
                     # 交付链路绑定的真实验收证据没有就留空，报告里会明确记为未完成。
                     evidence=body.get("evidence") if isinstance(body.get("evidence"), list) else None,
+                    # 上一轮验证失败的证据：传入后注入写码 prompt，做定向返工。
+                    feedback=body.get("feedback") if isinstance(body.get("feedback"), list) else None,
                 )
                 stage.end(tasks=len(tasks), failed=len(result["failed_task_ids"]))
                 _finish_trace(trace, started)
