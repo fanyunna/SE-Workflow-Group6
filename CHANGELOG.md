@@ -17,6 +17,397 @@
 - **三个判断**：①**守卫查结构，Playwright 查行为**：前者不装浏览器、每次提交都能跑；后者只验交互，两者互补而非替代。②**守卫不该为坏习惯让步**：与其给重复 id 开例外，不如把源头改成属性选择器。③**可视化接验证体系而不是另起炉灶**：契约内容来自后端 `node_contract.py`，前端只渲染，避免两套口径漂移。
 - **验收**：`py -3 -X utf8 visual_guard.py` 全绿（4 类契约、219 函数、239 DOM id、9 tab）；`run_tests.py --layer 可视化守卫层` 14 条全过；抽取 `<script>` 后 `node --check` 语法通过；接口实测 `/api/node-contracts` 返回 8 份合法契约、`/api/router/verify` 空证据 0/7 且标出 1 处人工 Gate；全量 `run_tests.py` 1026 条全部通过。
 
+## 2026-12-19 · 需求规格 V2.5 · 原话到需求的闭环
+
+- 待确认原话成为审批门禁。spec_coverage.py 将原话、专家答案（A-01…）、用户决策（D-01…）统一编号并标出处；requirements_workflow.py 新增 `_coverage_gap`，在选定方案写版本之前检查，仍有未归类原话时直接拒绝并列出前三条，不重置阶段，处理完可立即再审批。
+- 切句预览前置。spec_coverage.preview 与 /api/spec/split 不改正文、不落盘，返回每句的来源编号、分类、是否算需求；首页「先看看会拆成哪些需求」在生成规格前展示，切错可改原话重看。
+- 批量裁决。新增 /api/spec/coverage/batch 与 spec_coverage.update_many，逐条复用单条校验，任一条非法整批拒绝，一次上限 200 条；追溯表增加勾选、全选当前结果与「批量处理所选」。
+- 分类与匹配修正。sources 识别「验收：」「目标：」「背景：」等章节前缀，_match_key 去前缀后匹配，解决「功能：浏览菜单」无法关联到正文「浏览菜单」；仅多行输入的首行才可能是项目名，单行整段按原文处理。
+- 改动影响面。spec_edit.impact 由需求差异反查任务的 source_refs 与验收标准，保存规格后提示本次改了几个任务、几个验收标准需要重做；/api/spec/revise 与编辑接口均返回 impact。
+- 冲突检测与非功能需求出处。spec_quality 新增 QC-20，同模块内允许与禁止、需登录与免登录、自动与手动等相反口径成对报出，规则数 19→20；traceability 对无出处的非功能需求给出警告码 trace.nonfunctional_no_source，按设计不阻断交付，只在报告里可见。
+- 界面口径修正。项目列表接口 `_list_projects` 的字段白名单补上 external_suite / external_suite_source，以前列表项不带这两个字段，挂完卷子刷新页面顶部又显示「未挂」；`renderProjectSuiteBar` 改为先按服务端 current 再刷一次，挂载成功直接用返回值重绘，避免异步清单把「已挂上」提示冲掉。卷子清单加「收起」按钮，首页两个入口（列选项、切句预览）改为有边界的按钮样式，选中态由点击决定（`.on` 加加深色，两颗互斥，再点同一颗收起）。`/api/external-suites` 增加 active 字段（未完成会话实际用的卷子），项目配置与本次运行不一致时顶部条标黄说明「这次跑完再换才生效」。
+- 验收：新增 tests/test_requirement_upstream.py 17 项（切句、出处回指、批量、匹配、审批门禁、冲突、影响面）；全量 1181 项通过、2 项跳过；app.py、spec_*.py、requirements_workflow.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
+- 建议提交 `feat(spec): 原话到需求全链路可追溯，待确认拦审批、切句预览、批量裁决与改动影响面`。
+
+## 2026-12-18 · 需求规格 V2.4 · 需求追溯与人工确认
+
+- 第一阶段补齐待确认事项的操作入口。新增 spec_coverage.py 和 tests/test_spec_coverage.py，将 spec_risk.py 的原话匹配移到独立模块。web/spec-panel.js 新增帮助、立即核对、搜索、多选关联、待补充、范围说明和分类纠正。共享 app.py 扩展规格接口，run_tests.py 仅注册新测试。
+- 第一阶段验收：6 项关联测试通过。Edge 临时页面验证标题排除、多选、空选和排除原因校验、重新检测、待补充跳转、特殊字符展示和未保存正文保护。
+- 建议提交 `feat(spec): 新增需求关联管理与人工核对功能，优化原始需求分类及操作引导`。
+- 第二阶段在 app.py、spec_coverage.py、spec_quality.py 和 web/spec-panel.js 实现独立关联存档、版本冲突校验、撤销、变更复核和部分失效提示。QC-16 至 QC-19 按主要状态计数，不影响审批。会话与项目分别保存，临时文档仅保留在当前页面。
+- 第二阶段验收：tests/test_spec_coverage.py 共 11 项通过。Edge 独立会话验证刷新后保留多选、描述修改显示新旧内容、部分编号消失、正文恢复与撤销。测试未修改真实会话。
+- 建议提交 `feat(spec): 支持需求关联持久化、关联失效检测与变更复核`。
+- 第三阶段在 spec_coverage.py、app.py 和 web/spec-panel.js 增加本地候选推荐、约束差异提醒和关联进度。spec_report.py 新增第六部分需求追溯矩阵，统一预览、Markdown、Word 和打印数据，调整六列概览宽度。tests/test_spec_quality.py 和 tests/test_spec_coverage.py 验证 19 项规则、8 个部分、状态统计与导出内容。
+- 第三阶段验收：全量 1154 项通过，含 15 项新增追溯测试。Node 语法和 Git 差异检查通过。Edge 验证推荐不默认勾选、4 小时与 8 小时差异提示、390 像素预览、两种文件下载及打印视图。隔离临时项目并发提交时仅一次写入成功，重启本地服务后关联仍有效。未调用模型，无新增运行依赖。
+- 建议提交 `feat(spec): 新增需求候选推荐、关联进度可视化及需求追溯矩阵`。
+
+## 2026-12-18 · 需求规格 V2.3 · 需求完整性与变更风险
+
+- 第一阶段解决整节删除后仅总数发生变化的问题。在 spec_risk.py、spec_quality.py 实现 QC-11 至 QC-14，按保存基准识别模块、核心及一般需求删除，缺乏可靠编号时提示复核。app.py 只扩展质量接口，沿用历史读取的本机访问限制。风险不进入审批阻断项。
+- 第一阶段验收：tests/test_spec_quality.py 新增 6 项专项测试通过，Edge 调用本地接口删除 3.1 得到 1 项模块风险和 1 项编号警告。
+- 建议提交 `feat(spec): 增强需求完整性检查，支持子章节异常与功能模块缺失检测`。
+- 第二阶段在 web/spec-panel.js 区分主动复检和自动检查，按问题身份比较新增、解决项，可直接查看基准与当前正文的差异。spec_report.py 增加第五张概览卡片及第六部分风险分析，综合结论移至第七部分。无基准时显示未执行。
+- 第二阶段验收：质量模块 32 项通过。Edge 临时页面验证删除 3.1 后需求 7→5、模块 2→1，重复检查不累积，恢复原文解决两项，保存后重新打开仍能查到删除记录。预览、Markdown 和 Word 下载、打印视图均通过。
+- 建议提交 `feat(spec): 新增需求变更风险分析与重新检测反馈，升级正式质量报告`。
+- 第三阶段在上述质量接口、规则、报告及面板中增加 QC-15、QC-16。检查验收标准引用的显式编号，按会话或项目已有原话核对需求。仅作文本关联，未匹配项交由人工确认。沿用原有解析及审批逻辑，未修改上游流程。
+- 第三阶段验收：Edge 隔离样例验证会话和项目来源分离、无效编号定位到第八章、历史基准忽略文末换行差异。tests/test_spec_quality.py 覆盖本轮新增规则、风险合并、旧版兼容、检测差异及多格式内容一致性。
+- 建议提交 `feat(spec): 增强验收标准引用一致性与上游需求关联检查`。
+- 最终验收：质量模块 37 项通过，全量离线回归 1139 项通过、0 失败。初次运行缺少 pytest，测试入口将外部测试文件误计为零项，改用含 pytest 的临时 Python 3.12 环境重跑，确认该文件 59 项全部执行。无新增运行依赖。Edge 验证单章删除后重编号仍有风险，390 像素宽预览无横向溢出。Node 语法检查与 Git 差异检查通过。
+
+## 2026-12-18 · 需求规格 V2.2 · 可视化版本对比
+
+- 原始差异文本混入未修改的上下文，编号摘要也无法说明普通正文和空行的变化。现在可直接查看历史版本到当前正文的变化，未保存修改会单独标明。
+- 新增 spec_compare.py，按唯一显式编号匹配需求，重复编号和无编号内容按文本对齐。分章统计需求、正文、格式变化，标出移动位置，保留段落分隔、代码缩进和 Markdown 硬换行。超长段落采用整段高亮。
+- 共享接口 app.py 仅扩展 /api/spec/compare，保留 changes、diff。web/spec-panel.js 的版本记录窗口新增统计卡片、筛选、章节折叠、差异高亮和窄屏上下对比。仅有格式变化时直接显示详情。
+- tests/test_spec_quality.py 新增 9 项测试。离线全量回归 976 项通过，Node 语法检查通过。Edge 临时页面验证未保存正文、增删改筛选、章节折叠、版本切换与延迟响应、恢复为新版本，以及 1366 和 390 像素宽度布局。删除第八章标题后的空行仅报告 1 处格式变化。
+- 建议提交 `feat(spec): 升级可视化版本对比，支持变更统计、章节分类、精准差异高亮与格式变化识别`。
+
+## 2026-12-18 · 需求规格 V2.1.1 · 修复全文显示
+
+- 修复点击「全文」只剩标题、底部仍显示章节名的问题。原逻辑将没有章节名的行当成切片起点，随后读取空对象导致异常。现在先合并当前编辑，再显示完整正文并回到顶部。
+- 修改 web/spec-panel.js，增加全文和当前章节的选中状态，重新检测后保持高亮。修改 tests/test_spec_quality.py，增加真实前端事件处理器的切换回归测试。
+- 验收：967 项测试全部通过。独立 Edge 测试会话中，从第一、第五、第九章连续两次点击全文，全文与原稿一致。第五章未保存的修改在切换后保留，检查、保存、版本对比与恢复、Markdown 和 Word 下载及打印预览通过。
+- 建议提交 `fix(spec): 修复全文模式内容截断及章节切换状态异常`。
+
+## 2026-12-18 · 需求规格 V2.1 · 质量检查报告
+
+- 解决零问题时只导出标题和统计行的问题。报告始终展示质量概览、九章状态、需求统计、十条规则、问题详情与综合结论。旧会话标明未执行的检查，审批判定保持不变。
+- 章节编辑与质量报告分开显示。点击问题定位原文，编辑后重新检测。预览、Markdown、Word、打印与另存 PDF 共用一份带时间和正文版本标识的检查结果。
+- 新增 spec_report.py。修改 spec_quality.py、spec_document.py、web/spec-panel.js、tests/test_spec_quality.py。共享 app.py 仅扩展 /api/spec/quality，按需返回报告导出内容。
+- 验收：原有 959 项加 7 项报告测试，966 项全部通过。Edge 验证零问题、阻断、仅建议、点击定位、重新检查和移动端宽度。校对下载的 Markdown、Word 与打印页的版本标识，36 条零问题样例生成 3 页 PDF。Word 已检查 XML 并用 python-docx 重读，未用桌面 Word 逐页检查。
+- 建议提交 `feat(spec): 升级需求规格质量检查报告，支持统计分析、规则明细、在线预览与多格式导出`。
+
+## 2026-12-18（第十四条）· 运行环境口径收紧：明确要求 Python 3.10+，3.8/3.9 不再声称支持
+
+- **起因**：Python 3.9 下跑全量是 7 failures + 10 errors，其中一批是 `TypeError: write_text() got an unexpected keyword argument 'newline'`（`Path.write_text(newline=)` 是 3.10 才加的参数，出现在 `local_product/scaffolds/local-web` 的 `scaffold.py` 与 `app.py` 的会话写入里）。代码里一直有「本机服务解释器是 3.8」的兼容注释，等于默许在 3.8/3.9 上跑，但实际跑不完交付。结论：**不修 3.8/3.9 兼容，改为不支持**——门槛写清楚，比半支持更诚实。
+- **启动即拒**：`app.py` 启动横幅低于 3.10 时打印「本产品需要 Python 3.10 或更高版本，当前是 3.x」并 `SystemExit(2)`，不再沿用原来那句「部分功能可能异常」继续起服务。实测 Python 3.9.13：横幅正常打印、退出码 2、端口不监听。
+- **口径统一**：`README.md` 快速开始第一条改为「运行环境：Python 3.10 或更高版本。3.8/3.9 不受支持」；`docs/交接文档.md` 的启动说明与故障表同步（原「用 3.8 会缺 is_relative_to」改为「3.8/3.9 不在支持范围，启动会 exit 2」，并给 `py -0p` 查本机版本）；`start.bat` / `start-demo.bat` 的注释由「plain python 可能落到 3.8 缺 is_relative_to」改为「需要 3.10+，3.8/3.9 不支持（缺 write_text(newline=)）」。
+- **保留手写的 `within()`**：`local_workspace.within()` 仍用 `relative_to` 而不用 `Path.is_relative_to`，但注释不再声称「因为服务跑在 3.8」，改为「门槛已是 3.10+，手写更稳、异常边界更清楚」，并指向 `tests/test_local_workspace.py` 里的历史踩坑记录。实现不动，避免牵动已冻结的测试。
+- **不动的东西**：`tests/` 一个文件没改（测试不可变）；`local_product/scaffolds/local-web` 本来就在 `launcher.py` / `start.bat` / `README.md` 里硬检 3.10+，与本次口径一致，无需改。
+- **验收**：`python -m py_compile app.py local_workspace.py` 通过；全量 `python -X utf8 -m unittest discover -s tests`（`SE_WORKFLOW_OFFLINE=1`）**1111 条 / 0 失败 / 80.7s**；Python 3.9.13 启动实测拒绝并 exit 2。
+- **未做（等 PR 之后）**：browser 检查（Playwright Chromium 314MB 首次下载未完成）、清单命令 browser 无通过记录、R-011「微信公众号服务通知推送」无实现——三条都不影响 CI 与本次 PR。
+
+## 2026-12-18（第十三条）· CI 只在 runner 上红的那几条：8.3 短名把同一个目录判成两个
+
+- **起因**：`hw2-orchestration` 推上去后 GitHub Actions（`windows-latest` × Python 3.10/3.13）稳定红 4 条（`test_project_rebind` 3 条 + `test_workflow_sessions.test_delete_project_archives_platform_data_and_preserves_workspace`），本地同一份代码全绿。本地复现办法：用目录联接造 `temp_link → real_temp`，再把 `TEMP/TMP/HOME/USERPROFILE` 指过去，等价于 runner 的 `C:\Users\RUNNER~1\AppData\Local\Temp`。复现后 traceback 显示两边只差 `temp_link` 与 `real_temp`。
+- **根因**：`local_workspace.directory()` 返回 `Path(...).resolve()` 之后的**真实**路径，`/api/projects`、`/api/project/workspace`（首绑与换绑）都把它原样写进 `project.json`；而测试断言的是**用户传进来的那个字符串**。runner 的临时目录是 8.3 短名，`resolve()` 会展开成 `runneradmin`，于是存档路径、请求路径、断言路径三个字符串互不相等 → 必红。同一根因的另一半：换绑接口判「目录没变」用的是 `os.path.abspath()`（不展开短名/联接），只改写法也会被判成换绑。
+- **修法**：新增 `_display_path()`——**用户给的哪个写法就存哪个写法**，前提是它 `resolve()` 之后确实是同一个目录（否则回落真实路径）。三处写入点（`/api/projects` 建项、换绑、首绑）统一走它；`_register_workspace()` 的值对校验仍用 resolve 后的目录，返回值保留原写法；「目录没变」的判断改成两边都 `resolve()` 再 `normcase()` 比。产品语义上这也更对：界面上显示的就是用户当初选的那个路径，不会莫名其妙变成长名。
+- **验收**：模拟 CI 环境（junction + 临时 TEMP/HOME）`python -X utf8 -m unittest discover -s tests` → **1111 条 / 0 失败 / 63.7s**（修前同环境 4 条失败）；本机正常环境 **1111 条 / 0 失败 / 62.5s**。本轮代码只动 `app.py`（+29 −5），不动任何测试文件——问题在产品，改测试等于放松验收。
+- **前两轮同源修复（已提交）**：`394289f` workflow 装 `pytest/behave/selenium` 并把失败用例清单回放到日志尾部（原先只有「缺依赖」提示，看不出哪条红）；`e672c29` `_bound_root()` 先 `resolve()` 再比，否则兜底校验自己就把合法目录判成「工作区路径已指向其他目录」。
+
+## 2026-12-18（第十二条）· 合并 main 后的整改：挂卷子真搬目录、状态不再说两套、68 条缺陷逐条补证据
+
+- **起因**：`git merge main` 后用真实会话核对，发现四处「界面说一套、磁盘是另一套」。① `POST /api/project/external-suite` 只把 `external_suite` 字符串写进 project/session，**从不调 `stage_external_suite()`**——会话里写着 `ordering-contract`，工作区里只有旧的 `exam/`，审查按「卷子不存在」判失败，而界面显示「已挂载」。② `_external_suite_status()` 只要有 target 就报 `attached`，不校验目录是否真在。③ 挂卷按钮绕过 `_check_external_suite()`（拒 `tests/`、拒 local-web）两条硬校验，要等审查轮才炸。④ 规格第 8 章已改结构化验收表，但 `start()` 的 SPEC-AC 仍读被 `render_line()` 拍平的 `spec["acceptance"]`，「验证方式/优先级」两列丢失。
+- **挂卷接口改成真搬**：`app.py` 里先 `validate_external_suite()`（无效直接 400 且不写 project），再 `stage_external_suite(..., replace=True)` 落盘，旧目录名与新名不同则 `shutil.rmtree` 并回传 `removed_previous`；`external_baseline` 置空、`external_notes` 保留末 10 条；成功之后才 `_save_project()`。`stage_external_suite()` 新增 `replace` 参数（默认 False，不破坏开会话时的既有语义）。
+- **状态不再掩盖不一致**：`_external_suite_status()` 新增 `workspace` 入参，「有名字、没目录」报 `attached_missing`；前端该状态标红并把按钮文案改成「重新挂一次」。
+- **结构化验收真正进执行链路**：`start()` 优先从 `spec["acceptance_items"]` 派生 SPEC-AC，`id` 仍为 `SPEC-AC{n}` 保兼容，新增 `method / priority / spec_item_id / precondition / expected`；无结构化条目时回落老 bullets（旧存档不被新规则判死）。
+- **course 档强制检查类型显式化**：新增 `DEFAULT_COURSE_CHECKS = ("unit", "smoke", "browser")`，`gate_profile == "course"` 且未显式声明时默认生效；原口径只活在 `product_checks.validate_manifest` 的隐含默认里，说不清「到底强制了哪几类」。
+- **缺陷台账逐条补证据（不改写历史）**：`defect_ledger.build()` 新增 `resolutions` 参数与 `apply_resolutions()`，把逐条核销结论叠在投影之上而不是伪造一轮审查记录。三条护栏：只关 `open` 条目；核销之后又出现（`reopened_at` 更晚）或最后出现轮次晚于核销轮次的一律不认；`verified` 只能来自真实复跑，其余一律 `unverified` 并写明「为什么算关」。会话侧落 `state["defect_resolutions"]`。
+- **68 条的核销结果**：**65 条 verified / 3 条未关**。6 条前端 `.js` 的 ES module 假警告 → 重跑当前 `syntax_error()`（落临时文件、`.mjs`/`.cjs` 双检）全部通过；43 条「测试引用未匹配到唯一通过的方法」→ AST 先确认方法确实存在，再用 `unittest -v` 的逐条记录证明其通过（101 条用例全绿）；11 条「需求缺通过的行为测试」→ 逐条绑定到具体用例（R-001…R-010）。未关的 3 条：browser 检查（首次运行需下载 Chromium 314MB，未完成）、清单命令 browser 无通过记录、R-011「微信公众号服务通知推送」（**既没有用例也没有实现**，不编证据）。
+- **顺带修掉的 5 个产品缺陷**（点餐程序工作区）：① 种子从不建店家账号，登录接口对首次手机号一律建成 `customer`，店家端后台所有写操作都会 403 → `seeds/seed_data.py` 增 `seed_merchant()` 并在 `verify_seed()` 里校验 `role=merchant`；② `ensure_today_slots()` 只补今天，顾客查明天的可约时段永远是空 → 改 `ensure_slots_until(目标日期)`，查哪天补到哪天（幂等）；③ 订单超时关闭后支付统一返回 409，契约要 422 → 记住「本次被超时关掉」的订单 id，单独返回 422；④ 验证码锁定分支只写「次数过多」，与契约「账号已锁定」不符 → 改文案；⑤ `tests/`、`server/` 不是包，`python -m unittest discover -s tests` 永远报 `Start directory is not importable` → 各补 `__init__.py`，命令改 `-s tests -t tests` 并新增 `unit-server`（`workflow-checks.json`）。
+- **观测层容错**：`_session_view()` 对非法会话号（单测假会话、损坏记录）不再因 `_session_path()` 抛 `ValueError` 整页崩，降级为「没有工作区」。
+- **数据修复**：需求会话 `e9579964…` 的 `workspace_path` 从 `D:\Desktop\计科2401` 改为 `D:\Desktop\点餐程序2`（与执行会话、`project.json` 对齐，改前已备份）。工作区补 `README.md`（安装/种子/启动/四类检查/账号表/目录结构），对应缺陷「缺少项目启动说明」。
+- **卷子清单不再只说文件数**：`attach_suite.count_cases()` 数 `def test_` 与 `Scenario:`，`cases` 改报条数、另给 `files`；前端文案「N 条用例（M 个文件）」；覆盖率标题改「需求可执行覆盖率」，与「验收条件可执行占比」区分开。
+- **验收**：新增 `tests/test_suite_mount_wiring.py` 16 条（真搬目录、换卷子清旧目录、`tests` 目标拒绝且 project 不被写、local-web 拒绝、`attached_missing/attached/none` 三态、`replace` 语义、SPEC-AC 带 method/priority、course 默认三类、用例条数），已并入 `run_tests.py` 流程层；全量 `run_tests.py`（`SE_WORKFLOW_OFFLINE=1`）**1102 条 / 失败 0 / 76.06s**（合并基线 1086）。
+- **合并 main 带进来的 6 个提交**（`bdd21b6`…`85dcc58`，+401 行）：一键执行支持带失败证据的定向返工；施工图验收映射派生 DESIGN-AC 并禁止 Worker 自定义验收标准；业务验收绑定真实证据；交付链路接入施工图约束；语法检查器不可用时按跳过处理（不算语法错）；观测层 V1.5 与施工图结论注入写码链路。冲突两处已人工合并：`delivery_workflow.start()` 形参合并为 `external_suite, release_profile, required_check_kinds, design`（少任一个即 NameError）；`quality_checks.syntax_error()` 的 `.js` 分支保留本分支的 `_node_error()`、未装 node 时取 main 的「跳过」语义。
+
+## 2026-12-18（第十一条）· 规格第 8 章改结构化验收表，挂卷子改成「列出来点一下」（未提交）
+
+- **起因（用户原话）**：「卷子 5 条只覆盖 3 类验收条件，金额那条只验了规则可读，没验满减先减、打包费后加的实际结果」+「人不会写卷子，三步操作太麻烦」。选了方案 A（治本）：把验收标准从「一句自然语言」改成「编号 / 前置条件 / 动作 / 期望结果 / 验证方式 / 优先级」六列表格，让每条验收自带可判定结果；同时把挂卷子从手打路径改成列清单点选。
+- **新增 `acceptance_items.py`**：`parse(markdown)` → `{mode: table|bullets|none, items[], problems[], columns[]}`；`problems()` 只对表格模式报错（编号/动作/期望为空、仍是「（待填写）」占位、编号重复），老格式（`- [P1] …` 自然语言）不报错——旧存档不能被新规则判死。
+- **`doc_templates.py` 四处**：① 生成提示词第 8 章改表格并写明「列不可删、期望结果必须是外部可观察的状态/字段值/金额/消息」；② 空白模板第 8 章给表格骨架（占位行 `AC-1 | （待填写）…`）；③ 顶部填写说明加一条；④ `requirements_structure()` 对第 8 章加特判：**只有表头没有数据行也算空章**（否则「覆盖 0 条」照样过结构检查）。
+- **向下接通**：`contracts.DesignSpec` 新增 `acceptance_items` 字段（`to_dict` 一并输出）；`spec_parser.parse_spec()` 在流式解析之后用结构化结果覆盖——流式解析会把表格按竖线切成碎片（一份 5 条验收能变 20 条假条目）；`requirements_workflow._review_issues()` 并入 `acceptance_items.problems()` 并去重。
+- **挂卷子按钮（`app.py` + `web/index.html`）**：新增 `GET /api/external-suites?project_id=`，返回 `discover_suites()` 的清单与项目当前已挂项；前端点「给这个项目挂一份卷子 / 换一份卷子」后，在按钮下方直接列出「路径 + 名称 + 类型 + 用例文件数 + 挂这个」，点一下即挂（不再 `prompt()` 手打路径）。卷子行同时从「轮次详情」挪到卡片顶部固定位置：详情按 phase 分支渲染，等待态根本看不到，这就是「挂卷子的按钮在哪」的直接原因。
+- **实测**：`GET /api/external-suites` 真调用返回 7 份卷子（nl2repo/schema、nl2repo/six、toys×4、suites/ordering-contract），`current={source: benchmarks/suites/ordering-contract/tests, target: ordering-contract}`；`POST /api/project/external-suite` 重挂实测 `ok=true, session_applied=6f3b90ff…, fingerprint=6601199d9142`。表格解析实测：2 行表格 → 2 条条目（字段齐全）；只有表头 → 结构检查判「验收标准」空；占位行 → 报「动作/期望结果为空」；编号重复 → 报重复；老格式 3 条 → 不报格式问题。
+- **测试**：新增 `tests/test_acceptance_items.py` 10 条（表格解析、表头判空、占位拦截、重复编号、渲染成一行、`parse_spec` 覆盖碎片、老格式兼容、评审门禁双向、空白模板是表格），已加进 `run_tests.py` 流程层。全量 `run_tests.py`（`SE_WORKFLOW_OFFLINE=1`）**1073 条 / 失败 0 / 91.27s**（上轮 1063，本轮 +10）。
+
+## 2026-12-18（第十条）· 卷子补齐到规格 5 条验收全覆盖，顺带抓出「退款模块整体没注册但系统报健康」（未提交）
+
+- **起因（用户原话）**：「卷子既然是已经有的，为什么这次还有这么多条验收没进卷子」。先纠正上一轮措辞：「已有」说的是**形态**——卷子是一份现成目录，平台不会按规格生成（那是自己出卷自己考）；不是说仓库里躺着一份内容完备的点餐卷子。仓库现有 6 份卷子断言的是 todo / money / webpage / calc / schema / six 的行为，对点餐题一条都用不上。这 7 条是照规格第 8 章新写的，写到哪算哪，所以还剩 3 条没进去。
+- **补齐**：新增 3 条，卷子共 **10 条**，覆盖规格第 8 章全部 5 条验收——
+  1. 下单 + 支付 → 2. `test_paid_order_is_accepted_then_completed_with_pickup_code`（接单→备餐→完成，必须有取餐号且通知顾客）→ 3. `test_pickup_passes_with_pickup_code_and_phone_tail_only`（尾号+取餐号核验通过、错尾号不得通过）→ 4. `test_cancel_request_and_merchant_approve_marks_order_refunded`（顾客申请 + 店家确认 = 已退款且原路退回）→ 5. 金额 2 条（满减先减、打包费后加 + 边界）。
+- **用到的契约**（都在沙箱工作区里核对过）：`POST /api/v1/orders/<id>/pay`、`server.payment.gateway.build_notify_payload()`（该函数注释即写明「沙箱联调 / 自动化验收使用」）+ `POST /api/v1/payments/wechat/notify`；`POST /api/v1/admin/orders/<id>/{accept,complete}`、`GET /api/v1/admin/orders/<id>/verify-pickup?phone_tail=&pickup_code=`；`POST /api/v1/orders/<id>/cancel`、`POST /api/v1/admin/orders/<id>/confirm-cancel`。
+- **店家身份**：规格只写了「店家在后台点接单」，没定义店家怎么登录；卷子用项目自带的 `create_access_token(uid, phone, "merchant")` 签一个店家 token，并在代码注释里注明「若补了公开店家登录入口，应改走该入口」。
+- **首跑结果：9 passed / 1 failed**，失败是 `/api/v1/orders/<id>/cancel` 返回 **404 资源不存在**。
+- **根因（实现缺陷，不是卷子问题）**：`server/refund/__init__.py` 从 `server.refund.service` 导入 `reject_cancel`，但 service 里**没有这个函数** → `server.refund` 包 import 失败 → `create_app()` 的 `register_blueprints()` 在 `except ImportError: continue` 处**静默跳过**整个退款蓝图 → 顾客申请取消、店家确认取消、退款回调**全部 404**，而 `/health` 仍返回 `healthy`。也就是说这条业务在交付里根本不存在，之前所有绿灯都没有覆盖到它。
+- **修法**：① `server/refund/service.py` 补 `reject_cancel(order_id, ...)`（转调 `confirm_cancel(action='reject')`）并挂到 `RefundService`；② `server/app.py::register_blueprints()` 不再吞异常，失败写入 `app.config['BLUEPRINT_FAILURES']`，`/health` 新增 `data.blueprints.{registered,failed}`，有失败时 `status` 记为 `degraded`（HTTP 仍 200，避免打断既有探活口径）。
+- **验收**：卷子在沙箱工作区实跑 **10 passed in 1.72s**；`/health` 显示 `registered=[auth, menu, timeslot, order, payment, fulfillment, refund, promotion]`、`failed=[]`、`status=healthy`。
+- **判负实测（防走过场）**：把 `refund/service.py` 的 `amount = _round2(row['total_amount'])` 变异成 `amount = 0.0`，复制工作区到 `D:\Temp\ws-mutant2` 跑同一份卷子 → **1 failed / 9 passed**，失败信息为「店家确认取消应成功，实际 400（退款金额必须大于 0）」。临时副本已删除。
+- **边界说明**：金额边界用例若在菜单里搜不到「门槛 − 打包费 ~ 门槛」区间的菜品组合会 `skip`，不会假绿；接单/取餐/退款三条依赖完整状态机，因此会连带验证支付回调。
+- **补「新任务没有现成卷子」的自助路径**：新增 `benchmarks/suites/_template/`（`README.md` + `tests/test_acceptance.py`）。模板只给骨架不给判定——每个用例都是 `pytest.fail("未填写…")`，不填断言不可能通过，因此不构成「平台自己出卷」。`discover_suites()` 跳过任意以 `_` 开头的路径段，模板不会被当成可挂卷子列出（实测 `count=7`，`template listed? False`）；模板在工作区实跑 **3 failed**（不是 error、更不是通过）。
+
+## 2026-12-18（第九条）· 外部卷子「为什么一直没挂上」修根因并给出一键挂载，`serves` 不再按顿号切，模型切到 DeepSeek（未提交）
+
+- **症状（用户原话）**：「这个项目为什么根本没有配外部卷子，我希望的是每个项目都自动配上外部卷子，不然卷子的意义何在」。
+- **根因**：自动挂载靠「规格指纹 → 题库索引」查表，而 `attach_suite.spec_text_of()` 只认 `project.json` 里的 `entry/workflow.spec_text` 和项目目录下的 `spec*.md`。但这个平台把规格正文存在**需求会话**里（`projects/_workflow/<sid>/state.json` 的 `state.draft`），`project.json` 里根本没有。于是指纹恒为 `""` → `attach()` 返回 `unmatched / no_spec`。**自动挂载这道能力从来没被触发过**，不是「题库里没有对应卷子」，而是连指纹都算不出来。
+- **修法**：① `spec_text_of()` 增加回落 `_workflow_spec_text(project_dir)`：按目录名当 project_id 扫 `projects/_workflow/*/state.json`，取 `kind == requirements` 且 `project_id` 匹配的那条的 `state.draft`。② `app.py` 新增 `_external_suite_status()`，把「没卷子」拆成 `attached / none / no_spec / unregistered / broken / registered` 六态 + 一句可操作 hint，挂进会话视图；前端没覆盖记录时显示这句话（不再只剩「未知」）。③ 新增 `POST /api/project/external-suite`：指定独立测试目录即可挂载，可选 `register` 登记指纹、带 `session_id` 时顺手把正在跑的编排会话接上。④ 前端在卷子状态旁给「给这个项目挂一份卷子」按钮。
+- **设计取舍（写进答复里对用户说明过）**：卷子必须独立于实现者——由平台按规格自动生成卷子＝自己出卷自己考，会把「覆盖判定」变成走过场。所以做的是「人挂一次 → 指纹登记 → 同规格永久自动」。
+- **实配（dc / 点餐程序）**：新增独立卷子 `benchmarks/suites/ordering-contract/tests/test_public_contract.py`，**7 条黑盒契约**：健康检查、菜单定价输入、取餐时段、未登录下单必须拒绝、错误验证码不得登录成功、**下单金额「满减先减、打包费后加」且档位按小计选**、**边界：小计差一个打包费到门槛时不得因打包费多减**（自动在菜单里搜索落在「门槛 − 打包费 ~ 门槛」区间的菜品组合，本仓搜到 16+8+5=29 对门槛 30）。工作区沙箱实跑 **7 passed**；指纹 `6601199d9142` 已登记进 `benchmarks/external/index.json`，项目 `external_suite_source/target` 与执行会话 `state.external_suite=exam` 均已挂上。
+- **卷子判负实测（防走过场）**：把 `promotion/service.py` 的档位判定改成 `match_discount(subtotal + packing_fee, ...)`（即「打包费先加后减」），复制到 `D:\Temp\ws-mutant` 跑同一份卷子，结果 **1 failed / 6 passed**，失败信息精确到「小计 29.00 未达门槛 30.00，却产生了满减 —— 打包费被算进了门槛」。说明这份卷子不是全过就完事。
+- **`serves` 顿号切分**：`design_spec._parse_modules()` 除少数几个字段外一律按 `[、,，;；/]` 切分，于是「承接需求：下单、支付与退款」被切成两条，而需求模块名本身带顿号。新增 `_serves_hits()`（整串归一相等 → 需求名子串命中 → 双向包含兜底），`serves` 字段保留整串不切，`audit()` 判据 1/2 改用它。`tests/test_design_spec.py` +4 条 `ServesSplitTest`，34 passed。
+- **模型切换**：`.env` 由阿里云百炼 qwen 换成 DeepSeek（`DEEPSEEK_BASE_URL=https://api.deepseek.com`，`deepseek-chat` ×3）；实测真实调用返回「可用」（`D:\Temp\model_check.txt`）。旧千问 key 已由用户删除，代码里不再引用。
+- **验收**：相关子集 `tests/test_design_spec.py + test_flow2_external_suite.py + test_local_workspace.py + test_project_rebind.py + test_web_export.py + test_workflow_sessions.py + test_delivery_interaction.py` → **215 passed / 13 subtests**；全量见下条记录。
+
+## 2026-12-18（第八条）· 没配卷子不再判「覆盖不足」，`.js` 不再全被判语法错，卡片标题分清「待你处理」与「质量提示」（未提交）
+
+- **症状**：dc 的点餐链跑到「执行任务·第 5 轮」时，卡片写着「需要你处理的 36 条」，下方还有一行「外部卷子覆盖 **未知** / 5 条验收条件：覆盖不足，卷子不给"无据意见"降级，**仍按阻断处理**」，返工已经 4 轮，点继续也只是接着空转；用户找不到可以写意见的窗口。
+- **根因一（阻断）**：`_local_review()` 里 `external = _run_external_suite(...) if state["external_suite"] else None`，但紧接着**无条件** `evidence.append({"kind": "external_coverage", **_coverage_verdict(external, state)})`。没配卷子时 `_coverage_verdict(None, state)` 走「卷子没跑」分支返回 `ok=False, collected=-1`，于是 `soften_ok = external_ok and coverage["ok"]` 恒为 False —— 「无据意见」永不降级，审查意见永远不会被卷子否决，返工一路空转到批次上限。课程作业/原型这类**本来就不配卷子**的项目，全都被这一条判死。
+- **根因二（噪音）**：`_shell("syntax", ...)` 用 `node --check -` 检查 `.js`。stdin 没有扩展名，Node 一律按 CommonJS 解析，带 `import/export` 的前端模块全被判 `Unexpected token 'export'`，还附一条 `Warning: Failed to load the ES module: [stdin]`。`quality_checks.syntax_error()` 是另一份同样的实现，两处一起错。
+- **根因三（文案骗人）**：卡片副文案硬写「处理入口在本卡片下方」，但 `status=execute` 阶段下方只有「继续执行」按钮，输入框（`escalatePanel`）只在 `phase==="decision"` 才渲染。硬按着这句话去找，只能得出「界面坏了」。
+- **修法**：① 只有真跑过卷子才追加 `external_coverage`；没配就记 `{ok: True, enabled: False}`，不参与降级判定，也不在证据包里留「覆盖不足」。② `.js` 改成落临时文件、按 `.mjs` 与 `.cjs` 各检一次，任一种能过即通过，并把 ES module 环境警告从报错文本里滤掉；`quality_checks` 与 `delivery_workflow._shell` 同步改。③ 卡片按实际条目种类分标题：含 `decision/issue` 才叫「需要你处理的 N 条」，纯 `warning/unverified` 叫「质量提示 N 条」；`execute` 阶段的说明改成「系统会带着这些继续推进，处理入口在下方按钮」。
+- **验收**：`tests/test_flow2_external_suite.py` +2 条（没配卷子不产生覆盖记录、配了卷子仍判覆盖）；`test_quality_checks.py` + `test_flow2_external_suite.py` 61 passed / 1 skipped。真实会话 `6f3b90ff…` 用沙箱工作区复算 `_local_review`：`external_coverage` 由 1 条变 0 条，问题数 53 → 50，node 假语法错清零。
+
+## 2026-12-18（第七条）· 放行 `.github/` 目录段，CI 配置不再被判「路径无效」（工作区，未提交）
+
+- **症状**：dc 的点餐链在 T-17（部署与 CI）连挂 3 轮，事件流里只有一句 `工作区文件路径无效`。同一任务的拆分任务 T-17-S1（Dockerfile / deploy / nginx）和 T-17-S2（deploy/.env.example）都成功，唯独本体写不进 `.github/workflows/ci.yml`。
+- **根因**：`local_workspace.file_path()` 把「以点开头的路径段」一律当隐藏路径拒绝，白名单 `PUBLIC_DOTFILES` 只列了点文件，没有 `.github` 这个**目录**。而 T-17 的契约 deliverable 就写着 `.github/workflows/ci.yml`，`files_allowed` 也写着 `.github/workflows/**` —— 契约要求与路径白名单直接冲突，且报错文案不含具体路径，看不出是被安全策略挡的。
+- **修法**：新增 `PUBLIC_DOT_DIRS = {".github"}` 与 `_is_public_dotpart(part, is_last)`：目录段查 `PUBLIC_DOT_DIRS`，文件段仍查 `PUBLIC_DOTFILES`。同时 `tracked_files()` 放行 `.github` 目录 —— 否则 write 能过但 snapshot / publish 扫不到，等于写了一个平台看不见的文件。
+- **风险边界**：`.git`、`.env`、`.ssh`、`.github/.env` 仍全部拒绝（有用例钉住）；`.github` 下只应按规范放 workflow，不放密钥。
+- **顺带**：`file_path()` 的报错改为带上具体路径（`工作区文件路径无效：.github/workflows/ci.yml`）。此前只有一句「工作区文件路径无效」，执行失败记录里 `path` 还是空的，人和模型都看不出是哪个文件被挡，只能反复重试同一件事 —— T-17 连挂 3 轮就是这么来的。
+- **验收**：`tests/test_local_workspace.py` 13 条 + 4 subtests 通过（新增「.github workflow 路径放行」「tracked_files 扫到 .github 且不扫 .git」，原「拒绝 .github/workflows/ci.yml」用例按新行为改写）；实测 `fnmatch(".github/workflows/ci.yml", ".github/workflows/**") == True`，临时目录跑通 `snapshot → publish` 写回 `.github/workflows/ci.yml`。
+
+## 2026-12-18（第六条）· 换绑带走产物 + 没有施工图时直接把人带到设计页（工作区，未提交）
+
+- **换绑迁移产物**：`_carry_artifacts(old_root, new_root, names)` —— 换绑时把 `baseline` 登记过的已交付文件 + 规格落盘（`docs/design-spec.md`）搬到新工作区。只搬登记过的：平台自己的存档（`projects/<id>/files`）不往用户目录塞；目标存在同名文件且内容不同**不覆盖**，作为 `conflicts` 返回给前端，由人自己看。`baseline` 按搬迁后实际存在的文件重建哈希（不重建的话，之后每次交付都会误判「文件被外部改过」）。前端在换绑后用 `logEvent` 说明搬了几个、跳过几个，有冲突则弹窗。
+- **「通过施工图评审后送入编排」不再原地写一行字**：`web/index.html` 的 `handoff` 分支改为——先实时问一次 `/api/design-spec`（`designStates` 只有进过设计页才被填，空缓存会把已通过的施工图误判成「没有」）；通过则直接送入编排；没有/未通过/已过期则 `switchTab("design")` + `refreshDesignPane()` 把人带到设计页，并写明当前状态。`designHandoff()` 同步改成同样的行为，不再只弹一句「不能送入编排」。事件处理器相应改为 `async`。
+- **验收**：`tests/test_project_rebind.py` 7 条（新增「搬走产物并重建 baseline」「目标冲突不覆盖」，原「不搬旧产物」改为「不搬平台存档」），全量 **1055 条 / 0 失败**。
+- **现场处理**：dc 项目已由用户换绑到 `D:\Desktop\点餐程序2`；把 `D:\Desktop\计科2401\docs\design-spec.md` 移到 `D:\Desktop\点餐程序2\docs\design-spec.md` 并登记进 `baseline`（旧 `docs` 空目录已删）。
+
+## 2026-12-18（第五条）· 工作区可换绑（工作区，未提交）
+
+- **问题**：后端 `POST /api/project/workspace` 里一句 `if project.get("workspace_path"): raise ValueError("任务已经绑定工作区")`，前端又把它藏起来（`$("#bindWorkspaceBtn").hidden = !state.project || Boolean(state.project.workspace_path)`）。结果「绑到杂项目录」「目录超过 100 MB 上限」「换机器路径不存在」这三种真实情况，界面上一条路都没有，只能手改 `project.json`。
+- **修复**：①后端允许换绑——只改指向，**不把旧产物搬进新目录**（那是用户的文件夹），同时清空 `baseline`（旧目录的哈希对新目录无意义，留着会让之后每次交付都误判「文件被外部改过」），并记 `workspace_previous` / `workspace_rebound_at`；同路径重复提交返回 `unchanged` 不写盘。②前端按钮不再隐藏，文案随状态在「绑定当前任务 / 换绑工作区」之间切换；点第一次把当前目录填进输入框等人改成新目录，点第二次弹确认后提交。
+- **验收**：`tests/test_project_rebind.py` 5 条（首次绑定不变 / 换绑清 baseline / 同路径 no-op / 换绑不搬旧产物 / 与别的任务目录重叠仍拒），已注册进 `run_tests.py` 流程层；全量 **1053 条 / 0 失败**。
+- **现场处理（用户目录，可逆）**：`D:\Desktop\计科2401` 原来 187 文件 / 143.76 MB，超过快照上限 100 MB 导致「开始新的执行」被拒。把 4 个 C++ 作业工程（`1.4`、`10.11练习`、`11.13`、`12.14`）移到 `D:\Desktop\计科2401_C++作业\`；之前临时挪走的 7 个大件（rar/mp4/pptx/zip×2/两个实验 docx）已原样移回。现为 24 文件 / 121.60 MB —— 仍超限，由用户自行换绑到更小的项目目录。
+
+## 2026-12-18（第四条）· 施工图评审修一条误判：支撑模块不再被当成范围膨胀（工作区，未提交）
+
+- **问题**：点餐程序施工图被自己的门禁判「有阻断项·不可施工」，阻断理由「这些模块不在需求规格里，属于范围膨胀：顾客登录与短信通知（支撑能力）」。可这张图里该模块已写明「承接需求：取餐时段与取餐凭证、下单、支付与退款……源自需求 3.3 登录与短信条目，非新增业务模块」——写实的图反而被挡。
+- **根因**（`design_spec.audit` 判据 2）：`extra` 用 `_matches(设计模块名, 需求模块名)` 判「它承接了某个需求」，比的是**模块名**。支撑模块（登录/短信/通知这类横切能力）名字天然不等于任何需求模块名，永远匹配不上；原代码还把 `serves_all`（全模块汇总）塞进这个判断，等于要求「顾客登录与短信通知」这几个字出现在某个需求模块名里。
+- **修复**：改为按模块逐个判——名字对得上 → 不算膨胀；名字对不上、但该模块「承接需求」的**每一条**都指向真实存在的需求模块 → 认定为支撑模块，不算膨胀；承接为空、或承接了需求规格里没有的东西 → 仍然阻断。`want_modules` 为空时行为不变（不判膨胀）。
+- **验证（实测对照，不靠自述）**：同一份需求正文 + 同一份施工图，旧判据算出 `extra=['顾客登录与短信通知（支撑能力）']`，新判据 `blocking=[]`；反面用例（`serves=["会员体系"]`，需求里没有）仍被 `scope_creep` 拦住。`tests/test_design_spec.py` 新增 2 条用例（支撑模块豁免 / 假支撑仍拦）。
+- **回归**：`py -3 run_tests.py` **1048 条 / 0 失败 / 65.5s**（`SE_WORKFLOW_OFFLINE=1`）。
+- **现场处理**：`projects/_workflow/e957996457d94b96ab44e1564dc05886/design.json` 用修复后的判据重算 `audit`——`markdown` 一字未改、`requirements_digest` 未变、`phase` 仍留 `draft`（评审通过由人点，不代点）。服务重启后 `GET /api/design-spec` 返回 `audit.ok=true` / `blocking=[]` / `stale=null`。
+
+## 2026-12-18（第三条）· 合并 main：评测线与队友新功能合流（工作区，合并中）
+
+- **5 处冲突全部按"两边都要"解决**，不删任何一方的功能与测试：
+  - `CHANGELOG.md`：两边条目全保留（本分支的 12-18 两条评测条目 + main 的流程助手 / 等你处理 / 模板统一 / 规格编辑 / 沙盒部署等条目），只删冲突标记。
+  - `run_tests.py`：流程层注册表取并集——保留 `test_flow2_external_suite`、`test_benchmark_adapters`，加入 main 的 `test_workflow_revision`、`test_chat_offline`。
+  - `tests/test_local_product_flow.py`：保留本分支的 `requirements_workflow.advance` 打桩写法（文件顶部同时 `import requirements_workflow`，与 `app.requirements_workflow` 指向同一模块，等价）。
+  - `tests/test_workflow_sessions.py`：①40 条 check 的用例采 main 的赋值语句版本（`check_{i} = {i}`），本分支的注释说明随之删除；②文件末尾 `SoftDeliveryViewTest`（soft_issues / 覆盖展示）与 `WaitingInputHtmlTest`（等待态输入区前端契约）两个类**都保留**。
+  - `web/index.html`：保留本分支的"带提示交付"橙盒与"卷子覆盖"一行，阻断问题配色采 main 统一后的 `#525252`。
+- **验收**：`py -3 run_tests.py` **1043 条 / 0 失败 / 73.8s**（`SE_WORKFLOW_OFFLINE=1`）。条数比两边各自都大（本分支 838、main 846），说明合并后两套测试都跑起来了，没有互相顶掉。
+
+## 2026-12-18（第二条）· 缺证据能定位到条件 + 覆盖兜底 + 前端展示提示 + 卷子自动挂载（工作区，未提交）
+
+- **① 缺证据提示带条件 ID**：`_local_review()` 里 `if not checks:` 的文案由"缺少可运行的逐项验收证据"改成 `缺少可运行的逐项验收证据：T1-AC1「保存账目到 JSON 文件」`。上一轮 `money` 卡了 25 批就是因为这句不说是哪条，返工通道只能盲补；现在一次补齐。
+- **② 覆盖兜底（新）**：`EXTERNAL_COVERAGE_MIN_RATIO = 0.6` + `_coverage_verdict(external, state)` + `_evidence_allows_veto(evidence)`。分母取**规格的验收条件数**（`state["spec"]["acceptance"]`），不用 `criteria`——后者把规格级与任务级同一条件登记两遍，直接除会系统性低估覆盖。三处降级判断（`needs_unittest` / `literal` / `unit_test`）从 `external_ok` 改为 `soften_ok = external_ok and coverage.ok`；`_review()` 与 `advance()` 的否决权口径统一走 `_evidence_allows_veto`。没有覆盖记录的老会话按旧行为放行（不因升级把在跑的会话判死）。
+- **③ 前端展示**：`app.py::_session_view()` 输出 `soft_issue_count` / `soft_issues[:10]` / `external_coverage`（从 history 反向找 `kind=external_coverage`）；`web/index.html` 新增橙底"带 N 条提示交付"盒子与"外部卷子覆盖 X / Y 条（Z%，下限 60%）"一行，覆盖不足时明说"卷子不给无据意见降级，仍按阻断处理"。
+- **④ 卷子自动挂载（回答"每道题得有人配卷子怎么自动化"）**：新增 `benchmarks/adapters/attach_suite.py`——**规格指纹 → 卷子**的登记表 `benchmarks/external/index.json`。人认一次（`--register`，把已配好的 `external_suite_source` 登记到规格 sha12 下），之后任何同规格项目在 `app.py` 建会话时自动挂上（`_auto_external_suite`），查不到就老实返回空、不猜。已预登记 4 个玩具题（calc/money/todo/webpage）。
+- **验收（821 → 838 条，全绿）**：`py -3 run_tests.py` **838 条 / 0 失败 / 51.3s**（`SE_WORKFLOW_OFFLINE=1`）。新增 `ExternalCoverageGuardTest` 6 条 + **`test_real_pytest_run_reports_thin_coverage` 1 条（真跑本地 pytest，不烧额度）**、`AcceptanceRegistrationLabelTest` 1 条、`SoftDeliveryViewTest` 2 条、`AttachSuiteTest` 7 条（指纹归一/未登记不猜/登记后命中/人工配置不覆盖/卷子失效报 broken/无卷子不登记/题库可发现）。
+- **实测（各 1 次，`score.csv` 记作 `s5f-money-1` / `s5f-todo-1`）**：
+
+  | 题 | 结果 | 批数 / 墙钟 | 卷子 | `done` | 说明 |
+  |---|---|---|---|---|---|
+  | money | **`delivered_pass`** | 14 批 / 368.0s | 5/5 | 6/6 | **全程 0 条 issue**，是干净交付不是降级放过（上一轮 `s5e` 同题 25 批 / 712.5s 仍未交付） |
+  | todo | **`delivered_pass`** | 16 批 / 451.7s | 6/6 | 8/8 | 覆盖兜底未误伤（规格 4 条 / 卷子 6 条，ratio 1.5） |
+
+- **代价写在明处**：自动挂载只解决"卷子在哪"，不解决"卷子好不好"。卷子本身的质量仍靠入职双检（参考实现必过 + 笨实现必挂，玩具题已有 `reference/` 与 `naive/` 两套装置）；从规格自动**生成**卷子未做——那等于把"自己出题"换层皮，需要异构模型与 sha 锁才能防自证。覆盖兜底已用**真跑 pytest 的薄卷子**验过（2 条用例 / 4 条验收条件 → ratio 0.5 → 拒绝降级），不再只是构造数据。
+
+## 2026-12-18 · 卷子过了以后"只有能跑的复现能否决它" + todo 首次交付（工作区，未提交）
+
+- **现象（`todo` 一直不交付的真正机制，两层）**：①`_review()` 里 `hard = [i for i in issues if i.get("reason") not in SOFT_ISSUE_REASONS]`——**模型意见的 `reason` 常是空的，于是"第 104 行这种写法有问题"这类位置指向一律算硬**，直接 `return issues` 进返工，连模型审查的后半段都进不去；②`advance()` 里 `if not issues: → delivered`——**只要还有任何一条非空 issue（包括纯提示）就永远交不出去**，这才是前两轮"降级生效、东西还是交不了"的根因。
+- **改法（一条规则贯穿三处）**：
+  ① 新增 `_EXECUTABLE_REPRO` / `_repro_executable(text)`：正则识别命令、解释器、测试编号（`py|python|pytest|unittest|behave|npm|npx|node|cmd|powershell|pwsh|bash|sh|curl`、`::`、`test_` 前缀）。
+  ② 新增 `_is_hard_issue(issue, external_ok)`：`reason` 在 `SOFT_ISSUE_REASONS` → 永不硬；**卷子没过 → 除提示外全算硬（行为一字不改）**；**卷子已通过 → 只有"能跑起来的复现"才算硬**，只给位置指向的降为提示；没有 `repro` 字段的客观检查失败（语法/单测/命令）照旧算硬。
+  ③ `_review()` 的 `hard` / `hard_keys` 都改用它（删掉原来重复赋值那行）；`advance()` 的交付判定从 `if not issues` 改为按同一套口径分 `blocking` / `soft`，**只剩提示级时真的交付**，并把提示写进 `state["soft_issues"]` 留痕（新事件 `review.soft_kept` / `review.soft_delivered`）。
+  ④ **不让降级变成"什么都不用管了"**：`_UNDELIVERABLE_REASONS = {acceptance_registration, review_required}`——验收矩阵没登记全、这一轮压根没做独立审查，属于"证据链没闭合"，不进返工但也不许交付。离线模式那条"需要独立审查"的 issue 因此补了 `reason=review_required`，避免"只剩提示就交付"把它直接放过。
+- **验收（812 → 821 条，全绿）**：`py -3 run_tests.py` **821 条 / 0 失败 / 53.43s**（`SE_WORKFLOW_OFFLINE=1`）。新增 `tests/test_flow2_external_suite.py::GroundedOpinionGateTest` 9 条：复现识别（8 种命令/4 种位置指向）、位置指向在卷子通过时不硬而在卷子没过时仍硬、可执行复现照旧硬、无 repro 的客观失败仍硬、提示原因两向都不硬、**提示级能真正交付且 `soft_issues` 有留痕**、可执行复现仍驱动返工、卷子没过保持旧行为、证据链未闭合永不交付（`acceptance_registration` / `review_required`）。
+- **实测（各 1 次，`score.csv` 记作 `s5e-money-1` / `s5e-todo-1`）**：
+
+  | 题 | 结果 | 批数 / 墙钟 | 卷子 | `done` | 说明 |
+  |---|---|---|---|---|---|
+  | todo | **`delivered_pass`（首次交付）** | 16 批 / 309.6s | 6/6 | 7/7 | 第 11–15 批仍报"缺少可运行的逐项验收证据"，由验收修复通道消化后第 16 批交付；全程只 1 次人工答复（授权跑测试） |
+  | money | `undelivered_pass` | 25 批（上限）/ 712.5s | 5/5 | **10/10 全做完** | 唯一残留 issue 是"缺少可运行的逐项验收证据"，第 23–25 批在推进分片审查时被批次上限截断——**是预算不够，不是判据冲突**（对比 `s5c`：`done` 只到 6 且反复掉） |
+
+  - **能证明的**：①"卷子过 + 只有位置指向意见"这一格，真的交付得出去（todo 首次 `delivered_pass`）；②交付时提示被留痕，不是被删掉；③`money` 从"任务做不完"变成"任务全做完、只卡验收登记"。
+  - **没证明的/代价**：卷子只覆盖 5–6 条时，被降级的意见里可能含真 bug——规则接受这个代价并留痕，但"卷子覆盖不足"的防护没加固；`money` 的验收登记为何在 10 个任务做完后仍报缺失，尚未定位到具体 criterion。
+
+## 2026-12-17 · 自写单测也不许否决外部卷子 + calc/todo 复测 + MemoryError 实测（工作区，未提交）
+
+- **现象（`money` 那次没交付的真正卡点）**：外部卷子 5/5 已通过，流程仍不交付。最后三条 issues 里一条是模型自己写的 `test_below_half_unit_truncates`（期待"截断"），而规格与卷子都要求 HALF_UP 舍入——**自写测试写错了题，却把自己的卷子判成红的**，属于 `unit_test` 类硬阻断（`_local_review` 里 `if needs_unittest ... issues.append`，无 reason → blocking）。
+- **改法**：与字面检查同一条原则落到 `unit_test`——**外部卷子真跑通过时**，自写单测未通过降为 `reason=self_test_conflict`（提示级，`_review` 的硬筛放过），失败用例名仍留在 issue 里供人工复核；**卷子没过时一字不变**，这时自写单测红是有效判据。两处都改：`needs_unittest` 的整体结论、以及 criterion 层 `method=unit_test` 的单条检查。
+- **代价写在明处**：卷子只覆盖 5–6 条时，"卷子没覆盖到的真 bug 会被放过"。所以提示文案保留用例名与行号，复盘能回查，且只在卷子通过时才降级。
+- **验收（810 → 812 条，全绿）**：`py -3 run_tests.py` **812 条 / 0 失败 / 39.92s**。新增 2 条：`LiteralCheckSofteningTest.test_self_test_conflict_softened_when_suite_passes`（卷子过 → 提示级、severity=warning）、`test_self_test_still_blocks_when_suite_fails`（卷子没过 → 仍是硬阻断）。
+- **复测（各 1 次，`score.csv` 记作 `s5d-calc-1` / `s5d-todo-1`）**：
+
+  | 题 | 结果 | 批数 / 墙钟 | 卷子 | 说明 |
+  |---|---|---|---|---|
+  | calc | **`delivered_pass`** | 16 批 / 175.6s | 5/5 | 交付通过，比修复前 13 批 / 230s 还快一点 |
+  | todo | `undelivered_pass` | 20 批 / 725.7s | 6/6 | **20 批是为控额度设的上限，不是缺陷**：`done` 每批 +1（5→6→7）在正常推进 |
+
+  - `todo` 这一轮的字面检查已按预期降级（issues 里显示"（提示,不阻断）字面检查未命中"），没有再把它们当阻断。
+  - `todo` 仍不交付的原因是模型审查又提了一条"AC5 空清单没验证"（带 `repro`、按规则被采信）。**没改**：这条有复现依据，按 D6 该留；要动它对"卷子覆盖不足"的防护太重，留作下一迭代判断。
+- **`todo-1` 的 MemoryError 修复，实测（`D:\Temp\probe_todo_memory.py`，零联网零额度）**：
+  ① 单文件 40MB → `ValueError: 文件过大……big.bin（40.0 MB > 单文件上限 32 MB）`（原来这里是 `MemoryError` 直接崩）；
+  ② 总量 9×30MB=270MB → `ValueError: 工作区总量过大……累计已超过 256 MB`（单文件都没超，总量兜住）；
+  ③ 模拟 `MemoryError` 穿透 → `run_worker_command` 返回 `ok=False / 内存不足：拷贝或执行工作区副本时耗尽内存，已中止本次命令`，不再穿到编排层；
+  ④ 1MB 正常文件照旧拷得过去（防炸没把功能改死）。
+
+## 2026-12-17 · 判据再收一步：字面匹配不许否决真跑结论，返工不许清已完成任务（工作区，未提交）
+
+- **现象（承接上一条没修的那格）**：`money` 修完容错后仍 `undelivered_pass`，两个卡点：①审查用 `contains` 要求源码里**原样出现** `Decimal(amount.strip())`、`text = round_money(raw_amount, ndigits)` 这种片段，模型写的是带 docstring 的等价实现 → 判负；外部卷子 5/5 却已经全过。②返工第 25 批 `repair→execute` 把 `done` 从 9 打回 3：编排器只凭印象把 `task_ids` 列得很宽，一次返工把已完成任务全清掉，等于一处小错整个项目重跑。
+- **改法（两处，都带"不能把判据一起废掉"的边界）**：
+  ① **字面匹配降级，但只在卷子真跑通过时**（`delivery_workflow.py`）：新增 `LITERAL_CHECK_METHODS = {contains, python_symbol, json_key}`；`_local_review()` 里算 `external_ok`，命中字面检查失败且卷子已通过时，`criterion["verified"]` 保持为真、证据仍记 `ok=False` 留痕，issue 挂 `reason=acceptance_literal_mismatch`（提示级）。**卷子没过时行为一字不变**——那时它仍是有效判据，不能一起废。
+  ② **返工只重置"证据指着"的任务**（`delivery_workflow.py::_apply_repair`）：`direct = issue_tasks | updates 里的 task_id`，编排器只列任务名、既无失败依据又无改写指导的 `choices` 不纳入重跑（记 `repair.extra_choices` 留痕）；`done` 只按 `reset = direct | splits` 清，**不再按整张影响面清**；工具超限场景仍保留"不得指定无关任务"的硬拒。
+  ③ **配套**：`SOFT_ISSUE_REASONS = {acceptance_registration, acceptance_literal_mismatch}`，`_review()` 的两处客观硬筛都放过它，否则"提示"在硬筛那关又变回阻断；`flow2.py` 加 `--run-prefix`，重跑换前缀防撞号。
+- **验收（806 → 810 条，全绿）**：`py -3 run_tests.py` **810 条 / 0 失败 / 74.15s**（`SE_WORKFLOW_OFFLINE=1`）。新增 4 条：`tests/test_flow2_external_suite.py::LiteralCheckSofteningTest` 3 条（卷子过时只提示且 `verified` 仍真、卷子没过时仍阻断且 `verified` 假、提示级原因永不进阻断清单）、`tests/test_workflow_sessions.py::test_repair_resets_only_tasks_named_by_evidence` 1 条（编排器乱点已完成任务，`done` 仍保留）。
+- **重跑验证（`money` 一次，`score.csv` 记作 `s5c-money-1`）**：
+
+  | | 修容错后第 2 次 | 判据降级后（本次） |
+  |---|---|---|
+  | 结果 | `undelivered_pass` | `undelivered_pass` |
+  | 批数 / 墙钟 | 25（上限）/ 1059.8s | 25（上限）/ 952.9s |
+  | 卷子 | 5/5 | 5/5 |
+  | `done` 波动 | 9 → 3（崩塌） | 6 → 5 → 6（只掉 1） |
+  | 卡点 | 字面片段 `contains` | **模型自写单测与规格冲突**（`test_below_half_unit_truncates` 失败，卷子却全过） |
+
+  - **能证明的**：①返工不再清已完成任务（`done` 从"掉 2/3"变成"掉 1 又补回"）；②字面匹配不再成为阻塞项（issues 里已经看不到 `not found in` 这类）。
+  - **不能证明的**：还没跑到 `delivered`。卡点换成**模型自己写的单测与规格矛盾**（它期待截断、规格要 HALF_UP），而外部卷子 5/5 通过——这与上面同一原则（真跑优先于自写判据），但属于 `unit_test` 类检查，本轮**没动**，留作下一迭代。
+- **两个判断**：①降级必须带条件。无条件下调 `contains` 等于把"逐项验收"整层拆掉，与"验证体系才是壁垒"正相反。②"提示"必须同时从返工入口放过。只改分级不改硬筛，提示会在 `_review` 前置分支被当阻断，等于没改（本轮就是这么漏了一次、被 `test_repair_corrects_wrong_target…` 抓出来）。
+
+## 2026-12-17 · 补 S5 暴露的三处容错：JSON 坏包先本地修、网络别硬刚、拷贝别爆内存（工作区，未提交）
+
+- **现象（都是 S5 六个格子里真撞出来的，不是假想）**：
+  ① `money` 第 1 次在 `execute` 连撞三批 `JSON 解析失败：Expecting ',' delimiter: line 1 column 431`，一直耗到 25 批上限——模型回包少一个逗号，流程只会原样再问一遍，每次重发都是一整轮 token。
+  ② `money` 第 2 次一次 `SSL: UNEXPECTED_EOF_WHILE_READING` 被重试成 **25439.6s（7 小时）**，钱和时间一起烧。
+  ③ `todo` 第 1 次 `MemoryError` 直接崩在 `product_checks.py` L109 `_copy` 的 `shutil.copyfile`，整个流程 crash。
+- **改法（三处，都只改容错，不动业务判定）**：
+  ① **JSON 先本地修，修不好才问一次**（`llm.py`）：新增 `_repair_truncated()`，按 `JSONDecodeError` 说的"缺什么"在报错位置**插一个字符**（`,` / `:` / `null`），再不行就补引号补右括号、或截到第一个括号配平位置。**只插入不删除**——早先试过"回退到上一个逗号"，`{"action","path","content"}` 会被修成 `{"action"}`，path 直接丢了，那种"修好了"比报错还害人（这条已写成测试守住）。修不好返回 `_NO_REPAIR`，才走"定向重发"：回贴内容从整段 1500 字符降到**出错位置附近 160 字符**。
+  ② **网络错误短退避 + 预算内快速失败**（`llm.py`）：新增 `LLMTransient`，SSL EOF / 连接重置 / 响应读半截都归到这一类；单次调用内部**最多补 1 次**（退避 0.5s/1.5s），超过 `timeout×2` 的预算立刻抛 `LLMTimeout`，不把"网络抖一下"拖成小时级空转。
+  ③ **拷贝带上限，失败给可读原因**（`product_checks.py`）：`MAX_STAGE_FILE_BYTES = 32MB` / `MAX_STAGE_TOTAL_BYTES = 256MB`，超限抛 `ValueError`（带文件名和实际大小），`run_worker_command` 另加 `except MemoryError` 兜底，返回"内存不足……已中止本次命令"，流程记一条失败而不是 crash。
+- **两个判断**：①**"修好了"必须语义保真**：能解析不等于修对。少了 path 的动作会让 Worker 写错文件，比直接失败更难查，所以宁可判"修不了"去重问。②**省 token 不是省请求次数，是别让同一个坏包反复整段重发**：本地修复零成本，定向重发只贴错误附近，两条合起来才是真省。
+- **验收（801 → 806 条，全绿）**：
+  - `py -3 run_tests.py` **806 条 / 0 失败 / 56.07s**（`SE_WORKFLOW_OFFLINE=1`，零联网零额度）。新增测试 9 条：`tests/test_executor.py::TestJsonSalvage` 7 条（截断补引号/尾部逗号/少逗号保真/尾部垃圾/修不好就判死/片段不超 400 字符）、`tests/test_local_product_flow.py` 2 条（超大文件被拒且给可读原因、`MemoryError` 变失败不 crash）。
+  - 取证脚本（`D:\Temp\probe_tolerance.py`，零联网零额度）实测四条：①433 字符的坏包（删掉分隔逗号，报 `Expecting ',' delimiter: column 40`）→ 修复后 `path=money.py`、`content` 仍 380 字符，**字段一个没丢**；②字符串中间被截断 → 补引号救回；③模拟 SSL EOF → **共 2 次请求、0.50s 抛 `LLMTimeout`**（对比原来 7 小时）；④完全无 JSON 的文本 → 不瞎修，直接返回 `_NO_REPAIR`。
+  - `benchmarks/records/score.csv` 清掉两条本机 `self-check` 行（它们不是跑分数据，混在里面会把"自检"读成"成绩"），现只剩 6 行 `flow2` 实测。
+- **重跑验证（同日，只重跑 `money` 两次，`score.csv` 记作 `s5b-money-1/2`；历史 `s5-*` 行不改写）**：
+
+  | | 修前第 1 次 | 修后第 1 次 | 修前第 2 次 | 修后第 2 次 |
+  |---|---|---|---|---|
+  | 结果 | `undelivered_pass` | **`delivered_pass`** | `undelivered_pass` | `undelivered_pass` |
+  | 批数 | 25（上限） | **10** | 5 | 25（上限） |
+  | 墙钟 | 1328.0s | **203.4s** | **25439.6s** | **1059.8s** |
+  | 卷子 | 5/5 | 5/5 | 5/5 | 5/5 |
+
+  - **修好的两处**：①7 小时长挂消失（25439.6s → 1059.8s，全程再没有"调用失败"）；②JSON 坏包那次从"跑满 25 批交不出"变成"10 批交付"。
+  - **没修好的一处，但换了性质**：第 2 次仍 `undelivered_pass`，卡点变成**审查按字面片段找代码**（`'Decimal(amount.strip())' not found in …`，模型写的是带长 docstring 的等价实现），且第 25 批 `repair→execute` 把 `done` 从 9 打回 3（返工倒退）。这是**审查判据 + 返工收敛**的问题，不是容错问题，本轮不修，已写进 `docs/评测报告-分层.md` §6.1。
+- **没做的**：`money` 那两次没交付的历史数据**保持原样**（`gate_result` 仍是 `undelivered_pass`、`todo-1` 仍是 `crash`）——那是当时的事实，不能因为代码改好了就回头改写跑分记录。
+
+## 2026-12-17 · 判据立起来了：真跑 3 题×2 次 + 分层报告 + 题库锁 sha（工作区，未提交）
+
+- **现象（三条，都是真问题，不是"分数不好看"）**：
+  ① 真跑第一轮 `calc`，外部卷子 **5/5 全过**，流程却连续 40 批 / 1802s 交付不了，自己报"返工在原地来回"。查下来内部审查用"读代码猜规格"的印象（除法没留 6 位小数、整数不该带小数点、除数为零未处理，全部指"第 1 行"、无 `repro`）否决了卷子的实测结论——**这就是"验证体系形同虚设"的活标本：判据在场，但优先级排错了**。
+  ② 六个格子跑完，**卷子通过 5/6，真正交付只有 3/6**。差的两格不是题不会做：`money` 两次都让卷子 5/5 过了，流程自己没交付——一次卡在模型回包 JSON 坏掉（`Expecting ',' delimiter`，第 23–25 批同一条错，耗到 25 批上限），一次被一次 SSL 断连重试成 **25439.6s（7 小时）**长挂。`todo` 第一次直接 `MemoryError` 崩在 `product_checks.py` L109 `_copy` 的 `shutil.copyfile`。
+  ③ 两份 `PROVENANCE.md` 都只写了"来源仓库 + 抓取日期"，**没锁 commit**——上游一改，我们的分数就失去可比性，而这件事从外面完全看不出来。
+- **改法**：
+  ① **判定优先级**：`delivery_workflow` 新增纯函数 `_keep_ungrounded(approved, external_ok)`；`_review()` 里算 `external_ok = any(entry.get("kind") == "external" and entry.get("ok") for entry in checkpoint["evidence"])`，把原来 `if dropped and reviewed.get("approved") is not True:` 换成 `if dropped and _keep_ungrounded(reviewed.get("approved"), external_ok)`。**卷子没过时行为一字不变**（不静默放行），卷子过了时无据意见只进 `review.dropped` 留痕、不再驱动返工。
+  ② **跑分通道**：新增 `benchmarks/adapters/flow2.py`——题面原文当 `spec_text` → `pipeline.run` → 卷子摆进 `exam/` → 循环 `advance` 到 `delivered` → 用同一条 `_run_external_suite` 判分。流程二不因跑分改一行（除上面那条按原则修的）。固定一句 `AUTO_ANSWER` 当操作员，每次 `waiting` 如实计入 `human_interventions`。
+  ③ **锁 sha**：NL2Repo `781a1da1…`（2026-05-13）、E2EDev `d280dd14…`（2025-10-16）；两份 `PROVENANCE.md` 补"锁定 commit + 把 raw 地址里 `main` 换成 sha 的复核方式 + 内容指纹"；新增 `benchmarks/external/verify_manifest.py` 与 `MANIFEST.sha256`（37 个文件）。
+  ④ **成文**：`docs/adr/ADR-008-外部真值源与分层评测.md`（Accepted）、`docs/评测报告-分层.md`（§6 六格实测表已填）、`docs/交接文档.md` 口径 794→797。
+- **两个判断**：①**判据优先于印象**：外部卷子是真跑出来的、可复现、我们不能改；模型读代码的"感觉"既不可复现也无 `repro`。两者冲突时必须信前者，否则等于把判据当装饰——这条比修任何 bug 都重要。②**"没交付"和"没做对"必须分开报**：混成一个"成功率 50%"，会把"流程收敛逻辑有问题"误读成"模型能力不行"，然后去换模型，方向全错。
+- **验收（全部实测，可复跑）**：
+  - 全量：`py -3 run_tests.py` **797 条 / 0 失败 / 59.16s**（冷跑 76.22s；`SE_WORKFLOW_OFFLINE=1`，零联网零额度）；`test_flow2_external_suite` 32 → 35 条（`UngroundedFindingPriorityTest` 3 条）。
+  - 修法有效性（同题对照，不是只跑单测）：同一道 `calc` 修前 **40 批 / 1802s 交付不了** → 修后 **24 批 / 673s 到 delivered、卷子 5/5**。
+  - 真跑六格（`benchmarks/records/score.csv`，`benchmark=flow2`）：`calc` 15 批/230s、13 批/203s 均 `delivered_pass` 5/5；`money` 25 批/1328s、5 批/25439.6s 均 `undelivered_pass`（卷子 5/5）；`todo` 一次 `crash`、一次 12 批/272s `delivered_pass` 6/6。**合计卷子通过 5/6、真正交付 3/6**。原始记录 `D:\Temp\s5\s5-final.json`。
+  - 指纹锁取证：给 `requirements.json` 末尾加一个空格 → 报"被改动：…requirements.json"+ 多出 `.bak`、退出码 1；还原后 **37 个文件全部一致**、退出码 0。
+- **没做的（写清楚，不留"以为做了"）**：`money` 的 JSON 重试、SSL 长挂、`todo` 的 `MemoryError` 三条**没修**——它们属于"判对了之后怎么收敛"，不是"判据准不准"，已写进 ADR-008 §8 遗留第 6 条。手工把卷子拷进本地成品工作区不被拦（`unit` 会吸卷子）按此前决定**不补**。
+
+## 2026-12 · 全量转全绿：把 2 条"看起来像我弄坏的"红查到底并修掉
+
+- **现象**：合并 `main` 后全量 794 条里有 2 条红。前者报 `HTTP 401: Your api key: ****-key is invalid`，看着像"我的 key 过期了"；后者抛 `StopIteration`，看着像"流程被合并弄崩了"。两条都极易被误归因——一条让人去换 key，一条让人去翻产品代码。
+- **定性（都拿实证，不靠猜）**：①401 那条是 `tests/test_local_product_flow.py:132` 把 `_LLM_CFG` 换成 `api_key="test-key"`，然后 `advance()` 拿这把假钥匙真的发了一次请求——报错里 `****-key` 的尾巴就是 `test-key` 的尾巴，而 `.env` 里真 key 的尾巴是 `dvxA`，说明真 key 从头到尾没被用上；实测真 key 打 `GET /models` 返回 **HTTP 200**，模型 `qwen4-max` 在可用列表里（共 197 个模型）。②`StopIteration` 那条提交了 40 条 `contains` 检查，但写入的文件只有一行注释，40 条全挂 → 触发返工 → 预置的 2 个动作用完就取空。三组对照实测：旧写法第 3 次调用即 `StopIteration`；只把内容补成含 `check_1..check_39`、动作仍是 2 个 → 2 次调用就 `done=['T-01'] checks=39 issues=0`。所以根因是"考卷全挂引返工"，不是"流程要跑 3 轮"。
+- **改法**：①`test_local_requirements_start_keeps_workspace_empty` 给 `requirements_workflow.advance` 打桩（`patch.object(requirements_workflow, "advance", return_value=None)`）——它验的是"启动需求会话时用户目录仍为空 + profile 正确"，跟网络无关；②`test_bulk_finish_registers_more_than_24_checks` 让写入内容真正满足那 40 条检查，动作序列保持 2 个不变（不靠多垫一个 `finish` 蒙过去）。
+- **两个判断**：①**测试不该依赖真 key**：靠 key 才能绿的测试，换台机器就红，红的原因还伪装成"环境坏了"。要模型就打桩。②**不要用"多给几个动作"糊住 `StopIteration`**：那会把"检查全挂"这个真问题藏起来，测试从此永远绿、也永远测不到东西。
+- **验收**：两条各自单跑 OK；`py -3 run_tests.py` **794 条 / 0 失败 / 52.92s（墙钟 52.93s），全部通过**——项目第一次全绿，且是在 `SE_WORKFLOW_OFFLINE=1` 下零联网零额度跑出来的。
+
+## 2026-12 · 合并 main 之后的收口：本地成品模式进场，卷子通道要避开它
+
+- **现象**：拉 `main` 合进来之后多了"本地 Web 成品"这条交付通道（`local_product/`、`release_profile`、五类检查 `setup/build/unit/smoke/browser`、本地模式锁 `course` 档、签收门）。它跟本轮的题库跑分**形态冲突**：本地成品脚手架的 `app/templates/index.html` 首行是 `{% extends "base.html" %}`（Jinja 模板，不是静态页），而 E2EDev 卷子用 `file://` 打开 `index.html` 断言静态结构——两边一起开必然 0/6 假失败，看起来像"模型把页面写坏了"。另有一个找死锁的口子：`external_suite` 若被配成 `tests`，就跟「测试不可变」基线重叠，两层写保护叠起来模型一条测试都写不了，正是 F-1 那类"契约拒写无收敛路径"。文档也还在说 `732 条 / PermissionError`，本机实测是 794 条、2 条红且原因完全不同。
+- **改法（第二版：全部收进代码，不靠文档约定）**：只在 `stage_external_suite` 拦是掩耳盗铃——题库适配器和脚本都是直接调 `start()`，绕开 stage 照样能把卷子放进 `tests/`、或跟本地成品叠在一起。所以新增 `delivery_workflow._check_external_suite(suite, release_key)`，在 `start()` 里对三条入口（参数、`SE_WORKFLOW_EXTERNAL_SUITE`、`project.json` 转发）统一校验，命中直接 `ValueError`，`app.py` 已有 `except ValueError → 400 + 原文` 的通道，界面上看到的就是这句中文原因。①卷子首段是 `tests` → 拒；②`release_profile.key == "local-web"` 且挂了卷子 → 拒（两条冲突：Jinja 模板让 `file://` 断言假失败、`unit` 会把卷子一起收集）。文档同步：`docs/交接文档.md` §4.3、`benchmarks/adapters/README.md` 冲突表、`docs/评测基线.txt` 常量段。
+- **改法**：①`delivery_workflow.EXTERNAL_RESERVED = ("tests",)`，`stage_external_suite()` 拒收把卷子搬进 `tests/` 的配置，错误文案直接给替代名字（`exam/`、`features/`）；②`docs/交接文档.md` 新增 §4.3「题库跑分与本地成品模式：不能一起开」，并把 732 条 / `PermissionError` 的口径换成本机实测；③`benchmarks/adapters/README.md` 加同一条约束表与配置传的口子说明；④`docs/评测基线.txt` 增量段补齐合并后新增的关键常量（`MAX_HUMAN_REPAIR_EXTENSIONS=4`、`GATE_PROFILES`、`required_checks` 五项、本地模式锁 `course`、`EXTERNAL_RESERVED`）。
+- **两个判断**：①**不为了跑分去关掉本地成品**：本地成品那五类检查本身就是"可交付可验证"的一条真通道，削掉它等于把刚立起来的验证体系又拆了；要隔离的是**跑分场景**，不是功能。②**命名冲突要在入口拦**：`tests/` 这个撞车靠文档提醒不够——配置是别人填的，填错的表现是"模型一直写不出测试"这种极难归因的死锁，所以放进代码里挡。
+- **验收**：`py -3 -X utf8 -m unittest tests.test_flow2_external_suite` **32 条全绿**（`ExternalStageTest` 2 条：目标叫 `tests` 被拒、反斜杠/大小写变体全被拒，原「目标名默认取来源目录名」改用 `cases/` 做来源；`ExternalEntryTest` 7 条：`tests`、`tests/nl2repo`、反斜杠与大小写变体、环境变量三条路各自被拒，local-web 同开被拒，原型+卷子、本地成品+无卷子两个放行面）；`py -3 run_tests.py` **794 条 / 2 条红 / 44.55s**，红的两条仍是 `main` 自带。另跑取证脚本确认拦截是真生效、不是纸上约束：①工作区放 `tests/test_ok.py`（过）+ `exam/test_exam.py`（挂），`pytest -q` 输出 `1 failed, 1 passed`、退出码 1 → `unit` 确实会把卷子一起收；②三条入口打印的就是上面那两句中文原因；③`index.html` 首行 `{% extends "base.html" %}`、无 `<title>`/`<body>` → `file://` 打开得不到页面结构。
+
+## 2026-12 · 外部卷子能靠配置挂上了：开会话自动把题库搬进工作区
+
+- **现象**：外部卷子通了，但只有 `start()` 的 Python 参数和进程环境变量两个入口，网页那条链路一个都不走。更要命的是 `external_suite` 是**工作区相对路径**，而题库躺在仓库里（`benchmarks/external/...`）——就算手工把名字填上，审查也只会得到「外部卷子目录为空或不存在」然后判失败，看起来像"题做不出来"。另有一个自伤：跑一次 pytest 就在卷子里写 `__pycache__`，下次审查的基线比对把它读成"动了卷子"，自己把自己判成篡改。
+- **改法**：①`delivery_workflow.stage_external_suite(root, source, target)`：把源目录搬进工作区，目标必须落在工作区内（`..` 越界直接拒）、已存在不覆盖、缓存目录不搬；②`app.py` 建会话时读 `project.json` 的 `external_suite`（目标目录）与 `external_suite_source`（来源），先搬再传进 `start()`；只给来源时用来源目录名当目标；③`_exec_external()` 给子进程加 `PYTHONDONTWRITEBYTECODE=1`；④`_external_files()` 跳过 `EXTERNAL_IGNORE`（`__pycache__` / `.pytest_cache` / `.behave` / `.git` / `.mypy_cache`），「新增文件算动卷」的硬规则只对真卷子成立。
+- **两个判断**：①**搬而不是引用**：卷子必须落在被审查的那个工作区里，判分看的才是"这个工作区里的实现"；跨目录去读仓库，等于让卷子和产物的相对位置脱钩。②**缓存不算卷子**：不排除的话，功能一上线就会自己报篡改，而这条 issue 是 blocking——宁可放宽缓存目录，也不能让"跑过一次"变成"动了考卷"。
+- **验收**：`py -3 -X utf8 -m unittest tests.test_flow2_external_suite` **23 条全绿**（新增 `ExternalStageTest` 6 条 + 缓存不计篡改 1 条）；端到端脚本：把 `benchmarks/toys/calc/tests` 配成源、目标 `exam` → 工作区出现 `exam/test_calc.py`；参考实现审查「外部卷子通过（收集 5 条）」、第二次审查不误报篡改；同一个工作区换 `naive/calc.py` → 出现 1 条 `external_suite_failed`。
+
+## 2026-12 · 驱动版本不再靠人手对齐：谁跑就按谁的 Chrome 现取一份
+
+- **现象**：README 写着「chromedriver 必须和本机 Chrome 主版本一致，用 `CHROMEDRIVER_DIR` 指目录」。这句话对写它的人成立，对 clone 的人不成立——Chrome 是自动更新的，我这边 158，别人可能是 15x/14x，driver 一旦对不上，`webdriver.Chrome()` 直接报 `This version of ChromeDriver only supports Chrome version N`，而报错发生在**搭台阶段**，很容易被读成"卷子不成立"。原来 `prepare_driver()` 只做一件事：把 `CHROMEDRIVER_DIR` 塞进 `PATH`，版本对不对完全不看。
+- **改法**：新增 `benchmarks/adapters/driver.py`，`ensure_driver()` 四步：①`CHROMEDRIVER_DIR`/`PATH` 上有驱动且主版本对得上 → 直接用；②缓存里有匹配版本 → 直接用（不联网）；③都匹配不上 → 从 npmmirror `chrome-for-testing` 镜像（覆盖 113+，更老的走 `binary/chromedriver`，覆盖到 114）下对应版本的 11 MB zip，解到缓存并前置 `PATH`；④仍不行 → `(None, 为什么)`，`e2edev.check()` 打印原因并返回 2。缓存默认 `%LOCALAPPDATA%\se-benchmark-drivers\<版本>`，`SE_DRIVER_CACHE` 可换；`SE_DRIVER_OFFLINE=1` 禁止下载。`prepare_driver()` 相应改成返回 `(路径, 说明)`，并把"缺 behave/selenium"的检查提到驱动之前——缺执行器就没必要去下 11 MB。
+- **两个判断**：①**Selenium Manager 不能直接放回来**：它本身也联网，在这台机器上被代理挂死 90 秒（S4 第一版就死在这）；我们要的是"关掉它 + 自己按版本取"，而不是二选一。②**下载要按主版本挑、不按精确版本挑**：Chrome 更新到 `.108`，镜像上只有 `.107` 的 driver，主版本一致就能用；要求精确版本等于把可用性赌在"镜像刚好有那一版"上。
+- **验收**：清空 `SE_DRIVER_CACHE`、不设 `CHROMEDRIVER_DIR` 跑 S4 → 打印「驱动：刚从镜像下载的 chromedriver 158.0.8127.107（对应 Chrome 158.0.8127.108）」并跑出 **原始实现 1/1、清空页面 0/1**，退出码 0；再跑一次 → 「现成的 chromedriver … 主版本一致」，不再下载；`SE_DRIVER_OFFLINE=1` + 空缓存 → 「驱动：拿不到 —— 版本对不上且禁止下载…」，退出码 **2**；`tests/test_benchmark_adapters.py` 24 → **30 条**（替换 1 条旧断言，新增 `DriverTest` 6 条：版本解析、主版本挑选、匹配复用、离线拒绝、错版本触发下载）；`py -3 run_tests.py` **722 条全绿 / 0 失败 / 54.35s**。
+
+## 2026-12 · 缺执行器就说缺执行器：别把「没装 behave」报成「卷子不行」
+
+- **现象**：把仓库内容搬到只装了 `pytest` 的干净 venv 里跑 S4，六条场景全部"拦住"，最后打印"结论：不成立——原项目没过，或清空页面后照样过"。**这句话是假的**：真实原因只有一条——`No module named behave`。看的人会立刻去怀疑卷子、去翻题面，而实际只需要装个包。同类的还有缺 `pytest` 时的 S3：会静默退回 `unittest` 发现，收集不到用例，同样表现为"参考实现没过"。
+- **改法**：`arena.missing_modules()` 用 `importlib.util.find_spec` 查执行器是否在；`nl2repo.check()` 查 `pytest`、`e2edev.check()` 查 `behave`/`selenium`，缺就直接打印「缺依赖：… / 先装：… / 结论：**跑不起来**——缺的是执行器，不是卷子没判别力」并返回 **2**（与"判定失败"的 1 分开）。同时补 `benchmarks/requirements.txt`（pytest / behave / selenium），README 的退出码表把 2 的含义补齐。
+- **两个判断**：①**前提不满足不能和结论否定共用一个退出码**——一个是环境问题、一个是题目问题，混在一起，后面做 S5 批量跑分时就分不清"这道题模型没做出来"和"这台机器没装东西"；②**先查再跑**，不用"跑完看输出里有没有 No module named"兜底：那种兜底要先把浏览器拉起来、白等一轮超时，而且输出格式一改就失效。
+- **验收**：干净 venv（只装 pytest）里跑 S4 → 输出「缺依赖：behave、selenium」、退出码 **2**；同一个 venv 里跑 S3 两个实例 → `schema` 118/118 对 0 条、`six` **198/198 对 0 条**（证明 `six` 之前的"无法判定"纯粹是本机 user-site 污染，干净环境里它也是有效实例）；`tests/test_benchmark_adapters.py` 20 → **24 条**（新增 4 条钉住"缺件短路"），`py -3 run_tests.py` **716 条全绿**。
+
+## 2026-12 · 接上两个真题库：一个真实例能判负，另一个当场判出「假过」
+
+- **现象**：S1 修好了通道、S2 造了四个玩具，但玩具题是我们自己出的，卷子松紧全凭自己判断。要证明"外部卷子真能判出好坏"，得接一个别人出的题：NL2Repo-Bench（S3）和 E2EDev（S4）。接的过程里连撞四个真坑，每一个都会让"通过"变成假话：
+  1. **环境自带答案**：`six` 实例的"空工作区"跑出 198 条全过——因为 `behave` 的依赖里就装着 `six`，宿主 user-site 里有一份，空工作区也能 `import`。判负这一面直接失效。
+  2. **探测本身也被环境骗**：先写的守卫在本地 shell 里探 `import six` 报 `ModuleNotFoundError`，得出"干净"的假结论。真相是豆包工作模式的 shell 带着 `PYTHONNOUSERSITE=1`，而流程二的子进程走 `command_environment()` 白名单、不继承它——同一台机器，两套 `sys.path`。
+  3. **浏览器起不来**：S4 第一个场景挂在 `Given the page is loaded` 整整 90 秒。不是页面慢，是 Selenium 4 的 Manager 起浏览器前要联网查驱动版本，这台机器出网要过代理，查询吊死。
+  4. **收尾把判定一起带崩**：Windows 上 `driver.quit()` 返回时 Chrome 还没退干净，`index.html` 的句柄还挂着，`TemporaryDirectory` 删除抛 `WinError 32`——一场已经跑完的判定，死在收尾。
+- **改法**：①`benchmarks/adapters/` 三个文件：`arena.py`（共用零件：搭台 / 判一次 / 数用例 / 记一行 / 带重试删的临时工作区）、`nl2repo.py`（`start.md`→`spec_text`，`tests/`→`exam/`）、`e2edev.py`（需求→`spec_text`，`.feature`+step→`features/`，一个场景判一次）；②守卫 `contamination()` 用**与通道同一套环境**探"空工作区能不能 import 到目标包"，能就判 `无法判定`（退出码 3），不硬给结论；③`features/environment.py` 里 `os.environ.setdefault("SE_OFFLINE","true")`，并把 `chromedriver` 目录经 `CHROMEDRIVER_DIR` 塞进 PATH；④`arena.release()` 删不掉就等 40×0.25 秒再删，删不干净也不让判定崩；⑤负控改成"把 `index.html` 掏空"，因为实测该需求 6 个场景**抽掉 `script.js` 仍然全过**（它们只验界面结构），拿它判负会得出假结论；⑥`benchmarks/records/score.csv` 按 19 列口径建表，两次自检各记一行；⑦新增 `tests/test_benchmark_adapters.py` 20 条，已注册进 `run_tests.py` 流程层。
+- **四个判断**：①**判不出来就说判不出来**——`six` 保留在仓库里当实证，比删掉它更有用：它证明"本地没有干净沙箱"这件事，也逼出退出码 3 这个语义；②**参考实现必须带题面要求的附属文件**：`schema` 的卷子会 `open('LICENSE-MIT')`，题面目录树里也列了它，不放进 `reference/` 就会误判成"卷子坏了"（实测 2 failed）；③**卷子只读、搭台可改**：`file_path`/`file://` 里写的是作者机器的 `/Users/lingyao/...`，只在落地副本里重写，卷子原文一字不动；④**一个场景判一次**：同一句 `Given` 在 6 份 step 里各定义一次，behave 同时加载会 `AmbiguousStep`，官方脚本也是"一次一场景、整份重写 steps"。
+- **验收**：`nl2repo.py --task benchmarks/external/nl2repo/schema --check` → **参考实现 118/118、空工作区收集 0 条**，退出码 0；`six` → 退出码 **3 并打印污染来源** `…\Roaming\Python\Python313\site-packages\six.py`；`e2edev.py --project benchmarks/external/e2edev/E2ESD_Bench_07 --requirement 1 --check` → **原始实现 6/6、清空页面 0/6**，结论"卷子有判别力"，退出码 0；`benchmarks/records/score.csv` 两行（`self-check`）；`py -3 -m unittest tests.test_benchmark_adapters` 20 条全绿；`py -3 run_tests.py` **712 条全绿 / 0 失败 / 53.30s**（692 + 20）。两个适配器对非 `--check` 的调用一律 `parser.error`：真跑属于 S5，会烧额度。
+
+## 2026-12 · 玩具题库补 Web 形态：卷子开始「起服务、发请求」，不再只会看退出码
+
+- **现象**：S2 的三个玩具（calc / money / todo）全是 CLI，卷子清一色是「跑一条命令 → 看退出码」。而 E2EDev 的 46 个项目全是 Web，流程里 `web_product=True` 那条分支（`product_checks.KINDS` 要求必须有 `browser` 检查）从来没被任何卷子踩过。等于说：通道对 Web 项目有没有判别力，是空白——真接 E2EDev 时第一波失败分不清是"模型写得差"还是"这条路径本身没通"。
+- **改法**：新增第 4 个玩具 `benchmarks/toys/webpage`（`spec.md` + `tests/test_webpage.py` + `reference/app.py` + `naive/app.py`），仍走同一条 `_run_external_suite`，没有另造判分。卷子九条用例：`free_port()` 取空闲端口 → `python app.py <端口>` 起进程 → 轮询到端口通 → 断言页面 `Content-Type` 与标题文字、`/api/items` 的 JSON 字段类型、种子三条、`POST` 返回体、`POST` 后接口可见、`POST` 后页面可见、id 不重复、400、404；`tearDownClass` 里 `terminate` + `wait` 收尾。
+- **三个判断**：①**naive 必须错在"看起来对"的地方**——它在 `POST` 里 `items = list(ITEMS)` 拿副本再 `append`，路由、201、id、title 全对，只是写丢了；这正是 Web 项目最典型的一种翻车（每条链路单独看都对，串起来数据没落地），也是"点一下没反应"的可判分化；②**卷子必须绕开代理**：`build_opener(ProxyHandler({}))`，否则机器上有 `http_proxy` 时连 `127.0.0.1` 也被代理走，失败原因会变成"连不上"，把人引到错误方向；③**起不来要给日志而不是给一句超时**，服务 stdout/stderr 落到工作区 `server.log`，超时断言里带尾巴，否则下次又是靠猜。
+- **验收**：`py -3 benchmarks/toys/run_toys.py` 输出**四行表全绿**（calc / money / todo / webpage 均为"参考实现通过、笨实现拦住"），退出码 0；单独看 `webpage`：参考实现 9 条全过（0.96s）、naive 收集 9 条挂 2 条（`test_05_post_visible_in_api`、`test_06_post_visible_in_page`，报错原文是"POST 返回成功，但接口列表里没有这条"），说明判负命中的是设计里那条，不是起不来；`py -3 run_tests.py` 仍 **692 条全绿**（卷子不进 `tests/`，由 `run_toys.py` 驱动，单测条数不变）。
+
+## 2026-12 · 外部卷子通道：把判分依据从「答题人手里」搬到「只读目录」
+
+- **现象**：`add_product_verification()`（L127）把「写 workflow-checks.json」派给 qa 角色的执行 Agent——写代码的人同时出卷子。更隐蔽的是 `_local_review()`（L1073-1076）有一条降级：底层 `test_result` 通过时，check 失败会被归成 `acceptance_registration`（登记问题，不是代码问题），于是**卷子写得松就能"合规地通过"**。而当时没有任何通道能把「别人的卷子」塞进来按退出码判分。
+- **改法**：①`start()` 增加 `external_suite`（或环境变量 `SE_WORKFLOW_EXTERNAL_SUITE`），state 记 `external_suite / external_baseline / external_blocks`；②新增 `_external_baseline()`：首次冻结 sha256，之后**新增、修改、删除都算动卷**；③`_in_external_suite()` 让写入该目录一律被拒，且**不适用「授权放开」**——放开等于让被考的人改考卷；④`_local_review()` 整卷跑一次，结论只挂退出码；⑤`metrics.BLOCKING_REASONS` 加 `external_suite_failed / external_tampered`。
+- **四个判断**：①**空卷子必须判负**——退出码 0 但一条用例都没收集到时按失败处理，否则"把卷子删空"就是最省力的过关方式；②降级不能用 `unittest discover`：它只递归带 `__init__.py` 的包目录，而卷子是只读的，不能为了让发现器高兴往别人题库里塞文件，改为 `-c` 脚本递归加载；③`_tests_baseline` 只比对已有文件、允许执行期新增，这个宽松**不能**照抄到外部卷子（注释里写清了差别）；④玩具题库每个都必须带 `naive` 实现，没有"必挂"的对照组，就证明不了卷子会判负。
+- **验收**：`py -3 run_tests.py` **692 条全绿**（676 + `test_flow2_external_suite` 16 条）；`py -3 benchmarks/toys/run_toys.py` 输出三行表「calc/money/todo 参考实现全过、笨实现全拦」，退出码 0；故意把 `money` 的 decimal 换成 `round()` 后整卷被判 `external_suite_failed` 且为 blocking。基线快照写在 `docs/评测基线.txt`。
+
+## 2026-12-18 · 需求规格 V2 第一轮 · 质量检查和定位
+
+- 统一模板与解析器的占位语判断，审批拦截重复编号，重复内容、模糊需求和模糊验收只提示。新增只读报告、九章状态、行定位和 Markdown 报告下载。
+- 新增 spec_quality.py、web/spec-panel.js、tests/test_spec_quality.py。修改 doc_templates.py、spec_parser.py、requirements_workflow.py、run_tests.py。共享 app.py 和 web/index.html 只接入规格资源、检查接口和按钮。
+- 验收：改前 950 项通过。第一轮质量、模板、解析和编辑共 97 项通过。Edge 样例 9/9、7 条需求，点击第五章定位到接口需求。
+- 建议提交 `feat(spec): 统一需求质量检查并提供可定位的质量报告`。
+
+## 2026-12-18 · 需求规格 V2 第二轮 · 章节编辑与稳定编号
+
+- 章节编辑保留相邻正文，缺章可补入，未保存退出提醒。结构化编辑、会话和离线新增沿用历史最大编号，删除最高号后在 Markdown 注释中保存编号上限。解析时保留范围说明。
+- 修改 spec_edit.py、spec_parser.py、requirements_workflow.py、chat_offline.py、web/spec-panel.js 和 tests/test_spec_quality.py。共享 contracts.py 追加可选字段 section_notes 和 req_high_water，app.py、web/index.html 接入章节修订与会话保存。
+- 验收：118 项通过，覆盖删除最高编号并重新解析后新增。Edge 单独编辑接口章，新增 R-008，保留相邻章节。
+- 建议提交 `feat(spec): 支持章节编辑并保留历史最大需求编号`。
+
+## 2026-12-18 · 需求规格 V2 第三轮 · 版本恢复与文档导出
+
+- 按项目或需求会话记录不同正文的快照，可查看、与当前正文对比、恢复为新版本。会话恢复沿用修订号校验、审批、工作区写回与施工图过期流程。无项目的临时输入只在本页保存历史。
+- Markdown 保留原文和范围说明，旧列表导出补编号。新增标准库 Word 导出和浏览器打印排版，包含封面、目录和页码。导出前确认检查结果，未批准或未保存时标记草稿。合并同一空章占位提示，审批错误显示位置。
+- 新增 spec_document.py。修改 spec_edit.py、spec_parser.py、spec_quality.py、requirements_workflow.py、web/spec-panel.js、tests/test_spec_quality.py。共享 app.py 负责快照持久化、查询、比较、恢复和 Word 接口，web/index.html 接入导出及已批准规格保存。
+- 验收：使用可用的 Python 3.12.16 运行 run_tests.py，959 项全部通过（基线 950 项）。Edge 在独立会话验证章节修改、R-008 差异、恢复后保留三个版本、报告与 Markdown、Word 下载、打印页目录和九章。Word 样例经 python-docx 重读和 XML 检查，未在桌面 Word 中逐页核对，未实际打印。原 .venv 未改。
+- 建议提交 `feat(spec): 增加文档历史对比恢复及 Word 和打印导出`。
+
 ## 2026-12 · 右侧对话升级为「流程助手」：不配模型也能定位并改规格，确认后自动重排下游
 
 - **现象**：用户说明对项目的期待——右边必须有一个对话，用户能提问、能提修改意见；WF 要自动定位、自动修改，整个流程动态可改。页面右侧其实已有「需求对话」窄栏，但它只认需求规格，没配模型时基本报「请配置在线模型后使用对话修订」；即使配了模型，写明的 `R-xxx` 也要等模型慢吞吞地理解，且确认后只更新规格、把施工图标旧，不会自动重排任务。

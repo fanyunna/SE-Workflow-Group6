@@ -54,6 +54,9 @@ BLOCKING_CODES = {
     "scope_creep": "设计里出现需求规格没有的模块（多做，且没经过需求评审）",
     "module_no_interface": "模块没有对外接口（无法确定任务边界）",
     "acceptance_missing": "有模块没有任务级验收映射（无法判定完成）",
+    "module_dep_missing": "模块依赖了施工图里不存在的模块（依赖悬空）",
+    "module_dep_cycle": "模块依赖成环（排不出施工顺序）",
+    "interface_conflict": "同一接口被多个模块声明（归属不清，会重复实现）",
 }
 WARNING_CODES = {
     "stack_undecided": "技术栈未定",
@@ -61,7 +64,10 @@ WARNING_CODES = {
     "interface_draft": "接口仍是草案（入参/出参待补）",
     "no_data_model": "没有数据模型",
     "no_nfr": "没有非功能实现方案",
-    "template_missing": "设计规格书缺少模板章节",
+    "template_missing": "设计规格书缺少或留空了模板章节",
+    "skeleton_incomplete": "离线骨架尚未填写（不是模型生成的设计）",
+    "interface_unstructured": "接口没有可识别的方法与路径（无法作为契约）",
+    "interface_incomplete": "接口缺少入参或出参（任务边界仍模糊）",
 }
 
 _UNDECIDED = ("待定", "未定", "tbd", "todo", "待补", "暂无", "n/a", "na")
@@ -166,6 +172,11 @@ def _parse_modules(block: str) -> List[Dict[str, Any]]:
                 current["features"].append(value)
             elif field == "duty":
                 current["duty"] = current["duty"] or value
+            elif field == "serves":
+                # 「承接需求」不能按顿号切：顿号可能就长在需求名里
+                # （「下单、支付与退款」是一个模块，不是两个）。原样收下整串，
+                # 到 audit() 有了需求清单再按名字认领（_serves_hits）。
+                current["serves"].append(value)
             else:
                 parts = [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()]
                 current[field].extend(parts or [value])
@@ -273,13 +284,16 @@ def parse(markdown: str) -> Dict[str, Any]:
         cells = list(row) + [""] * 4
         history.append({"version": cells[0].strip(), "date": cells[1].strip(),
                         "owner": cells[2].strip(), "note": cells[3].strip()})
+    modules = _parse_modules(blocks.get("modules", ""))
+    for module in modules:
+        module["contracts"] = [parse_interface(item) for item in module.get("interfaces") or []]
     return {
         "product": product,
         "meta": _parse_meta(text),
         "overview": _block_text(blocks.get("overview", "")),
         "background": _block_text(blocks.get("background", "")),
         "runtime": _parse_runtime(blocks.get("runtime", "")),
-        "modules": _parse_modules(blocks.get("modules", "")),
+        "modules": modules,
         "ui": _block_text(blocks.get("ui", "")),
         "models": _parse_models(blocks.get("models", "")),
         "acceptance_map": _parse_acceptance(blocks.get("acceptance", "")),
@@ -302,6 +316,32 @@ def _matches(left: str, right: str) -> bool:
     return a == b or a in b or b in a
 
 
+def _serves_hits(served: str, wants: List[str]) -> List[str]:
+    """一行「承接需求」实际指向哪几个需求模块。
+
+    顿号在这个字段里是双重身份：既分隔多个需求，也可能本身就是需求名的一部分
+    （「下单、支付与退款」是一个模块名，不是两个）。解析阶段手里没有需求清单，
+    按标点切分必然会把一个名字切成两半；这里有了清单，改按名字认领：
+    整串先对名字，能对上就认这一个；对不上再看串里出现了哪些真实需求名。
+    返回空 = 这一行承接了需求规格里不存在的东西。
+    """
+    text = str(served or "").strip()
+    if not text:
+        return []
+    norm = _norm(text)
+    if not norm:
+        return []
+    whole = [want for want in wants if _norm(want) == norm]
+    if whole:
+        return whole
+    hits = [want for want in wants if _norm(want) and _norm(want) in norm]
+    if hits:
+        return hits
+    # 兜底沿用旧的宽松口径（双向包含）：「顾客登录与短信通知（支撑能力）」这类
+    # 带解释的写法，只要挂着一个真实需求名就算承接。
+    return [want for want in wants if _matches(text, want)]
+
+
 def _real_interface(text: Any) -> bool:
     """接口里除了「待补/草案」还剩东西吗？
 
@@ -310,6 +350,126 @@ def _real_interface(text: Any) -> bool:
     """
     stripped = re.sub(r"(待补|待定|待确认|草案|暂无|tbd|todo|n/?a)", "", _text(text, 200), flags=re.I)
     return bool(re.sub(r"[\s`*_\-—:：,，。;；()（）\[\]{}<>/|]+", "", stripped))
+
+
+_INTERFACE_RE = re.compile(
+    r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b\s*[:：]?\s*(/[^\s`'\"，,。；;（）()]*)", re.I)
+_INPUT_RE = re.compile(
+    r"(?:入参|请求参数|请求体|参数|request|input)\s*[:：]\s*(.*?)"
+    r"(?=(?:出参|返回|响应|response|output)\s*[:：]|$)", re.I)
+_OUTPUT_RE = re.compile(r"(?:出参|返回|响应|output|response)\s*[:：]\s*(.*)$", re.I)
+
+
+def parse_interface(text: Any) -> Dict[str, Any]:
+    """把一条自由文本接口拆成契约字段。
+
+    施工图里的接口原先是整段字符串，评审只能看「有没有」，看不出两个模块是不是
+    抢了同一个路径、有没有写清入参出参。这里只做能确定的拆分，拆不出就留空，
+    由评审判据报出来——不替设计补内容。
+    """
+    raw = _text(text, 240)
+    contract: Dict[str, Any] = {"raw": raw, "method": "", "path": "",
+                                "input": "", "output": "", "draft": False}
+    match = _INTERFACE_RE.search(raw)
+    if match:
+        contract["method"] = match.group(1).upper()
+        contract["path"] = match.group(2).rstrip("/，,。；;")
+    input_match = _INPUT_RE.search(raw)
+    if input_match:
+        contract["input"] = _text(input_match.group(1), 160)
+    output_match = _OUTPUT_RE.search(raw)
+    if output_match:
+        contract["output"] = _text(output_match.group(1), 160)
+    contract["draft"] = any(token in raw.lower() for token in _DRAFT)
+    return contract
+
+
+def _contract_key(contract: Dict[str, Any]) -> str:
+    """同一接口的判定键：方法 + 归一路径。拆不出方法或路径就不参与冲突判定。"""
+    method = str(contract.get("method") or "")
+    path = str(contract.get("path") or "")
+    if not method or not path:
+        return ""
+    return method + " " + (re.sub(r"/{2,}", "/", path).rstrip("/") or "/")
+
+
+def _dep_lookup(modules: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """模块编号与模块名 → 模块下标。编号大小写不敏感（M1 / m1 都认）。"""
+    lookup: Dict[str, int] = {}
+    for index, module in enumerate(modules):
+        for key in (_norm(module.get("id") or ""), _norm(module.get("name") or "")):
+            if key:
+                lookup.setdefault(key.lower(), index)
+    return lookup
+
+
+def _resolve_dep(dep: Any, lookup: Dict[str, int]) -> Optional[int]:
+    """把「依赖」解析成模块下标。
+
+    依赖可以写模块编号（M1）也可以写模块名。编号写错时必须判死：一旦允许子串兜底，
+    M1 会认成 M10，「依赖不存在」就永远报不出来。
+    """
+    key = _norm(dep).lower()
+    if not key:
+        return None
+    if key in lookup:
+        return lookup[key]
+    if re.fullmatch(r"m\d+", key):
+        return None
+    for candidate, index in lookup.items():
+        if candidate and (candidate in key or key in candidate):
+            return index
+    return None
+
+
+def _cycle_groups(edges: List[List[int]]) -> List[List[int]]:
+    """模块依赖图里的环：Tarjan 强连通分量，迭代实现（深图不炸递归）。"""
+    size = len(edges)
+    order = [-1] * size
+    low = [0] * size
+    on_stack = [False] * size
+    stack: List[int] = []
+    groups: List[List[int]] = []
+    counter = 0
+    for start in range(size):
+        if order[start] != -1:
+            continue
+        work: List[Tuple[int, int]] = [(start, 0)]
+        while work:
+            node, child = work[-1]
+            if child == 0:
+                order[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on_stack[node] = True
+            descended = False
+            while child < len(edges[node]):
+                nxt = edges[node][child]
+                child += 1
+                work[-1] = (node, child)
+                if order[nxt] == -1:
+                    work.append((nxt, 0))
+                    descended = True
+                    break
+                if on_stack[nxt]:
+                    low[node] = min(low[node], order[nxt])
+            if descended:
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == order[node]:
+                group: List[int] = []
+                while True:
+                    item = stack.pop()
+                    on_stack[item] = False
+                    group.append(item)
+                    if item == node:
+                        break
+                if len(group) > 1 or node in edges[node]:
+                    groups.append(sorted(group))
+    return groups
 
 
 def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
@@ -330,17 +490,38 @@ def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
     warnings: List[Dict[str, str]] = []
 
     # 1) 漏做：需求模块没人承接
+    # 用 _serves_hits 把每条「承接需求」认领成真实的需求模块名，再判漏没漏。
+    # 直接拿原串去双向子串比，会把「承接了下单」当成承接了「下单、支付与退款」，
+    # 半截承接也能盖章。
+    served_modules = {hit for served in serves_all for hit in _serves_hits(served, want_modules)}
     missing = [name for name in want_modules
-               if not any(_matches(name, served) for served in serves_all)
+               if name not in served_modules
                and not any(_matches(name, got) for got in got_modules)]
     if missing:
         blocking.append({"code": "req_no_module",
                          "detail": "这些需求模块在施工图里没有模块承接：" + "、".join(missing[:8])})
 
     # 2) 多做：设计里冒出需求规格没有的模块
-    extra = [name for name in got_modules
-             if want_modules and not any(_matches(name, want) for want in want_modules)
-             and not any(_matches(name, served) for served in serves_all)]
+    #
+    # 支撑模块（登录、短信、通知、鉴权这类横切能力）的模块名天然不等于任何需求模块名，
+    # 它靠自己那行「承接需求」声明来历。原先拿模块名去比全局 serves 汇总，
+    # 等于要求「顾客登录与短信通知」这个字符串出现在某个需求模块名里——合法支撑模块永远过不去，
+    # 于是越写实的施工图越被自己的门禁挡死。这里改成按模块逐个判：
+    # 名字对得上 → 不算膨胀；名字对不上但「承接需求」全部落在真实需求模块上 → 算支撑模块，不算膨胀；
+    # 承接为空、或承接了需求规格里根本没有的东西 → 仍然阻断。
+    extra: List[str] = []
+    if want_modules:
+        for module in design.get("modules") or []:
+            name = module.get("name") or ""
+            if any(_matches(name, want) for want in want_modules):
+                continue
+            serves = [str(item).strip() for item in module.get("serves") or [] if str(item).strip()]
+            # 每条「承接需求」都要能认领到真实需求模块，否则算承接了不存在的东西。
+            # _serves_hits 会先按整串对名字（「下单、支付与退款」不会被当两个），
+            # 认不到才退回旧的宽松口径，避免把带解释的支撑模块写法判死。
+            if serves and all(_serves_hits(served, want_modules) for served in serves):
+                continue
+            extra.append(name)
     if extra:
         blocking.append({"code": "scope_creep",
                          "detail": "这些模块不在需求规格里，属于范围膨胀：" + "、".join(extra[:8])})
@@ -360,6 +541,74 @@ def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
     if unmapped:
         blocking.append({"code": "acceptance_missing",
                          "detail": "这些模块没有任务级验收映射：" + "、".join(unmapped[:8])})
+
+    # 5) 依赖不成立：依赖指向不存在的模块，或模块之间成环。
+    # deps 一直在解析和渲染，却从没被校验过：错图会一路带到编排层，再以
+    # 「任务依赖成环」的形式爆出来，报错落点和真实错处差了一层。这两类都在这里拦。
+    modules = design.get("modules") or []
+    names = [module.get("name") or module.get("id") or f"模块{i + 1}"
+             for i, module in enumerate(modules)]
+    lookup = _dep_lookup(modules)
+    adjacency: List[List[int]] = [[] for _ in modules]
+    unresolved: List[str] = []
+    for index, module in enumerate(modules):
+        for dep in module.get("deps") or []:
+            text = str(dep).strip()
+            if not text or text in ("-", "—", "无"):
+                continue
+            target = _resolve_dep(text, lookup)
+            if target is None:
+                unresolved.append(f"{names[index]}→{text}")
+            else:
+                adjacency[index].append(target)
+    if unresolved:
+        blocking.append({"code": "module_dep_missing",
+                         "detail": "这些模块依赖了施工图里不存在的模块：" + "、".join(unresolved[:8])})
+    cycles = _cycle_groups(adjacency)
+    if cycles:
+        shown = [" → ".join([names[i] for i in group] + [names[group[0]]]) for group in cycles[:3]]
+        blocking.append({"code": "module_dep_cycle",
+                         "detail": "模块依赖成环，排不出施工顺序：" + "；".join(shown)})
+
+    # 6) 接口本身：同一路径被两个模块抢，或拆不出方法/路径、缺入参出参。
+    # 接口原先只判「有没有」——整段自由文本都能算有。这里能确定的才拆，拆不出就报。
+    contract_rows: List[Tuple[str, Dict[str, Any]]] = []
+    for index, module in enumerate(modules):
+        title = names[index]
+        for item in module.get("interfaces") or []:
+            contract_rows.append((title, parse_interface(item)))
+    owners: Dict[str, List[str]] = {}
+    for title, contract in contract_rows:
+        key = _contract_key(contract)
+        if key:
+            owners.setdefault(key, [])
+            if title not in owners[key]:
+                owners[key].append(title)
+    conflicts = [f"{key}（{'、'.join(names_list)}）"
+                 for key, names_list in owners.items() if len(names_list) > 1]
+    if conflicts:
+        blocking.append({"code": "interface_conflict",
+                         "detail": "同一接口被多个模块声明，归属不清：" + "；".join(conflicts[:5])})
+
+    unstructured = list(dict.fromkeys(
+        title for title, contract in contract_rows
+        if _real_interface(contract.get("raw")) and not (contract.get("method") and contract.get("path"))))
+    if unstructured:
+        warnings.append({"code": "interface_unstructured",
+                         "detail": "这些接口没有可识别的方法与路径，无法作为契约：" + "、".join(unstructured[:8])})
+
+    incomplete: List[str] = []
+    for title, contract in contract_rows:
+        if contract.get("draft") or not (contract.get("method") and contract.get("path")):
+            continue
+        missing_parts = [label for label, value in
+                         (("入参", contract.get("input")), ("出参", contract.get("output")))
+                         if not _real_interface(value)]
+        if missing_parts:
+            incomplete.append(f"{title}（缺{'/'.join(missing_parts)}）")
+    if incomplete:
+        warnings.append({"code": "interface_incomplete",
+                         "detail": "接口缺少入参或出参，任务边界仍模糊：" + "、".join(incomplete[:8])})
 
     runtime = design.get("runtime") or {}
     if _undecided(runtime.get("stack")):
@@ -714,19 +963,48 @@ def generate(client: Any, requirements_markdown: str, *, product: str = "",
     return {"ok": True, "error": "", "markdown": markdown, "design": design}
 
 
-def review(requirements_markdown: str, design_markdown: str) -> Dict[str, Any]:
-    """评审入口：解析 + 判据 + 模板章节检查，返回可直接展示给评审人的报告。"""
+def review(requirements_markdown: str, design_markdown: str, *, skeleton: bool = False) -> Dict[str, Any]:
+    """评审入口：解析 + 判据 + 模板章节检查，返回可直接展示给评审人的报告。
+
+    skeleton=True 表示这份文档是离线骨架（机械推导、故意留白）。骨架没填的章节
+    不能算「模板缺章」——那是两种问题：一个是文档结构错了，一个是还没开始写。
+    """
     design = parse(design_markdown)
     report = audit(design, requirements_markdown)
     structure = doc_templates.design_structure(design_markdown)
     report["template"] = structure
-    if structure["missing"]:
+    blank = list(dict.fromkeys(list(structure["missing"]) + list(structure["empty"])))
+    if blank and skeleton:
+        report["warnings"].append({
+            "code": "skeleton_incomplete",
+            "detail": "离线骨架尚未填写，需人工补齐：" + "、".join(blank),
+        })
+    elif blank:
         report["warnings"].append({
             "code": "template_missing",
-            "detail": "设计规格书缺少模板章节：" + "、".join(structure["missing"]),
+            "detail": "设计规格书缺少或留空了模板章节：" + "、".join(blank),
         })
     report["design"] = design
     return report
+
+
+def effective_phase(record: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
+    """按当前需求正文重算施工图状态。
+
+    「需求改了要作废」原先只挂在编辑需求规格那一条写入路径上；补待定答复、
+    重新生成等其他入口漏掉时，页面会显示「已通过」而编排门禁却按指纹拦人。
+    把判定挪到读路径：指纹对不上就是 stale，不依赖谁记得调作废接口。
+    """
+    record = record if isinstance(record, dict) else {}
+    reason = "需求规格已修改，旧施工图作废，请重新生成并通过评审"
+    if record.get("stale") or str(record.get("phase") or "") == "stale":
+        return {"phase": "stale", "stale": True,
+                "reason": str(record.get("stale_reason") or reason)}
+    text = str(requirements_markdown or "")
+    recorded = str(record.get("requirements_digest") or "")
+    if text.strip() and recorded and digest(text) != recorded:
+        return {"phase": "stale", "stale": True, "reason": reason}
+    return {"phase": str(record.get("phase") or ""), "stale": False, "reason": ""}
 
 
 def digest(markdown: str) -> str:

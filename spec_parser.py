@@ -18,7 +18,9 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from doc_templates import is_placeholder
 from contracts import DesignSpec, Module, Question, Requirement
+import acceptance_items
 
 SECTION_KEYS = {
     "non_functional": ("非功能要求", "非功能需求", "非功能", "性能与安全", "质量要求", "non-functional"),
@@ -91,9 +93,6 @@ VAGUE_RE = re.compile(
 )
 # 模板占位语（「（待补充）」「（请在这里填写…）」）：不是需求，解析时直接跳过，
 # 否则模板留白会被解析成一条名为「（待补充）」的假需求。
-PLACEHOLDER_LINE_RE = re.compile(
-    r"^[（(]\s*(待补充|待填写|未填写|请补充|请填写|待补|暂无|暂未填写|请在这里填写)"
-)
 # 范围声明（「本期不涉及：…」「本期无外部接口需求…」）：说明这一章为什么空着，
 # 不是一条要开发的需求。保留在章节正文里让模板完整性检查算它「有内容」，
 # 但不进入需求列表——否则会凭空多出一条没有任务能承接的假需求。
@@ -247,9 +246,19 @@ def parse_spec(text: str) -> DesignSpec:
         spec, notes = _parse_json(stripped, raw)
     else:
         spec, notes = _parse_markdown(raw)
+    # 第 8 章的表格由 acceptance_items 统一解析：流式解析会把表格行按竖线切成碎片，
+    # 一份 5 条验收能变成 20 条假条目。这里用结构化结果覆盖，并保留条目字段。
+    structured = acceptance_items.parse(raw)
+    if structured["mode"] == "table" and structured["items"]:
+        spec.acceptance = [acceptance_items.render_line(item) for item in structured["items"]]
+        spec.acceptance_items = structured["items"]
+    elif structured["mode"] == "bullets":
+        spec.acceptance_items = []
     # 全量指纹：只取前 400 字时，后半段改动（新增模块）不会改变 spec_id，
     # 靠它判断「规格是否变了」会漏判。规格文本最长几千字，全量 hash 无成本。
     spec.spec_id = "SPEC-" + hashlib.md5((spec.product + "|" + raw).encode("utf-8")).hexdigest()[:8].upper()
+    markers = re.findall(r"(?m)^<!-- req-high-water: (\d{1,12}) -->$", raw)
+    spec.req_high_water = max([int(n) for n in markers] + [int(r.req_id[2:]) for r in spec.requirements], default=0)
     spec.raw_chars = len(raw)
     spec.questions = _build_questions(spec, notes)
     return spec
@@ -299,12 +308,14 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
     reqs: List[Requirement] = []
     unknown_sections: List[str] = []
     doc_parts: Dict[str, List[str]] = {}
+    notes = {}
 
     section = ""
     section_level = 0  # 当前章节标题级别：用来判断未知标题是"新章节"还是"子标题"
     modules_level = 0  # 「功能模块」章节级别：模块标题必须比它更深
     current_module = "通用"
     module_index: Dict[str, Module] = {}
+    reserved = set(re.findall(r"(?m)^\s*(?:[-*+]\s+)?(?:\[P[012]\]\s*)?(R-\d{3,})\s+", text))
     req_seq = 0
 
     def add_module(name: str, summary: str = "") -> Module:
@@ -323,7 +334,6 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         body_clean = _clean(body_clean)
         if not body_clean:
             return
-        req_seq += 1
         explicit = REQ_ID_RE.match(body_clean)
         if explicit:
             rid = explicit.group(1)
@@ -332,6 +342,9 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
                 return
             req_seq = max(req_seq, int(rid[2:]))
         else:
+            req_seq += 1
+            while f"R-{req_seq:03d}" in reserved:
+                req_seq += 1
             rid = f"R-{req_seq:03d}"
         reqs.append(
             Requirement(
@@ -356,7 +369,10 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         # 模板占位语不是需求：「（待补充）」「（暂未填写功能需求）」这类留白行直接跳过，
         # 否则空白章节会被解析出一条假需求，或者把「（待补充）」塞进任务描述。
         probe = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", line).strip()
-        if PLACEHOLDER_LINE_RE.match(probe) or NONE_SCOPE_LINE_RE.match(probe):
+        if NONE_SCOPE_LINE_RE.match(probe):
+            notes[section] = (notes.get(section, "") + "\n" + probe).strip()
+            continue
+        if is_placeholder(probe) or line.startswith("<!-- req-high-water:"):
             continue
 
         # 表格：表头与 | --- | 分隔行都不入需求，数据行按列取值后当成普通需求文本
@@ -513,6 +529,7 @@ def _parse_markdown(text: str) -> Tuple[DesignSpec, Dict[str, Any]]:
         constraints=constraints,
         acceptance=acceptance,
         source_format="markdown",
+        section_notes=notes,
         doc_sections={k: "\n".join(v).strip() for k, v in doc_parts.items() if any(x.strip() for x in v)},
     )
     return spec, {"unknown_sections": unknown_sections}

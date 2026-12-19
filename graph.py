@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from contracts import Task
 
@@ -30,31 +30,37 @@ class TaskGraph:
     # ------------------------------------------------------------ 环
 
     def find_cycle(self) -> List[str]:
-        """返回一条环路（首尾为同一节点），无环则返回空列表。"""
+        """返回一条环路（首尾为同一节点），无环则返回空列表。
+
+        用显式栈代替递归 DFS：深图（几千条顺序依赖）下递归会触发
+        RecursionError，而本函数又被 slack() / redundant_edges() 调用。
+        """
         WHITE, GRAY, BLACK = 0, 1, 2
         color = {n: WHITE for n in self.tasks}
-        stack: List[str] = []
-
-        def dfs(node: str) -> Optional[List[str]]:
-            color[node] = GRAY
-            stack.append(node)
-            for nxt in self.succs[node]:
-                if color[nxt] == GRAY:
-                    idx = stack.index(nxt)
-                    return stack[idx:] + [nxt]
-                if color[nxt] == WHITE:
-                    found = dfs(nxt)
-                    if found:
-                        return found
-            stack.pop()
-            color[node] = BLACK
-            return None
-
-        for node in self.tasks:
-            if color[node] == WHITE:
-                found = dfs(node)
-                if found:
-                    return found
+        for root in self.tasks:
+            if color[root] != WHITE:
+                continue
+            color[root] = GRAY
+            path: List[str] = [root]
+            stack: List[Tuple[str, int]] = [(root, 0)]
+            while stack:
+                node, idx = stack[-1]
+                succs = self.succs[node]
+                if idx >= len(succs):
+                    color[node] = BLACK
+                    stack.pop()
+                    path.pop()
+                    continue
+                nxt = succs[idx]
+                stack[-1] = (node, idx + 1)
+                state = color.get(nxt, WHITE)
+                if state == GRAY:
+                    start = path.index(nxt)
+                    return path[start:] + [nxt]
+                if state == WHITE:
+                    color[nxt] = GRAY
+                    path.append(nxt)
+                    stack.append((nxt, 0))
         return []
 
     def cycle_members(self) -> List[str]:
@@ -163,6 +169,37 @@ class TaskGraph:
         path.reverse()
         return path, round(best[end], 1)
 
+    def critical_paths(self) -> Tuple[List[List[str]], float]:
+        """返回所有并列最长路径（含节点自身工时）。
+
+        critical_path() 只取其中一条；并列时只显示一条容易让人误以为
+        只有一处卡点。回溯同样用显式栈，深图下不会递归溢出。
+        """
+        order = self.topological_order()
+        best: Dict[str, float] = {}
+        parents: Dict[str, List[str]] = {}
+        for node in order:
+            weight = float(self.tasks[node].estimate_days)
+            base = max((best[p] for p in self.preds[node]), default=0.0)
+            best[node] = base + weight
+            parents[node] = sorted(p for p in self.preds[node] if best[p] == base)
+        if not best:
+            return [], 0.0
+        total = max(best.values())
+        paths: List[List[str]] = []
+        for end in [n for n in order if best[n] == total]:
+            stack: List[Tuple[str, List[str]]] = [(end, [])]
+            while stack:
+                node, tail = stack.pop()
+                chain = [node] + tail
+                if not parents[node]:
+                    paths.append(chain)
+                    continue
+                for parent in reversed(parents[node]):
+                    stack.append((parent, chain))
+        paths.sort()
+        return paths, round(total, 1)
+
     # ------------------------------------------------------------ 时差
 
     def slack(self) -> Dict[str, float]:
@@ -234,6 +271,15 @@ class TaskGraph:
     def isolated(self) -> List[str]:
         return sorted(n for n in self.tasks if not self.preds[n] and not self.succs[n])
 
+    def missing_dependencies(self) -> Dict[str, List[str]]:
+        """任务 → 指向不存在任务的依赖；编排器会阻塞，图本身也要能看出来。"""
+        out: Dict[str, List[str]] = {}
+        for node, task in self.tasks.items():
+            missing = sorted({dep for dep in task.depends_on if dep not in self.tasks})
+            if missing:
+                out[node] = missing
+        return out
+
     def summary(self) -> Dict[str, object]:
         levels = self.levels() if not self.find_cycle() else {}
         return {
@@ -242,6 +288,7 @@ class TaskGraph:
             "max_level": max(levels.values()) if levels else 0,
             "cycle": self.find_cycle(),
             "cycle_groups": self.cycle_groups(),
+            "missing_dependencies": self.missing_dependencies(),
             "redundant_edges": [list(e) for e in self.redundant_edges()],
             "isolated": self.isolated(),
         }

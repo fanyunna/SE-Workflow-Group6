@@ -132,12 +132,16 @@ class DesignSpec:
     requirements: List[Requirement] = field(default_factory=list)
     constraints: List[str] = field(default_factory=list)
     acceptance: List[str] = field(default_factory=list)
+    # 第 8 章结构化验收（编号/前置/动作/期望/验证/优先级）。老规格只有 acceptance 文本时为空。
+    acceptance_items: List[Dict[str, str]] = field(default_factory=list)
     questions: List[Question] = field(default_factory=list)
     source_format: str = "markdown"
     raw_chars: int = 0
     # 模板里不产出需求的说明性章节（引言 / 范围 / 术语 / 目标用户 / 假设 / 附录 …），
     # 原样保留，人工编辑重渲染时不丢；键是章节名，值是正文文本。
     doc_sections: Dict[str, str] = field(default_factory=dict)
+    section_notes: Dict[str, str] = field(default_factory=dict)
+    req_high_water: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -151,8 +155,11 @@ class DesignSpec:
             "requirements": [r.to_dict() for r in self.requirements],
             "constraints": list(self.constraints),
             "acceptance": list(self.acceptance),
+            "acceptance_items": [dict(item) for item in self.acceptance_items],
             "questions": [q.to_dict() for q in self.questions],
             "doc_sections": dict(self.doc_sections),
+            "section_notes": dict(self.section_notes),
+            "req_high_water": self.req_high_water,
         }
 
     def requirement_ids(self) -> List[str]:

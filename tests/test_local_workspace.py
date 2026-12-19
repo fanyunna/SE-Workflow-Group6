@@ -66,10 +66,38 @@ class WithinTest(unittest.TestCase):
         )
 
     def test_other_dotfiles_are_still_rejected(self):
-        for name in (".env", ".git/config", ".github/workflows/ci.yml"):
+        for name in (".env", ".git/config", ".github/.env", ".ssh/id_rsa"):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):
                     local_workspace.file_path(Path("/a/b"), name)
+
+    def test_github_workflow_path_is_allowed(self):
+        # T-17 的 deliverable 就写着 .github/workflows/ci.yml。原先把「点开头」
+        # 一律当隐藏路径拒掉，CI 配置根本写不进去，任务连挂 3 轮只回一句
+        # 「工作区文件路径无效」。这里钉住：只放行目录段 .github，点文件仍走白名单。
+        root = Path("/a/b")
+        self.assertEqual(
+            local_workspace.file_path(root, ".github/workflows/ci.yml"),
+            root / ".github" / "workflows" / "ci.yml",
+        )
+        self.assertEqual(
+            local_workspace.file_path(root, ".github/workflows/deploy.yaml"),
+            root / ".github" / "workflows" / "deploy.yaml",
+        )
+
+    def test_github_dir_is_scanned_by_tracked_files(self):
+        # 只放行写入还不够：snapshot / publish 走 tracked_files，扫不到就等于
+        # 写了一个平台看不见的文件，发布和验收都缺它。
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ".github" / "workflows" / "ci.yml").write_text("on: push\n", encoding="utf-8")
+            (root / ".git").mkdir()
+            (root / ".git" / "config").write_text("x", encoding="utf-8")
+            names = [name for name, _ in local_workspace.tracked_files(root)]
+        self.assertIn(".github/workflows/ci.yml", names)
+        self.assertFalse([n for n in names if n.startswith(".git/")])
 
 if __name__ == "__main__":
     unittest.main()

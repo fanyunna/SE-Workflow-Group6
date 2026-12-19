@@ -214,8 +214,8 @@ def _by_level(
     batches: List[Batch] = []
     for lv in sorted(by_level):
         group = _order(by_level[lv], cfg, crit_set)
-        # 单批不超过并行上限：超了就按上限切片，保持同层任务仍可并行
-        for chunk in _chunks(group, max(1, cfg.max_parallel)):
+        # 单批不超过并行上限，同时遵守单角色 WIP 上限
+        for chunk in _wip_chunks(group, cfg):
             batches.append(
                 Batch(
                     batch_index=len(batches) + 1,
@@ -244,7 +244,7 @@ def _by_role(
         for t in group:
             roles.setdefault(t.suggested_role, []).append(t)
         for role in sorted(roles, key=lambda r: -len(roles[r])):
-            for chunk in _chunks(roles[role], max(1, cfg.max_parallel)):
+            for chunk in _wip_chunks(roles[role], cfg):
                 batches.append(
                     Batch(
                         batch_index=len(batches) + 1,
@@ -344,6 +344,28 @@ def _order(tasks: List[Task], cfg: OrchestrateConfig, crit_set: Set[str]) -> Lis
 
 def _chunks(items: List[Task], size: int) -> List[List[Task]]:
     return [items[i : i + size] for i in range(0, len(items), size)] or [[]]
+
+
+def _wip_chunks(items: List[Task], cfg: OrchestrateConfig) -> List[List[Task]]:
+    """按并行上限与单角色 WIP 上限切片；WIP 为 0 时退化为普通切片。"""
+    limit = max(1, cfg.max_parallel)
+    wip = cfg.per_role_wip_limit
+    if not wip:
+        return _chunks(items, limit)
+    chunks: List[List[Task]] = []
+    current: List[Task] = []
+    counts: Dict[str, int] = {}
+    for task in items:
+        role = task.suggested_role
+        if len(current) >= limit or counts.get(role, 0) >= wip:
+            if current:
+                chunks.append(current)
+            current, counts = [], {}
+        current.append(task)
+        counts[role] = counts.get(role, 0) + 1
+    if current:
+        chunks.append(current)
+    return chunks or [[]]
 
 
 def _induced(tasks: List[Task]) -> List[Task]:

@@ -366,6 +366,10 @@ class PMAgent:
                 "name": module.get("name") or "",
                 "duty": module.get("duty") or "",
                 "interfaces": [str(item) for item in module.get("interfaces") or []][:8],
+                "contracts": [
+                    {key: item.get(key) or "" for key in ("method", "path", "input", "output")}
+                    for item in module.get("contracts") or [] if isinstance(item, dict)
+                ][:8],
                 "data": [str(item) for item in module.get("data") or []][:8],
                 "deps": [str(item) for item in module.get("deps") or []][:8],
             })

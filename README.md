@@ -21,8 +21,8 @@ cd se-workflow
 python app.py            # 打开 http://127.0.0.1:8000
 ```
 
-- 平台本身只用 Python 3.10+ 标准库，**不需要 pip install**。目标项目所需的语言、依赖和浏览器由它自己的检查脚本与启动说明声明。
-- 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。启动横幅现在会打印实际解释器（`解释器: Python 3.x · C:\...\python.exe`），低于 3.10 还会补一行提示——这样遇到 `'WindowsPath' object has no attribute 'is_relative_to'` 之类的报错时，第一眼就能对上是版本问题。
+- **运行环境：Python 3.10 或更高版本。3.8 / 3.9 不受支持。** 平台本身只用标准库，**不需要 pip install**；目标项目所需的语言、依赖和浏览器由它自己的检查脚本与启动说明声明。低于 3.10 启动会当场打印版本差并退出（退出码 2），不会带到半路再炸。
+- 机器上装了几个 Python 时，`python app.py` 落到哪个全看 PATH。启动横幅会打印实际解释器（`解释器: Python 3.x · C:\...\python.exe`）；用 `py -3 app.py` 更稳。
 - 未配置 API Key 时可以演练需求与编排。真实产品交付使用模型执行、审查和修复。
 - 想要大模型分解：在项目根建 `.env`，内容 `DEEPSEEK_API_KEY=sk-xxx`，重启即可（界面右上角会显示"LLM 已接入"）。
 

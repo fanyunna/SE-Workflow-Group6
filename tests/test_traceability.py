@@ -260,11 +260,16 @@ class RequirementSourceTest(unittest.TestCase):
         self.assertEqual(report["rows"][0]["source"], "sourced")
 
     def test_non_functional_requirement_is_not_checked(self):
-        """非功能/约束/验收条件本来就是工程侧补的，门禁管「做不做」，不管「做到什么程度」。"""
+        """非功能/约束/验收条件本来就是工程侧补的，门禁管「做不做」，不管「做到什么程度」。
+
+        出处仍然要可见：用户没提过的非功能需求会被点名，但不阻断交付——
+        它证明不了这份计划是错的，只说明这一条可能需要人确认。
+        """
         spec = self._spec([{"req_id": "R-001", "text": "单次加载不超过 2 秒", "kind": "non_functional"}])
         report = traceability.build(spec, self._tasks(["R-001"]), user_source=self.WORDS)
-        self.assertEqual(report["issues"], [])
+        self.assertEqual([i["code"] for i in report["issues"]], ["trace.nonfunctional_no_source"])
         self.assertEqual(report["rows"][0]["source"], "n/a")
+        self.assertFalse(traceability.gate(report)["blocked"])
 
     def test_missing_corpus_warns_but_does_not_block(self):
         """没拿到原话是「没法判断」，不是「判断为错」——只提醒。"""
