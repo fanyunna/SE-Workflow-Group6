@@ -401,9 +401,14 @@
   .wf-ask-actions button.primary{box-shadow:0 2px 8px rgba(50,50,50,.16)}
   .idea-action-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   /* 想法细化：勾选项。默认收起，只有点了才展开——想法已经写清楚的人不该被一堆选项挡路。 */
-  .idea-refine{margin-top:6px}
-  .idea-refine>button{background:none;border:none;padding:0;font-size:12px;color:var(--accent);cursor:pointer}
-  .idea-refine>button:hover{text-decoration:underline}
+  .idea-refine{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  /* 这两颗是入口，不是说明文字：做成看得见边界的按钮，别让人以为是正文 */
+  .idea-refine>button{background:#fff;border:1px solid #d5dde5;border-radius:8px;padding:6px 13px;
+    font-size:12.5px;color:#33475b;cursor:pointer;line-height:1.5}
+  .idea-refine>button:hover{border-color:var(--accent);color:var(--accent)}
+  .idea-refine>button[disabled]{opacity:.55;cursor:default}
+  /* 谁被选中谁加深：两颗按钮共用下面这块区域，不能默认有一顆常亮 */
+  .idea-refine>button.on{border-color:var(--accent);color:var(--accent);background:#e8f2ff;font-weight:600}
   .choice-list{margin-top:8px;padding:12px 13px;border:1px solid #e7e7e7;border-radius:10px;background:#fcfcfc}
   .choice-grp+.choice-grp{margin-top:10px}
   .choice-grp>h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:#666666}
@@ -1618,6 +1623,7 @@
             <textarea id="ideaText" placeholder="例如：我想做一个点餐小程序，帮助附近上班族快速点餐。"></textarea>
             <div class="idea-refine" id="ideaRefine">
               <button type="button" id="ideaRefineBtn">想法还比较粗？列几组选项让我勾</button>
+              <button type="button" id="ideaSplitBtn">先看看会拆成哪些需求</button>
               <div class="choice-list" id="ideaChoices" hidden></div>
             </div>
             <div class="idea-actions"><span class="idea-status" id="ideaDraftStatus">先追问缺的信息，再让专家讨论、出方案、互相评价，选定方案后生成需求规格。</span><label>每题最多 <select id="issueRoundLimit"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select> 轮</label><span class="idea-action-group"><button class="primary" id="makeDraftBtn" type="button">开始</button></span></div>
@@ -3152,9 +3158,22 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
 // 关键在顺序：勾选发生在讨论之前，所以走独立的轻接口，
 // 不能挂在 /api/draft-spec 上——那个要等讨论跑完（20–60 秒）才返回选项，
 // 用户就成了"先看一群人讨论完，再回头补需求"。
+// 两颗入口共用下面一块区域，选中状态只能有一个：
+// 点哪个就加深哪个，另一个恢复成普通按钮。
+function markIdeaTool(current) {
+  document.querySelectorAll(".idea-refine>button").forEach(b => {
+    const on = b === current;
+    b.classList.toggle("on", on);
+    if (b.id === "ideaRefineBtn") {
+      b.textContent = on ? "收起选项" : "想法还比较粗？列几组选项让我勾";
+    }
+  });
+}
+
 async function loadIdeaChoices() {
   const box = $("#ideaChoices");
-  if (!box.hidden) { box.hidden = true; return; }
+  const btn = $("#ideaRefineBtn");
+  if (!box.hidden && btn.classList.contains("on")) { box.hidden = true; markIdeaTool(null); return; }
   const idea = $("#ideaText").value.trim();
   if (idea.length < 3) {
     $("#ideaDraftStatus").textContent = "先写一句你想做什么，再列选项。";
@@ -3162,7 +3181,6 @@ async function loadIdeaChoices() {
     return;
   }
   if (!ideaChoices.length || ideaChoicesFor !== idea) {
-    const btn = $("#ideaRefineBtn");
     btn.disabled = true;
     btn.textContent = "正在列选项…";
     try {
@@ -3175,11 +3193,49 @@ async function loadIdeaChoices() {
       return;
     } finally {
       btn.disabled = false;
-      btn.textContent = box.hidden ? "想法还比较粗？列几组选项让我勾" : "收起选项";
+      if (!btn.classList.contains("on")) btn.textContent = "想法还比较粗？列几组选项让我勾";
     }
   }
   box.hidden = !ideaChoices.length;
+  if (!box.hidden) markIdeaTool(btn);
   renderIdeaChoices();
+}
+
+// 生成规格之前先给切句预览：让用户看清哪几句会被当成需求，
+// 而不是等规格写完再回头对账。
+async function previewIdeaSplit() {
+  const box = $("#ideaChoices");
+  const btn = $("#ideaSplitBtn");
+  // 再点一次同一颗就收起，跟「列选项」的行为一致
+  if (!box.hidden && btn.classList.contains("on")) { box.hidden = true; markIdeaTool(null); return; }
+  const text = $("#ideaText").value.trim();
+  if (text.length < 3) {
+    $("#ideaDraftStatus").textContent = "先写一句你想做什么，再预览。";
+    $("#ideaText").focus();
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = "正在切句…";
+  try {
+    const data = await api("/api/spec/split", {text});
+    const rows = (data.preview && data.preview.rows) || [];
+    const p = data.preview || {};
+    box.hidden = false;
+    box.innerHTML = '<div style="padding:6px 0;color:#4d6577">' +
+      "共 " + (p.total || 0) + " 句：" + (p.requirements || 0) + " 句会变成需求，" +
+      (p.ignored || 0) + " 句当作背景 / 标题 / 验收（不算需求）。" +
+      "发现切错或漏了，改完再点一次。</div>" +
+      rows.map(r =>
+        '<div style="display:flex;gap:10px;padding:7px 2px;border-bottom:1px solid #e3ebef">' +
+        '<b style="min-width:84px;color:' + (r.is_requirement ? "#126454" : "#6b7b88") + '">' +
+        esc(r.category) + "</b><span>" + esc(r.source) + "</span></div>").join("");
+    markIdeaTool(btn);
+  } catch (e) {
+    $("#ideaDraftStatus").textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    if (!btn.classList.contains("on")) btn.textContent = "先看看会拆成哪些需求";
+  }
 }
 
 function renderIdeaChoices() {
@@ -6976,6 +7032,7 @@ if ($("#editIdeaDraftBtn")) $("#editIdeaDraftBtn").onclick = openIdeaDraftEditor
 if ($("#ideaDraftSaveBtn")) $("#ideaDraftSaveBtn").onclick = saveIdeaDraftEdit;
 if ($("#ideaDraftCancelBtn")) $("#ideaDraftCancelBtn").onclick = closeIdeaDraftEditor;
 $("#ideaRefineBtn").onclick = loadIdeaChoices;
+if ($("#ideaSplitBtn")) $("#ideaSplitBtn").onclick = previewIdeaSplit;
 $("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
   ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
@@ -7637,18 +7694,43 @@ async function createProject(bindExisting = false) {
 function renderProjectSuiteBar(project) {
   const bar = $("#projectSuiteBar");
   if (!bar) return;
-  const target = project && project.external_suite ? String(project.external_suite) : "";
-  const source = project && project.external_suite_source ? String(project.external_suite_source) : "";
-  bar.dataset.projectId = project ? String(project.id || "") : "";
+  const pid = project ? String(project.id || "") : "";
+  bar.dataset.projectId = pid;
   bar.hidden = false;
+  paintSuiteBar(bar, project && project.external_suite ? String(project.external_suite) : "",
+                     project && project.external_suite_source ? String(project.external_suite_source) : "");
+  // 列表项可能没带卷子字段，也可能刚在别处挂过：以服务端为准再刷一次。
+  refreshSuiteBar(bar, pid);
+}
+
+function paintSuiteBar(bar, target, source, active) {
+  // 项目配置和「正在跑的这次会话」用的不是同一份卷子时，必须说出来：
+  // 换卷子不会中断已在跑的那次，跑完再进才生效。
+  const drift = active && active.target && target && active.target !== target
+    ? '<div style="margin-top:4px;color:#8a6d3b">正在跑的这次会话用的还是 <b>' + esc(active.target) +
+      '</b>，不是上面这份；这次跑完、重新开始编排才会换成新的。</div>'
+    : "";
   bar.innerHTML = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
     '<span style="color:' + (target ? "#7b879b" : "#8a6d3b") + '">' +
     (target
       ? '外部卷子：<b>' + esc(target) + '</b>' + (source ? '（' + esc(source) + '）' : '')
       : "外部卷子：未挂（判分只看卷子，没有卷子就只能靠人看）") + '</span>' +
     '<button type="button" class="ghost" data-project-suite-mount>' +
-    (target ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></div>' +
+    (target ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></div>' + drift +
     '<div data-project-suite-slot></div>';
+}
+
+async function refreshSuiteBar(bar, pid) {
+  if (!pid) return;
+  try {
+    const data = await api("/api/external-suites?project_id=" + encodeURIComponent(pid));
+    // 清单开着时不重绘，否则会把正在点的列表刷掉
+    if (bar.querySelector("[data-suite-picker]")) return;
+    const cur = data.current || {};
+    if (cur.target || cur.source || (data.active && data.active.target)) {
+      paintSuiteBar(bar, cur.target || "", cur.source || "", data.active || null);
+    }
+  } catch (_) { /* 读不到就保持原样，不打断页面 */ }
 }
 
 async function openProjectSuitePicker(bar) {
@@ -7669,7 +7751,9 @@ async function openProjectSuitePicker(bar) {
         '<button type="button" data-project-suite-path="' + esc(item.path) + '">挂这个</button>' +
       '</div>').join("");
     slot.innerHTML = '<div data-suite-picker style="margin-top:6px;max-height:220px;overflow:auto;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff">' +
-      '<div style="font-weight:600;margin-bottom:4px">选一份卷子挂到这个项目</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">' +
+      '<div style="font-weight:600">选一份卷子挂到这个项目</div>' +
+      '<button type="button" data-suite-close style="padding:2px 10px">收起</button></div>' +
       (rows || '<div style="color:#57606a">题库里没有可用卷子：按 benchmarks/suites/_template/README.md 复制一份再回来。</div>') +
       (data.current && data.current.target
         ? '<div style="color:#57606a;margin-top:6px">当前已挂：' + esc(data.current.target) +
@@ -7693,7 +7777,17 @@ async function mountProjectSuite(path) {
     });
     if (state.project && state.project.id) {
       state.project = await api("/api/project?id=" + encodeURIComponent(state.project.id));
-      renderProjectSuiteBar(state.project);
+      // 顺手取一次「正在跑的会话用哪份」，换了卷子但这次还没跑完时要标黄
+      let active = null;
+      try {
+        active = (await api("/api/external-suites?project_id=" +
+          encodeURIComponent(state.project.id))).active || null;
+      } catch (_) {}
+      // 直接用返回值重绘顶部那条，不再走 renderProjectSuiteBar：
+      // 它会再拉一次清单，异步回来会把「已挂上…」这句提示冲掉。
+      paintSuiteBar(bar,
+        state.project.external_suite || res.suite_target || "",
+        state.project.external_suite_source || res.suite_source || "", active);
       const fresh = bar.querySelector("[data-project-suite-slot]");
       if (fresh) fresh.textContent = "已挂上 " + (res.suite_target || path) + "；下一次编排轮次生效。";
     }
@@ -7705,6 +7799,8 @@ async function mountProjectSuite(path) {
 
 // 事件委托挂在 document 上：这条在页签栏外层，重建项目时不会被替换掉。
 document.addEventListener("click", event => {
+  const close = event.target.closest("[data-suite-close]");
+  if (close) { const p = close.closest("[data-suite-picker]"); if (p) p.remove(); return; }
   const mount = event.target.closest("[data-project-suite-mount]");
   if (mount) { openProjectSuitePicker(mount.closest("#projectSuiteBar")); return; }
   const pick = event.target.closest("[data-project-suite-path]");

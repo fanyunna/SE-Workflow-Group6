@@ -263,6 +263,20 @@ def build(
         doc_line = 0
         if not functional:
             source = "n/a"
+            # 非功能需求和约束以前一律记 n/a，等于「AI 自己加的并发量、兼容性」无人过问。
+            # 它不该阻断交付（很多条目本来就来自行业惯例），但必须能被看见、能被追问。
+            claim = quote or body
+            supported = ((has_corpus and _quote_ok(claim, corpus))
+                         or (has_doc and _quote_ok(claim, doc_corpus))
+                         or (has_approved and _quote_ok(claim, approved_corpus)))
+            if claim and (has_corpus or has_doc or has_approved) and not supported:
+                issues.append({
+                    "level": LEVEL_WARNING,
+                    "code": "trace.nonfunctional_no_source",
+                    "req_id": rid,
+                    "message": f"{rid}「{_brief(body)}」是非功能需求或约束，但你说过的话里没有它；"
+                               f"请确认是保留还是删掉（这条不阻断交付）",
+                })
         elif rid in manual_ids:
             # 用户亲手改过/新增的条目：出处就是「他自己改的」，不再拿旧原话去判引文。
             source = "manual"

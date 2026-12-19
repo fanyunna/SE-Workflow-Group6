@@ -12,6 +12,10 @@ PENDING = ("待确认", "待补充", "待复核", "关联失效")
 TITLE = re.compile(r"^(?:#{1,6}\s*|[一二三四五六七八九十百\d]+[、.．]\s*)?"
                    r"[^，。；：:！？\n]{0,18}(?:功能|需求|说明|背景|简介|约束|管理端|学生端|管理员端)[:：]?$")
 ACTION = re.compile(r"支持|可以|需要|应当|必须|允许|禁止|不得|最多|至少|自动|提供|能够|不超过|限制|要求|实现")
+# 「验收：下单后 5 分钟内出餐」这类句子进的是验收章节，不是需求条目。
+# 不单独认出来，它永远匹配不到任何需求，覆盖表上就永远挂一条"待确认"。
+ACCEPT_LINE = re.compile(r"^\s*验收(?:条件|标准)?\s*[:：]")
+GOAL_LINE = re.compile(r"^\s*(?:目标|目的|定位|背景|面向人群|适用人群)\s*[:：]")
 
 
 def digest(text):
@@ -22,16 +26,41 @@ def normalize(text):
     return re.sub(r"\s+", " ", text).strip(" 。；")
 
 
+def _match_key(text):
+    """去掉「功能：」「验收：」这类章节前缀再比对。
+
+    用户写「功能：浏览菜单」，规格里是「- 浏览菜单」。不剥前缀就永远对不上，
+    覆盖表会把已经覆盖的条目显示成"漏抽"，逼人一条条重新点一遍。
+    """
+    stripped = re.sub(r"^\s*(?:目标|功能|验收条件|验收标准|验收|背景|范围|约束|角色|场景|模块|需求)\s*[:：]\s*",
+                      "", str(text))
+    return normalize(stripped)
+
+
 def sources(words, scope):
+    """把用户说过的每句话切成一条来源，返回 {source_id: (原文, 分类标签, 出处标签)}。
+
+    words 的元素可以是字符串，也可以是 {"text": ..., "label": ...}。
+    label 记这句话是哪来的："原话" 是需求输入框里打的，A-01 是第 1 个澄清答复。
+    需求条目上挂到 A-03，就能倒推"这条是因为我答了那个问题"，而不是凭空出现。
+    """
     result = {}
+    first = True
     for word in words:
+        label = "原话"
+        if isinstance(word, dict):
+            label = str(word.get("label") or "原话").strip() or "原话"
+            word = word.get("text")
         if not isinstance(word, str):
             continue
+        # 只有多行输入的第一行才可能是产品名（"计数器\n目标：…"）。
+        # 单行输入整段都是需求原文，不能把"用户点餐"当标题吞掉。
+        multiline = len(word.strip().splitlines()) > 1
         for part in re.split(r"[\n。；;]+", word):
             part = re.sub(r"^\s*(?:[-*+]|\d+[.)、])\s+", "", part).strip()
             if not part or part.strip("！!。 ") in {"谢谢", "好的", "继续", "谢谢你"}:
                 continue
-            intro = re.match(r"^(?:本项目|该系统|本系统|我想开发|项目背景|主要面向)", part)
+            intro = re.match(r"^(?:本项目|该系统|本系统|我想开发|我想做|我想写|想做|项目背景|主要面向)", part)
             parts = re.split(r"[，,](?=(?:系统|管理员|学生|用户)?(?:支持|需要|应当|必须|可以|允许|提供|能够))",
                              part, maxsplit=1) if intro else [part]
             for raw in parts:
@@ -39,14 +68,43 @@ def sources(words, scope):
                 if not key:
                     continue
                 tag = ""
-                if not ACTION.search(raw):
+                if ACCEPT_LINE.match(raw):
+                    tag = "验收条件"
+                elif GOAL_LINE.match(raw):
+                    tag = "项目目标"
+                elif not ACTION.search(raw):
                     if TITLE.fullmatch(raw):
                         tag = "分类标题"
                     elif intro and raw == parts[0] and re.fullmatch(
-                            r"(?:(?:本项目|本系统|该系统)?主要面向[^，,]{1,40}|我想开发一[个套款][^，,]{1,40}系统)", raw):
+                            r"(?:(?:本项目|本系统|该系统)?主要面向[^，,]{1,40}"
+                            r"|(?:我想做|我想开发|我想写|想做一个)[^，,]{1,40}(?:系统|小程序|平台|网站|应用))", raw):
                         tag = "项目背景"
-                result.setdefault(digest(scope + "\n" + key), (raw, tag))
+                    elif first and multiline and len(raw) <= 14:
+                        tag = "项目名称"
+                first = False
+                result.setdefault(digest(scope + "\n" + key), (raw, tag, label))
     return result
+
+
+def preview(words, scope="", spec=None, items=None):
+    """生成规格之前的切句预览。
+
+    用户贴一整段需求时，系统先把它切成句子摆出来，让人确认"这几句是需求、
+    这几句只是背景"，再交给模型写规格。生成后再对账当然也能发现漏抽，
+    但那时返工成本已经上去了。
+    """
+    options = targets(spec, items) if (spec is not None and items) else {}
+    links = auto_links(options)
+    rows = []
+    for sid, (source, tag, origin) in sources(words, scope).items():
+        category = tag or "需求句"
+        rows.append(dict(source_id=sid, source=source, category=category, origin=origin,
+                         linked=sorted(links.get(_match_key(source), set()) | links.get(normalize(source), set())),
+                         is_requirement=category == "需求句"))
+    return dict(rows=rows, total=len(rows),
+                requirements=sum(1 for row in rows if row["is_requirement"]),
+                # 不算需求的句子（标题 / 背景 / 目标 / 验收条件）：预览里要说清有几条
+                ignored=sum(1 for row in rows if not row["is_requirement"]))
 
 
 def targets(spec, items):
@@ -137,16 +195,15 @@ def build(spec, items, words, *, scope="", records=None, previous=None):
         prior = parse_spec(previous)
         old = targets(prior, inventory(previous, prior))
     prior_links = auto_links(old)
-    for sid, (source, tag) in entries.items():
+    for sid, (source, tag, origin) in entries.items():
         record = (records or {}).get(sid) or {}
-        key = normalize(source)
+        key = _match_key(source)
         action = record.get("status")
-        ids = sorted(auto.get(key, set()) | prior_links.get(key, set()))
+        ids = sorted(auto.get(key, set()) | auto.get(normalize(source), set())
+                     | prior_links.get(key, set()) | prior_links.get(normalize(source), set()))
         if action:
             ids = record["requirement_ids"]
-        elif tag:
-            ids = []
-        status = action or ("无需关联" if tag else "自动关联" if ids else "待确认")
+        status = action or ("自动关联" if ids else "无需关联" if tag else "待确认")
         missing = [rid for rid in ids if rid not in options]
         hashes = record.get("content_hashes", {})
         changed = []
@@ -164,7 +221,7 @@ def build(spec, items, words, *, scope="", records=None, previous=None):
         prior_text = record.get("originals", {}) if action else {
             rid: old[rid]["text"] for rid in ids if rid in old}
         rows.append(dict(source_id=sid, source=source, status=status, ids=ids, missing=missing,
-                         changed=changed, originals=prior_text, manual=bool(action),
+                         changed=changed, originals=prior_text, manual=bool(action), origin=origin,
                          reason=record.get("reason", tag), confirmed_at=record.get("confirmed_at", ""),
                          pending=status in PENDING))
     counts = Counter(row["status"] for row in rows)
@@ -218,3 +275,28 @@ def update(store, coverage, body, version, reset=False):
                             spec_version=version, content_hashes={i: options[i]["fingerprint"] for i in ids},
                             originals={i: options[i]["text"] for i in ids})
     return dict(records=records, revision=revision)
+
+
+def update_many(store, coverage, body, version):
+    """批量裁决：一次处理多条待确认原话。
+
+    逐条复用 `update` 的校验，任意一条不合法就整批拒绝。批量操作最怕
+    写进去一半——用户看到"成功 18 条、失败 2 条"只会更乱，不如一条都不写。
+    """
+    items = body.get("items")
+    if not isinstance(items, list) or not items:
+        raise ValueError("请至少选择一条原始需求")
+    if len(items) > 200:
+        raise ValueError("一次最多处理 200 条原始需求")
+    working = dict(records=dict(store.get("records", {})), revision=store.get("revision", 0))
+    result = working
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("批量裁决的每一项必须是对象")
+        payload = {key: value for key, value in body.items() if key != "items"}
+        payload.update({key: value for key, value in item.items() if key != "revision"})
+        payload["spec_version"] = version
+        payload["revision"] = working["revision"]
+        result = update(working, coverage, payload, version, False)
+        working = dict(records=result["records"], revision=result["revision"])
+    return result

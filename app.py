@@ -725,9 +725,33 @@ class Handler(BaseHTTPRequestHandler):
                 if str(adapters) not in sys.path:
                     sys.path.insert(0, str(adapters))
                 import attach_suite
+                # 正在跑的那次会话用的是哪份卷子。跑一半从顶部换了卷子时，
+                # 项目配置变了、这次运行不会跟着变，界面要把这份差异说出来，
+                # 否则人会以为新挂的已经生效。
+                active = {"session_id": "", "target": "", "status": ""}
+                if pid:
+                    done = {"delivered", "failed", "aborted", "cancelled"}
+                    newest = None
+                    for item in (Path(PROJECTS) / "_workflow").glob("*/state.json"):
+                        session = _read_json_file(str(item))
+                        if not session or session.get("project_id") != pid:
+                            continue
+                        state = session.get("state") or {}
+                        status = str(state.get("status") or state.get("phase") or "")
+                        if status in done:
+                            continue
+                        stamp = str(session.get("updated_at") or "")
+                        if newest is None or stamp > newest[0]:
+                            newest = (stamp, session, state, status)
+                    if newest:
+                        _, session, state, status = newest
+                        active = {"session_id": session.get("id") or "",
+                                  "target": str(state.get("external_suite") or ""),
+                                  "status": status}
                 return self._json({
                     "ok": True,
                     "suites": attach_suite.discover_suites(),
+                    "active": active,
                     "current": {"source": (project or {}).get("external_suite_source") or "",
                                 "target": (project or {}).get("external_suite") or ""},
                 })
@@ -1491,12 +1515,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not spec.requirements:
                         raise ValueError("请至少保留一条需求")
                     return self._json({"ok": True, "spec_text": draft, "spec": spec.to_dict(),
-                                       "changes": spec_edit.compare_requirements(before, draft)})
+                                       "changes": spec_edit.compare_requirements(before, draft),
+                                       "impact": spec_edit.impact(before, draft)})
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
 
             if path in ("/api/spec/quality", "/api/spec/coverage", "/api/spec/coverage/confirm",
-                        "/api/spec/coverage/reset"):
+                        "/api/spec/coverage/reset", "/api/spec/coverage/batch"):
                 if (body.get("id") or body.get("project_id") or path != "/api/spec/quality") and not self._local_request():
                     return self._json({"ok": False, "error": "请从本机页面核对需求"}, 403)
                 try:
@@ -1504,6 +1529,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
                 return self._json(result)
+
+            if path == "/api/spec/split":
+                # 生成规格之前先给切句预览：让用户看清哪些句子会被当成需求，再交给模型。
+                try:
+                    return self._json(_spec_split(body))
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
 
             if path == "/api/spec/parse":
                 # 对话确认改动后，把新 Markdown 重新解析成结构化规格，供自动重排使用。
@@ -1523,8 +1555,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(manual_ids, list):
                     manual_ids = []
                 try:
+                    edit_pid = str(body.get("project_id") or "")
+                    edit_tasks = []
+                    if edit_pid:
+                        try:
+                            edit_tasks = (((_read_project(edit_pid).get("workflow") or {})
+                                           .get("result") or {}).get("tasks") or [])
+                        except (FileNotFoundError, ValueError, OSError, json.JSONDecodeError):
+                            edit_tasks = []
                     return self._json({"ok": True, **spec_edit.apply_edits(
-                        body.get("spec"), body.get("edits") or {}, manual_ids)})
+                        body.get("spec"), body.get("edits") or {}, manual_ids, tasks=edit_tasks)})
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
 
@@ -1780,6 +1820,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), ctype)
 
 
+def _spec_split(body):
+    """把用户输入切成句子，标出哪些会被当作需求。不落盘，纯预览。"""
+    text = str(body.get("text") or "")
+    if not text.strip():
+        raise ValueError("请先输入需求内容")
+    if len(text) > 100_000:
+        raise ValueError("需求内容不超过 100000 字")
+    return {"ok": True, "preview": spec_coverage.preview([text], str(body.get("scope") or "scratch"))}
+
+
 def _spec_review(path, body):
     """关联写入和对应的正文保存共用锁，读取不创建任何记录。"""
     sid, pid = body.get("id"), body.get("project_id")
@@ -1791,7 +1841,7 @@ def _spec_review(path, body):
         folder = Path(_project_dir(pid))
     else:
         folder = None
-    if path.endswith(("/confirm", "/reset")) and folder:
+    if path.endswith(("/confirm", "/reset", "/batch")) and folder:
         with (_session_lock(sid) if sid else _WORKSPACE_LOCK):
             return _spec_review_result(path, body, folder)
     return _spec_review_result(path, body, folder)
@@ -1800,7 +1850,7 @@ def _spec_review(path, body):
 def _spec_review_result(path, body, folder):
     from spec_risk import choose_baseline
     sid, pid = body.get("id"), body.get("project_id")
-    writing = path.endswith(("/confirm", "/reset"))
+    writing = path.endswith(("/confirm", "/reset", "/batch"))
     if folder:
         if sid:
             owner = _read_session_for_sandbox(sid)
@@ -1808,9 +1858,7 @@ def _spec_review_result(path, body, folder):
                 raise ValueError("请选择需求会话")
             state = owner["state"]
             saved = state.get("draft")
-            upstream = [state.get("idea")]
-            for key in ("answers", "user_decisions"):
-                upstream.extend(a.get("answer") for a in state.get(key) or [] if isinstance(a, dict))
+            upstream = requirements_workflow._upstream_words(state)
         else:
             owner = _read_project(pid)
             upstream = _user_words(pid)
@@ -1838,7 +1886,10 @@ def _spec_review_result(path, body, folder):
                                       baseline=baseline, upstream=upstream, scope=scope, store=store)
     coverage = report["coverage"]
     if writing:
-        updated = spec_coverage.update(store, coverage, body, report["version"], path.endswith("/reset"))
+        if path.endswith("/batch"):
+            updated = spec_coverage.update_many(store, coverage, body, report["version"])
+        else:
+            updated = spec_coverage.update(store, coverage, body, report["version"], path.endswith("/reset"))
         if folder:
             _write_json(str(file), updated)
         return {"ok": True, "revision": updated["revision"], "scratch_store": None if folder else updated}
@@ -2766,7 +2817,20 @@ def _workflow_session(body):
         if session["kind"] == "requirements":
             # 作业1（ADR-006 §8）：状态差分观测——advance 前后对比发细粒度讨论事件
             before_state = json.loads(json.dumps(state, ensure_ascii=False))
-            requirements_workflow.advance(state, client, answer)
+            # 覆盖表的裁决记录单独存在会话目录里。审批门禁要按"已经人工处理过"来算，
+            # 否则用户点完「人工关联」再去审批，仍会被同一条拦一次。
+            # 只注入内存、用完即弃：覆盖表写入不回写会话状态（只读接口不写盘的约定）。
+            coverage_file = Path(path) / "spec_coverage.json"
+            if coverage_file.exists():
+                try:
+                    state["coverage_records"] = (json.loads(coverage_file.read_text(encoding="utf8"))
+                                                 or {}).get("records") or {}
+                except (OSError, ValueError, json.JSONDecodeError):
+                    state["coverage_records"] = {}
+            try:
+                requirements_workflow.advance(state, client, answer)
+            finally:
+                state.pop("coverage_records", None)
             discussion_obs.emit_requirements_diff(rec, before_state, state)
             # 澄清够了就由这里跑辩论：需求模块不持有模型编排能力，硬塞进去会
             # 把 build_draft 的一整串依赖拖进状态机文件。
@@ -3214,7 +3278,10 @@ def _list_projects() -> list:
         try:
             project = _read_project(pid)
             result.append({k: project.get(k) for k in
-                           ("id", "name", "created_at", "updated_at", "workspace_path", "release_profile")})
+                           ("id", "name", "created_at", "updated_at", "workspace_path", "release_profile",
+                            # 卷子字段必须跟着列表走：界面顶部那条「外部卷子」拿列表项渲染，
+                            # 以前白名单漏了它，挂完卷子刷新页面又显示「未挂」。
+                            "external_suite", "external_suite_source")})
         except (ValueError, OSError, json.JSONDecodeError):
             continue
     return sorted(result, key=lambda x: x.get("updated_at") or "", reverse=True)

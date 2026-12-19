@@ -3,6 +3,18 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-19 · 需求规格 V2.5 · 原话到需求的闭环
+
+- 待确认原话成为审批门禁。spec_coverage.py 将原话、专家答案（A-01…）、用户决策（D-01…）统一编号并标出处；requirements_workflow.py 新增 `_coverage_gap`，在选定方案写版本之前检查，仍有未归类原话时直接拒绝并列出前三条，不重置阶段，处理完可立即再审批。
+- 切句预览前置。spec_coverage.preview 与 /api/spec/split 不改正文、不落盘，返回每句的来源编号、分类、是否算需求；首页「先看看会拆成哪些需求」在生成规格前展示，切错可改原话重看。
+- 批量裁决。新增 /api/spec/coverage/batch 与 spec_coverage.update_many，逐条复用单条校验，任一条非法整批拒绝，一次上限 200 条；追溯表增加勾选、全选当前结果与「批量处理所选」。
+- 分类与匹配修正。sources 识别「验收：」「目标：」「背景：」等章节前缀，_match_key 去前缀后匹配，解决「功能：浏览菜单」无法关联到正文「浏览菜单」；仅多行输入的首行才可能是项目名，单行整段按原文处理。
+- 改动影响面。spec_edit.impact 由需求差异反查任务的 source_refs 与验收标准，保存规格后提示本次改了几个任务、几个验收标准需要重做；/api/spec/revise 与编辑接口均返回 impact。
+- 冲突检测与非功能需求出处。spec_quality 新增 QC-20，同模块内允许与禁止、需登录与免登录、自动与手动等相反口径成对报出，规则数 19→20；traceability 对无出处的非功能需求给出警告码 trace.nonfunctional_no_source，按设计不阻断交付，只在报告里可见。
+- 界面口径修正。项目列表接口 `_list_projects` 的字段白名单补上 external_suite / external_suite_source，以前列表项不带这两个字段，挂完卷子刷新页面顶部又显示「未挂」；`renderProjectSuiteBar` 改为先按服务端 current 再刷一次，挂载成功直接用返回值重绘，避免异步清单把「已挂上」提示冲掉。卷子清单加「收起」按钮，首页两个入口（列选项、切句预览）改为有边界的按钮样式，选中态由点击决定（`.on` 加加深色，两颗互斥，再点同一颗收起）。`/api/external-suites` 增加 active 字段（未完成会话实际用的卷子），项目配置与本次运行不一致时顶部条标黄说明「这次跑完再换才生效」。
+- 验收：新增 tests/test_requirement_upstream.py 17 项（切句、出处回指、批量、匹配、审批门禁、冲突、影响面）；全量 1181 项通过、2 项跳过；app.py、spec_*.py、requirements_workflow.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
+- 建议提交 `feat(spec): 原话到需求全链路可追溯，待确认拦审批、切句预览、批量裁决与改动影响面`。
+
 ## 2026-12-18 · 需求规格 V2.4 · 需求追溯与人工确认
 
 - 第一阶段补齐待确认事项的操作入口。新增 spec_coverage.py 和 tests/test_spec_coverage.py，将 spec_risk.py 的原话匹配移到独立模块。web/spec-panel.js 新增帮助、立即核对、搜索、多选关联、待补充、范围说明和分类纠正。共享 app.py 扩展规格接口，run_tests.py 仅注册新测试。

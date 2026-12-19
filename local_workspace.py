@@ -133,7 +133,9 @@ def directory(value, create=False):
     if create and not path.exists():
         path.mkdir()
     if not path.is_dir():
-        raise ValueError("工作区不存在或不是文件夹")
+        # 带上具体路径：这个任务绑的文件夹被删或被移走时，人得知道是哪一个，
+        # 否则只能看到一句「工作区不存在」，不知道去重建还是换一个。
+        raise ValueError("工作区不存在或不是文件夹：%s" % path)
     return path
 
 

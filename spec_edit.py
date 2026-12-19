@@ -230,6 +230,49 @@ def compare_requirements(before, after):
             "changed": sorted(k for k in a.keys() & b.keys() if a[k] != b[k])}
 
 
+def impact(before, after, tasks=None, delivered=None):
+    """改这份规格会波及什么。
+
+    改之前就告诉用户「会废掉哪些任务、哪些验收要重跑」，比改完才发现施工图作废
+    再返工要好。任务级的命中靠 source_refs 反查，没有任务数据时只报需求级。
+    """
+    changes = compare_requirements(before, after)
+    affected = set(changes["removed"]) | set(changes["changed"])
+    hit_tasks, hit_criteria = [], []
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            continue
+        refs = {str(ref.get("req_id")) for ref in task.get("source_refs") or [] if isinstance(ref, dict)}
+        if not refs & affected:
+            continue
+        task_id = str(task.get("task_id") or "")
+        if task_id:
+            hit_tasks.append(task_id)
+        hit_criteria.extend(str(c.get("id")) for c in task.get("criteria") or []
+                            if isinstance(c, dict) and c.get("id"))
+    parts = []
+    if changes["removed"]:
+        parts.append(f"删掉 {len(changes['removed'])} 条需求")
+    if changes["changed"]:
+        parts.append(f"改掉 {len(changes['changed'])} 条需求")
+    if changes["added"]:
+        parts.append(f"新增 {len(changes['added'])} 条需求")
+    parts = parts or ["内容未变"]
+    if hit_tasks:
+        parts.append(f"{len(hit_tasks)} 个任务要重做")
+    if delivered:
+        parts.append(f"{int(delivered)} 个已交付文件可能失效")
+    return {
+        "added": changes["added"],
+        "removed": changes["removed"],
+        "changed": changes["changed"],
+        "tasks": hit_tasks,
+        "criteria": hit_criteria,
+        "delivered": int(delivered or 0),
+        "summary": "；".join(parts),
+    }
+
+
 def preserve_counter(text, high):
     """仅在最大编号已删除时随 Markdown 携带水位，普通文档不加元数据。"""
     text = re.sub(r"(?m)^<!-- req-high-water: \d+ -->\n?", "", text)
@@ -281,7 +324,8 @@ def _next_req_id(existing: Iterable[str]) -> str:
 
 
 def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
-                manual_req_ids: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+                manual_req_ids: Optional[Iterable[str]] = None,
+                tasks: Optional[Iterable[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """把编辑落到规格上，返回新规格 + Markdown + 摘要。
 
     edits 字段均可选：
@@ -414,4 +458,5 @@ def apply_edits(spec: Dict[str, Any], edits: Dict[str, Any],
         "spec_text": markdown,
         "manual": manual,
         "changes": {"added": added, "changed": changed, "removed": removed},
+        "impact": impact(render_markdown(spec), markdown, tasks),
     }
