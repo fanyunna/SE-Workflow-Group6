@@ -1877,11 +1877,32 @@ def _design_path(sid):
 
 
 def _read_design(sid):
-    """读施工图状态。文件不存在返回 None，不抛异常——「还没生成」是正常状态。"""
+    """读施工图状态。文件不存在返回 None，不抛异常——「还没生成」是正常状态。
+
+    「需求规格改过就作废」在这里按当前正文重算一次，而不是只信磁盘上的 phase：
+    补待定答复、重新生成等入口未必记得调作废，漏一次就会出现「页面显示已通过、
+    编排门禁却按指纹拦人」的错位。读的时候算，谁也躲不过。
+    """
     path = _design_path(sid)
     if not path.is_file():
         return None
-    return _read_json_file(str(path))
+    record = _read_json_file(str(path))
+    if not isinstance(record, dict):
+        return record
+    requirements_text = ""
+    try:
+        session = _read_json_file(str(_session_path(sid) / "state.json"))
+        if session and session.get("kind") == "requirements":
+            requirements_text = str((session.get("state") or {}).get("draft") or "")
+    except ValueError:
+        requirements_text = ""
+    effective = design_spec.effective_phase(record, requirements_text)
+    if effective["stale"] and not record.get("stale"):
+        record["phase"] = "stale"
+        record["stale"] = True
+        record["stale_reason"] = effective["reason"]
+        record["derived_stale"] = True
+    return record
 
 
 def _save_design(sid, data):
@@ -1950,7 +1971,8 @@ def _design_generate(body):
                      "markdown": design_spec.template(requirements_text, product=product,
                                                       meta=meta, history=history, profile=local_profile),
                      "mode": "template"}
-    report = design_spec.review(requirements_text, generated["markdown"])
+    report = design_spec.review(requirements_text, generated["markdown"],
+                                skeleton=generated.get("mode") == "template")
     record = {
         "requirements_id": sid,
         "project_id": session.get("project_id") or "",
