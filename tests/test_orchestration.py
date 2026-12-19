@@ -75,6 +75,16 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(cyclic.cycle_groups(), [["X", "Y"]])
         self.assertEqual(cyclic.cycle_members(), ["X", "Y"])
 
+    def test_missing_dependencies_exposed_in_summary(self):
+        graph = TaskGraph([
+            _task("A", ["X", "Y"]),
+            _task("B", ["X"]),
+            _task("C"),
+        ])
+        expected = {"A": ["X", "Y"], "B": ["X"]}
+        self.assertEqual(graph.missing_dependencies(), expected)
+        self.assertEqual(graph.summary()["missing_dependencies"], expected)
+
     def test_critical_path_and_slack(self):
         graph = TaskGraph([
             _task("A", days=2.0),
@@ -90,6 +100,17 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(slack["B"], 0.0)
         self.assertEqual(slack["C"], 4.0)
 
+    def test_all_critical_paths_when_tied(self):
+        graph = TaskGraph([
+            _task("A", days=2.0),
+            _task("B", ["A"], days=3.0),
+            _task("C", days=2.0),
+            _task("D", ["C"], days=3.0),
+        ])
+        paths, days = graph.critical_paths()
+        self.assertEqual(paths, [["A", "B"], ["C", "D"]])
+        self.assertEqual(days, 5.0)
+
     def test_deep_chain_does_not_hit_recursion_limit(self):
         size = 2000
         tasks = [
@@ -102,6 +123,9 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(graph.redundant_edges(), [])
         path, _ = graph.critical_path()
         self.assertEqual(len(path), size)
+        paths, _ = graph.critical_paths()
+        self.assertEqual(len(paths), 1)
+        self.assertEqual(len(paths[0]), size)
 
     def test_batches_follow_strategy(self):
         spec = _spec()
@@ -120,6 +144,26 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(dependency.critical_path, ["A", "B"])
         # max_parallel 受角色 WIP 限制，第一批不会把两个 backend 同时塞进去
         self.assertEqual(parallel.batches[0].task_ids, ["A", "E"])
+
+    def test_role_wip_limit_applies_to_all_strategies(self):
+        spec = _spec()
+        roles = {"A": "backend", "B": "backend", "C": "qa"}
+        for strategy in ("dependency_first", "role_batch"):
+            plan = orchestrate(
+                [_task("A", role="backend"), _task("B", role="backend"), _task("C", role="qa")],
+                spec,
+                OrchestrateConfig(strategy=strategy, max_parallel=3, per_role_wip_limit=1),
+            )
+            self.assertTrue(plan.valid, plan.errors)
+            for batch in plan.batches:
+                counts: dict[str, int] = {}
+                for tid in batch.task_ids:
+                    role = roles[tid]
+                    counts[role] = counts.get(role, 0) + 1
+                self.assertLessEqual(
+                    max(counts.values(), default=0), 1,
+                    f"{strategy} 第 {batch.batch_index} 批违反角色 WIP：{batch.task_ids}",
+                )
 
     def test_plan_version_snapshot(self):
         plan = orchestrate(
