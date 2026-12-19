@@ -127,6 +127,11 @@ class LocalFlowTest(unittest.TestCase):
             delivery_workflow.deliver_with_issues({"release_profile": {"key": "local-web"}})
 
     def test_local_requirements_start_keeps_workspace_empty(self):
+        # 这条只验证「绑定空目录在需求会话启动后仍为空」，不需要真的调模型。
+        # _LLM_CFG 被打桩成 available=True 是为了让 _require_local_model 放行；
+        # 但 requirements_workflow.advance 会拿这个假 key 去请求真实接口并报 401，
+        # 所以直接打桩 advance 返回 None（项目标准的离线模板路径），
+        # 让测试红在被测行为上而不是网络上。
         with tempfile.TemporaryDirectory() as tmp, patch.object(app, "PROJECTS", str(Path(tmp) / "registry")), \
                 patch.object(app, "_start_run", return_value=None), \
                 patch.object(app.requirements_workflow, "advance", return_value=None), \

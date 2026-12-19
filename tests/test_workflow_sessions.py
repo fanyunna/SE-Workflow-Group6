@@ -619,11 +619,23 @@ class DeliveryTest(unittest.TestCase):
         state = delivery.start(SPEC, delivery_result())
         checks = [{"path": "counter.py", "check": "contains", "expected": f"check_{i}", "text": f"检查第 {i} 项"}
                   for i in range(1, 40)]
+        # contains 检查会即时核对文件内容，写入的实现必须真的含这些片段，
+        # 否则 finish 会被拒、worker 反复重试到预算耗尽，测试红在夹具而不是批量登记上。
         content = "# counter\n" + "\n".join(f"check_{i} = {i}" for i in range(1, 40)) + "\n"
         actions = iter([{"action": "write", "path": "counter.py", "content": content},
                         {"action": "finish", "checks": checks}])
+
+        def respond(*_):
+            # 假 client 的动作序列用尽时，按提示词要求「重新提交整组被拒绝的检查」，
+            # 而不是抛 StopIteration：解释器/线程池调度差异可能让 finish 多一轮，
+            # 那不该让测试红在夹具上；空 finish 会让本轮验收登记被拒。
+            try:
+                return next(actions)
+            except StopIteration:
+                return {"action": "finish", "checks": checks}
+
         with tempfile.TemporaryDirectory() as tmp:
-            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(lambda *_: next(actions)))
+            delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(respond))
         self.assertEqual(state["done"], ["T-01"])
         self.assertEqual(len(state["checks"]), len(checks))
 

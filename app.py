@@ -73,6 +73,8 @@ import export
 import roles as role_catalog
 import experts as expert_library
 import traceability
+import node_contract as nc
+import router as wf_router
 import discussion as decision_ledger
 import design_spec
 import doc_templates
@@ -109,6 +111,34 @@ _PIPELINE = Pipeline(
     if _RULE_DECOMPOSE
     else _PLAN_CFG
 )
+# Router 壳默认只提供只读契约/决策接口，不改变任何现有链路行为。
+# 置 SE_WORKFLOW_ROUTER_SHELL=1 时，/api/run 额外附一份节点证据报告，
+# 用于对比「验证体系打底」前后的产出，保留可比较基线。
+_ROUTER = wf_router.Router()
+_ROUTER_SHELL = (os.environ.get("SE_WORKFLOW_ROUTER_SHELL") or "").strip().lower() in ("1", "true", "yes")
+
+
+def _router_evidence(raw):
+    """把接口传入的证据 JSON 规范化成 Evidence；非法条目直接拒绝，不静默丢弃。"""
+    if not isinstance(raw, dict):
+        raise ValueError("evidence 须为 {节点ID: 证据列表}")
+    out = {}
+    for node_id, items in raw.items():
+        if not isinstance(items, list):
+            raise ValueError(f"{node_id} 的证据须为列表")
+        out[str(node_id)] = [
+            nc.Evidence(
+                kind=str(e.get("kind") or ""),
+                ok=bool(e.get("ok")),
+                detail=str(e.get("detail") or "")[:500],
+                contract_ref=str(e.get("contract_ref") or ""),
+                version=int(e.get("version") or 1),
+                source=str(e.get("source") or "contract"),
+                ref=str(e.get("ref") or ""),
+            )
+            for e in items if isinstance(e, dict)
+        ]
+    return out
 
 
 def _new_trace(stage: str) -> dict:
@@ -854,6 +884,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": "运行记录不存在"}, 404)
                 review["ok"] = True
                 return self._json(review)
+            if path == "/api/node-contracts":
+                # 只读：返回节点契约注册表与验证强度，是 Router 与验证体系的共同语言。
+                return self._json(_ROUTER.contracts_report())
+            if path == "/api/router/plan":
+                mode = (query.get("mode") or [wf_router.STATIC])[0]
+                if mode == wf_router.DYNAMIC:
+                    return self._json({"ok": False, "error": "动态编排属于阶段 4，当前未开放"}, 400)
+                try:
+                    decisions = wf_router.Router(mode=mode).plan()
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json({"ok": True, "mode": mode,
+                                   "decisions": [d.to_dict() for d in decisions]})
             if path == "/favicon.ico":
                 return self._send(204, b"", "image/x-icon")
             return self._json({"ok": False, "error": f"未知路径 {path}"}, 404)
@@ -901,6 +944,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(sandbox_deploy.stop(sid))
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
+            if path == "/api/router/verify":
+                # 纯函数门禁：证据绑定契约条款与版本，人只看例外。
+                try:
+                    ev = _router_evidence(body.get("evidence") or {})
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                approvals = body.get("approvals") if isinstance(body.get("approvals"), dict) else {}
+                return self._json(_ROUTER.verify(ev, approvals))
             if path == "/api/experts":
                 # 写盘接口只接受本机来源：专家库是全局的，一个跨站请求就能把
                 # 所有人的模型配置改成别的，而下次讨论会静默按新配置跑。
@@ -1126,6 +1177,9 @@ class Handler(BaseHTTPRequestHandler):
                 trace["tasks"] = len(result.get("tasks") or [])
                 trace["strategy"] = ocfg.strategy
                 result["trace"] = trace
+                if _ROUTER_SHELL:
+                    # 只在显式开关下附加：默认响应与旧版逐字一致，是架构演进的可比较基线。
+                    result["node_contract"] = _ROUTER.verify(wf_router.evidence_from_run(result))
                 _persist_trace(body.get("project_id"), trace, {"strategy": ocfg.strategy})
                 if rec is not None:
                     rec.label = str(((result.get("spec") or {}).get("product") or "")[:60] or "未命名规格")
