@@ -15,9 +15,10 @@ sys.path.insert(0, ROOT)
 os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 
 from config import OrchestrateConfig  # noqa: E402
-from contracts import DesignSpec, Requirement, SourceRef, Task  # noqa: E402
+from contracts import Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task  # noqa: E402
 from graph import TaskGraph  # noqa: E402
 from orchestrator import orchestrate  # noqa: E402
+from pipeline import diff_plans, plan_delta  # noqa: E402
 
 
 def _spec() -> DesignSpec:
@@ -39,6 +40,17 @@ def _task(task_id, deps=(), days=1.0, role="backend", priority="P1") -> Task:
         deliverable=f"{task_id}.txt",
         acceptance_criteria=[f"{task_id} 可验收"],
         source_refs=[SourceRef(req_id="R-1")],
+    )
+
+
+def _plan(strategy, batches, blocked=(), critical_path=()) -> ExecutionPlan:
+    return ExecutionPlan(
+        plan_id="PLAN-TEST",
+        spec_version="1.0",
+        strategy=strategy,
+        batches=[Batch(index + 1, 3, list(ids)) for index, ids in enumerate(batches)],
+        blocked=list(blocked),
+        critical_path=list(critical_path),
     )
 
 
@@ -124,6 +136,42 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(data["version"], 3)
         self.assertEqual(data["supersedes"], {"plan_id": "PLAN-06", "version": 2})
         self.assertEqual(data["config_fingerprint"], "fp-123")
+
+    def test_plan_delta_structured_diff(self):
+        old = _plan(
+            "dependency_first",
+            [["A", "B", "D"], ["C"]],
+            critical_path=["A", "C"],
+        )
+        new = _plan(
+            "max_parallel",
+            [["A", "C", "E"], ["B"]],
+            blocked=[BlockedTask("F", "测试阻塞")],
+            critical_path=["A", "B"],
+        )
+        delta = plan_delta(old, new, done_ids={"D"})
+        self.assertTrue(delta["changed"])
+        self.assertTrue(delta["strategy"]["changed"])
+        self.assertEqual(delta["removed"], [{"task_id": "D", "from_batch": 1, "reason": "done"}])
+        self.assertEqual(delta["added"], [{"task_id": "E", "batch": 1}])
+        self.assertEqual(
+            delta["moved"],
+            [
+                {"task_id": "B", "from_batch": 1, "to_batch": 2},
+                {"task_id": "C", "from_batch": 2, "to_batch": 1},
+            ],
+        )
+        self.assertEqual(delta["blocked"]["added"], ["F"])
+        self.assertTrue(delta["critical_path"]["changed"])
+        self.assertFalse(delta["batch_count"]["changed"])
+
+    def test_diff_plans_keeps_legacy_text(self):
+        old = _plan("dependency_first", [["A", "B"], ["C"]], critical_path=["A", "C"])
+        new = _plan("max_parallel", [["A"], ["B", "C"]], critical_path=["A", "B"])
+        lines = diff_plans(old, new, done_ids={"D"})
+        self.assertIn("编排策略：dependency_first → max_parallel", lines)
+        self.assertIn("B 由第 1 批调整为第 2 批", lines)
+        self.assertEqual(diff_plans(old, old), ["计划内容与上一版一致"])
 
 
 if __name__ == "__main__":

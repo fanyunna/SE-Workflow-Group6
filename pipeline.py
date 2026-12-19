@@ -534,44 +534,88 @@ class _BlockedShim:
             self.task_id = str(raw)
 
 
-def diff_plans(old, new, done_ids=None) -> List[str]:
-    """计划版本差异：策略、批次归属、阻塞变化、批次数。
+def _batch_positions(plan) -> Dict[str, int]:
+    """任务 → 所在批次；同一任务重复出现时以最后一次为准。"""
+    positions: Dict[str, int] = {}
+    for b in plan.batches:
+        for tid in b.task_ids:
+            positions[tid] = b.batch_index
+    return positions
 
-    done_ids：已完成任务集合（动态重排时传入），差异文案会区分“已完成不再排期”与“转为阻塞”。
+
+def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
+    """计划版本差异的结构化表示，供前端精确高亮。
+
+    与 diff_plans() 使用同一套判定口径，但返回字段而不是文案：
+    added / removed / moved / blocked / critical_path / batch_count / strategy。
+    done_ids 里的任务从计划中消失时记为 reason=done，不再误报成阻塞。
     """
     done = set(done_ids or [])
-    out: List[str] = []
-    if old.strategy != new.strategy:
-        out.append(f"编排策略：{old.strategy} → {new.strategy}")
-
-    def where(plan) -> Dict[str, int]:
-        m: Dict[str, int] = {}
-        for b in plan.batches:
-            for tid in b.task_ids:
-                m[tid] = b.batch_index
-        return m
-
-    ow, nw = where(old), where(new)
-    for tid in sorted(set(ow) | set(nw)):
-        if tid in ow and tid not in nw:
-            if tid in done:
-                out.append(f"{tid} 已完成，不再排期")
-            else:
-                out.append(f"{tid} 从第 {ow[tid]} 批移出（转为阻塞或已删除）")
-        elif tid not in ow and tid in nw:
-            out.append(f"{tid} 新增到第 {nw[tid]} 批")
-        elif ow[tid] != nw[tid]:
-            out.append(f"{tid} 由第 {ow[tid]} 批调整为第 {nw[tid]} 批")
-
+    ow, nw = _batch_positions(old), _batch_positions(new)
+    old_ids, new_ids = set(ow), set(nw)
+    added = [{"task_id": tid, "batch": nw[tid]} for tid in sorted(new_ids - old_ids)]
+    removed = [
+        {"task_id": tid, "from_batch": ow[tid], "reason": "done" if tid in done else "blocked_or_removed"}
+        for tid in sorted(old_ids - new_ids)
+    ]
+    moved = [
+        {"task_id": tid, "from_batch": ow[tid], "to_batch": nw[tid]}
+        for tid in sorted(old_ids & new_ids) if ow[tid] != nw[tid]
+    ]
     old_blocked = {b.task_id for b in old.blocked}
     new_blocked = {b.task_id for b in new.blocked}
-    for tid in sorted(new_blocked - old_blocked):
-        out.append(f"{tid} 转为阻塞")
-    for tid in sorted(old_blocked - new_blocked):
-        out.append(f"{tid} 解除阻塞")
+    blocked_added = sorted(new_blocked - old_blocked)
+    blocked_removed = sorted(old_blocked - new_blocked)
+    old_critical = list(getattr(old, "critical_path", []) or [])
+    new_critical = list(getattr(new, "critical_path", []) or [])
+    strategy_changed = old.strategy != new.strategy
+    batch_count_changed = len(old.batches) != len(new.batches)
+    critical_changed = old_critical != new_critical
+    changed = bool(
+        added or removed or moved or blocked_added or blocked_removed
+        or strategy_changed or batch_count_changed or critical_changed
+    )
+    return {
+        "changed": changed,
+        "strategy": {"from": old.strategy, "to": new.strategy, "changed": strategy_changed},
+        "added": added,
+        "removed": removed,
+        "moved": moved,
+        "blocked": {"added": blocked_added, "removed": blocked_removed},
+        "critical_path": {"from": old_critical, "to": new_critical, "changed": critical_changed},
+        "batch_count": {"from": len(old.batches), "to": len(new.batches), "changed": batch_count_changed},
+    }
 
-    if len(old.batches) != len(new.batches):
-        out.append(f"批次数：{len(old.batches)} → {len(new.batches)}")
+
+def diff_plans(old, new, done_ids=None) -> List[str]:
+    """计划版本差异文案：保留原有口径，底层改为基于 plan_delta()。"""
+    delta = plan_delta(old, new, done_ids)
+    out: List[str] = []
+    if delta["strategy"]["changed"]:
+        out.append(f"编排策略：{delta['strategy']['from']} → {delta['strategy']['to']}")
+
+    removed = {item["task_id"]: item for item in delta["removed"]}
+    added = {item["task_id"]: item for item in delta["added"]}
+    moved = {item["task_id"]: item for item in delta["moved"]}
+    for tid in sorted(set(removed) | set(added) | set(moved)):
+        if tid in removed:
+            item = removed[tid]
+            if item["reason"] == "done":
+                out.append(f"{tid} 已完成，不再排期")
+            else:
+                out.append(f"{tid} 从第 {item['from_batch']} 批移出（转为阻塞或已删除）")
+        elif tid in added:
+            out.append(f"{tid} 新增到第 {added[tid]['batch']} 批")
+        else:
+            item = moved[tid]
+            out.append(f"{tid} 由第 {item['from_batch']} 批调整为第 {item['to_batch']} 批")
+
+    for tid in delta["blocked"]["added"]:
+        out.append(f"{tid} 转为阻塞")
+    for tid in delta["blocked"]["removed"]:
+        out.append(f"{tid} 解除阻塞")
+    if delta["batch_count"]["changed"]:
+        out.append(f"批次数：{delta['batch_count']['from']} → {delta['batch_count']['to']}")
     if not out:
         out.append("计划内容与上一版一致")
     return out
