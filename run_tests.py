@@ -33,6 +33,7 @@ LAYERS: dict[str, list[str]] = {
                "test_discussion_workflow_obs", "test_experts"],
     "设计层": ["test_design_spec"],
     "规划层": ["test_pm_agent", "test_traceability", "test_dynamic_flow", "test_templates"],
+    "编排层": ["test_orchestration"],
     "执行层": ["test_executor", "test_quality_checks", "test_export_gate", "test_versioning", "test_defect_ledger",
                "test_replay_defects", "test_web_ledger", "test_web_export", "test_local_workspace"],
     "本地成品层": ["test_local_product", "test_local_product_flow"],

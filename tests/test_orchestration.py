@@ -1,0 +1,117 @@
+"""编排层专项自测：DAG、批次、关键路径、计划版本快照。
+
+这些用例只依赖 graph.py / orchestrator.py / contracts.py，不走 Pipeline，
+目的是让"编排"这一层单独跑、单独红，不被流程层的端到端用例淹没。
+"""
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+os.environ["SE_WORKFLOW_OFFLINE"] = "1"
+
+from config import OrchestrateConfig  # noqa: E402
+from contracts import DesignSpec, Requirement, SourceRef, Task  # noqa: E402
+from graph import TaskGraph  # noqa: E402
+from orchestrator import orchestrate  # noqa: E402
+
+
+def _spec() -> DesignSpec:
+    return DesignSpec(
+        spec_id="SPEC-ORCH",
+        product="编排自测",
+        requirements=[Requirement(req_id="R-1", text="任务必须可追溯")],
+    )
+
+
+def _task(task_id, deps=(), days=1.0, role="backend", priority="P1") -> Task:
+    return Task(
+        task_id=task_id,
+        title=task_id,
+        depends_on=list(deps),
+        estimate_days=days,
+        suggested_role=role,
+        priority=priority,
+        deliverable=f"{task_id}.txt",
+        acceptance_criteria=[f"{task_id} 可验收"],
+        source_refs=[SourceRef(req_id="R-1")],
+    )
+
+
+class TestOrchestration(unittest.TestCase):
+    def test_dag_levels_cycles_and_isolated(self):
+        acyclic = TaskGraph([
+            _task("A"),
+            _task("B", ["A"]),
+            _task("C", ["B"]),
+            _task("D", ["A"]),
+            _task("Q"),
+        ])
+        self.assertEqual(acyclic.topological_order()[0], "A")
+        self.assertEqual(acyclic.levels(), {"A": 1, "B": 2, "C": 3, "D": 2, "Q": 1})
+        self.assertEqual(acyclic.isolated(), ["Q"])
+
+        cyclic = TaskGraph([
+            _task("X", ["Y"]),
+            _task("Y", ["X"]),
+            _task("Z"),
+        ])
+        self.assertEqual(cyclic.cycle_groups(), [["X", "Y"]])
+        self.assertEqual(cyclic.cycle_members(), ["X", "Y"])
+
+    def test_critical_path_and_slack(self):
+        graph = TaskGraph([
+            _task("A", days=2.0),
+            _task("B", ["A"], days=3.0),
+            _task("C", days=1.0),
+            _task("D", ["A"], days=1.0),
+        ])
+        path, days = graph.critical_path()
+        self.assertEqual(path, ["A", "B"])
+        self.assertEqual(days, 5.0)
+        slack = graph.slack()
+        self.assertEqual(slack["A"], 0.0)
+        self.assertEqual(slack["B"], 0.0)
+        self.assertEqual(slack["C"], 4.0)
+
+    def test_batches_follow_strategy(self):
+        spec = _spec()
+        dependency = orchestrate(
+            [_task("A"), _task("B", ["A"], role="frontend"), _task("C"), _task("E", role="qa")],
+            spec,
+            OrchestrateConfig(strategy="dependency_first", max_parallel=3, per_role_wip_limit=0),
+        )
+        parallel = orchestrate(
+            [_task("A"), _task("B", ["A"], role="frontend"), _task("C"), _task("E", role="qa")],
+            spec,
+            OrchestrateConfig(strategy="max_parallel", max_parallel=3, per_role_wip_limit=1),
+        )
+        self.assertTrue(dependency.valid, dependency.errors)
+        self.assertEqual(dependency.batches[0].task_ids, ["A", "C", "E"])
+        self.assertEqual(dependency.critical_path, ["A", "B"])
+        # max_parallel 受角色 WIP 限制，第一批不会把两个 backend 同时塞进去
+        self.assertEqual(parallel.batches[0].task_ids, ["A", "E"])
+
+    def test_plan_version_snapshot(self):
+        plan = orchestrate(
+            [_task("A"), _task("B", ["A"])],
+            _spec(),
+            OrchestrateConfig(),
+            plan_seq=7,
+            version=3,
+            supersedes={"plan_id": "PLAN-06", "version": 2},
+            config_fingerprint="fp-123",
+        )
+        data = plan.to_dict()
+        self.assertEqual(plan.plan_id, "PLAN-07")
+        self.assertEqual(data["version"], 3)
+        self.assertEqual(data["supersedes"], {"plan_id": "PLAN-06", "version": 2})
+        self.assertEqual(data["config_fingerprint"], "fp-123")
+
+
+if __name__ == "__main__":
+    unittest.main()
