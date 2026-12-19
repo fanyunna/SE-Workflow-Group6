@@ -143,14 +143,24 @@ def orchestrate(
     redundant = sub_graph.redundant_edges()
 
     # ---- 3. 按策略生成批次 ----
+    greedy_fallback: List[str] = []
     if cfg.strategy == "dependency_first":
         batches = _by_level(sub, levels, cfg, crit_set, rationale)
     elif cfg.strategy == "role_batch":
         batches = _by_role(sub, levels, cfg, crit_set, rationale)
     elif cfg.strategy == "critical_path":
-        batches = _by_greedy(sub, levels, cfg, crit_set, priority_critical=True, rationale=rationale)
+        batches, greedy_fallback = _by_greedy(sub, levels, cfg, crit_set, priority_critical=True, rationale=rationale)
     else:  # max_parallel
-        batches = _by_greedy(sub, levels, cfg, crit_set, priority_critical=False, rationale=rationale)
+        batches, greedy_fallback = _by_greedy(sub, levels, cfg, crit_set, priority_critical=False, rationale=rationale)
+
+    if greedy_fallback:
+        detail = "、".join(greedy_fallback)
+        errors.append(
+            f"贪心编排未能正常排完 {len(greedy_fallback)} 条任务，已作为兜底批次列出：{detail}；请检查依赖"
+        )
+        plan.valid = False
+        plan.errors = errors
+        rationale.append(f"兜底批次：{detail}（保护上限或依赖无法满足，未正常进入贪心排期）")
 
     plan.batches = batches
     plan.parallel_groups = [list(b.task_ids) for b in batches if len(b.task_ids) > 1]
@@ -264,11 +274,12 @@ def _by_greedy(
     crit_set: Set[str],
     priority_critical: bool,
     rationale: List[str],
-) -> List[Batch]:
+) -> Tuple[List[Batch], List[str]]:
     """贪心装箱：每批在依赖满足 + 并行上限 + 角色 WIP 上限内尽量装满。"""
     pending = {t.task_id: t for t in tasks}
     done: Set[str] = set()
     batches: List[Batch] = []
+    fallback: List[str] = []
     guard = 0
     while pending and guard < len(tasks) * 4 + 8:
         guard += 1
@@ -278,9 +289,10 @@ def _by_greedy(
             if all(d in done or d not in {x.task_id for x in tasks} for d in t.depends_on)
         ]
         if not ready:
-            # 理论上不会发生（已排除环），兜底防止死循环
+            # 理论上不会发生（已排除环），兜底防止死循环；必须显式报告，不能悄悄漏任务
             for t in pending.values():
                 batches.append(Batch(len(batches) + 1, cfg.max_parallel, [t.task_id], "兜底单独成批：依赖无法满足"))
+                fallback.append(t.task_id)
                 done.add(t.task_id)
             pending.clear()
             break
@@ -315,7 +327,13 @@ def _by_greedy(
         for t in chosen:
             done.add(t.task_id)
             pending.pop(t.task_id, None)
-    return batches
+    if pending:
+        # 保护上限触发时也不能静默丢任务：逐个兜底成批，并交给上层标为错误
+        for t in sorted(pending.values(), key=lambda item: item.task_id):
+            batches.append(Batch(len(batches) + 1, cfg.max_parallel, [t.task_id], "兜底单独成批：编排保护上限触发"))
+            fallback.append(t.task_id)
+        pending.clear()
+    return batches, fallback
 
 
 # ---------------------------------------------------------------- 工具

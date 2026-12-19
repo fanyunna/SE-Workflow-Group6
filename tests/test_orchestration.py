@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -17,7 +18,7 @@ os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 from config import DecomposeConfig, OrchestrateConfig  # noqa: E402
 from contracts import Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task  # noqa: E402
 from graph import TaskGraph  # noqa: E402
-from orchestrator import orchestrate  # noqa: E402
+from orchestrator import _by_greedy, orchestrate  # noqa: E402
 from pipeline import Pipeline, diff_plans, plan_delta  # noqa: E402
 
 
@@ -238,6 +239,22 @@ class TestOrchestration(unittest.TestCase):
         delta = result["plan_delta"]
         self.assertTrue(delta["changed"])
         self.assertTrue(delta["added"])
+
+    def test_greedy_reports_unplaceable_tasks(self):
+        tasks = [_task("A", ["B"]), _task("B", ["A"])]
+        batches, fallback = _by_greedy(
+            tasks, {"A": 1, "B": 1}, OrchestrateConfig(), set(), False, []
+        )
+        self.assertEqual(fallback, ["A", "B"])
+        self.assertEqual([b.task_ids for b in batches], [["A"], ["B"]])
+        self.assertTrue(all("兜底" in batch.rationale for batch in batches))
+
+    def test_greedy_fallback_marks_plan_invalid(self):
+        with mock.patch("orchestrator._by_greedy", return_value=([Batch(1, 3, ["A"])], ["A"])):
+            plan = orchestrate([_task("A")], _spec(), OrchestrateConfig(strategy="max_parallel"))
+        self.assertFalse(plan.valid)
+        self.assertTrue(any("兜底批次" in message for message in plan.errors))
+        self.assertTrue(any("兜底批次" in line for line in plan.rationale))
 
 
 if __name__ == "__main__":
