@@ -336,6 +336,7 @@ class Pipeline:
             "spec": spec.to_dict(),
             "tasks": [t.to_dict() for t in tasks],
             "plan": plan.to_dict(),
+            "plan_delta": plan_delta(None, plan),
             "coverage": coverage,
             "validation": validation,
             "traceability": trace,
@@ -399,6 +400,7 @@ class Pipeline:
         if isinstance(self.last_plan, type(new_plan)):
             diff = diff_plans(self.last_plan, new_plan)
             log.push("diff", "info", f"与上一版计划差异 {len(diff)} 条" if diff else "与上一版计划一致")
+        delta = plan_delta(self.last_plan, new_plan)
         self.last_plan = new_plan
 
         coverage = check_coverage(tasks, spec)
@@ -408,6 +410,7 @@ class Pipeline:
             "tasks": [t.to_dict() for t in tasks],
             "plan": new_plan.to_dict(),
             "plan_diff": diff,
+            "plan_delta": delta,
             "coverage": coverage,
             "traceability": trace,
             "trace_gate": trace_gate,
@@ -475,10 +478,13 @@ class Pipeline:
         )
 
         diff: List[str] = []
+        delta_old = None
         if isinstance(old_raw, dict) and old_raw.get("batches"):
             old = _PlanShim(old_raw)
+            delta_old = old
             diff = diff_plans(old, new_plan, done_ids)
             log.push("diff", "info", f"与失败前计划差异 {len(diff)} 条")
+        delta = plan_delta(delta_old, new_plan, done_ids)
         _emit(
             recorder,
             "replan.done",
@@ -492,6 +498,7 @@ class Pipeline:
             "tasks": [t.to_dict() for t in tasks],
             "plan": new_plan.to_dict(),
             "plan_diff": diff,
+            "plan_delta": delta,
             "events": _ev(log),
         }
 
@@ -535,9 +542,9 @@ class _BlockedShim:
 
 
 def _batch_positions(plan) -> Dict[str, int]:
-    """任务 → 所在批次；同一任务重复出现时以最后一次为准。"""
+    """任务 → 所在批次；同一任务重复出现时以最后一次为准。plan=None 视为空计划。"""
     positions: Dict[str, int] = {}
-    for b in plan.batches:
+    for b in getattr(plan, "batches", []) or []:
         for tid in b.task_ids:
             positions[tid] = b.batch_index
     return positions
@@ -548,10 +555,13 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
 
     与 diff_plans() 使用同一套判定口径，但返回字段而不是文案：
     added / removed / moved / blocked / critical_path / batch_count / strategy。
+    old=None 表示首版计划，此时所有任务都算新增。
     done_ids 里的任务从计划中消失时记为 reason=done，不再误报成阻塞。
     """
     done = set(done_ids or [])
     ow, nw = _batch_positions(old), _batch_positions(new)
+    old_batches = getattr(old, "batches", []) or []
+    new_batches = getattr(new, "batches", []) or []
     old_ids, new_ids = set(ow), set(nw)
     added = [{"task_id": tid, "batch": nw[tid]} for tid in sorted(new_ids - old_ids)]
     removed = [
@@ -562,14 +572,16 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
         {"task_id": tid, "from_batch": ow[tid], "to_batch": nw[tid]}
         for tid in sorted(old_ids & new_ids) if ow[tid] != nw[tid]
     ]
-    old_blocked = {b.task_id for b in old.blocked}
-    new_blocked = {b.task_id for b in new.blocked}
+    old_blocked = {b.task_id for b in (getattr(old, "blocked", []) or [])}
+    new_blocked = {b.task_id for b in (getattr(new, "blocked", []) or [])}
     blocked_added = sorted(new_blocked - old_blocked)
     blocked_removed = sorted(old_blocked - new_blocked)
     old_critical = list(getattr(old, "critical_path", []) or [])
     new_critical = list(getattr(new, "critical_path", []) or [])
-    strategy_changed = old.strategy != new.strategy
-    batch_count_changed = len(old.batches) != len(new.batches)
+    old_strategy = getattr(old, "strategy", "") or ""
+    new_strategy = getattr(new, "strategy", "") or ""
+    strategy_changed = old_strategy != new_strategy
+    batch_count_changed = len(old_batches) != len(new_batches)
     critical_changed = old_critical != new_critical
     changed = bool(
         added or removed or moved or blocked_added or blocked_removed
@@ -577,13 +589,13 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
     )
     return {
         "changed": changed,
-        "strategy": {"from": old.strategy, "to": new.strategy, "changed": strategy_changed},
+        "strategy": {"from": old_strategy, "to": new_strategy, "changed": strategy_changed},
         "added": added,
         "removed": removed,
         "moved": moved,
         "blocked": {"added": blocked_added, "removed": blocked_removed},
         "critical_path": {"from": old_critical, "to": new_critical, "changed": critical_changed},
-        "batch_count": {"from": len(old.batches), "to": len(new.batches), "changed": batch_count_changed},
+        "batch_count": {"from": len(old_batches), "to": len(new_batches), "changed": batch_count_changed},
     }
 
 

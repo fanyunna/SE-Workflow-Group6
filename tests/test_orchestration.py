@@ -14,11 +14,11 @@ sys.path.insert(0, ROOT)
 
 os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 
-from config import OrchestrateConfig  # noqa: E402
+from config import DecomposeConfig, OrchestrateConfig  # noqa: E402
 from contracts import Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task  # noqa: E402
 from graph import TaskGraph  # noqa: E402
 from orchestrator import orchestrate  # noqa: E402
-from pipeline import diff_plans, plan_delta  # noqa: E402
+from pipeline import Pipeline, diff_plans, plan_delta  # noqa: E402
 
 
 def _spec() -> DesignSpec:
@@ -216,6 +216,28 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("编排策略：dependency_first → max_parallel", lines)
         self.assertIn("B 由第 1 批调整为第 2 批", lines)
         self.assertEqual(diff_plans(old, old), ["计划内容与上一版一致"])
+
+    def test_critical_paths_exposed_in_plan_stats(self):
+        plan = orchestrate(
+            [
+                _task("A", days=2.0),
+                _task("B", ["A"], days=3.0),
+                _task("C", days=2.0),
+                _task("D", ["C"], days=3.0),
+            ],
+            _spec(),
+            OrchestrateConfig(),
+        )
+        self.assertEqual(plan.stats["critical_paths"], [["A", "B"], ["C", "D"]])
+
+    def test_pipeline_result_carries_plan_delta(self):
+        with open(os.path.join(ROOT, "examples", "spec_case_a.md"), encoding="utf-8") as source:
+            spec_text = source.read()
+        result = Pipeline().run(spec_text, DecomposeConfig(), OrchestrateConfig())
+        self.assertTrue(result["ok"])
+        delta = result["plan_delta"]
+        self.assertTrue(delta["changed"])
+        self.assertTrue(delta["added"])
 
 
 if __name__ == "__main__":

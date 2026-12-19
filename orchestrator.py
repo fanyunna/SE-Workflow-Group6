@@ -137,6 +137,7 @@ def orchestrate(
         return plan
     levels = sub_graph.levels()
     crit_path, crit_days = sub_graph.critical_path()
+    crit_paths, _ = sub_graph.critical_paths()
     crit_set = set(crit_path)
     slack = sub_graph.slack()
     redundant = sub_graph.redundant_edges()
@@ -194,7 +195,7 @@ def orchestrate(
         rationale.append("孤立任务（无依赖关系）：" + "、".join(sub_graph.isolated()) + "，建议确认是否漏拆依赖")
 
     plan.rationale = rationale
-    plan.stats = _stats(batches, sub_graph, blocked, tasks, crit_days, slack, redundant)
+    plan.stats = _stats(batches, sub_graph, blocked, tasks, crit_days, slack, redundant, crit_paths)
     return plan
 
 
@@ -386,6 +387,7 @@ def _stats(
     crit_days: float = 0.0,
     slack: Optional[Dict[str, float]] = None,
     redundant: Optional[List[Tuple[str, str, str]]] = None,
+    crit_paths: Optional[List[List[str]]] = None,
 ) -> Dict[str, object]:
     slack = slack or {}
     redundant = redundant or []
@@ -405,6 +407,7 @@ def _stats(
         "max_parallel_width": width,
         "total_effort_days": total_days,
         "critical_path_days": crit_days,
+        "critical_paths": [list(path) for path in (crit_paths or [])],
         "scheduled_wall_days": round(serial_days, 1),
         "parallel_saving_days": round(total_days - serial_days, 1) if batches else 0.0,
         "blocked_count": len(blocked),
