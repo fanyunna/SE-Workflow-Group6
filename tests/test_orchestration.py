@@ -256,6 +256,19 @@ class TestOrchestration(unittest.TestCase):
         self.assertTrue(any("兜底批次" in message for message in plan.errors))
         self.assertTrue(any("兜底批次" in line for line in plan.rationale))
 
+    def test_empty_task_list_is_invalid(self):
+        plan = orchestrate([], _spec(), OrchestrateConfig())
+        self.assertFalse(plan.valid)
+        self.assertEqual(plan.batches, [])
+        self.assertTrue(any("没有可编排的任务" in message for message in plan.errors))
+
+    def test_all_done_tasks_remain_valid(self):
+        task = _task("A")
+        task.status = "done"
+        plan = orchestrate([task], _spec(), OrchestrateConfig())
+        self.assertTrue(plan.valid)
+        self.assertEqual(plan.batches, [])
+
 
 if __name__ == "__main__":
     unittest.main()

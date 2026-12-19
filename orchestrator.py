@@ -112,6 +112,16 @@ def orchestrate(
     plan.valid = not errors
     plan.errors = errors
 
+    if not tasks:
+        # 没有任何任务时不能给出“合法空计划”：用户会以为编排成功，其实什么都没排。
+        errors.append("没有可编排的任务，请检查规格解析或任务分解结果")
+        plan.valid = False
+        plan.errors = errors
+        rationale.append("没有可编排的任务，未生成批次")
+        plan.rationale = rationale
+        plan.stats = _stats([], graph, blocked, tasks)
+        return plan
+
     if not remaining:
         rationale.append(
             f"没有待执行任务：{len(runnable)} 条中 {done_count} 条已完成"
