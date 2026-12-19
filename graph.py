@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from contracts import Task
 
@@ -30,31 +30,37 @@ class TaskGraph:
     # ------------------------------------------------------------ 环
 
     def find_cycle(self) -> List[str]:
-        """返回一条环路（首尾为同一节点），无环则返回空列表。"""
+        """返回一条环路（首尾为同一节点），无环则返回空列表。
+
+        用显式栈代替递归 DFS：深图（几千条顺序依赖）下递归会触发
+        RecursionError，而本函数又被 slack() / redundant_edges() 调用。
+        """
         WHITE, GRAY, BLACK = 0, 1, 2
         color = {n: WHITE for n in self.tasks}
-        stack: List[str] = []
-
-        def dfs(node: str) -> Optional[List[str]]:
-            color[node] = GRAY
-            stack.append(node)
-            for nxt in self.succs[node]:
-                if color[nxt] == GRAY:
-                    idx = stack.index(nxt)
-                    return stack[idx:] + [nxt]
-                if color[nxt] == WHITE:
-                    found = dfs(nxt)
-                    if found:
-                        return found
-            stack.pop()
-            color[node] = BLACK
-            return None
-
-        for node in self.tasks:
-            if color[node] == WHITE:
-                found = dfs(node)
-                if found:
-                    return found
+        for root in self.tasks:
+            if color[root] != WHITE:
+                continue
+            color[root] = GRAY
+            path: List[str] = [root]
+            stack: List[Tuple[str, int]] = [(root, 0)]
+            while stack:
+                node, idx = stack[-1]
+                succs = self.succs[node]
+                if idx >= len(succs):
+                    color[node] = BLACK
+                    stack.pop()
+                    path.pop()
+                    continue
+                nxt = succs[idx]
+                stack[-1] = (node, idx + 1)
+                state = color.get(nxt, WHITE)
+                if state == GRAY:
+                    start = path.index(nxt)
+                    return path[start:] + [nxt]
+                if state == WHITE:
+                    color[nxt] = GRAY
+                    path.append(nxt)
+                    stack.append((nxt, 0))
         return []
 
     def cycle_members(self) -> List[str]:

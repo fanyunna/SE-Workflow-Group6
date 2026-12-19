@@ -78,6 +78,19 @@ class TestOrchestration(unittest.TestCase):
         self.assertEqual(slack["B"], 0.0)
         self.assertEqual(slack["C"], 4.0)
 
+    def test_deep_chain_does_not_hit_recursion_limit(self):
+        size = 2000
+        tasks = [
+            _task(f"T{i:04d}", [f"T{i - 1:04d}"] if i else [])
+            for i in range(size)
+        ]
+        graph = TaskGraph(tasks)
+        self.assertEqual(graph.find_cycle(), [])
+        self.assertEqual(len(graph.slack()), size)
+        self.assertEqual(graph.redundant_edges(), [])
+        path, _ = graph.critical_path()
+        self.assertEqual(len(path), size)
+
     def test_batches_follow_strategy(self):
         spec = _spec()
         dependency = orchestrate(
