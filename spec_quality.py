@@ -30,7 +30,55 @@ RULES = {
     "QC-17": ("已关联需求有效性检查", "pending"),
     "QC-18": ("已关联需求内容变更检查", "pending"),
     "QC-19": ("待补充需求检查", "pending"),
+    "QC-20": ("需求互相矛盾检查", "warning"),
 }
+
+
+# 同一模块里两条需求一个说"允许"、一个说"禁止"，大概率是需求打架，不是覆盖。
+# 只看这些明确对立的口径；不在表里的词一律不猜，避免把"支持退款"和"禁止重复退款"误判。
+_CONFLICT_PAIRS = (
+    (("允许", "支持", "可以", "开放"), ("禁止", "不允许", "不得", "不可", "仅限")),
+    (("需登录", "必须登录", "登录后"), ("游客", "免登录", "无需登录", "未登录")),
+    (("免费", "不收费"), ("收费", "付费")),
+    (("自动",), ("手动", "人工")),
+)
+_STOP_TERMS = {"支持", "可以", "进行", "系统", "用户", "能够", "需求", "功能", "实现",
+               "提供", "需要", "允许", "禁止", "不得", "不能"}
+
+
+def _terms(text):
+    tokens = re.findall(r"[\u4e00-\u9fff]+|[a-z0-9]+", str(text).lower())
+    return {t[i:i + 2] for t in tokens for i in range(len(t) - 1)} - _STOP_TERMS
+
+
+def _conflicts(requirements, positions, issue):
+    """同一模块内互相矛盾的两条需求。
+
+    只报"可能矛盾"，因为系统读不懂业务意图：到底是改了主意，还是两条各自
+    适用于不同场景，只有人能判断。报出来是让人做裁决，不是替人下结论。
+    """
+    grouped = {}
+    for r in requirements:
+        grouped.setdefault(getattr(r, "module", "") or "", []).append(r)
+    for reqs in grouped.values():
+        for index, left in enumerate(reqs):
+            for right in reqs[index + 1:]:
+                shared = _terms(left.text) & _terms(right.text)
+                if not shared:
+                    continue
+                for allow, forbid in _CONFLICT_PAIRS:
+                    left_allow = any(word in left.text for word in allow)
+                    left_forbid = any(word in left.text for word in forbid)
+                    right_allow = any(word in right.text for word in allow)
+                    right_forbid = any(word in right.text for word in forbid)
+                    if not ((left_allow and right_forbid) or (left_forbid and right_allow)):
+                        continue
+                    issue("QC-20",
+                          f"{left.req_id} 与 {right.req_id} 口径相反："
+                          f"「{left.text[:24]}」对「{right.text[:24]}」",
+                          "确认哪条为准：删掉一条，或补上各自的适用条件（对象、场景、角色）",
+                          positions.get(left.line, ""), left.line, left.req_id)
+                    break
 
 
 def inspect_spec(text, require_template=True, project_name="", *, baseline=None, upstream=(), scope="", store=None):
@@ -105,6 +153,7 @@ def inspect_spec(text, require_template=True, project_name="", *, baseline=None,
     for q in spec.questions:
         if q.severity == "blocking":
             issue("QC-10", q.question, "补充必要信息", "总体描述" if q.target == "任务目标" else "功能需求")
+    _conflicts(spec.requirements, positions, issue)
     if not spec.acceptance:
         issue("QC-08", "规格须有明确的验收条件", "填写可验证的验收标准", "验收标准")
     numbered = require_template and spec_risk.numbering(source, issue)

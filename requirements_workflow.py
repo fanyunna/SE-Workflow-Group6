@@ -179,6 +179,50 @@ def _ensure_acceptance(state):
         state["draft"] = draft.rstrip() + "\n\n## 验收条件\n" + "\n".join(lines) + "\n"
 
 
+def _upstream_words(state):
+    """用户自己说过的每一句，带出处标签。
+
+    "原话"是需求输入框里打的；A-01 是第 1 次澄清答复，D-01 是第 1 次决策。
+    标签只回答「这条需求是因为哪句话/哪次回答才写的」，不参与判真伪。
+    """
+    words = []
+    idea = str(state.get("idea") or "")
+    if idea.strip():
+        words.append({"text": idea, "label": "原话"})
+    for prefix, key in (("A", "answers"), ("D", "user_decisions")):
+        for index, entry in enumerate(state.get(key) or [], 1):
+            if not isinstance(entry, dict):
+                continue
+            text = entry.get("answer")
+            if isinstance(text, str) and text.strip():
+                words.append({"text": text, "label": f"{prefix}-{index:02d}"})
+    return words
+
+
+def _coverage_gap(state):
+    """审批前的覆盖门禁：用户说过、却没落到任何需求上的句子。
+
+    只报「有句子没着落」，不替人判断该不该要——选择留给用户：
+    人工挂到某条需求，或标「本期不涉及」并写原因。
+    """
+    from spec_parser import parse_spec
+    import spec_coverage
+    import spec_risk
+    draft = str(state.get("draft") or "")
+    if not draft.strip():
+        return None
+    spec = parse_spec(draft)
+    coverage = spec_coverage.build(spec, spec_risk.inventory(draft, spec), _upstream_words(state),
+                                   records=state.get("coverage_records") or {})
+    if not coverage["pending"]:
+        return None
+    quotes = [row["source"][:18] for row in coverage["rows"] if row["pending"]][:3]
+    return (f"还有 {coverage['pending']} 句原话没有落到任何需求上："
+            + "；".join(quotes)
+            + ("……" if coverage["pending"] > 3 else "")
+            + "。请先在「原始需求追溯」里逐条处理（人工关联 / 本期不涉及），处理完再审批")
+
+
 def choose_proposal(state, name):
     """选定方案 → 规格定稿。规格已经在了，这里只记选择并过确定性检查。"""
     proposals = (state.get("debate") or {}).get("proposals") or []
@@ -199,6 +243,11 @@ def choose_proposal(state, name):
         return
     # 与流程二共用同一冻结口径（strip 后哈希）：同一份规格在两条流程里版本号一致，
     # 下游才能用冻结清单复核「交付的到底是不是审批过的那一版」。
+    gap = _coverage_gap(state)
+    if gap:
+        # 规格本身合格，缺的是「用户原话有没有全部落进来」。这不是把草稿退回重写，
+        # 所以不重置 phase——用户先去覆盖表裁决，回来还能直接审。
+        raise ValueError(gap)
     state["spec_version"] = discussion_obs.spec_fingerprint(state["draft"])
     state["approved_rules"] = doc_templates.rules_stamp("requirements")
     state["phase"] = "approved"
@@ -240,7 +289,8 @@ def apply_spec_edit(state, draft):
         state["feedback"] = []
     else:
         state["feedback"] = issues
-    return {"issues": issues, "phase": phase, "changes": spec_edit.compare_requirements(before, text)}
+    return {"issues": issues, "phase": phase, "changes": spec_edit.compare_requirements(before, text),
+            "impact": spec_edit.impact(before, text, state.get("tasks"))}
 
 
 def advance(state, client=None, answer=""):

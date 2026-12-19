@@ -252,7 +252,7 @@ class ReportTest(unittest.TestCase):
         report = inspect_spec(CLEAN)
         self.assertEqual(report["metadata"]["project_name"], "食堂点餐")
         self.assertEqual(report["conclusion"], "自动检查通过")
-        self.assertEqual(len(report["rule_results"]), 19)
+        self.assertEqual(len(report["rule_results"]), 20)
         self.assertTrue(all(q["status"] == "ok" for q in report["rule_results"][:11]))
         self.assertTrue(all(q["status"] == "skipped" for q in report["rule_results"][11:14]))
         doc = spec_report.build_report(report)

@@ -141,7 +141,7 @@ function recheckFeedback(before, after) {
 }
 
 function riskFeedback(r) {
-  const pending=r.coverage.pending?`<div><b>有 ${r.coverage.pending} 条原始需求需要核对</b>　请检查规格是否已包含这些要求。核对不影响保存和审批。
+  const pending=r.coverage.pending?`<div><b>有 ${r.coverage.pending} 条原始需求还没落到任何需求上</b>　处理完才能审批，否则等于这些话没被采纳。
     <button data-now>立即核对</button> <button data-help>什么是需求关联？</button></div>`:
     r.coverage.available?"<div>✓ 原始需求已核对，无待处理事项。</div>":"";
   if (!r.comparison_available) return "变更风险检查未执行 · 暂无可比较的保存版本"+pending;
@@ -197,34 +197,58 @@ function traceHelp(parent) {
     <ol><li>阅读原始需求，核对时间、数量和权限。</li><li>查看推荐，或按编号、关键词搜索全部需求。</li>
     <li>勾选所有对应条目。缺少的要求请标记待补充，背景和标题可以选择无需关联。</li>
     <li>点击确认并保存。以后可修改或撤销，正文变更后请重新检测。</li></ol>
-    <p>关联状态只用于核对，不影响保存和审批。</p>`);
+    <p>「待处理」不是提醒而是关卡：只要还有原话没落到任何需求上，审批就不会通过。要么把它挂到某条需求，要么明确写「本期不涉及」并说明原因。</p>`);
 }
 
 function traceList(root,c,filter,query,temporary) {
+  const picked=root._picked instanceof Set?root._picked:(root._picked=new Set());
   const stats=Object.entries(c.counts).map(([k,v])=>esc(k)+" "+v+" 条").join("　");
   const progress=!c.available?"未执行 · 暂无原始需求":!c.total?"暂无可统计需求":"关联进度 "+c.progress+"%";
   root.innerHTML=`<div class="trace-bar"><strong>原始需求核对</strong><button data-help>什么是需求关联？</button></div>
     <div>逐条检查原始要求，选择对应的规格编号或说明处理方式。${temporary?"未关联项目，确认记录仅保留在本页。":""}</div>
     <div class="trace-card"><b>${progress}</b>　有效需求 ${c.total}　已关联 ${c.linked}　待处理 ${c.pending}
       ${c.total?`<progress aria-label="关联进度" max="${c.total}" value="${c.linked}"></progress>`:""}
-      <div>${stats}</div><small>进度只表示已建立的追溯关系，不代表功能完成率。</small></div>
+      <div>${stats}</div><small>进度只表示已建立的追溯关系，不代表功能完成率。待处理不为 0 时审批不放行。</small></div>
     <div class="trace-bar"><select aria-label="关联状态">${["全部","待处理","已关联","自动关联","人工关联","待确认","待补充","待复核","关联失效","本期不涉及","无需关联"].map(s=>`<option>${s}</option>`).join("")}</select>
-    <input type="search" aria-label="搜索原始需求" placeholder="搜索原始需求或编号"></div><div data-trace-list></div>`;
-  const select=root.querySelector("select"), search=root.querySelector("input");
+    <input type="search" aria-label="搜索原始需求" placeholder="搜索原始需求或编号"></div>
+    <div class="trace-bar"><label class="trace-choice"><input type="checkbox" data-all>全选当前结果</label>
+      <button data-bulk>批量处理所选</button><span data-picked></span></div>
+    <div data-trace-list></div>`;
+  const select=root.querySelector("select"), search=root.querySelector("input[type=search]");
+  const box=root.querySelector("[data-all]"), bulk=root.querySelector("[data-bulk]"), counter=root.querySelector("[data-picked]");
   select.value=filter;
   search.value=query;
+  function visible() {
+    return c.rows.map((r,i)=>({r,i})).filter(({r})=>
+      (select.value==="全部" || select.value===r.status || (select.value==="待处理"&&r.pending) ||
+        (select.value==="已关联"&&["自动关联","人工关联"].includes(r.status))) &&
+      (r.source+" "+r.ids.join(" ")).toLowerCase().includes(search.value.trim().toLowerCase()));
+  }
+  function syncCount() {
+    const rows=visible();
+    counter.textContent=picked.size?"已选 "+picked.size+" 条":"";
+    box.checked=rows.length>0 && rows.every(({r})=>picked.has(r.source_id));
+  }
   function draw() {
-    const rows=c.rows.map((r,i)=>{
-      if (!(select.value==="全部" || select.value===r.status || (select.value==="待处理"&&r.pending) ||
-            (select.value==="已关联"&&["自动关联","人工关联"].includes(r.status)))) return "";
-      if (!(r.source+" "+r.ids.join(" ")).toLowerCase().includes(search.value.trim().toLowerCase())) return "";
-      return `<div class="trace-line"><div><b data-pending="${r.pending}" data-state="${esc(r.status)}">${esc(r.status)}</b>　${esc(r.source)}
-        <small>${esc(r.ids.join("、")||r.reason||"尚未关联")} ${esc(r.confirmed_at)}</small></div>
-        <button data-review="${i}">${r.pending?"去核对":r.manual?"修改关联":"查看"}</button></div>`;
-    }).join("");
+    const rows=visible().map(({r,i})=>`<div class="trace-line"><div>
+      <label class="trace-choice"><input type="checkbox" data-pick value="${esc(r.source_id)}" ${picked.has(r.source_id)?"checked":""}>
+      <b data-pending="${r.pending}" data-state="${esc(r.status)}">${esc(r.status)}</b></label>　${esc(r.source)}
+      <small>${r.origin&&r.origin!=="原话"?`来自 ${esc(r.origin)} · `:""}${esc(r.ids.join("、")||r.reason||"尚未关联")} ${esc(r.confirmed_at)}</small></div>
+      <button data-review="${i}">${r.pending?"去核对":r.manual?"修改关联":"查看"}</button></div>`).join("");
     root.querySelector("[data-trace-list]").innerHTML=rows || (select.value==="待处理"&&!c.pending?"✓ 所有待处理事项已核对完成":"没有符合条件的条目");
+    syncCount();
   }
   select.onchange=search.oninput=draw;
+  root.onchange=e=>{
+    if(e.target.matches("[data-pick]")){
+      if(e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value);
+      syncCount();
+    }else if(e.target.matches("[data-all]")){
+      visible().forEach(({r})=>{ if(box.checked) picked.add(r.source_id); else picked.delete(r.source_id); });
+      draw();
+    }
+  };
+  bulk.onclick=()=>{ if(picked.size && root._onBulk) root._onBulk([...picked]); };
   draw();
 }
 
@@ -392,7 +416,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       if (session) {
         updated = await api("/api/workflow-session",{id:session.id,revision:session.revision,action:restoreIndex === null ? "edit-spec" : "restore-spec",index:restoreIndex,draft:text});
         if (updated.stale) throw new Error("会话已更新，请保留修改并重新载入");
-        result = {spec_text:updated.state.draft,changes:updated.edit.changes};
+        result = {spec_text:updated.state.draft,changes:updated.edit.changes,impact:updated.edit.impact};
         if (!container) result.spec = (await api("/api/spec/parse",{spec_text:result.spec_text})).spec;
         if (container) showWorkflowSession(container,updated);
         else refreshRequirementSessionViews(updated);
@@ -417,6 +441,10 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       }
       dialog.close();
       if (updated?.publish_error) alert(updated.publish_error);
+      // 改完才让人看到代价太晚，但比不看到好：这次改动命中哪些任务，说清楚再往下走。
+      if (result?.impact && (result.impact.tasks?.length || result.impact.removed?.length)) {
+        alert("已保存。本次改动：" + result.impact.summary + "。施工图与相关任务需要重新生成。");
+      }
       if (!container && state.tasks.length) await rePlan();
     } catch(e) {status.textContent=e.message;}
     finally {saving=false;box.readOnly=false;restoreIndex=null;}
@@ -487,6 +515,47 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     }
   }
   el("[data-trace]").onclick=()=>openTrace("全部");
+  trace._onBulk=ids=>bulkReview(ids);
+  async function bulkReview(ids) {
+    const c=report.coverage;
+    const rows=c.rows.filter(r=>ids.includes(r.source_id));
+    if(!rows.length) return;
+    const modal=traceModal(dialog,"批量处理原始需求",
+      `<div class="trace-card">已选 ${rows.length} 条：<br>${rows.map(r=>esc(r.source)).join("<br>")}</div>
+      <div><label class="trace-choice"><input type="radio" name="bulk" value="本期不涉及" checked>本期都不做（必须写原因）</label>
+      <label class="trace-choice"><input type="radio" name="bulk" value="人工关联">都归到同一条需求</label>
+      <label class="trace-choice"><input type="radio" name="bulk" value="无需关联">都是背景说明或标题</label></div>
+      <label>归到哪条需求<select class="trace-reason" data-target>${c.targets.map(t=>`<option value="${esc(t.id)}">${esc(t.id)} · ${esc(t.text.slice(0,40))}</option>`).join("")}</select></label>
+      <label>处理说明<input class="trace-reason" data-reason maxlength="1000" placeholder="本期不涉及时必填"></label>
+      <div role="alert"></div>
+      <div class="trace-bar"><button class="primary" data-commit>一次写入 ${rows.length} 条</button><button data-dismiss>取消</button></div>`);
+    const q=s=>modal.querySelector(s), error=q("[role=alert]"), target=q("[data-target]"), reason=q("[data-reason]");
+    target.disabled=true;
+    modal.onchange=e=>{ if(e.target.name==="bulk") target.disabled=e.target.value!=="人工关联"; };
+    q("[data-dismiss]").onclick=()=>modal.close();
+    if(dirty()) error.textContent="正文尚未保存，请先保存正文再批量处理。";
+    let busy=false;
+    q("[data-commit]").onclick=async()=>{
+      if(busy) return;
+      if(dirty()||checkedText!==collect()){error.textContent="请先保存正文并重新检测，当前编辑内容已保留。";return;}
+      const mode=q("input[name=bulk]:checked").value, note=reason.value.trim();
+      if(mode==="本期不涉及"&&!note){error.textContent="请填写本期不做的原因。";return;}
+      if(mode==="人工关联"&&!target.value){error.textContent="没有可选的需求编号。";return;}
+      busy=true;
+      try {
+        const result=await api("/api/spec/coverage/batch",{...traceContext(),spec_text:checkedText,
+          spec_version:report.version,revision:c.revision,
+          items:rows.map(r=>({source_id:r.source_id,status:mode,
+            requirement_ids:mode==="人工关联"?[target.value]:[],reason:note}))});
+        if(!result.ok) throw new Error(result.error||"保存失败");
+        if(result.scratch_store) scratchCoverage.set(scratchKey,result.scratch_store);
+        modal.close(); checkedText=null;
+        if(trace._picked instanceof Set) trace._picked.clear();
+        if(await check()) drawTrace("待处理");
+      }catch(e){error.textContent=e.message;}
+      finally{busy=false;}
+    };
+  }
   trace.onclick=e=>{
     if(e.target.closest("[data-help]")) return traceHelp(dialog);
     const action=e.target.closest("[data-review]");
