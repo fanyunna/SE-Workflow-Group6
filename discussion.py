@@ -93,6 +93,13 @@ STATUS_LABELS: Dict[str, str] = {
 # 三个选项都必须能落成账本里的确定状态，否则选了等于没选。
 ESCALATION_OPTIONS: List[Dict[str, str]] = [
     {
+        "key": "return_question",
+        "label": "返回问题给用户",
+        "effect": "把吵不出结果的点转成待确认问题，写进规格的「章节与质量检查」，由用户自己改。",
+        "requires": "",
+        "requires_text": "",
+    },
+    {
         "key": "merge_with_dissent",
         "label": "带着分歧整合",
         "effect": "未了结的点按多数意见落进方案，反对意见原样写进分歧记录，不假装一致。",
@@ -116,7 +123,7 @@ ESCALATION_OPTIONS: List[Dict[str, str]] = [
         "requires_text": "必填：裁决依据（为什么这样定）",
     },
 ]
-ESCALATION_DEFAULT = "merge_with_dissent"
+ESCALATION_DEFAULT = "return_question"
 
 # 改名之后仍要认旧说法：旧会话存档、旧前端、以及用户照抄历史记录里的词，
 # 用的都是「追加一轮讨论」。认不出来就会被当成自由文本，悄悄落成默认的「整合」——
@@ -552,11 +559,14 @@ def escalation(
             )
     return {
         "needed": True,
-        "question": f"还有 {len(opens)} 个决策点吵不出结果，请选一种处理方式",
+        "question": (
+            f"还有 {len(opens)} 个决策点吵不出结果，默认返回问题给用户在「章节与质量检查」中处理"
+        ),
         "points": [
             {
                 "index": row.get("index"),
                 "title": row.get("title"),
+                "question": row.get("question", ""),
                 "tally": row.get("tally") or {},
                 "exchange_count": row.get("exchange_count", 0),
             }
@@ -601,16 +611,21 @@ def apply_escalation(
         if max_rounds >= MAX_DEBATE_ROUNDS_CAP:
             return {"ok": False, "choice": key, "resolved": [],
                     "error": f"已到 {MAX_DEBATE_ROUNDS_CAP} 轮上限，不能再放宽；"
-                             f"请在「带着分歧整合」和「授权主持人裁决」里选一个，"
-                             f"这两个都要写明分歧记录"}
+                             f"请在「返回问题给用户」「带着分歧整合」「授权主持人裁决」里选一个"}
         # 不落状态，只表态"再来一轮"；轮次上限由调用方放宽。
         return {"ok": True, "choice": key, "label": option["label"],
                 "resolved": [], "continue": True, "note": reason}
     if option.get("requires") and not reason:
         return {"ok": False, "choice": key, "resolved": [],
                 "error": f"「{option['label']}」必须写明分歧记录，否则等于假装一致"}
+    if key == "return_question" and not reason:
+        reason = "返回用户在「章节与质量检查」中处理"
 
-    status = STATUS_DISSENT if key == "merge_with_dissent" else STATUS_RULED
+    status = (
+        STATUS_DEFERRED if key == "return_question"
+        else STATUS_DISSENT if key == "merge_with_dissent"
+        else STATUS_RULED
+    )
     resolved: List[str] = []
     for point in opens:
         point["status"] = status

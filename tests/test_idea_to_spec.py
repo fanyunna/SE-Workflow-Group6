@@ -11,6 +11,7 @@ from idea_to_spec import (
     DISCUSSION_ROLES,
     _critiques,
     _discussion,
+    _escalation_questions,
     _evaluations,
     _flow_text,
     _proposals,
@@ -35,6 +36,22 @@ class TestIdeaToSpec(unittest.TestCase):
         draft = draft_from_idea("帮老旧小区做电梯加装协调：住户投票、费用分摊")
         self.assertFalse(draft["has_requirements"])
         self.assertIn("待补充功能", draft["draft_markdown"])
+
+    def test_unresolved_points_become_open_questions(self):
+        """吵不出结果的决策点要回到规格待确认问题里，不能只停在决策面板。"""
+        escalation = {
+            "needed": True,
+            "points": [
+                {"index": "D1", "title": "支付方式", "question": "先支持哪几种支付？"},
+                {"index": "D2", "title": "隐私边界", "question": ""},
+            ],
+        }
+        questions = _escalation_questions(escalation, ["已有的原问题"])
+        self.assertEqual(questions, [
+            "决策点 D1：支付方式（先支持哪几种支付？）",
+            "决策点 D2：隐私边界",
+        ])
+        self.assertEqual(_escalation_questions({"needed": False}, []), [])
 
     def test_choice_selection_accepts_dynamic_options(self):
         """模型路径的候选项是动态的，确认时必须按回传的 schema 校验，不能退回行业模板。"""

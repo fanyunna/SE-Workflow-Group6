@@ -523,8 +523,8 @@ class EscalationTest(unittest.TestCase):
         _, report = self._open_ledger()
         plan = discussion.escalation(report, rounds_used=2)
         keys = [option["key"] for option in plan["options"]]
-        self.assertEqual(keys, ["merge_with_dissent", "continue_debate", "facilitator_rules"])
-        self.assertEqual(plan["default"], "merge_with_dissent")
+        self.assertEqual(keys, ["return_question", "merge_with_dissent", "continue_debate", "facilitator_rules"])
+        self.assertEqual(plan["default"], "return_question")
         self.assertEqual([p["index"] for p in plan["points"]], ["D1"])
 
     def test_continue_option_disappears_at_round_cap(self):
@@ -541,7 +541,7 @@ class EscalationTest(unittest.TestCase):
             max_rounds=discussion.MAX_DEBATE_ROUNDS_CAP,
         )
         self.assertEqual([option["key"] for option in plan["options"]],
-                         ["merge_with_dissent", "facilitator_rules"])
+                         ["return_question", "merge_with_dissent", "facilitator_rules"])
         self.assertFalse(plan["continue_available"])
 
     def test_continue_option_shows_remaining_budget(self):
@@ -604,6 +604,18 @@ class EscalationTest(unittest.TestCase):
         self.assertFalse(report["converged"], "带分歧整合不能被读成收敛")
         self.assertFalse(report["clean"])
 
+    def test_return_question_marks_deferred_without_note(self):
+        """吵不出结果时默认返回问题，不需要用户再写一句分歧记录。"""
+        ledger, _ = self._open_ledger()
+        result = discussion.apply_escalation("return_question", ledger)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["resolved"], ["D1"])
+        self.assertEqual(ledger[0]["status"], discussion.STATUS_DEFERRED)
+        self.assertIn("章节与质量检查", ledger[0]["escalation"]["note"])
+        report = discussion.build_ledger(ledger, voters=VOTERS)
+        self.assertEqual(report["stats"]["deferred"], 1)
+        self.assertEqual(report["stats"]["open"], 0)
+
     def test_ruled_is_separate_status(self):
         ledger, _ = self._open_ledger()
         discussion.apply_escalation("facilitator_rules", ledger, note="按合规要求走线下结算")
@@ -643,7 +655,7 @@ class EscalationTest(unittest.TestCase):
         _, report = self._open_ledger()
         text = discussion.render_markdown(report, "校园二手")
         self.assertIn("## 待人工决定", text)
-        for key in ("merge_with_dissent", "continue_debate", "facilitator_rules"):
+        for key in ("return_question", "merge_with_dissent", "continue_debate", "facilitator_rules"):
             self.assertIn(key, text)
 
     def test_refresh_recomputes_stats_after_choice(self):

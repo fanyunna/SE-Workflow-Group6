@@ -222,7 +222,7 @@ class RequirementsTest(unittest.TestCase):
                           ("R1", "review", "agreed"), ("R2", "review", "agreed")])
 
     def test_user_decision_resume_spec_rejection_and_second_review(self):
-        """吵不出结果 → 人工三选一 → 审查退回 → 补需求 → 第二轮通过。
+        """吵不出结果 → 人工处理（默认返回问题）→ 审查退回 → 补需求 → 第二轮通过。
 
         这条路径里有两处是这次改造的重点，都必须留下痕迹：
         1) 讨论收不住时不能静默通过，必须停在 decision 等人工选；
@@ -236,8 +236,8 @@ class RequirementsTest(unittest.TestCase):
         state = requirements.start(IDEA, max_rounds=1)
         drive(state, client, lambda s: s["phase"] == "decision")
         self.assertEqual(state["escalation"]["needed"], True)
-        self.assertEqual(state["escalation"]["default"], "merge_with_dissent")
-        self.assertEqual(len(state["escalation"]["options"]), 3)
+        self.assertEqual(state["escalation"]["default"], "return_question")
+        self.assertEqual(len(state["escalation"]["options"]), 4)
 
         drive(state, client, lambda s: s["phase"] in ("intake", "clarification"))
         self.assertEqual(state["cycle"], 2)
