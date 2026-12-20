@@ -13,7 +13,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from config import LLMConfig
 
@@ -62,6 +62,7 @@ class DeepSeekClient:
         if not cfg.available:
             raise LLMError("未配置 DEEPSEEK_API_KEY，或已强制离线")
         self.cfg = cfg
+        self.on_usage: Optional[Callable[[str, Dict[str, int]], None]] = None
 
     def _post(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """发一次请求；瞬时网络错误在总预算内补一次，超预算立即失败。"""
@@ -127,6 +128,18 @@ class DeepSeekClient:
         if "dashscope" in self.cfg.base_url:
             payload["enable_thinking"] = False
         data = self._post(payload)
+        usage = data.get("usage")
+        if self.on_usage is not None and isinstance(usage, dict):
+            counters = {
+                key: usage[key]
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens",
+                            "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+                if type(usage.get(key)) is int and usage[key] >= 0
+            }
+            if "total_tokens" not in counters and {"prompt_tokens", "completion_tokens"} <= counters.keys():
+                counters["total_tokens"] = counters["prompt_tokens"] + counters["completion_tokens"]
+            if counters:
+                self.on_usage(str(data.get("model") or self.cfg.model), counters)
         try:
             choice = data["choices"][0]
             if choice.get("finish_reason") == "length":

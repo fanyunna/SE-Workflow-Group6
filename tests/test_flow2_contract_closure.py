@@ -293,7 +293,7 @@ class ExplicitGrantTest(unittest.TestCase):
 
 
 class RepairCapExtensionTest(unittest.TestCase):
-    """到返工硬上限后，只有明确的契约授权才能追加有限轮次。"""
+    """到返工硬上限后，明确同意才能追加有限轮次。"""
 
     def setUp(self):
         self.state = dw.start("# 规格原文", minimal_result(), require_product_checks=False)
@@ -321,6 +321,20 @@ class RepairCapExtensionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             dw.advance(self.state, Path("."), None, None, answer="允许追加",
                        grants=["tests/test_extra.py"])
+
+    def test_extra_round_can_keep_the_existing_write_scope(self):
+        dw.advance(self.state, Path("."), None, None, answer="同意追加一轮，换一种实现方案")
+        self.assertEqual(self.state["status"], "repair")
+        self.assertEqual(self.state["human_repair_extensions"], 1)
+        self.assertFalse(self.state.get("contract_grants"))
+
+    def test_test_authorization_retries_the_interrupted_batch(self):
+        self.state.update(status="execute", repair_cap_reached=False)
+        dw._failed(self.state, [{**dw._issue("运行测试需要授权", ["T1"]), "reason": "authorization_dead_end"}])
+        self.assertEqual(self.state["status"], "waiting")
+        dw.advance(self.state, Path("."), None, None, allow_tests=True)
+        self.assertEqual(self.state["status"], "execute")
+        self.assertTrue(self.state["allow_tests"])
 
 
 if __name__ == "__main__":

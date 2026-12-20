@@ -15,7 +15,20 @@ from typing import Any, Dict, List, Optional
 PROFILE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profiles")
 DEFAULT_PROFILE = "prototype"
 LOCAL_WEB = "local-web"
+REAL_APP = "real-app"
 _CACHE: Dict[str, Dict[str, Any]] = {}
+
+# 规格里出现这些词就说明产物要有真实后端/真实入口，不能落回 prototype。
+# local-web 自身禁用登录与支付，不能套在小程序+支付这类需求上（用 real-app）。
+REAL_APP_HINTS = (
+    "小程序", "前后端", "在线支付", "支付接口", "扫码支付", "数据库", "持久化",
+    "多端", "共享后端", "后端服务", "http 接口", "rest api", "sqlite", "mysql",
+)
+PROFILE_REASONS = {
+    REAL_APP: "规格包含真实前后端或持久化要求，必须按可运行应用交付",
+    LOCAL_WEB: "显式选择本地成品模式",
+    DEFAULT_PROFILE: "规格未提出真实服务要求，按原型交付",
+}
 
 
 def _clean_text(value: Any, limit: int = 500) -> str:
@@ -48,7 +61,8 @@ def _load(path: str) -> Optional[Dict[str, Any]]:
         "stack": {str(k): _clean_text(v, 200) for k, v in stack.items()},
         "runtime": dict(raw.get("runtime") or {}),
         "workspace": dict(raw.get("workspace") or {}),
-        "scaffold": _clean_text(raw.get("scaffold") or key, 60),
+        # real-app 不套用 local-web 脚手架（那套脚手架禁用登录/支付/外部服务）。
+        "scaffold": _clean_text(raw.get("scaffold"), 60) or ("" if key == REAL_APP else key),
         "required_checks": checks,
         "constraints": constraints,
         "blocked_features": clean_blocked,
@@ -78,12 +92,27 @@ def get_profile(key: Any) -> Optional[Dict[str, Any]]:
 
 
 def list_profiles() -> List[Dict[str, Any]]:
-    profiles = [get_profile(LOCAL_WEB)]
+    profiles = [get_profile(LOCAL_WEB), get_profile(REAL_APP)]
     return [{
         "key": p["key"], "name": p["name"], "description": p["description"],
         "stack": p["stack"], "required_checks": p["required_checks"],
         "constraints": p["constraints"], "first_run": p["first_run"],
     } for p in profiles if p]
+
+
+def choose_release_profile(spec_text: str, explicit: Any = None) -> tuple[str, str]:
+    """确定性档位选择：真实前后端/持久化要求不再靠用户手动勾。
+
+    返回 (档位 key, 选择理由)。理由写进会话状态，界面和审查都能解释为什么
+    这一版被当成真实应用而不是原型。显式 local-web 只在规格没有冲突词时保留。
+    """
+    text = str(spec_text or "").lower()
+    hits = [term for term in REAL_APP_HINTS if term in text]
+    if hits:
+        reason = PROFILE_REASONS[REAL_APP] + "：" + "、".join(hits[:4])
+        return REAL_APP, reason
+    key = normalize_profile_key(explicit)
+    return key, PROFILE_REASONS.get(key, PROFILE_REASONS[DEFAULT_PROFILE])
 
 
 def normalize_profile_key(value: Any) -> str:
@@ -128,7 +157,7 @@ def constraints_text(profile: Dict[str, Any]) -> str:
 
 
 def profile_context(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    if not isinstance(profile, dict) or profile.get("key") != LOCAL_WEB:
+    if not isinstance(profile, dict) or profile.get("key") not in (LOCAL_WEB, REAL_APP):
         return {}
     return {
         "release_profile": {

@@ -21,12 +21,16 @@ from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, _design_b
 from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
 from pipeline import _emit
-from contracts import augment_task_scope
+from contracts import augment_task_scope, scope_paths_from_contract
 import acceptance_items
 import discussion_obs
 import defect_ledger
 import metrics
 import product_checks
+import artifact_lint
+import sandbox_deploy
+import wait_policy
+from wait_policy import WaitKind
 from requirements_workflow import ask
 from config import SYNTAX_CHECK_TIMEOUT
 
@@ -53,7 +57,7 @@ AUTHORIZATION_BLOCK_LIMIT = 2
 # 返工总轮次上限（F-4）：人工答复会把 repair_until 重置为 cycle+2，等于允许无限续期。
 # 这里给一个与"人类回答次数"无关的硬上限，避免 10 轮 8 轮地空转。
 MAX_REPAIR_CYCLE = 6
-# 普通答复不解除硬上限；只有明确改写任务契约（授权新路径）才能申请有限的人工追加轮次。
+# 普通答复不解除硬上限；只有明确同意才能申请有限的人工追加轮次。
 # 2026-12-16：真实项目连续遇到 T-03/T-04/T-09 的契约边界、且 T-14 收尾时出现读循环后，
 # 把人工上限从 2 提到 3、再提到 4，保留已完成任务继续推进；自动返工的 6 轮硬上限不变。
 MAX_HUMAN_REPAIR_EXTENSIONS = 4
@@ -79,11 +83,12 @@ LITERAL_CHECK_METHODS = {"contains", "python_symbol", "json_key"}
 # 否则"提示"会在硬筛那一关又被当成阻断。
 # self_test_conflict：模型自写单测红、外部卷子绿——自写测试是"自己给自己出题",
 # 写错题不该推翻别人的卷子（ADR-008 原则 1）。
-SOFT_ISSUE_REASONS = {"acceptance_registration", "acceptance_literal_mismatch", "self_test_conflict"}
+SOFT_ISSUE_REASONS = {"acceptance_registration", "acceptance_literal_mismatch", "self_test_conflict",
+                      "tests_restored", "checks_restored", "development_only", "unmatched_style_class"}
 # 提示级里仍不能"带着交付"的两类：它们不是"意见对不上"，而是"证据链本身没闭合"。
 # acceptance_registration＝验收矩阵没登记全，review_required＝这轮根本没做独立审查。
 # 前两层降级的目的只是"不让提示驱动返工"，不等于"可以不算数就交出去"。
-_UNDELIVERABLE_REASONS = {"acceptance_registration", "review_required"}
+_UNDELIVERABLE_REASONS = {"acceptance_registration", "review_required", "release_gate"}
 # 卷子覆盖兜底（ADR-008 原则 1 的代价控制）：卷子通过才给"否决无据意见"的权力，
 # 但卷子本身可能只测了 5–6 条。这里用最粗也算得出来的口径——收集到的用例数 / 验收条件数，
 # 低于这个比例时**降级不生效**，意见退回旧行为（算硬，该返工返工、该问人问人）。
@@ -206,9 +211,27 @@ def _tools_context(state):
             "allowed_project_commands": product_checks.available_executables() if state["allow_tests"] else []}
 
 
-def add_product_verification(result, pipeline, cfg, web_product, profile=None):
-    tasks = result["tasks"]
+def add_product_verification(result, pipeline, cfg, web_product, profile=None, *, real_app=True):
+    tasks = copy.deepcopy(result["tasks"])
     used_ids = {task["task_id"] for task in tasks}
+    startup_id = None
+    if real_app:
+        startup_id = next(f"T-{n:02d}" for n in range(1, len(tasks) + 2) if f"T-{n:02d}" not in used_ids)
+        used_ids.add(startup_id)
+        for task in tasks:
+            task["depends_on"] = list(dict.fromkeys([startup_id, *task.get("depends_on", [])]))
+        tasks.insert(0, {
+            "task_id": startup_id, "title": "启动真实应用并跑通最小业务", "module": "交付", "kind": "backend",
+            "description": "实现贯通真实前端、实际接口与业务写入的最小产品路径。提供可在浏览器打开的入口、"
+                           "workflow-release.json 和 README.md。清单必须写明 argv、path、first 与 final "
+                           "业务流程；要求持久化时还要写 integration.persistence。平台从干净副本启动并操作真实页面。",
+            "deliverable": "可直接运行的产品入口、最小业务流程、workflow-release.json（含 argv/path/first/final）、README.md",
+            "acceptance_criteria": ["真实页面可打开，用户操作触发成功的业务写入且页面显示结果"],
+            "depends_on": [], "suggested_role": "backend", "estimate_days": 2,
+            "priority": "P0", "status": "ready", "origin": "rule",
+            "source_refs": [dict(req_id=r["req_id"], section=r.get("section", ""), line=r.get("line", 0),
+                                 quote=r["text"]) for r in result["spec"]["requirements"][:1]],
+        })
     index = len(tasks) + 1
     while f"T-{index:02}" in used_ids:
         index += 1
@@ -234,6 +257,11 @@ def add_product_verification(result, pipeline, cfg, web_product, profile=None):
     planned = pipeline.reorchestrate({**result, "tasks": [*tasks, final_task]}, cfg)
     if planned.get("ok"):
         planned["product_verification_id"] = final_task["task_id"]
+        if startup_id:
+            if (planned["plan"].get("blocked") or not planned["plan"].get("batches")
+                    or planned["plan"]["batches"][0]["task_ids"] != [startup_id]):
+                return {"ok": False, "error": "无法把真实应用启动安排为独立首批，请检查任务依赖和需求出处"}
+            planned["product_startup_id"] = startup_id
     return planned
 
 
@@ -272,7 +300,7 @@ def validate_external_suite(suite, release_key="prototype"):
 
 
 def start(spec_text, result, allow_tests=False, require_product_checks=False, web_product=False, gate_profile=None,
-          external_suite=None, release_profile=None, required_check_kinds=None, design=None):
+          external_suite=None, release_profile=None, required_check_kinds=None, design=None, profile_reason=""):
     spec = result["spec"]
     tasks = copy.deepcopy(result["tasks"])
     for task in tasks:
@@ -340,11 +368,14 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             "question": "", "answer": "", "allow_tests": allow_tests,
             "require_product_checks": require_product_checks, "web_product": web_product,
             "product_verification_id": result.get("product_verification_id"),
+            **({"product_startup_id": result["product_startup_id"]} if result.get("product_startup_id") else {}),
             "review_digest": "", "review_keys": [], "stall_rounds": 0,
             "paused": False, "pause_reason": "", "paused_at": "", "paused_batch": None,
             # 档位（ADR-007 S5）：demo 不要求签收，course 必须人工签收才放行写回与打包
             "gate_profile": profile,
             "release_profile": release,
+            "profile_reason": str(profile_reason or "")[:300],
+            "requires_persistence": product_checks.requires_persistence(spec_text),
             "required_check_kinds": kinds,
             "signoff": None, "impact_scope": [],
             # 外部卷子（ADR-008）：路径相对工作区根；baseline 首次审查时冻结，blocks 记被拒写入。
@@ -369,6 +400,8 @@ def _context(state, task=None):
               "constraints": spec["constraints"], "acceptance": (spec.get("acceptance") or [])[:20],
               "issues": (state.get("issues") or [])[:10],
               "user_answer": state["answer"], "workspace_files": sorted(state["files"])[:200]}
+    if state.get("repair_strategy"):
+        result["repair_strategy"] = state["repair_strategy"]
     if isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web":
         result["release_profile"] = {
             "key": state["release_profile"].get("key"),
@@ -835,6 +868,24 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                 "已有五类命令满足要求时直接登记 project_command 验收并提交。若无需改代码，至少更新 README.md "
                 "的验收记录后 finish，不要反复 read_many。"
             )
+        if state.get("product_startup_id"):
+            verification += (
+                '提供 workflow-release.json，包含 argv（例如 ["python","app.py"]）、path（例如 "/"）、'
+                'first 和 final。两段分别是最小与完整业务流程，结构均为 '
+                '{"steps":[{"action":"click","selector":"#save"},'
+                '{"action":"expect_text","selector":"#result","value":"保存成功"}],'
+                '"response":{"method":"POST","path":"/api/items","status":201}}。'
+                '步骤支持 click、fill、expect_text；后两种操作要提供 value。'
+                '入口必须是实际产品代码，按 HOST 和 PORT 环境变量监听，README.md 写明同一个入口的准备和启动步骤。'
+                '平台从干净副本自行启动应用，用真实浏览器验证界面操作、业务写入和可见结果。'
+                '前后端分离时，用 services 为每个实际服务声明 id、argv 和 /api/... routes；'
+                '前端用同源相对地址请求 /api/...，不能写死后端端口。'
+                '可用 frontend_service 指定页面服务，或用 apps 声明静态页面根目录。'
+            )
+            if tid == state["product_startup_id"]:
+                verification += "当前是首批，必须先提交真实入口、最小业务链路和启动清单。"
+            elif tid == state["product_verification_id"]:
+                verification += "更新 final 为规格的完整用户流程，使用此前的实际应用入口。"
     else:
         verification = '测试任务提交 tests/test_*.py 标准库 unittest 用例。行为验收用 unit_test，expected 为完整测试 ID。'
     tools = _tools_context(state)
@@ -1022,8 +1073,11 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                     except (ValueError, json.JSONDecodeError) as exc:
                         answer = f"拒绝写入 {rel}：{exc}"
                     else:
-                        files[rel] = value
-                        answer = "已暂存"
+                        if problem := _checks_write_problem(root, value, state):
+                            answer = f"拒绝写入 {rel}：{problem}"
+                        else:
+                            files[rel] = value
+                            answer = "已暂存"
                 elif budget_error:
                     answer = f"拒绝写入 {rel}：{budget_error}"
                 else:
@@ -1193,11 +1247,175 @@ def _write_budget_error(files, rel, content):
     return ""
 
 
+def _baseline_snapshot_dir(root, label):
+    """基线快照目录：与工作区同级的隐藏目录，不进交付物、不进 files 清单。"""
+    root = Path(root).resolve()
+    return root.parent / f".{root.name}.{label}_baseline"
+
+
+def _freeze_tests_snapshot(state, root, baseline):
+    """首次冻结测试基线时同时保存原文件内容，供返工误改测试后自动恢复。
+
+    只存哈希时一旦模型改了测试，文件内容就永久丢失，后续每轮都只能判 test_tampered
+    死结（换一个项目也会复发）。快照让系统能在审查前把测试恢复回基线再判分。
+    """
+    snap = _baseline_snapshot_dir(root, "tests")
+    try:
+        snap.mkdir(parents=True, exist_ok=True)
+        owners = {}
+        for name, digest in baseline.items():
+            if digest == "<missing>":
+                continue
+            data = (Path(root) / name).read_bytes()
+            target = file_path(snap, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            owners[name] = list(state.get("files", {}).get(name) or [])
+        (snap / "_owners.json").write_text(json.dumps(owners, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError):
+        # 快照只是自愈能力；写不了不阻断首次冻结（退回只靠哈希检测）。
+        pass
+
+
+def _restore_tests_snapshot(state, root, baseline, name):
+    """用基线快照恢复被改/删的测试文件；返回是否恢复成功。"""
+    snap = _baseline_snapshot_dir(root, "tests")
+    try:
+        data = file_path(snap, name).read_bytes()
+    except (OSError, ValueError):
+        return False
+    if hashlib.sha256(data).hexdigest() != baseline.get(name):
+        return False
+    try:
+        target = Path(root) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    except OSError:
+        return False
+    try:
+        meta = json.loads((snap / "_owners.json").read_text(encoding="utf-8"))
+        owners = meta.get(name)
+        if owners and name not in state.setdefault("files", {}):
+            state["files"][name] = owners
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+def _tests_unresolved(root, baseline, names):
+    """恢复之后仍与基线对不上的测试文件（快照缺失或内容异常时的兜底判定）。"""
+    unresolved = []
+    for name in names:
+        try:
+            digest = hashlib.sha256((Path(root) / name).read_bytes()).hexdigest()
+        except OSError:
+            digest = "<missing>"
+        if baseline.get(name) != digest:
+            unresolved.append(name)
+    return unresolved
+
+
+def _checks_baseline(root, web_product, required_kinds=None):
+    """冻结 workflow-checks.json 的结构契约（命令 ID 与 kind），并在被删改/降级时自动恢复。
+
+    “一关一开”循环的根源：检查项因环境缺依赖失败 → 返工模型删掉 browser 想让它过 →
+    审查发现缺必需检查再让它加回来。把首次合法的清单存成基线，破坏结构就恢复，
+    模型不再有机会通过改验收清单绕过检查。
+    返回 (commands, info)；info 为 None 表示没有发生恢复。
+    """
+    path = Path(root) / product_checks.MANIFEST
+    snap_dir = _baseline_snapshot_dir(root, "checks")
+    snap = snap_dir / product_checks.MANIFEST
+    try:
+        current = path.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if snap.is_file():
+        try:
+            original = snap.read_text(encoding="utf-8")
+            base_cmds = product_checks.validate_manifest(
+                json.loads(original), web_product, required_kinds=required_kinds)
+        except (OSError, ValueError, json.JSONDecodeError):
+            base_cmds, original = None, None
+        if base_cmds is not None:
+            problem, cmds = "", None
+            if current is None:
+                problem = "验收清单文件缺失"
+            else:
+                try:
+                    cmds = product_checks.validate_manifest(
+                        json.loads(current), web_product, required_kinds=required_kinds)
+                except (ValueError, json.JSONDecodeError) as exc:
+                    problem = str(exc)
+                else:
+                    base_kinds = {c["id"]: c["kind"] for c in base_cmds}
+                    now_kinds = {c["id"]: c["kind"] for c in cmds}
+                    lost = [f"{cid}（{kind}）" for cid, kind in base_kinds.items()
+                            if now_kinds.get(cid) != kind]
+                    if lost:
+                        problem = "基线检查项被删除或降级：" + "、".join(lost)
+            if problem:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(original, encoding="utf-8")
+                except OSError:
+                    return None, {"problem": problem + "；恢复基线清单失败", "restored": False}
+                return base_cmds, {"problem": problem, "restored": True}
+            if current != original:
+                # 结构兼容的合法增改（例如补充 setup）：接受并更新基线。
+                try:
+                    snap.write_text(current, encoding="utf-8")
+                except OSError:
+                    pass
+            return cmds, None
+    if current is not None:
+        try:
+            cmds = product_checks.validate_manifest(
+                json.loads(current), web_product, required_kinds=required_kinds)
+        except (ValueError, json.JSONDecodeError):
+            return None, None
+        try:
+            snap_dir.mkdir(parents=True, exist_ok=True)
+            snap.write_text(current, encoding="utf-8")
+        except OSError:
+            pass
+        return cmds, None
+    return None, None
+
+
+def _checks_write_problem(root, value, state):
+    """写 workflow-checks.json 前的结构守卫：基线检查项不允许删除或降级。
+
+    返工模型最爱用“删掉失败的检查项”让验收变绿，下一轮审查又要求补回来，形成一关一开。
+    在写入阶段直接拒绝并说明原因，比等审查再恢复更早止损。
+    """
+    snap = _baseline_snapshot_dir(root, "checks") / product_checks.MANIFEST
+    if not snap.is_file():
+        return ""
+    try:
+        base_cmds = product_checks.validate_manifest(
+            json.loads(snap.read_text(encoding="utf-8")), state.get("web_product"),
+            required_kinds=state.get("required_check_kinds"))
+        new_cmds = product_checks.validate_manifest(
+            json.loads(value), state.get("web_product"),
+            required_kinds=state.get("required_check_kinds"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return ""
+    base_kinds = {c["id"]: c["kind"] for c in base_cmds}
+    new_kinds = {c["id"]: c["kind"] for c in new_cmds}
+    lost = [f"{cid}（{kind}）" for cid, kind in base_kinds.items() if new_kinds.get(cid) != kind]
+    if lost:
+        return ("验收清单已冻结，不能删除或降级基线检查项：" + "、".join(lost)
+                + "。检查失败请改业务代码或安装依赖，不要改清单。")
+    return ""
+
+
 def _tests_baseline(state, root):
     """冻结测试基线：首次调用写入，之后只允许新增文件（ADR-007 D5）。
 
     覆盖 tests/ 下的测试，以及业务目录里的同置测试（test_*.py），否则同置测试可以被
-    返工改松而不触发篡改。返回 (当前基线, 被修改或删除的路径列表)。
+    返工改松而不触发篡改。检测到基线文件被改/删时，用快照自动恢复原内容，
+    返回值仍报告检测到差异的路径供审查留痕（恢复是否彻底由 `_tests_unresolved` 复核）。
     """
     current = {}
     for name in sorted(state.get("files") or {}):
@@ -1211,8 +1429,11 @@ def _tests_baseline(state, root):
     baseline = state.get("tests_baseline")
     if baseline is None:
         state["tests_baseline"] = current
+        _freeze_tests_snapshot(state, root, current)
         return current, []
     tampered = [name for name, digest in baseline.items() if current.get(name, "<deleted>") != digest]
+    for name in tampered:
+        _restore_tests_snapshot(state, root, baseline, name)
     return baseline, tampered
 
 
@@ -1307,11 +1528,66 @@ def _in_external_suite(state, rel):
     return rel == suite or rel.startswith(suite + "/")
 
 
+def _grant_review_file_paths(state, tasks, direct, issue_tasks, recorder):
+    """审查意见点名要新增的文件若超出任务写入范围，自动并入契约（F-1 自愈）。
+
+    返工编排过去只能改依赖/描述/需求，不能扩 files_allowed；审查提出"新增 tests/x.py"
+    时 worker 被 STRICT_SCOPE 硬拦，连续越界触发 ScopeDeadEnd，最终撞到返工上限转人工。
+    这里把"审查意见里点名、且当前任务无权写"的文件补进契约，让下一轮返工能真正写完。
+
+    护栏：外部卷子路径绝不自动放开（ADR-008）；forbidden 优先；去重限长；
+    只作用于本次重做任务，不顺手给无关任务扩权。
+    """
+    targets = sorted((set(direct) | set(issue_tasks)) & set(tasks))
+    if not targets:
+        return {}
+    grants = {}
+    for tid in targets:
+        task = tasks[tid]
+        allowed, forbidden = _task_scope(task, state)
+        merged = [str(p).strip() for p in (task.get("files_allowed") or []) if str(p).strip()]
+        # files_allowed 为空表示"未建契约、不约束"，补一条反而会把任务变成受限于单文件，
+        # 误伤原本合法的其它写入（与 augment_task_scope 的口径一致）。
+        if not merged:
+            continue
+        added = []
+        for issue in state.get("issues", []):
+            if tid not in (issue.get("task_ids") or []):
+                continue
+            # 审查意见正文/复现里点名的文件，以及 issue.path 本身
+            text = " ".join(str(issue.get(k) or "") for k in ("message", "repro"))
+            candidates = scope_paths_from_contract(text, [])
+            if issue.get("path"):
+                candidates.insert(0, str(issue["path"]))
+            for raw in candidates:
+                rel = _norm_rel(raw)
+                if not rel or len(rel) > 240 or rel in merged or rel in added:
+                    continue
+                if any(part in ("", ".", "..") for part in rel.split("/")):
+                    continue
+                if _in_external_suite(state, rel):
+                    continue
+                if any(fnmatch.fnmatchcase(rel, pattern) for pattern in forbidden):
+                    continue
+                if any(fnmatch.fnmatchcase(rel, pattern) for pattern in allowed):
+                    continue
+                if len(merged) + len(added) >= MAX_TASK_FILES:
+                    break
+                added.append(rel)
+        if added:
+            task["files_allowed"] = merged + added
+            grants[tid] = added
+    if grants:
+        _emit(recorder, "repair.scope_grant", stage="repair", actor="orchestrator", status="ok",
+              data={"grants": grants, "note": "审查意见点名的文件自动并入写入契约"})
+    return grants
+
+
 def _exec_external(argv, root):
     """执行一条卷子命令，返回 (退出码, 输出尾部, 是否超时)。"""
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            environment = {**product_checks.command_environment(Path(scratch)),
+            environment = {**product_checks.command_environment(Path(scratch), root),
                            # 别在只读卷子里写 pyc：跑一次就在卷子里多出文件，
                            # 下次基线比对会读成"动了卷子"。执行侧先掐掉，比对侧还有兜底。
                            "PYTHONDONTWRITEBYTECODE": "1"}
@@ -1360,11 +1636,11 @@ def _run_external_suite(root, suite):
 
 
 _FALLBACK_LOADER = """import importlib.util, pathlib, sys, unittest
-suite = pathlib.Path(sys.argv[1])
-if not suite.is_absolute():
-    suite = pathlib.Path.cwd() / suite
-cases = []
-for order, path in enumerate(sorted(suite.rglob("test_*.py"))):
+suite_dir = pathlib.Path(sys.argv[1])
+if not suite_dir.is_absolute():
+    suite_dir = pathlib.Path.cwd() / suite_dir
+tests = unittest.TestSuite()
+for order, path in enumerate(sorted(suite_dir.rglob("test_*.py"))):
     name = "exam_%d_%s" % (order, path.stem)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -1374,11 +1650,16 @@ for order, path in enumerate(sorted(suite.rglob("test_*.py"))):
     except Exception as exc:
         print("加载失败 %s: %s" % (path, exc))
         sys.exit(1)
-    cases.append(unittest.TestLoader().loadTestsFromModule(module))
-if not cases:
+    tests.addTests(unittest.TestLoader().loadTestsFromModule(module))
+    # 没装 pytest 时也能跑 pytest 风格的外部卷子：顶层 test_* 函数包成 FunctionTestCase。
+    for attr in sorted(vars(module)):
+        func = getattr(module, attr)
+        if attr.startswith("test") and callable(func) and not isinstance(func, type):
+            tests.addTest(unittest.FunctionTestCase(func, description="%s::%s" % (path.name, attr)))
+if tests.countTestCases() == 0:
     print("Ran 0 tests")
     sys.exit(1)
-result = unittest.TextTestRunner(verbosity=1).run(unittest.TestSuite(cases))
+result = unittest.TextTestRunner(verbosity=1).run(tests)
 sys.exit(0 if result.wasSuccessful() else 1)
 """
 
@@ -1551,6 +1832,44 @@ def _workspace_digest(root, state):
         except OSError:
             digest.update(b"<missing>")
     return digest.hexdigest()
+
+
+def _style_snapshot(root, state):
+    return artifact_lint.style_contracts(
+        state["files"], lambda path: file_path(root, path).read_text(encoding="utf-8", errors="replace"))
+
+
+def _style_issues(state, after, before=None, writers=None):
+    pending = {}
+    for page, entry in state.get("style_regressions", {}).items():
+        if page not in state["files"]:
+            continue
+        current = after.get(page)
+        classes = set(entry["classes"])
+        if current is not None:
+            classes &= current["used"] - current["defined"]
+        if classes:
+            pending[page] = (classes, set(entry["stylesheets"]))
+    for page, classes, sheets in artifact_lint.style_regressions(before or {}, after):
+        names, related = pending.setdefault(page, (set(), set()))
+        names.update(classes)
+        related.update(sheets)
+    state["style_regressions"] = {
+        page: {"classes": sorted(names), "stylesheets": sorted(sheets)}
+        for page, (names, sheets) in pending.items()
+    }
+    issues = []
+    for page, (names, sheets) in pending.items():
+        changed = sorted(path for path in sheets if path in (writers or {}))
+        owners = {tid for path in changed for tid in writers[path]}
+        if not owners:
+            owners = {tid for path in sheets | {page} for tid in state["files"].get(path, [])}
+        paths = changed or sorted(sheets)
+        detail = f"{page} 仍在使用 {', '.join('.' + name for name in sorted(names)[:8])}，但对应样式选择器已删除"
+        if paths:
+            detail += "。相关样式：" + "、".join(paths[:4])
+        issues.append({**_issue(detail, owners, paths[0] if paths else page), "reason": "style_class_regression"})
+    return issues
 
 
 def _merge(state, root, outputs, client):
@@ -1746,7 +2065,16 @@ def _verify_check(root, check, tests, commands=()):
 
 def _local_review(state, root, recorder=None):
     issues, evidence = [], []
-    _, tampered = _tests_baseline(state, root)
+    baseline, detected = _tests_baseline(state, root)
+    tampered = _tests_unresolved(root, baseline, detected)
+    restored_tests = [name for name in detected if name not in tampered]
+    if restored_tests:
+        owners = {tid for name in restored_tests for tid in state["files"].get(name, [])}
+        issues.append({**_issue("检测到测试文件与基线不一致，已按快照自动恢复为基线版本："
+                               + "、".join(sorted(restored_tests)[:5]), owners, ""),
+                       "reason": "tests_restored"})
+        _emit(recorder, "review.tests_restored", stage="review", actor="platform", status="warn",
+              data={"files": sorted(restored_tests[:20])})
     _, external_changed = _external_baseline(state, root)
     if external_changed:
         # 外部卷子是判分的锚，被改动后所有"通过"都不再可信（ADR-008），比 tests/ 更严：
@@ -1755,7 +2083,7 @@ def _local_review(state, root, recorder=None):
                                {task["task_id"] for task in state["tasks"]}, str(state.get("external_suite") or "")),
                        "reason": "external_tampered"})
     if tampered:
-        # 测试是验收的锚，锚被改过之后所有"通过"都不再可信（ADR-007 D5）。
+        # 测试是验收的锚，锚被改过（且快照也恢复不了）之后所有"通过"都不再可信（ADR-007 D5）。
         owners = {tid for name in tampered for tid in state["files"].get(name, [])}
         issues.append({**_issue("测试文件在交付过程中被修改或删除：" + "、".join(sorted(tampered)[:5]),
                                owners, ""),
@@ -1784,8 +2112,63 @@ def _local_review(state, root, recorder=None):
     }
     if needs_unittest:
         evidence.append(test_result)
+    checks_restored = None
+    if product and state["allow_tests"]:
+        _, checks_info = _checks_baseline(root, state["web_product"], state.get("required_check_kinds"))
+        if checks_info:
+            manifest_tasks = state["files"].get(product_checks.MANIFEST) or [state["product_verification_id"]]
+            if checks_info.get("restored"):
+                checks_restored = checks_info["problem"]
+                issues.append({**_issue(
+                    f"验收清单 workflow-checks.json 与基线不一致（{checks_restored}），已自动恢复基线清单。",
+                    manifest_tasks, product_checks.MANIFEST), "reason": "checks_restored"})
+                _emit(recorder, "review.checks_restored", stage="review", actor="platform", status="warn",
+                      data={"problem": checks_restored})
+            else:
+                _emit(recorder, "review.checks_restore_failed", stage="review", actor="platform", status="warn",
+                      data={"problem": checks_info.get("problem", "")})
     commands = product_checks.run(root, state["web_product"], required_kinds=state.get("required_check_kinds")) if product and state["allow_tests"] else []
+    # 真实应用档：项目自报的 browser 只是开发工具，平台启动门才是验收证据。
+    for command in commands:
+        if command.get("kind") == "browser" and state.get("product_startup_id"):
+            command["development_only"] = True
     evidence.extend(commands)
+    # 制品一致性：需求编号空洞、重复文件、README 与清单对齐、前后端路由，纯代码就能判。
+    lint_report = artifact_lint.lint(root, state.get("spec_text") or "")
+    if state.get("style_regressions"):
+        issues.extend(_style_issues(state, _style_snapshot(root, state)))
+    style_warnings = [item for item in lint_report["warnings"] if item["code"] == "unmatched_style_class"]
+    for item in style_warnings[:6]:
+        issues.append({**_issue(item["detail"]), "reason": "unmatched_style_class"})
+    evidence.append({"kind": "artifact_lint", "ok": lint_report["ok"],
+                     "detail": "；".join(item["detail"] for item in lint_report["findings"][:8]) or "无不一致"})
+    if (state.get("release_profile") or {}).get("key") == "real-app":
+        for item in lint_report["blocking"][:6]:
+            issues.append(_issue("制品一致性：" + item["detail"],
+                                 {tid for tid in [state.get("product_verification_id")] if tid}, ""))
+    release = None
+    if state.get("product_startup_id") and state["allow_tests"]:
+        generic_package = (state.get("release_profile") or {}).get("key") != "local-web"
+        release = sandbox_deploy.run_release_check(
+            root, "final", first_launch=(state.get("startup_gate") or {}).get("launch"),
+            requires_persistence=state.get("requires_persistence", False), package=generic_package,
+            verification={**{key: state[key] for key in ("spec_version", "criteria", "checks", "history")},
+                          "note": "此文件记录打包前的证据。最终解包验收与包校验值保存在工作流会话中。"}
+            if generic_package else None)
+        state["final_release_gate"] = release
+        evidence.append(release)
+        _emit(recorder, "release.gate", stage="review", actor="platform",
+              status="ok" if release["ok"] else "error", data=release)
+        if not release["ok"]:
+            issue = _issue("最终真实应用验收失败：" + release["detail"], [state["product_verification_id"]],
+                           sandbox_deploy.RELEASE_MANIFEST)
+            issues.append({**issue, "reason": "environment_dependency" if release.get("environment") else "release_gate"})
+        elif state.get("requires_persistence") and not any(
+                item.get("kind") == "persistence" and item.get("ok")
+                for item in release.get("integration") or []):
+            issue = _issue("规格要求持久化，但平台重启检查没有通过证据；内存存储不算交付。",
+                           [state["product_verification_id"]], sandbox_deploy.RELEASE_MANIFEST)
+            issues.append({**issue, "reason": "release_gate"})
     # 外部卷子（ADR-008）：题库自带的测试，判分只看退出码；模型说什么都不参与这一步。
     external = _run_external_suite(root, state["external_suite"]) if state.get("external_suite") else None
     if external:
@@ -1816,7 +2199,7 @@ def _local_review(state, root, recorder=None):
     softened = 0
     if needs_unittest and not test_result["ok"]:
         owners = {tid for name in tests for tid in state["files"][name]}
-        if soften_ok:
+        if soften_ok and not state.get("product_startup_id"):
             # S5 money：模型自己写的 test_below_half_unit_truncates 期待"截断"，
             # 规格要求 HALF_UP 舍入，于是自写单测红、外部卷子 5/5 绿。
             # 自写测试是学生自己出的题，写错题不该推翻别人的卷子（ADR-008 原则 1）。
@@ -1831,11 +2214,34 @@ def _local_review(state, root, recorder=None):
     for command in commands:
         if not command["ok"]:
             manifest_tasks = state["files"].get(product_checks.MANIFEST) or [state["product_verification_id"]]
-            issues.append(_issue(f'{command["command_id"]}：{command["detail"]}', manifest_tasks, product_checks.MANIFEST))
+            if command.get("development_only"):
+                # 真实应用档的 browser 是开发自测，平台启动门才是证据。
+                issue = _issue(f'（提示，不阻断）项目自报的浏览器检查未通过，平台真实入口验收为准：'
+                               f'{command["detail"]}', manifest_tasks, product_checks.MANIFEST)
+                issue["reason"] = "development_only"
+            elif command.get("environment"):
+                issue = _issue(
+                    f'运行环境缺少依赖或工具（检查项 {command["command_id"]}）：'
+                    f'{product_checks.environment_summary(command["environment"])}。'
+                    f'安装后点「重新审查」即可，不是业务代码问题。\n{command["detail"]}',
+                    manifest_tasks, product_checks.MANIFEST)
+                issue["reason"] = "environment_dependency"
+            else:
+                issue = _issue(f'{command["command_id"]}：{command["detail"]}', manifest_tasks,
+                               product_checks.MANIFEST)
+            issues.append(issue)
     if product and not (root / "README.md").is_file():
         issues.append(_issue("缺少项目启动说明 README.md", [task["task_id"] for task in state["tasks"] if task["kind"] == "doc"]))
     for criterion in state["criteria"]:
         key = criterion["id"]
+        if release is not None and criterion["task_id"] == state["product_startup_id"] and criterion["origin"] == "plan":
+            first = state.get("startup_gate") or {}
+            verified = bool(first.get("ok") and release["ok"])
+            criterion.update(method="平台真实浏览器", mapped_task_ids=[criterion["task_id"]], verified=verified)
+            evidence.append({"kind": "acceptance", "criterion": key, "path": sandbox_deploy.RELEASE_MANIFEST,
+                             "method": "platform_release", "expected": criterion["expected"], "ok": verified,
+                             "detail": first.get("detail") or "缺少首批真实应用验收"})
+            continue
         checks = state["checks"].get(key, [])
         criterion["method"] = "、".join(sorted({check["method"] for check in checks})) or "缺少验证"
         criterion["mapped_task_ids"] = sorted({check["task_id"] for check in checks})
@@ -2100,13 +2506,23 @@ def _repair_acceptance(state, client, root):
     work["pending"] = [key for key in work["pending"] if key not in processed]
     unresolved = [key for key in model_keys if key not in resolved_checks]
     if unresolved:
+        issues = [{**_issue(
+            f"验收条件 {key} 缺少可验证的通过证据。请补充对应测试或修正测试引用。",
+            [criteria[key]["task_id"]] if criteria[key]["task_id"] else [], criterion=key),
+            "reason": "acceptance_registration"}
+            for key in unresolved]
+        attempted = set(state.get("acceptance_auto_repair_keys", []))
+        if all(issue["task_ids"] for issue in issues) and not attempted.intersection(unresolved):
+            state["acceptance_auto_repair_keys"] = sorted(attempted.union(unresolved))
+            state.pop("acceptance_repair")
+            state.pop("acceptance_retry_blocked", None)
+            _failed(state, issues)
+            return
         remaining = list(dict.fromkeys([*unresolved, *work["pending"]]))
         work["pending"] = remaining
-        state.update(status="waiting", issues=[_issue(
-            f"验收条件 {key} 暂无可匹配的通过证据，需要补充测试或指定正确引用。",
-            [criteria[key]["task_id"]] if criteria[key]["task_id"] else [], criterion=key)
-            for key in unresolved], acceptance_retry_blocked=True,
-            question="部分验收条件没有可直接匹配的证据，已暂停自动返工。请补充验证或修正引用后继续。")
+        mark_waiting(state, WaitKind.PLAN_BUG,
+            "部分验收条件没有可直接匹配的证据，已暂停自动返工。请补充验证或修正引用后继续。",
+            issues, acceptance_retry_blocked=True)
         return
     if not work["pending"]:
         state.pop("acceptance_repair")
@@ -2442,19 +2858,20 @@ def _repair(state, pipeline, cfg, client, recorder):
                          and state["release_profile"].get("key") == "local-web")
         delivery_hint = ("本地成品模式不能带已知问题交付，必须修复契约并完成全部验收。"
                          if local_product else "也可以对仅提示级问题选择带已知问题交付。")
-        state.update(status="waiting", repair_cap_reached=True,
-                     question=(f"已达返工总轮次上限（本次会话累计 {limit} 轮）。"
-                               "普通答复不会重置上限；如需继续，请在“授权写入路径”填写新的写入路径"
-                               "并在答复中明确同意，提交后人工追加一轮返工。"
-                               + (f"本会话还可追加 {remaining} 次。" if remaining > 0
-                                  else "本会话人工追加次数已用完，请修改规格后重新开始一轮。")
-                               + delivery_hint))
+        mark_waiting(state, WaitKind.PLAN_BUG,
+                     (f"已达返工总轮次上限（本次会话累计 {limit} 轮）。"
+                      "如需继续，请选择一项计划动作。"
+                      + (f"本会话还可追加 {remaining} 次。" if remaining > 0
+                         else "本会话人工追加次数已用完，请修改规格后重新开始一轮。")
+                      + delivery_hint),
+                     state.get("issues"), repair_cap_reached=True)
         _emit(recorder, "repair.cap", stage="repair", actor="orchestrator", status="warn",
               data={"cycle": state["cycle"], "limit": limit,
                     "human_extensions": int(state.get("human_repair_extensions") or 0)})
         return
     if not client:
-        state.update(status="waiting", question="请启用模型继续审查和修复。")
+        mark_waiting(state, WaitKind.PERMISSION, "返工编排需要可用的模型服务，请启用后重试。",
+                     model_retry_stage="repair")
         return
     exhausted = {tid for issue in state["issues"]
                  if issue.get("reason") == "tool_limit" or issue["message"].startswith("执行 Agent 达到工具调用上限")
@@ -2471,15 +2888,20 @@ def _repair(state, pipeline, cfg, client, recorder):
             result = ask(client, f"第 {state['cycle'] + 1} 轮编排器 Agent",
                  '依据失败证据制定修复，返回 {"task_ids":["任务ID"],"question":"无法继续时向用户提出的问题",'
                  '"updates":[{"task_id":"已有任务ID","description":"修复指导","depends_on":["已有任务ID"],'
-                 '"requirement_ids":["新增关联的规格需求ID"]}],'
+                 '"requirement_ids":["新增关联的规格需求ID"],'
+                 '"files_allowed":["审查要求新增、但本任务允许范围外的新文件路径"]}],'
                  '"splits":[{"task_id":"原任务ID","parts":[{"title":"步骤名","description":"实现说明",'
                  '"deliverable":"可独立提交的文件改动","acceptance_criteria":["可验证的条件"]}]}]}。'
+                 '审查意见要求新增的文件若不在任务 files_allowed 内，用 updates.files_allowed 放开该路径；'
+                 '系统也会据审查证据自动补入。外部卷子和 files_forbidden 路径永不可放开。'
                  '工具调用耗尽或模型输出被长度上限截断的任务必须通过 splits 拆成 2–4 个有顺序的真实任务，每个步骤单独执行。'
                  '被截断的任务拆分后每一步只产出少量内容（单个文件约 80–100 行以内，长文档按章节拆成多个文件），不要一步写整份长文档。'
                  '最后一步沿用原任务编号，负责最后一块改动和原任务全部验收条件；其余步骤提供各自验收。'
                  '若仅发生工具超限，只允许指定当前超限的任务，不得重拆已完成的前置任务。'
                  '拆分会自动设置步骤间的顺序；没有明确必要时不要改动已有依赖。'
                  '若有 previous_plan_error，请纠正其中指出的问题，再返回完整计划。'
+                 '如果给出了 repair_strategy，必须采用不同于上一轮的实现或拆分方式，保持现有验收标准。'
+                 '能凭现有规格和证据修复时直接返回计划；只有缺少授权或规格有待用户决定时才提问。'
                  '若无合理拆法，请给出 question。仅安排 allowed_project_commands 列出的程序，'
                  '未授权时只安排语法检查和编写测试，HTTP 验证可用 Python urllib.request。',
                  {**_fit_context(state, {**_context(state), "tasks": state["tasks"], "done_task_ids": state["done"],
@@ -2492,7 +2914,17 @@ def _repair(state, pipeline, cfg, client, recorder):
             return
         except (ValueError, IncompleteModelOutput) as exc:
             error = str(exc)
-    state.update(status="waiting", question=f"修复计划无法应用：{error}。请补充返工范围或任务依赖。")
+    if issue_tasks and not state["plan"].get("blocked"):
+        tasks = {task["task_id"]: task for task in state["tasks"]}
+        if issue_tasks <= tasks.keys() and must_split <= tasks.keys():
+            fallback = {"task_ids": sorted(issue_tasks),
+                        "splits": [_fallback_split(tasks[tid]) for tid in sorted(must_split)]}
+            try:
+                _apply_repair(state, pipeline, cfg, recorder, fallback, issue_tasks, exhausted, only_tool_limits)
+                return
+            except ValueError as exc:
+                error = str(exc)
+    mark_waiting(state, WaitKind.PLAN_BUG, f"修复计划无法应用：{error}。请补充返工范围或任务依赖。")
 
 
 def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted, only_tool_limits):
@@ -2515,7 +2947,12 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
             if backfilled:
                 result = {**result, "question": "", "task_ids": result.get("task_ids") or backfilled}
     if result.get("question"):
-        state.update(status="waiting", question=str(result["question"]))
+        # 编排器反问若是技术口吻（任务依赖/返工范围），先内部自愈；真的产品歧义才升级。
+        pending = str(result["question"])
+        if wait_policy.is_technical(pending):
+            mark_waiting(state, WaitKind.PLAN_BUG, pending)
+        else:
+            mark_waiting(state, WaitKind.PRODUCT_AMBIGUITY, pending)
         return
     choices = result.get("task_ids")
     if not isinstance(choices, list) or not all(isinstance(tid, str) and tid in known for tid in choices):
@@ -2537,6 +2974,8 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         if dependencies is not None:
             if not isinstance(dependencies, list) or not all(isinstance(dep, str) and dep in tasks and dep != tid for dep in dependencies):
                 raise ValueError("修复编排的依赖无效")
+            if tid == state.get("product_startup_id") and set(dependencies) != set(tasks[tid]["depends_on"]):
+                raise ValueError("首批真实应用不能依赖后续业务任务")
             tasks[tid]["depends_on"] = list(dict.fromkeys(dependencies))
         description = update.get("description")
         if isinstance(description, str) and description.strip():
@@ -2550,6 +2989,31 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
             if rid not in old:
                 req = requirements[rid]
                 refs.append({"req_id": rid, "section": req.get("section", ""), "line": req.get("line", 0), "quote": req["text"]})
+        # 修复编排可为任务显式放开写入路径（审查要求新增文件时的正门）。
+        # 与人工 grant_paths 不同，这里不记用户交互；但仍守外部卷子与 forbidden 护栏。
+        extra_allowed = update.get("files_allowed")
+        if extra_allowed is not None:
+            if not isinstance(extra_allowed, list) or not all(isinstance(p, str) and p.strip() for p in extra_allowed):
+                raise ValueError("修复编排的 files_allowed 必须是非空字符串数组")
+            merged = list(tasks[tid].get("files_allowed") or [])
+            forbidden = [str(p).strip() for p in (tasks[tid].get("files_forbidden") or []) if str(p).strip()]
+            allowed = [str(p).strip() for p in merged]
+            for raw in extra_allowed:
+                rel = _norm_rel(raw)
+                if not rel or len(rel) > 240 or rel in merged:
+                    continue
+                if any(part in ("", ".", "..") for part in rel.split("/")):
+                    continue
+                if _in_external_suite(state, rel):
+                    continue
+                if any(fnmatch.fnmatchcase(rel, pattern) for pattern in forbidden):
+                    continue
+                if any(fnmatch.fnmatchcase(rel, pattern) for pattern in allowed):
+                    continue
+                if len(merged) >= MAX_TASK_FILES:
+                    break
+                merged.append(rel)
+            tasks[tid]["files_allowed"] = merged
         direct.add(tid)
     # 工具超限只能重做超限的任务。choices 里额外点的（尤其是已完成的前置任务）
     # 仍要当错误输入拒掉：这类"顺手指派"会把已完成任务一起重跑。
@@ -2558,12 +3022,27 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         unrelated = "、".join(sorted(out_of_scope))
         raise ValueError(f"仅可返工工具调用超限的任务，移除无关任务 {unrelated}")
     if not direct:
-        state.update(status="waiting", question="请说明哪些任务应修复，或补充对应的需求与验收信息。")
-        return
+        raise ValueError("没有定位到需要返工的任务，请为失败证据指定对应任务")
+    # 审查意见点名要新增的文件若超出任务契约，自动并入 files_allowed（F-1 自愈）。
+    # 这样下一轮 worker 能真正写进去，不必撞到返工上限再转人工授权。
+    _grant_review_file_paths(state, tasks, direct, issue_tasks, recorder)
     splits = _split_repair_tasks(tasks, result.get("splits", []), direct)
     if must_split - splits.keys():
         missing = "、".join(sorted(must_split - splits.keys()))
         raise ValueError(f"编排器未能为 {missing} 生成独立子任务")
+    startup = state.get("product_startup_id")
+    if startup:
+        startup_tasks = {startup}
+        pending = list(tasks[startup]["depends_on"])
+        while pending:
+            tid = pending.pop()
+            if tid not in startup_tasks:
+                startup_tasks.add(tid)
+                pending.extend(tasks[tid]["depends_on"])
+        for tid in tasks.keys() - startup_tasks:
+            tasks[tid]["depends_on"] = list(dict.fromkeys([startup, *tasks[tid]["depends_on"]]))
+        final = state["product_verification_id"]
+        tasks[final]["depends_on"] = sorted(tasks.keys() - {final})
     impacted = direct | {tid for ids in splits.values() for tid in ids}
     # reset = 真正要重做的任务；impacted = 影响面（含下游），只用于告诉编排器改动的波及范围。
     # done 只按 reset 清，不按影响面清：下游任务若被编排器判为需要跟进，
@@ -2581,8 +3060,6 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
     else:
         impacted |= _direct_downstream(impacted, tasks.values())
         scope_mode = "direct"
-    state.setdefault("impact_scope", []).append(
-        {"cycle": state["cycle"], "mode": scope_mode, "tasks": sorted(impacted), "reset": sorted(reset)})
     done = sorted(set(state["done"]) - reset)
     if extra_choices:
         _emit(recorder, "repair.extra_choices", stage="repair", actor="orchestrator", status="warn",
@@ -2599,6 +3076,8 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
     if blocked:
         detail = "；".join(f"{item['task_id']}：{item['reason']}" for item in blocked[:6])
         raise ValueError(f"修复计划仍有阻塞：{detail}")
+    state.setdefault("impact_scope", []).append(
+        {"cycle": state["cycle"], "mode": scope_mode, "tasks": sorted(impacted), "reset": sorted(reset)})
     state.setdefault("plan_history", []).append(state["plan"])
     current_tasks = {task["task_id"]: task for task in replanned["tasks"]}
     for criterion in state["criteria"]:
@@ -2614,6 +3093,8 @@ def _apply_repair(state, pipeline, cfg, recorder, result, issue_tasks, exhausted
         state.setdefault("task_splits", []).append({"cycle": state["cycle"] + 1, "tasks": splits})
     state.update(status="execute", plan=replanned["plan"], tasks=replanned["tasks"],
                  done=done, batch=0, cycle=state["cycle"] + 1)
+    if state.get("product_startup_id") in reset:
+        state.pop("startup_gate", None)
     _emit(recorder, "repair.plan", stage="repair", actor="orchestrator",
           data={"cycle": state["cycle"], "tasks": sorted(direct), "splits": splits,
                 "scope": scope_mode, "impacted": sorted(impacted),
@@ -2674,6 +3155,11 @@ def review_retry_reason(state):
     last = state["history"][-1]
     if last["cycle"] != state["cycle"] or last.get("superseded"):
         return ""
+    if any(item.get("kind") == "release" and item.get("environment") for item in last["evidence"]):
+        return "真实浏览器运行环境不可用"
+    if any(item.get("kind") == "project_command" and not item.get("ok") and item.get("environment")
+           for item in last["evidence"]):
+        return "运行环境缺少依赖"
     if any(
         item.get("kind") == "syntax" and not item.get("ok") and item.get("path", "").endswith(".py")
         and "UnicodeEncodeError" in item.get("detail", "") and "surrogates not allowed" in item.get("detail", "")
@@ -2700,12 +3186,313 @@ def review_retry_reason(state):
     return ""
 
 
+def can_resume_legacy_repair(state):
+    return (state["status"] == "waiting"
+            and state.get("question") == "当前修复未通过。请补充处理意见以继续。"
+            and not state.get("repair_cap_reached")
+            and state["cycle"] < repair_cycle_limit(state))
+
+
 def _brief_issue(issue, limit=90):
     text = re.sub(r"\s+", " ", str(issue.get("message") or "").strip())
     owners = "、".join(issue.get("task_ids") or [])
     if owners and owners not in text:
         text = f"{owners}：{text}"
     return text[:limit] + ("…" if len(text) > limit else "")
+
+
+# ---------------------------------------------------------------------------
+# 等待态分类与计划动作（2026-12-20）
+# 背景：过去"请补充返工范围 / T-03 的依赖 / tests/x.py"这类系统内部规划失败被
+# 包装成"需要你回答"，人答不上来，流程也等着。下面把等待分五类：真正需要人的
+# permission / environment / product_ambiguity 照旧交互；plan_bug / model_stuck
+# 先内部自愈，自愈失败才升级，且升级文案改写成产品语言。
+# ---------------------------------------------------------------------------
+
+def mark_waiting(state, kind, question="", issues=None, **extra):
+    """统一等待态入口：所有等待都必须经过这里，禁止裸写 status=waiting。
+
+    记录 wait_kind 与 wait_human_answerable，供渲染层与内部恢复路由共用。
+    extra 原样透传（waiting_for_tests / repair_cap_reached 等标记保持兼容）。
+    """
+    try:
+        wait_kind = WaitKind(kind)
+    except (ValueError, TypeError):
+        wait_kind = WaitKind.PLAN_BUG
+    # 未显式传 issues 时保留会话已有问题：很多等待是在原问题集合上追加文案，
+    # 清掉它会让自愈路由拿不到任务，变成"答不上来又不能自己修"的死等。
+    problems = list(state.get("issues") or []) if issues is None else list(issues)
+    answerable = wait_policy.human_answerable(question, problems, wait_kind.value)
+    state.update(status="waiting", wait_kind=wait_kind.value,
+                 question=question, issues=problems, **extra)
+    # 每次进入新的等待态都重置自愈计数；同一次等待里第二次进来才升级给人。
+    state["wait_internal_recovery"] = "pending"
+    state.pop("wait_recovered_tasks", None)
+    state["wait_human_answerable"] = answerable
+    # 非人类可答的原始技术文案只留作审计，不进上屏指引。
+    state["wait_raw_question"] = "" if answerable else str(question or "")
+    return state
+
+
+def plan_budget_used(state):
+    """防无限循环闸门：新计划动作与旧人工追加共用同一份 4 次预算。"""
+    decisions = len(state.get("plan_decisions") or [])
+    legacy = int(state.get("human_repair_extensions") or 0)
+    return max(decisions, legacy)
+
+
+def _issue_task_ids(state):
+    return sorted({tid for issue in state.get("issues") or []
+                   for tid in (issue.get("task_ids") or [])})
+
+
+def _apply_plan_action(state, action_id, pipeline=None, cfg=None, recorder=None):
+    """执行一个结构化计划动作。返回 {ok, changed, action, signature_before, signature_after}。
+
+    每个动作都必须真正改变 tasks / criteria / plan / deferred；若签名不变，
+    拒绝重跑同一个 worker，自动降级到安全默认并记一次 no_change 事件。
+    """
+    state.setdefault("plan_decisions", [])
+    before = wait_policy.plan_signature(state)
+    action = str(action_id or "")
+    ok, note = False, ""
+
+    if action == "split_task":
+        tasks = {task["task_id"]: task for task in state.get("tasks") or []}
+        targets = [tid for tid in _issue_task_ids(state) if tid in tasks]
+        splits = []
+        for tid in targets:
+            parent = tasks[tid]
+            if "-S" in tid:
+                continue
+            split = _fallback_split(parent)
+            splits.append(split)
+        if splits:
+            # 复用既有拆分实现，保证子任务带验收条件与顺序依赖。
+            created = _split_repair_tasks(tasks, splits, set(targets))
+            state["tasks"] = list(tasks.values())
+            state.setdefault("task_splits", []).append({"cycle": state["cycle"], "tasks": created})
+            ok = True
+            note = "已拆分为更小的任务"
+        else:
+            note = "没有可拆分的问题任务"
+
+    elif action == "narrow_scope":
+        tasks = {task["task_id"]: task for task in state.get("tasks") or []}
+        direct = set(_issue_task_ids(state)) & set(tasks)
+        before_scopes = {tid: tuple(tasks[tid].get("files_allowed") or []) for tid in direct}
+        grants = state.setdefault("contract_grants", {})
+        before_grants = {tid: tuple(grants.get(tid) or []) for tid in direct}
+        _grant_review_file_paths(state, tasks, direct, set(_issue_task_ids(state)), recorder)
+        state["tasks"] = list(tasks.values())
+        scope_changed = any(before_scopes[tid] != tuple(tasks[tid].get("files_allowed") or [])
+                            for tid in direct)
+        # 审查点名的具体文件即使已被 files_allowed 的通配符覆盖，也要写进本轮边界：
+        # 否则"按证据调整范围"在 plan_signature 上看不出来，会被误判成空转重跑。
+        for tid in sorted(direct):
+            task = tasks[tid]
+            _, forbidden = _task_scope(task, state)
+            boundary = list(grants.get(tid) or [])
+            for issue in state.get("issues") or []:
+                if tid not in (issue.get("task_ids") or []):
+                    continue
+                text = " ".join(str(issue.get(k) or "") for k in ("message", "repro"))
+                candidates = []
+                if issue.get("path"):
+                    candidates.append(str(issue["path"]))
+                candidates.extend(scope_paths_from_contract(text, []))
+                for raw in candidates:
+                    rel = _norm_rel(raw)
+                    if not rel or len(rel) > 240:
+                        continue
+                    if any(part in ("", ".", "..") for part in rel.split("/")):
+                        continue
+                    if _in_external_suite(state, rel):
+                        continue
+                    if any(fnmatch.fnmatchcase(rel, pattern) for pattern in forbidden):
+                        continue
+                    if rel not in boundary:
+                        boundary.append(rel)
+            grants[tid] = boundary
+        boundary_changed = any(before_grants[tid] != tuple(grants.get(tid) or []) for tid in direct)
+        ok = scope_changed or boundary_changed
+        note = "已按审查证据放开写入范围" if ok else "审查证据没有点名新的写入文件"
+
+    elif action == "human_confirm":
+        blocking = [i for i in state.get("issues") or []
+                    if isinstance(i, dict) and (i.get("severity") == "blocking"
+                                                 or metrics.issue_severity(i) == "blocking")]
+        if blocking:
+            ok = False
+            note = "存在阻断级问题，不能改为人工确认"
+        else:
+            targets = set(_issue_task_ids(state))
+            changed = 0
+            for criterion in state.get("criteria") or []:
+                if criterion.get("task_id") in targets and criterion.get("method") != HUMAN_CHECK_METHOD:
+                    criterion["method"] = HUMAN_CHECK_METHOD
+                    criterion["human_confirmed"] = True
+                    changed += 1
+            state.setdefault("human_confirmed", []).extend(sorted(targets))
+            ok = changed > 0
+            note = f"已把 {changed} 条验收条件改为人工确认" if changed else "没有可改的人工确认项"
+
+    elif action == "defer_feature":
+        targets = set(_issue_task_ids(state))
+        deferred = set(state.get("deferred_features") or [])
+        targets = {tid for tid in targets if tid not in deferred}
+        if targets:
+            deferred.update(targets)
+            state["deferred_features"] = sorted(deferred)
+            for task in state.get("tasks") or []:
+                if task.get("task_id") in targets:
+                    task["status"] = "deferred"
+            state["issues"] = [i for i in state.get("issues") or []
+                               if not (set((i.get("task_ids") or [])) & targets)]
+            ok = True
+            note = "已推迟：" + "、".join(sorted(targets))
+        else:
+            ok = False
+            note = "没有可推迟的功能"
+
+    elif action == "replan_remaining":
+        blocked = (state.get("plan") or {}).get("blocked") or []
+        if blocked and pipeline is not None and cfg is not None:
+            replanned = pipeline.reorchestrate({**state, "tasks": list(state.get("tasks") or [])}, cfg)
+            if replanned.get("ok"):
+                state["plan"] = replanned["plan"]
+                state["tasks"] = replanned.get("tasks", state.get("tasks"))
+                ok = True
+                note = "已就地重规划剩余任务"
+            else:
+                note = str(replanned.get("error") or "重规划未成功")
+        else:
+            # 没有编排器时做确定性兜底：清掉阻塞标记，让下一轮按现有任务继续。
+            plan = state.get("plan") or {}
+            if plan.get("blocked"):
+                plan["blocked"] = []
+                state["plan"] = plan
+                ok = True
+                note = "已清除阻塞项，按现有任务继续"
+            else:
+                note = "计划没有阻塞项"
+
+    after = wait_policy.plan_signature(state)
+    changed = before != after
+    result = {"ok": ok, "changed": changed, "action": action,
+              "signature_before": before, "signature_after": after, "note": note}
+    if not changed:
+        # 计划没有真变：拒绝重跑同一个 worker，自动走安全默认，记 no_change。
+        fallback = "defer_feature" if action in ("split_task", "narrow_scope", "replan_remaining") else "human_confirm"
+        result["downgraded"] = fallback
+        result["ok"] = False
+        _emit(recorder, "plan.no_change", stage="execute", actor="orchestrator", status="warn",
+              data={"action": action, "signature": before, "downgraded": fallback})
+    else:
+        state.setdefault("plan_decisions", []).append(
+            {"action": action, "at": _now(), "cycle": state.get("cycle"),
+             "signature_before": before, "signature_after": after, "note": note})
+        _emit(recorder, "plan.decision", stage="execute", actor="human",
+              data={"action": action, "signature": after, "note": note})
+    return result
+
+
+def route_wait(state, answer="", plan_action_id="", pipeline=None, cfg=None, recorder=None):
+    """等待态的恢复路由。
+
+    1) 非人类可答（plan_bug / model_stuck）且没有人工答复 → 先内部自愈；
+    2) 自愈失败 → 升级，把 question 改写成产品语言；
+    3) permission / environment / product_ambiguity 原样交给 waiting_guidance。
+    """
+    kind = state.get("wait_kind")
+    if kind not in ("plan_bug", "model_stuck"):
+        return {"routed": False, "reason": "human_wait"}
+    if answer or plan_action_id:
+        return {"routed": False, "reason": "has_answer"}
+    if state.get("repair_cap_reached"):
+        # 轮次上限是防无限循环的闸门，不能被自愈绕过。
+        return {"routed": False, "reason": "cap"}
+    def escalate_question():
+        # 自愈成功后会清掉 issues，但升级文案仍要说明"受影响的功能"是谁。
+        issues = state.get("issues") or []
+        recovered = state.get("wait_recovered_tasks") or []
+        if not issues and recovered:
+            issues = [{"task_ids": list(recovered)}]
+        return wait_policy.product_language(
+            state.get("wait_raw_question") or state.get("question"), issues, kind)
+
+    if state.get("wait_internal_recovery") in ("failed", "recovered"):
+        # 同一次等待里已经自愈过（或自愈失败过）就升级给人，且只给产品语言。
+        state["question"] = escalate_question()
+        return {"routed": True, "escalated": True, "reason": "recovery_failed"}
+    state["wait_internal_recovery"] = "failed"
+    if kind == "plan_bug":
+        result = _apply_plan_action(state, "split_task", pipeline, cfg, recorder)
+        if not result.get("changed"):
+            result = _apply_plan_action(state, "narrow_scope", pipeline, cfg, recorder)
+    else:
+        result = _apply_plan_action(state, "replan_remaining", pipeline, cfg, recorder)
+        if not result.get("changed"):
+            result = _apply_plan_action(state, "split_task", pipeline, cfg, recorder)
+    if result.get("changed"):
+        state["wait_internal_recovery"] = "recovered"
+        state["wait_recovered_tasks"] = _issue_task_ids(state)
+        state.update(status="repair", question="", issues=[])
+        return {"routed": True, "escalated": False, "reason": "recovered", "action": result["action"]}
+    state["question"] = escalate_question()
+    return {"routed": True, "escalated": True, "reason": "recovery_failed"}
+
+
+def _guidance_kind(state, question=""):
+    """推断等待原因分类。显式 wait_kind 优先；老会话按标记退回。"""
+    explicit = state.get("wait_kind")
+    if explicit:
+        return explicit
+    if state.get("waiting_for_startup_environment") or state.get("waiting_for_environment"):
+        return WaitKind.ENVIRONMENT.value
+    if (state.get("can_retry_payment") or payment_retry_stage(state)
+            or "余额不足" in question or "账户受限" in question
+            or state.get("waiting_for_tests") or state.get("can_retry_model")
+            or state.get("model_retry_stage") or state.get("can_retry_review")):
+        return WaitKind.PERMISSION.value
+    if state.get("product_decision"):
+        return WaitKind.PRODUCT_AMBIGUITY.value
+    if (state.get("repair_cap_reached") or state.get("plan", {}).get("blocked")
+            or "返工" in question or "修复计划" in question or "阻塞任务" in question
+            or "验收条件" in question):
+        return WaitKind.PLAN_BUG.value
+    return WaitKind.PRODUCT_AMBIGUITY.value
+
+
+def _guidance_actions(state, kind):
+    """给等待面板的动作按钮。计划动作真改计划；权限/环境给重试动作。"""
+    if kind in (WaitKind.PERMISSION.value, WaitKind.ENVIRONMENT.value):
+        return [{"id": "retry", "label": "重试当前阶段", "effect": "从最近保存的进度继续",
+                 "description": "不改任何任务和验收要求，只重试被打断的阶段。", "default": True}]
+    if kind == WaitKind.PRODUCT_AMBIGUITY.value:
+        return [{"id": "assume_current", "label": "按现有解释继续",
+                 "effect": "采用当前解释并记录假设", "description": "把这次选择记入需求决策台账。", "default": True},
+                {"id": "defer_feature", "label": "推迟这个功能",
+                 "effect": "本期不做，记入决策台账", "description": "从本轮阻断集合移除并记录决策。", "default": False}]
+    return [dict(item) for item in wait_policy.PLAN_ACTIONS]
+
+
+def _product_decision(state, question, issues):
+    """把执行态的规格含糊升级成需求台账的决策点（含跨会话关联字段）。"""
+    tasks = _issue_task_ids(state)
+    title = "需求需要确认"
+    if tasks:
+        title = "「" + "、".join(tasks[:2]) + "」的做法需要确认"
+    options = ["按现有解释继续（默认）", "推迟这个功能", "调整规格后重新执行"]
+    return {
+        "id": "PD-" + hashlib.sha1((str(question) + "".join(tasks)).encode("utf-8")).hexdigest()[:8].upper(),
+        "title": title,
+        "question": wait_policy.product_language(question, issues, WaitKind.PRODUCT_AMBIGUITY.value),
+        "options": options, "default": options[0],
+        "linked_requirements_id": str(state.get("linked_requirements_id") or "")[:80],
+        "linked_decision_id": str(state.get("linked_decision_id") or "")[:80],
+        "spec_version": str(state.get("spec_version") or "")[:80],
+    }
 
 
 def waiting_guidance(state):
@@ -2725,8 +3512,28 @@ def waiting_guidance(state):
         detail = str(detail or "").strip()
         if len(detail) > 320:
             detail = detail[:320] + "…"
+        # 每个等待指引都带三类结构：kind（为什么等人）、actions（可点选的动作）、
+        # default_action（"我不知道"时永远向前的出口）。老字段原样保留。
+        kind = _guidance_kind(state, question)
+        actions = _guidance_actions(state, kind)
         return {"title": title, "detail": detail, "needs": needs,
-                "suggestions": [item for item in suggestions if item]}
+                "suggestions": [item for item in suggestions if item],
+                "kind": kind, "actions": actions,
+                "default_action": wait_policy.default_action_for(state, kind)}
+
+    # 产品歧义：规格含糊/TBD 未闭环时，把问题升级成需求台账的决策点，
+    # 复用「决策点 + 选项 + 三选一」词汇，答完冻结新版本规格再回来。
+    if state.get("wait_kind") == WaitKind.PRODUCT_AMBIGUITY.value or state.get("product_decision"):
+        decision = state.get("product_decision") or _product_decision(state, question, issues)
+        result = guide(decision["title"], decision["question"],
+                       "选择一个处理方式；不确定就选默认，按现有解释继续。",
+                       decision["options"])
+        result["decision"] = decision
+        return result
+
+    if state.get("waiting_for_startup_environment"):
+        return guide("首批真实应用等待浏览器环境", issue_text or question,
+                     "恢复平台浏览器环境后，点「重试首批验收」。已生成的应用会直接复验。")
 
     if state.get("can_retry_payment") or payment_retry_stage(state) or "余额不足" in question or "账户受限" in question:
         reason = question or PAYMENT_QUESTION
@@ -2741,6 +3548,10 @@ def waiting_guidance(state):
                      "直接点「重试当前阶段」，不用写回复。")
 
     if state.get("can_retry_review"):
+        if any(issue.get("reason") == "environment_dependency" for issue in issues):
+            return guide("运行环境缺少依赖（不是代码问题）",
+                         issue_text or question,
+                         "按提示安装依赖（或等系统自动安装完成）后点「重新审查」，不用改代码。")
         return guide("本轮审查被平台环境打断",
                      question or "本轮审查受环境问题影响，已完成的产物不受影响。",
                      "直接点「重新审查」，不用写回复。")
@@ -2757,7 +3568,7 @@ def waiting_guidance(state):
 
     if state.get("can_auto_continue"):
         return guide("系统可以自己继续",
-                     f"卡住的原因：{issue_text or '模型输出被截断或工具调用次数用尽'}。系统会自动拆小任务或续跑。",
+                     (issue_text or "此前的会话停在阶段性返工上限，目前仍有自动返工额度。"),
                      "点「自动继续处理」即可，不用写回复。")
 
     if state.get("waiting_for_tests"):
@@ -2767,34 +3578,29 @@ def waiting_guidance(state):
                      "勾选「信任本次代码并允许构建、启动和测试」，再点「允许并继续」。")
 
     if state.get("repair_cap_reached"):
-        remaining = max(0, MAX_HUMAN_REPAIR_EXTENSIONS - int(state.get("human_repair_extensions") or 0))
+        remaining = max(0, MAX_HUMAN_REPAIR_EXTENSIONS - plan_budget_used(state))
         local_product = (isinstance(state.get("release_profile"), dict)
                          and state["release_profile"].get("key") == "local-web")
         detail = (f"已经返工到本次会话上限（{state.get('cycle', MAX_REPAIR_CYCLE)} 轮）仍未通过审查"
                   + (f"：{issue_text}" if issue_text else "。"))
-        needs = ("普通答复不会重置上限。继续返工必须同时做两件事：在「授权写入路径」填一个新的写入路径，"
-                 "并在答复里明确写同意（例如「同意追加一轮，继续修复」）。提交后只追加一轮；"
-                 + (f"本会话还可追加 {remaining} 次。" if remaining > 0 else "本会话追加次数已用完，需要修改规格后重新开始。")
-                 + ("" if local_product else "如果只是提示级问题，也可以点「带已知问题交付」把问题记入台账。"))
-        return guide("已到自动返工上限，需要你授权才能再修一轮", detail, needs,
-                     ("同意追加一轮，继续修复未通过的问题",
-                      "同意追加一轮，把未通过的任务拆成更小的步骤再修",
-                      "同意追加一轮，换一种实现思路重做未通过的任务"))
+        delivery = "如页面提供「带已知问题交付」，也可以选择按当前结果交付。" if not local_product else ""
+        if not remaining:
+            return guide("本次会话的计划动作已用完", detail, "请调整规格或任务后重新执行。" + delivery)
+        return guide("已到自动返工上限", detail,
+                     f"从下方选一项处理方式，系统会据此调整计划再继续。本会话还可调整 {remaining} 次。" + delivery)
 
     if "没有实质改动" in question:
         return guide("返工后问题没有变化",
                      "审查发现工作区和上一轮几乎一样，这些问题还在：" + (issue_text or question),
-                     "换一种改法，或者明确放宽其中某条要求。",
-                     ("换一种实现思路修复这些问题",
-                      "放宽未解决的问题对应的验收条件",
-                      "把相关任务拆成更小的步骤重做"))
+                     "自动切换策略后依然没有进展。请指定要采用的实现方案，或指出需要重新拆分的任务。",
+                     ("保留现有验收，先复现问题再做定点修复", "把相关任务拆成实现和验证两步"))
 
     if "返工在原地来回" in question:
         hint = question.split("。")[0].replace("返工在原地来回：", "").strip() or "同一处问题反复出现"
-        return guide("返工在原地来回，继续自动修大概率还是同一处改动",
+        return guide("切换修复策略后仍出现新的反复",
                      hint + (f"。当前问题：{issue_text}" if issue_text else "。"),
-                     "请裁决方向：换一种实现思路，还是放宽这条要求。",
-                     ("换一种实现思路修复该问题", "放宽该条验收要求，按现有实现验收"))
+                     "请指定要采用的实现方案，或说明哪部分工作应该独立拆开。",
+                     ("保持验收要求，隔离反复出错的模块后再修", "拆开实现和验证，逐项复跑失败测试"))
 
     blocked = (state.get("plan") or {}).get("blocked") or []
     if blocked or "阻塞任务" in question:
@@ -2804,11 +3610,14 @@ def waiting_guidance(state):
                      items or issue_text or question,
                      "补充这些任务缺的依赖、需求出处或验收条件，再点继续。",
                      ("补齐这些任务的依赖和验收条件后继续",
-                      "把阻塞任务拆成更小的步骤",
-                      "先跳过阻塞任务，完成其余任务"))
+                      "把阻塞任务拆成更小的步骤"))
 
     if "没有可直接匹配的证据" in question or any(
             "暂无可匹配的通过证据" in str(issue.get("message") or "") for issue in issues):
+        if state.get("product_startup_id"):
+            return {**guide("真实应用的验收证据待补齐", issue_text or question,
+                            "请补齐可运行的检查或正确的证据引用，再复验。"),
+                    "actions": [], "default_action": None}
         return guide("有些验收条件找不到能自动验证的证据",
                      issue_text or question,
                      "可以补一个能跑通的测试，也可以让系统修正引用，或把这条放宽为人工确认。",
@@ -2822,8 +3631,7 @@ def waiting_guidance(state):
                      .replace("。请补充返工范围或任务依赖。", ""),
                      "把返工范围说具体一点，或指定要修哪些任务。",
                      ("只修审查报告里列出的问题任务",
-                      "把出问题的任务拆成更小的步骤",
-                      "放宽未通过的验收条件"))
+                      "把出问题的任务拆成更小的步骤"))
 
     if "哪些任务应修复" in question:
         return guide("需要你指定要返工的任务",
@@ -2835,18 +3643,17 @@ def waiting_guidance(state):
         return guide("流程需要你补充信息", question,
                      "直接回答上面的问题即可；也可以先点下面的建议，再改成自己的话。")
 
-    detail = ("本轮审查仍有问题未通过：" + issue_text) if issue_text else (question or "系统无法继续自动修复。")
+    detail = "。".join(part for part in (question, issue_text) if part)
     return guide("自动修复没有通过审查", detail,
-                 "写下你希望怎么处理；也可以直接点按钮，让系统按现有信息继续。",
+                 "写下要采用的修复方向；如果上面有具体问题，请直接回答。",
                  ("按审查意见继续修复，不要修改测试",
-                  "把出问题的任务拆成更小的步骤",
-                  "放宽未通过的验收条件，按现有实现验收"))
+                  "把出问题的任务拆成更小的步骤"))
 
 
 def _pause_model_stage(state, error):
     stage = state["status"]
-    state.update(status="waiting", model_retry_stage=stage,
-                 question=f"{error}。进度已保存，可以重试当前阶段。")
+    mark_waiting(state, WaitKind.PERMISSION,
+                 f"{error}。进度已保存，可以重试当前阶段。", model_retry_stage=stage)
 
 
 def _now():
@@ -2895,6 +3702,11 @@ def signoff(state, operator="human", cycle=0):
     """人工签收（ADR-007 S5）：交付完成的最后一道人工门，签收后才允许写回项目与打包下载。"""
     if state.get("status") != "delivered":
         raise ValueError("只有审查通过（delivered）的交付才能签收")
+    if state.get("product_startup_id") and not state.get("final_release_gate", {}).get("ok"):
+        raise ValueError("最终真实应用验收通过后才能签收")
+    if (state.get("product_startup_id") and (state.get("release_profile") or {}).get("key") != "local-web"
+            and not state.get("final_release_gate", {}).get("verified_from_archive")):
+        raise ValueError("一键启动包通过解压后的业务验收后才能签收")
     if state.get("signoff"):
         return {"signoff": state["signoff"], "already": True}
     entry = _interaction(state, "signoff", by=str(operator or "human")[:80],
@@ -2990,8 +3802,9 @@ def deliver_with_issues(state, note=""):
     绕过审查的通用按钮。放行后仍受签收门约束（course 档还要人工签收）。
     F-5 起只放行提示级问题，阻断级必须修完，避免"一行契约死局也能被放过去"。
     """
-    if isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web":
-        raise ValueError("本地成品模式不能用“带已知问题交付”替代完成的验收")
+    if state.get("product_startup_id") or (isinstance(state.get("release_profile"), dict)
+            and state["release_profile"].get("key") == "local-web"):
+        raise ValueError("真实应用须完成验收后才能交付")
     if state.get("status") != "waiting":
         raise ValueError("只有等待人工处理时才能带已知问题交付")
     issues = state.get("issues") or []
@@ -3013,11 +3826,15 @@ def deliver_with_issues(state, note=""):
 
 
 def advance(state, root, pipeline, cfg, client=None, recorder=None, answer="", allow_tests=False,
-            on_checkpoint=None, plan_client=None, action="", review_client=None, grants=None):
+            on_checkpoint=None, plan_client=None, action="", review_client=None, grants=None,
+            plan_action_id=""):
     """Advance one batch or decision. State is persisted by the caller.
 
     action：pause / resume 只改交互状态，不推进流水线；缺省按 status 正常推进。
     grants：人工显式授权的写入路径（F-1 正门），只在 waiting 答复时生效。
+    plan_action_id：等待面板上点选的结构化计划动作（split_task / narrow_scope /
+    human_confirm / defer_feature / replan_remaining）。它取代"必须以同意追加一轮开头"
+    的文本校验：真正改计划，且每次有效动作消耗一次预算（防无限循环闸门）。
     暂停后 advance 一律不调模型，等 resume 后由下一次调用继续，保证批次边界可停。
     on_checkpoint(state)：每批成功产物落地后回调一次，供调用方把会话检查点写盘，
     避免长批次中断后丢失已完成任务。
@@ -3056,6 +3873,36 @@ def advance(state, root, pipeline, cfg, client=None, recorder=None, answer="", a
         if on_checkpoint:
             on_checkpoint(state)
         return result
+    # 结构化计划动作：等待面板点一下直接提交，不再让人写"同意追加一轮"。
+    # 预算用 plan_decisions 计数（沿用 4 次上限），动作本身必须真改计划。
+    if plan_action_id:
+        pid = str(plan_action_id).strip()
+        if state.get("status") != "waiting":
+            raise ValueError("只有等待中的会话才能选择计划动作")
+        if pid not in wait_policy.PLAN_ACTION_IDS:
+            raise ValueError(f"未知的计划动作：{pid}")
+        used = plan_budget_used(state)
+        if used >= MAX_HUMAN_REPAIR_EXTENSIONS:
+            raise ValueError("计划动作预算已用完，请调整规格或带已知问题交付。")
+        if pid in ("defer_feature", "human_confirm") and any(
+                issue.get("reason") == "release_gate" for issue in state.get("issues", [])):
+            raise ValueError("真实应用的启动和验收不能推迟或改为人工确认，请先修复阻塞项。")
+        outcome = _apply_plan_action(state, pid, pipeline, cfg, recorder)
+        if not outcome.get("ok") or not outcome.get("changed"):
+            raise ValueError((outcome.get("note") or "这个动作未改变计划") + "。请选择其他处理方式。")
+        if state.pop("repair_cap_reached", False):
+            state["human_repair_extensions"] = used + 1
+        state.setdefault("user_decisions", []).append(
+            {"cycle": state.get("cycle"), "question": state.get("question"),
+             "answer": f"计划动作：{pid}", "plan_action_id": pid})
+        state.update(status="repair", question="",
+                     repair_until=state["cycle"] + 2)
+        _emit(recorder, "human.decision", stage="interaction", actor="human",
+              data={"action": "plan_action", "plan_action_id": pid,
+                    "changed": outcome.get("changed")})
+        if on_checkpoint:
+            on_checkpoint(state)
+        return {"plan_action": pid, "changed": outcome.get("changed"), "note": outcome.get("note", "")}
     if state.get("paused"):
         return {"paused": True, "need_resume": True, "pause_reason": state.get("pause_reason", "")}
     plan_client = plan_client or client
@@ -3069,22 +3916,23 @@ def advance(state, root, pipeline, cfg, client=None, recorder=None, answer="", a
     stage = payment_retry_stage(state)
     if stage:
         if not client:
-            state.update(status="waiting", payment_retry_stage=stage,
-                         question="请启用模型服务后重试当前阶段。")
+            mark_waiting(state, WaitKind.PERMISSION, "请启用模型服务后重试当前阶段。",
+                         payment_retry_stage=stage)
             return
         state.pop("payment_retry_stage", None)
         state.update(status=stage, question="", issues=[i for i in state["issues"] if not _payment_issue(i)])
     try:
         _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, on_checkpoint,
-                 plan_client, review_client, grants)
+                 plan_client, review_client, grants, plan_action_id)
     except LLMPaymentRequired:
-        state.update(payment_retry_stage=state["status"], status="waiting", question=PAYMENT_QUESTION)
+        mark_waiting(state, WaitKind.PERMISSION, PAYMENT_QUESTION,
+                     payment_retry_stage=state["status"])
     except (LLMTimeout, IncompleteModelOutput) as exc:
         _pause_model_stage(state, exc)
 
 
 def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, on_checkpoint=None,
-             plan_client=None, review_client=None, grants=None):
+             plan_client=None, review_client=None, grants=None, plan_action_id=""):
     plan_client = plan_client or client
     review_client = review_client or plan_client
     for task in state.get("tasks") or []:
@@ -3093,8 +3941,24 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
     if status == "delivered":
         return
     if status == "waiting":
+        # 非人类可答的规划/模型故障先内部自愈，不占用人的决策通道。
+        # 有人工答复、有 plan_action_id 或已到上限时跳过，交既有分支处理。
+        if (state.get("wait_kind") in (WaitKind.PLAN_BUG.value, WaitKind.MODEL_STUCK.value)
+                and not state.get("wait_human_answerable", True)
+                and not answer and not plan_action_id
+                and not state.get("repair_cap_reached")
+                and not any((state.get(k) for k in (
+                    "waiting_for_tests", "waiting_for_environment", "waiting_for_startup_environment",
+                    "model_retry_stage", "payment_retry_stage", "can_resume_acceptance_review")))):
+            routed = route_wait(state, pipeline=pipeline, cfg=cfg, recorder=recorder)
+            if routed.get("routed"):
+                return
+        if state.pop("waiting_for_startup_environment", False):
+            state.update(status="execute", question="", issues=[])
+            return
         if reason := review_retry_reason(state):
             state["history"][-1].update(superseded=True, superseded_reason=reason)
+            state.pop("waiting_for_environment", None)
             state.update(status="review", question="", issues=[])
             return
         if can_resume_acceptance_review(state):
@@ -3127,8 +3991,21 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
                 state["answer"] = answer_text
             state.update(status="execute", question="")
             return
-        if state.get("waiting_for_tests") and not allow_tests:
-            raise ValueError("请勾选允许运行项目命令和测试后继续")
+        if state.get("waiting_for_tests"):
+            if not allow_tests:
+                raise ValueError("请勾选允许运行项目命令和测试后继续")
+            stage = state.pop("test_resume_stage", None)
+            if not stage:
+                stage = ("execute" if any(issue.get("reason") == "authorization_dead_end"
+                                          for issue in state["issues"]) else "review")
+            state.pop("waiting_for_tests")
+            state.setdefault("user_decisions", []).append(
+                {"cycle": state["cycle"], "question": state["question"], "answer": "允许运行项目命令和测试"})
+            state.update(status=stage, allow_tests=True, question="", issues=[])
+            return
+        if not answer.strip() and not grants and can_resume_legacy_repair(state):
+            state.update(status="repair", question="", repair_until=repair_cycle_limit(state))
+            return
         if not answer.strip():
             # 自愈类失败（截断/工具超限）不需要人写处理意见：空答复直接按自动继续处理。
             if (state.get("issues") and all(_self_healing_issue(issue) for issue in state["issues"])
@@ -3138,16 +4015,19 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
                 raise ValueError("请先填写答复")
         state.pop("acceptance_repair", None)
         state.pop("acceptance_repaired_cycle", None)
-        next_status = "review" if state.pop("waiting_for_tests", False) and allow_tests else "repair"
         answer_text = answer.strip()
         grant_list = list(grants or []) + _contract_grants(answer_text)
         if state.get("repair_cap_reached"):
-            if not grant_list:
-                raise ValueError("已达返工轮次上限：请在“授权写入路径”填写新路径，并在答复中明确同意后再提交。")
-            used = int(state.get("human_repair_extensions") or 0)
+            # 主路径是等待面板的 plan_action_id（见 advance 顶部）：它真改计划并消耗预算。
+            # 这里只处理纯文本答复：无授权路径、又没有实质计划动作时不能重置上限。
+            # "同意追加一轮"仅作兼容旧会话的别名保留，不再是唯一措辞。
+            used = plan_budget_used(state)
             if used >= MAX_HUMAN_REPAIR_EXTENSIONS:
-                raise ValueError("人工追加返工轮次已用完，请重新开始一轮或带已知问题交付。")
-            state["human_repair_extensions"] = used + 1
+                raise ValueError("计划动作预算已用完，请重新开始一轮或带已知问题交付。")
+            if not grant_list and not answer_text.startswith("同意追加一轮"):
+                raise ValueError("已达返工轮次上限：请选一项计划动作，或给出被批准写入的路径。")
+            state["human_repair_extensions"] = max(
+                int(state.get("human_repair_extensions") or 0), used) + 1
             state.pop("repair_cap_reached", None)
             state.setdefault("human_repair_extension_log", []).append({
                 "cycle": state["cycle"], "count": used + 1, "paths": grant_list,
@@ -3156,7 +4036,9 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         state.setdefault("user_decisions", []).append({"cycle": state["cycle"], "question": state["question"], "answer": answer_text})
         # 显式授权的路径优先；答复文本里的授权语义只作兜底（F-1 正门 / 兜底两条路都留）。
         grant_paths(state, grant_list)
-        state.update(status=next_status, answer=answer_text, question="", repair_until=state["cycle"] + 2,
+        state.pop("repair_strategy", None)
+        state.pop("repair_strategy_kind", None)
+        state.update(status="repair", answer=answer_text, question="", repair_until=state["cycle"] + 2,
                      allow_tests=bool(allow_tests) or state["allow_tests"])
         return
     if status == "repair":
@@ -3167,8 +4049,9 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         return
     if status == "review":
         if not state["allow_tests"]:
-            state.update(status="waiting", waiting_for_tests=True, issues=[],
-                         question="请确认是否允许运行本次工作区的项目命令和测试。")
+            mark_waiting(state, WaitKind.PERMISSION,
+                         "请确认是否允许运行本次工作区的项目命令和测试。",
+                         waiting_for_tests=True)
             return
         result = _review(state, root, review_client, recorder)
         if result is None:
@@ -3215,28 +4098,63 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         digest = _workspace_digest(root, state)
         keys = [list(k) for k in sorted(_issue_fingerprint(issue) for issue in issues)]
         unchanged = digest == state.get("review_digest") and keys == state.get("review_keys")
-        stall_rounds = state.get("stall_rounds", 0) + (1 if unchanged else 0)
-        if unchanged and stall_rounds >= REVIEW_STALL_LIMIT:
+        stall_rounds = state.get("stall_rounds", 0) + 1 if unchanged else 0
+        if stall_rounds >= REVIEW_STALL_LIMIT and state["cycle"] < repair_cycle_limit(state):
             summary = "；".join(_normalize_message(issue["message"]) for issue in issues[:5])
-            state.update(status="waiting", issues=issues, stall_rounds=stall_rounds,
-                         question="返工后工作区与上一轮审查相比没有实质改动，以下问题仍未解决：" + summary + "。请补充处理意见后继续。")
+            mark_waiting(state, WaitKind.PLAN_BUG,
+                         "返工后工作区与上一轮审查相比没有实质改动，以下问题仍未解决：" + summary + "。请补充处理意见后继续。",
+                         issues, stall_rounds=stall_rounds)
             return
         state.update(stall_rounds=stall_rounds, review_digest=digest, review_keys=keys)
         churn = defect_ledger.oscillation(state["defect_ledger"])
-        if OSCILLATION_TO_HUMAN and churn["is_oscillating"]:
-            # 与停滞不是同一类：停滞是"没动"，这里是"一直在动但不收敛"。
-            # 继续返工只会重复同一处改动，交人裁决比再跑一轮更省。
-            state.update(status="waiting", issues=issues,
-                         question="返工在原地来回：" + (churn["hint"] or "同一处问题反复出现")
-                                  + "。继续自动返工大概率还是同一处改动，请裁决是否换实现思路或放宽该条要求。")
-            return
-        _failed(state, issues)
+        if state["cycle"] < repair_cycle_limit(state):
+            blocking_keys = {defect_ledger.key(issue) for issue in issues}
+            fresh_oscillation = any(item["key"] in blocking_keys and item["reopened_at"][-1] == state["cycle"]
+                                    for item in churn["reopened"]) or any(
+                item["opened_key"] in blocking_keys and item["cycle"] == state["cycle"] for item in churn["churn"]
+            )
+            if OSCILLATION_TO_HUMAN and fresh_oscillation:
+                hint = churn["hint"] or "同一处问题反复出现"
+                if state.get("repair_strategy_kind") == "oscillation":
+                    mark_waiting(state, WaitKind.MODEL_STUCK, "返工在原地来回：" + hint, issues)
+                    return
+                state.update(repair_strategy_kind="oscillation",
+                             repair_strategy=hint + "。请根据当前失败证据换一种实现方式或拆小任务。")
+            elif stall_rounds == REVIEW_STALL_LIMIT:
+                state.update(repair_strategy_kind="stall",
+                             repair_strategy="重复返工没有产生实质改动。先定位阻断原因，再采用不同的最小修复方案。")
+            else:
+                state.pop("repair_strategy_kind", None)
+                state.pop("repair_strategy", None)
+        _failed(state, issues, external_ok=external_ok)
         return
+    startup = state.get("product_startup_id")
+    if startup and startup in state["done"] and not state.get("startup_gate", {}).get("ok"):
+        if not state["allow_tests"]:
+            mark_waiting(state, WaitKind.PERMISSION,
+                         "首批应用已生成。请授权从干净副本启动真实应用并运行最小业务流程。",
+                         waiting_for_tests=True, test_resume_stage="execute")
+            return
+        result = sandbox_deploy.run_release_check(
+            root, "first", requires_persistence=state.get("requires_persistence", False))
+        state["startup_gate"] = result
+        _emit(recorder, "release.gate", stage="execute", actor="platform",
+              status="ok" if result["ok"] else "error", data=result)
+        if not result["ok"]:
+            issue = _issue("首批真实应用未通过：" + result["detail"], [startup], sandbox_deploy.RELEASE_MANIFEST)
+            if result.get("environment"):
+                mark_waiting(state, WaitKind.ENVIRONMENT,
+                             result["detail"] + "。请恢复平台浏览器环境，再重试首批验收。",
+                             [issue], waiting_for_startup_environment=True)
+                return
+            _failed(state, [{**issue, "reason": "release_gate"}])
+            return
     batches = state["plan"]["batches"]
     if state["plan"].get("blocked"):
         issues = [_issue(str(item.get("reason") or "任务未进入执行计划"), [item["task_id"]])
                   for item in state["plan"]["blocked"]]
-        state.update(status="waiting", issues=issues, question="请补充阻塞任务的依赖、出处或验收条件。")
+        mark_waiting(state, WaitKind.PLAN_BUG,
+                     "请补充阻塞任务的依赖、出处或验收条件。", issues)
         return
     if state["batch"] >= len(batches):
         state["status"] = "review"
@@ -3278,9 +4196,17 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
         state["issues"] = issues
         _pause_model_stage(state, "执行 Agent 的模型请求重试后仍超时")
         return
+    style_writers = {}
+    for tid, (files, _, _) in outputs.items():
+        for path in files:
+            if path.lower().endswith(artifact_lint.STYLE_INPUT_SUFFIXES):
+                style_writers.setdefault(path, set()).add(tid)
+    styles_before = _style_snapshot(root, state) if style_writers else None
     conflicts = []
     if outputs:
         conflicts = _merge(state, root, outputs, client)
+    if styles_before is not None and not conflicts:
+        issues.extend(_style_issues(state, _style_snapshot(root, state), styles_before, style_writers))
     conflict_tids = {tid for conflict in conflicts for tid in conflict.get("task_ids", [])}
     issues.extend(conflicts)
     clean = {tid: value for tid, value in outputs.items() if tid not in conflict_tids}
@@ -3311,7 +4237,8 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
                 _emit(recorder, "task.fail", stage="execute", actor="execution-agent", status="warn",
                       data={"task_id": tid, "cycle": state["cycle"], "reason": issue["message"]})
         if any(_payment_issue(issue) for issue in issues):
-            state.update(status="waiting", payment_retry_stage="execute", question=PAYMENT_QUESTION, issues=issues)
+            mark_waiting(state, WaitKind.PERMISSION, PAYMENT_QUESTION, issues,
+                         payment_retry_stage="execute")
         else:
             _failed(state, issues)
         return
@@ -3319,27 +4246,26 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
     state["issues"] = [issue for issue in state["issues"] if issue.get("reason") != "model_timeout"]
 
 
-def _failed(state, issues):
+def _failed(state, issues, *, external_ok=False):
     state.update(issues=issues)
+    if any(issue.get("reason") == "environment_dependency" for issue in issues):
+        # 环境缺依赖不是代码缺陷：喂给返工模型只会让它去改验收清单把检查关掉（一关一开）。
+        mark_waiting(state, WaitKind.ENVIRONMENT,
+                     "运行环境缺少依赖或工具，安装完成后重新审查即可，无需修改代码。",
+                     waiting_for_environment=True)
+        return
+    # 外部卷子已经跑过且通过时，缺独立审查不构成"等人启用模型"的等待态；
+    # 证据链仍未闭合的留痕由 issue 承担，流程继续返工而不是停在这里。
+    if issues and not external_ok and all(issue.get("reason") == "review_required" for issue in issues):
+        mark_waiting(state, WaitKind.PERMISSION, "交付物需要独立审查，请启用审查模型后重试。",
+                     model_retry_stage="review")
+        return
     if any(issue.get("reason") == "authorization_dead_end" for issue in issues):
         # F-3：不是代码问题，是缺授权。直接问人，而不是继续返工烧额度。
-        state.update(status="waiting", waiting_for_tests=True,
-                     question="执行 Agent 需要运行项目命令或测试，但本会话没有授权。请确认是否允许运行项目命令和测试后继续。")
+        mark_waiting(state, WaitKind.PERMISSION,
+                     "执行 Agent 需要运行项目命令或测试，但本会话没有授权。请确认是否允许运行项目命令和测试后继续。",
+                     waiting_for_tests=True, test_resume_stage=state["status"])
         return
-    state.update(status="repair")
-    if issues and all(issue.get("reason") == "invalid_acceptance_check" for issue in issues):
-        # 验收参数填错是模型自己就能改的格式问题：自动进入返工重新提交，不打断用户。
-        # 只有返工轮次也耗尽时才停到等待态，保留「重试当前批次」作为最后出口。
-        if state["cycle"] < MAX_REPAIR_CYCLE:
-            state["repair_until"] = min(MAX_REPAIR_CYCLE, state["cycle"] + 2)
-        else:
-            state.update(status="waiting", question="验收参数多次未能纠正。可以重试当前批次。")
-        return
+    state.update(status="repair", question="")
     if state["cycle"] >= state.get("repair_until", 3):
-        # 自愈类失败（输出被长度上限截断、工具调用耗尽）：拆小任务、小步写入就能恢复，
-        # 继续自动返工到硬上限 MAX_REPAIR_CYCLE，不打断用户、不要求补处理意见。
-        if (issues and all(_self_healing_issue(issue) for issue in issues)
-                and state["cycle"] < MAX_REPAIR_CYCLE):
-            state["repair_until"] = min(MAX_REPAIR_CYCLE, state["cycle"] + 2)
-        else:
-            state.update(status="waiting", question="当前修复未通过。请补充处理意见以继续。")
+        state["repair_until"] = min(repair_cycle_limit(state), state["cycle"] + 2)

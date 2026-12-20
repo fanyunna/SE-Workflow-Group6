@@ -3,6 +3,26 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-20 · 等待态批次 · 不再让人回答系统内部问题
+
+- `wait_policy.py` 新增 `WaitKind`（permission / environment / product_ambiguity / plan_bug / model_stuck）、`human_answerable` 技术文本拦截（路径/函数名/测试名/T-号/HTTP 码/契约词）、`plan_signature` 与 `default_action_for`；默认出口永远向前，绝不等于"写下修复方向"。
+- `delivery_workflow.mark_waiting` 成为唯一等待入口：保留原问题集合、记录 kind 与可答性；`plan_bug` / `model_stuck` 先内部恢复（拆任务 / 按证据扩权 / 换策略 / 就地重规划），同一次等待里二次进入才升级，且升级文案改写为产品语言，不带原技术文本。
+- `advance` 接受结构化 `plan_action_id`，删除"必须以同意追加一轮开头"的人工校验；五个动作（拆小任务、按证据放开写入范围、验收改人工确认、推迟功能、就地重规划）都真正改变任务/验收/范围/推迟集合，`plan_signature` 不变时拒绝重跑同一 worker，自动降级并记 `plan.no_change`；预算沿用 `plan_decisions` 4 次上限。
+- 产品歧义回需求台账：`_product_decision` 与 `requirements_workflow.product_decision_point` / `resolve_product_decision` 复用决策点+选项+三选一词汇，带 `linked_requirements_id` / `linked_decision_id` / `spec_version`，答复后冻结新版本规格再回交付会话。
+- 前端等待面板渲染动作按钮与默认动作；"授权额外写入路径"收进高级选项，删除"以同意追加一轮开头"占位提示。permission / environment 两类交互保持原样。
+- 验收：新增 `tests/test_wait_decisions.py` 37 条，全量 `python run_tests.py` 1243 条 / 失败 0；本地服务重启后 `GET /` 返回 200，日志显示已接入 deepseek-chat。
+
+## 2026-12-20 · 验收口径批次 · 从「测试过了」到「真实可运行」
+
+- `local_product/profiles/real-app.json` + `choose_release_profile`：规格含小程序/前后端/支付/数据库/持久化等词时强制真实应用档，记录 `profile_reason`；该档不禁用登录与支付，不套用 local-web 脚手架。
+- `delivery_workflow.add_product_verification` 默认开启真实应用启动任务，`workflow-release.json` 必须含 argv/path/first/final；项目自报的 browser 检查降级为开发工具，平台启动门是唯一验收证据。
+- `sandbox_deploy._release_manifest` 支持 `services` 多服务；`integration_checks.py` 新增平台侧 `http_endpoint` 与 `persistence`（写入→停进程→重启→读取）探针，规格要求持久化时缺声明即阻断。
+- `design_spec` 扩展 owner/storage/路由 handler/状态机解析，`audit()` 新增 `entity_multi_owner`、`route_no_handler`、`state_machine_multi_trigger`、`state_machine_orphan`、`persistence_undecided` 判据；真实应用档缺架构声明为阻断。
+- `tbd_ledger.py` 为规格里的待确认项建立稳定账本（内容变化自动回到 open），支持逐条确认/推迟、非技术默认出口；交付门 `_approved_spec` 仍有 open 项直接阻断，前端提问面板把待确认项渲染为可点选的答复建议。
+- `artifact_lint.py` 检查需求编号空洞、重复/孤儿文件、README 与检查清单对齐、前后端 API 前缀不一致；真实应用档的确定性冲突阻断交付。
+- 返工闸门顺带修正：空转熔断回到两轮无进展转人工；振荡先换策略、再原地来回才转人工；外部卷子已通过时 `review_required` 不再无谓转等待。
+- 验收：`python run_tests.py` 全量 1206 条 / 失败 0；新增 `test_real_app_gate`、`test_integration_checks`、`test_design_audit_arch`、`test_tbd_ledger`、`test_artifact_lint` 共 25 条。
+
 ## 2026-12-19 · 需求规格 V2.5 · 原话到需求的闭环
 
 - 待确认原话成为审批门禁。spec_coverage.py 将原话、专家答案（A-01…）、用户决策（D-01…）统一编号并标出处；requirements_workflow.py 新增 `_coverage_gap`，在选定方案写版本之前检查，仍有未归类原话时直接拒绝并列出前三条，不重置阶段，处理完可立即再审批。
@@ -14,6 +34,13 @@
 - 界面口径修正。项目列表接口 `_list_projects` 的字段白名单补上 external_suite / external_suite_source，以前列表项不带这两个字段，挂完卷子刷新页面顶部又显示「未挂」；`renderProjectSuiteBar` 改为先按服务端 current 再刷一次，挂载成功直接用返回值重绘，避免异步清单把「已挂上」提示冲掉。卷子清单加「收起」按钮，首页两个入口（列选项、切句预览）改为有边界的按钮样式，选中态由点击决定（`.on` 加加深色，两颗互斥，再点同一颗收起）。`/api/external-suites` 增加 active 字段（未完成会话实际用的卷子），项目配置与本次运行不一致时顶部条标黄说明「这次跑完再换才生效」。
 - 验收：新增 tests/test_requirement_upstream.py 17 项（切句、出处回指、批量、匹配、审批门禁、冲突、影响面）；全量 1181 项通过、2 项跳过；app.py、spec_*.py、requirements_workflow.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
 - 建议提交 `feat(spec): 原话到需求全链路可追溯，待确认拦审批、切句预览、批量裁决与改动影响面`。
+
+## 2026-12-19 · 交付工作流 · 审查新增文件自动扩权
+
+- 现象：审查意见要求新增 `tests/test_order_status_no_merchant_id.py`，但任务 `files_allowed` 仅限 `backend/order/**`。worker 越界写入被 STRICT_SCOPE 拒绝，连续 2 次触发 ScopeDeadEnd，返工到 6 轮上限后转人工授权。根因是审查能提新文件要求，修复编排却不能扩写入契约，形成死结。
+- 改法：`delivery_workflow.py` 在 `_apply_repair` 里新增 `_grant_review_file_paths`，把审查意见（`message`/`repro`/`path`）里点名、且任务当前无权写的文件自动并入 `files_allowed`，下一轮返工即可真正写入；同时让 `updates` 支持显式 `files_allowed`，编排器可直接放开路径。护栏：外部卷子路径（`_in_external_suite`）与 `files_forbidden` 永不放开；`files_allowed` 为空表示未约束，不补路径以免误把任务限制成单文件；去重、限长、只作用于本次重做任务。编排器提示词同步补充字段说明。
+- 判断：属于系统可自愈的契约死结，不该停下问用户；人工授权正门 `grant_paths` 保留，作为兜底与显式控制。
+- 验收：`tests/test_flow2_guardrails.py` 新增 `ReviewScopeGrantTest`（6 项）与 `RepairFilesAllowedUpdateTest`（3 项），含外部卷子、forbidden、未约束任务、无关任务、重复路径与非法字段的护栏。全量离线回归 1104 项通过、0 失败。
 
 ## 2026-12-18 · 需求规格 V2.4 · 需求追溯与人工确认
 

@@ -246,6 +246,37 @@ class DeployEndToEndTest(unittest.TestCase):
         self.addCleanup(sandbox_deploy.stop, self.sid)
         return info
 
+    def test_release_opens_frontend_and_routes_write_to_the_declared_backend(self):
+        backend = self.ws / "svc" / "orders.py"
+        backend.write_text(SERVICE_SOURCE.replace('"method": "POST",', '"method": "POST", "service": "orders",'),
+                           encoding="utf-8")
+        (self.ws / "README.md").write_text("启动：python svc/api.py\n订单服务：python svc/orders.py\n",
+                                           encoding="utf-8")
+        journey = {"steps": [{"action": "click", "selector": "button"},
+                             {"action": "expect_text", "selector": "output", "value": "已保存"}],
+                   "response": {"method": "POST", "path": "/api/echo", "status": 200}}
+        release = {"services": [{"id": "front", "argv": ["python", "svc/api.py"]},
+                                {"id": "orders", "argv": ["python", "svc/orders.py"], "routes": ["/api/echo"]}],
+                   "apps": [{"id": "shop", "root": "web"}], "path": "/",
+                   "first": journey, "final": journey}
+        manifest = self.ws / sandbox_deploy.RELEASE_MANIFEST
+        manifest.write_text(json.dumps(release, ensure_ascii=False), encoding="utf-8")
+        info = sandbox_deploy.deploy(self.sid, self.ws, real_app=True)
+        self.addCleanup(sandbox_deploy.stop, self.sid)
+        self.assertEqual(info["status"], "running")
+        status, body, _ = http_request(info["url"])
+        self.assertEqual(status, 200)
+        self.assertIn("计数器", body.decode("utf-8"))
+        status, body, _ = http_request(info["url"] + "api/echo", method="POST", payload={"quantity": 2})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["service"], "orders")
+        self.assertEqual(http_request(info["url"] + "api/missing")[0], 404)
+
+        release["services"][1]["routes"] = []
+        manifest.write_text(json.dumps(release, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(sandbox_deploy.DeployError, "没有匹配的服务 routes"):
+            sandbox_deploy._release_manifest(self.ws)
+
     def test_gateway_serves_static_pages_and_proxies_api(self):
         info = self.deploy()
         self.assertEqual(info["status"], "running")
@@ -459,7 +490,7 @@ class SandboxApiTest(unittest.TestCase):
                 "services": [], "apps": []}
         with patch.object(sandbox_deploy, "deploy", return_value=fake) as mocked:
             request = self.post("/api/sandbox/deploy", {"id": self.sid})
-        mocked.assert_called_once_with(self.sid, base / "workspace")
+        mocked.assert_called_once_with(self.sid, base / "workspace", real_app=False)
         request._json.assert_called_with(fake)
 
     def test_deploy_error_maps_to_409(self):

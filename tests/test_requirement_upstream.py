@@ -122,6 +122,25 @@ class ApprovalGateTest(unittest.TestCase):
             spec_version="", content_hashes={}, originals={})}
         self.assertIsNone(rw._coverage_gap(state))
 
+    def test_scoped_records_clear_gap_with_matching_scope(self):
+        """审批门禁须按覆盖表写入时的 scope 重算 source_id。
+
+        面板写入带 session scope；若审批用空 scope，人工核对过的句子会被
+        误判成没覆盖，用户点了「人工关联」仍选不了方案。
+        """
+        state = dict(idea="快速点餐\n还想加个会员积分", draft=CLEAN)
+        gap = rw._coverage_gap(state)
+        self.assertTrue(gap)
+        scope = "session:abc123"
+        coverage = inspect_spec(CLEAN, upstream=["快速点餐", "还想加个会员积分"], scope=scope)["coverage"]
+        row = next(r for r in coverage["rows"] if r["pending"])
+        rec = dict(source_id=row["source_id"], source_text=row["source"], status="本期不涉及",
+                   requirement_ids=[], reason="本期不做", revision=1, confirmed_at="",
+                   spec_version="", content_hashes={}, originals={})
+        state["coverage_records"] = {row["source_id"]: rec}
+        state["coverage_scope"] = scope
+        self.assertIsNone(rw._coverage_gap(state))
+
 
 class ConflictTest(unittest.TestCase):
     """同一模块里一个允许、一个禁止，要报出来让人裁决。"""

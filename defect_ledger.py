@@ -103,7 +103,7 @@ def closure_of(item: Dict[str, Any], record: Dict[str, Any]) -> Dict[str, Any]:
         if criterion and str(check.get("criterion") or "") == criterion:
             return {"strength": CLOSURE_VERIFIED, "matched_by": "criterion",
                     "cycle": record.get("cycle"), "check": _check_summary(check)}
-        if path and str(check.get("path") or "") == path:
+        if not criterion and path and str(check.get("path") or "") == path:
             return {"strength": CLOSURE_VERIFIED, "matched_by": "path",
                     "cycle": record.get("cycle"), "check": _check_summary(check)}
     return {"strength": CLOSURE_UNVERIFIED, "matched_by": "", "cycle": record.get("cycle"),

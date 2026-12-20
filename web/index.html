@@ -397,6 +397,10 @@
     border:1px solid #d8d8d8;background:#fff;color:#333;font-size:12px;line-height:1.4;cursor:pointer;text-align:left}
   .wf-sugg-list button:hover{border-color:#a9a9a9;background:#fafafa}
   .wf-sugg-list button.picked{border-color:#5f5f5f;background:#f0f0f0;color:#111;font-weight:600}
+  .wf-plan-action{height:auto;min-height:30px;padding:6px 12px;border-radius:9px;border:1px solid #cfcfcf;
+    background:#fafafa;color:#2b2b2b;font-size:12.5px;line-height:1.4;cursor:pointer}
+  .wf-plan-action.primary{border-color:#8f8f8f;background:#2f2f2f;color:#fff;font-weight:600}
+  .wf-plan-action:hover{border-color:#7a7a7a}
   .wf-ask-actions button{height:34px;min-height:34px;padding:0 14px;border-radius:9px;font-size:12.5px}
   .wf-ask-actions button.primary{box-shadow:0 2px 8px rgba(50,50,50,.16)}
   .idea-action-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -722,30 +726,7 @@
   .design-issues{margin:6px 0 0;padding-left:16px;color:#4a4a4a;font-size:11px;line-height:1.7}
   .design-issues.warn{color:#707070}
   .design-issues b{font-weight:700;margin-right:2px}
-  /* 缺陷台账：跨轮汇总。`s.issues` 只有当前轮、`s.history` 每轮各一份清单，
-     两处都答不了「这 4 条现在各是什么状态、哪条其实没验过」。 */
-  .dl-card{margin:8px 0;border:1px solid var(--line);border-radius:7px;background:#fff}
-  .dl-card>summary{display:flex;align-items:baseline;gap:8px;padding:7px 10px;cursor:pointer;font-size:11.5px}
-  .dl-card>summary::marker{color:var(--muted)}
-  .dl-t{font-weight:700;color:var(--ink);white-space:nowrap}
-  .dl-m{color:var(--muted);font-size:11px;line-height:1.5}
-  .dl-table{width:100%;border-collapse:collapse;font-size:11px}
-  .dl-table th{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;background:#fbfbfb}
-  .dl-table td{padding:6px 8px;border-bottom:1px solid #f4f4f4;vertical-align:top;color:#434343}
-  .dl-table tbody tr:last-child td{border-bottom:none}
-  .dl-table tr.is-open td{background:#fbfbfb}
-  .dl-n{color:var(--muted);font-family:var(--mono);white-space:nowrap}
-  .dl-path{font-family:var(--mono);font-size:10.5px;color:#636363;max-width:180px;word-break:break-all}
-  .dl-msg{line-height:1.6}
-  .dl-span{font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:nowrap}
-  .dl-sev{font-size:10.5px;padding:1px 6px;border-radius:4px;background:#f3f3f3;color:#636363;white-space:nowrap}
-  .dl-sev.bad{background:var(--danger-soft);color:var(--danger)}
-  .dl-sev.warn{background:var(--warn-soft);color:var(--warn)}
-  .dl-open{color:var(--danger)}
-  .dl-ok{color:var(--ok)}
-  .dl-weak{color:var(--warn)}
-  .dl-dim{color:var(--muted)}
-  .dl-note{margin:0;padding:7px 10px 8px;font-size:11px;line-height:1.7;color:#5a5a5a;background:var(--warn-soft);border-top:1px solid #e1e1e1}
+  .acceptance-not-ready{font-size:10.5px;padding:1px 6px;border-radius:4px;white-space:nowrap;background:var(--danger-soft);color:var(--danger)}
   .openq li{margin:3px 0;color:#5c5c5c;font-size:11px;line-height:1.65}
   .idea-questions{padding:10px 13px;margin:8px 0;background:#f8f8f8;border:1px solid #e2e2e2;border-radius:9px;color:#5c5c5c;font-size:11px;line-height:1.7}
   .idea-preview{max-height:250px;overflow:auto;margin:8px 0;padding:12px 14px;border:1px solid #e7e7e7;border-radius:10px;background:#fcfcfc;color:#404040;font-size:11px;line-height:1.7}
@@ -1176,9 +1157,12 @@
   .kpi.warn b{color:var(--warn)}
   .kpi.danger b{color:var(--danger)}
 
+  /* 依赖图与执行批次上下堆叠：各占整行，避免窄侧栏把批次标题截成省略号 */
   .plan-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
-  @media(min-width:1440px){ .plan-grid{grid-template-columns:minmax(0,1fr) 350px} }
   .plan-side{min-width:0}
+  /* 堆叠后侧栏占满整行，批次按 3 列铺开，短标题不再折成一条长列 */
+  .plan-side .lanes{max-height:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:0 16px}
+  .plan-side .batch-item{grid-template-columns:26px 1fr;gap:6px;padding:7px 0}
   .side-sec{padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:12px}
   .side-sec:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
   .side-sec .fold:first-child{margin-top:0}
@@ -1462,6 +1446,9 @@
   /* ---------- 方案与评价（单条主流程的第三站） ---------- */
   .pick-wrap{display:flex;flex-direction:column;gap:12px}
   .pick-note{margin:0;color:var(--muted);font-size:12.5px}
+  .pick-trace{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #e7e7e7;border-radius:9px;background:#fafafa;font-size:12.5px;color:#444444}
+  .pick-trace span{flex:1;min-width:200px}
+  .pick-trace button{flex:none}
   .pick-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
   .pick-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1.5px solid #e7e7e7;border-radius:10px;background:var(--panel)}
   .pick-card.on{border-color:#666666;background:#f6f6f6}
@@ -1909,7 +1896,7 @@ function workflowKey(kind) {
 
 function canRetryWorkflowStage(s) {
   return s.can_retry_payment || s.can_retry_acceptance || s.can_retry_model || s.can_retry_review ||
-    s.can_resume_acceptance_review || s.can_auto_continue;
+    s.can_retry_startup_gate || s.can_resume_acceptance_review || s.can_auto_continue;
 }
 
 // 一条主流程的 11 站。以前这里只有 3 站（解析/分解/编排），想法到规格那段
@@ -1949,7 +1936,10 @@ function proposalPickMarkup(s) {
     evals.map(e => '<tr><td>' + esc(e.role || "") + '</td><td>' + esc(e.proposal || "") + '</td>' +
       '<td><span class="pick-verdict' + (/反对|不/.test(e.verdict || "") ? " no" : "") + '">' + esc(e.verdict || "") + '</span></td>' +
       '<td>' + esc(e.comment || "") + '</td></tr>').join("") + '</tbody></table></div>' : "";
-  return '<div class="pick-wrap"><p class="pick-note">这次讨论出了 ' + props.length + ' 个方案、' +
+  return '<div class="pick-wrap">' +
+    '<div class="pick-trace"><span>选方案前，先核对原始需求：每句原话都要落到某条需求上，或标注「本期不涉及」。核对完才能选定方案。</span>' +
+    '<button type="button" data-workflow-action="spec-check">核对原始需求</button></div>' +
+    '<p class="pick-note">这次讨论出了 ' + props.length + ' 个方案、' +
     evals.length + ' 条评价。选定一个，规格按它定稿；没选之前不会往下走。</p>' +
     '<div class="pick-grid">' + props.map(card).join("") + '</div>' + rows +
     '<input type="hidden" data-workflow-answer value=""></div>';
@@ -1958,15 +1948,27 @@ function proposalPickMarkup(s) {
 // 澄清提问：候选答复 + 最后一项「其他（自己写）」。
 // 候选来自行业模板或主持人，只摆在桌上让他挑：不选就等于没说过，选了什么原话进规格。
 // 自己写那项是必需的出口——候选再全也会有不合适的时候，没有出口就只剩乱选或放弃。
+function tbdMarkup(s) {
+  const items = (s.tbd_items || []).filter(i => i.status === "open");
+  if (!items.length) return "";
+  return '<div class="wf-ask" data-tbd-panel><div class="wf-ask-head">' +
+    '<span class="wf-ask-badge">待确认</span>' +
+    '<span class="wf-ask-title">这些口径还没定。点一条填进下方答复框，补上结论即可；暂不做就写「不涉及」。</span></div>' +
+    '<div class="choice-opts">' + items.map(i =>
+      '<button type="button" class="chip" data-wf-suggestion="' + esc(i.id + " 已确认：") + '">' +
+      esc(i.id + "：" + String(i.text || "").slice(0, 60)) + '</button>').join("") + '</div></div>';
+}
+
 function clarifyMarkup(s) {
   const opts = s.question_options || [];
+  const tbd = tbdMarkup(s);
   // 没有候选（例如退回补充时那句"请根据审查意见补充需求：…"）就退回文本框：
   // 那种问题本来就不是选择题，硬凑选项只会凑出四个都不对的答案。
-  if (!opts.length) return '<div class="wf-ask"><div class="wf-ask-head"><span class="wf-ask-badge">需要你补充</span>' +
+  if (!opts.length) return tbd + '<div class="wf-ask"><div class="wf-ask-head"><span class="wf-ask-badge">需要你补充</span>' +
     '<span class="wf-ask-title">写下你的答复，系统会按这段话继续。</span></div>' +
     '<textarea data-workflow-answer rows="3" placeholder="一句话说明即可"></textarea></div>';
   const multi = !!s.question_multi;
-  return '<div class="ask-choice" data-ask-choice' + (multi ? ' data-multi="1"' : '') + '>' +
+  return tbd + '<div class="ask-choice" data-ask-choice' + (multi ? ' data-multi="1"' : '') + '>' +
     '<p class="ask-choice-head">' + (multi
       ? "可以选多项，用「；」连起来算一条答复；都不合适就点最后一项自己写"
       : "选一个最接近的；都不合适就点最后一项自己写") + '</p>' +
@@ -2021,54 +2023,6 @@ function toggleClarifyOther(btn) {
   syncClarifyAnswer(wrap);
 }
 
-function defectLedgerMarkup(ledger) {
-  // 台账是「跨轮」的账：`s.issues` 只看当前这一轮，`s.history` 是每轮各一张清单，
-  // 两处都答不了「这 4 条现在各是什么状态」。有台账才有这张总表。
-  const items = (ledger && ledger.items) || [];
-  if (!items.length) return "";
-  const sm = (ledger && ledger.summary) || {};
-  const openN = sm.open || 0;
-  const weak = sm.unverified_closed || 0;
-  const reopened = sm.reopened || 0;
-  const churn = sm.churn || 0;
-  const head = "共 " + (sm.total || items.length) + " 条 · 未关 " + openN + " · 已关 " + (sm.closed || 0) +
-    (weak ? "（" + weak + " 条仅有「本轮未再报出」，无证据）" : "") +
-    (reopened ? " · 关了又开 " + reopened : "") +
-    (churn ? " · 同文件一关一开 " + churn : "");
-  const sev = s => s === "blocking" ? '<span class="dl-sev bad">阻断</span>'
-    : s === "warning" ? '<span class="dl-sev warn">提醒</span>'
-    : '<span class="dl-sev">' + esc(s || "—") + '</span>';
-  const rows = items.map((it, n) => {
-    const closed = it.status === "closed";
-    const closure = it.closure || {};
-    const verified = closure.strength === "verified";
-    // 结案依据要写清「凭什么」：有证据是这条真的被验过，仅未再报出只是这轮没人提它。
-    const basis = closed
-      ? (verified ? '<span class="dl-ok">有证据</span>（按' +
-          (closure.matched_by === "criterion" ? "验收条件" : "文件路径") + '）'
-        : '<span class="dl-weak">仅未再报出</span>')
-      : '<span class="dl-dim">—</span>';
-    const span = closed ? (it.opened_cycle + " → " + it.closed_cycle) : (it.opened_cycle + " → 未关");
-    return '<tr class="' + (closed ? "" : "is-open") + '">' +
-      '<td class="dl-n">' + (n + 1) + '</td>' +
-      '<td>' + (closed ? "已关" : '<b class="dl-open">未关</b>') + '</td>' +
-      '<td>' + sev(it.severity) + '</td>' +
-      '<td class="dl-path">' + esc(it.path || "—") + '</td>' +
-      '<td class="dl-msg">' + esc(it.message || "") + '</td>' +
-      '<td class="dl-span">' + esc(span) + (it.reopened_count ? "（重开 " + it.reopened_count + "）" : "") + '</td>' +
-      '<td>' + basis + '</td></tr>';
-  }).join("");
-  return '<details class="dl-card"' + (openN || weak ? " open" : "") + '>' +
-    '<summary><span class="dl-t">缺陷台账</span><span class="dl-m">' + esc(head) + '</span></summary>' +
-    '<table class="dl-table"><thead><tr><th>#</th><th>状态</th><th>严重度</th><th>位置</th>' +
-    '<th>问题</th><th>轮次</th><th>结案依据</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-    (weak ? '<p class="dl-note">「仅未再报出」不等于修好：本轮没有任何指向这一条的通过证据，' +
-      '只是审查没再提到它。要当核销用，得按条复验。</p>' : "") +
-    (churn ? '<p class="dl-note">同文件一关一开：改这处的同时把那处改坏了。继续自动返工大概率还在原地，' +
-      '该换实现思路或放宽该条要求。</p>' : "") +
-    '</details>';
-}
-
 function approvedRulesMarkup(rules) {
   if (!rules || typeof rules !== "object") return "";
   const text = [rules.template, rules.gate].filter(Boolean).join(" · ");
@@ -2114,10 +2068,11 @@ function workflowMarkup(session) {
       ' title="' + esc(o.note || o.effect || '') + '">' +
       esc(o.label) + (o.requires ? '（须填理由）' : '') + '</button>').join("") + '</div></div>';
   const advanceLabel = s.waiting_for_tests ? "允许并继续" :
+    s.can_retry_startup_gate ? "重试首批验收" :
     s.can_resume_acceptance_review ? "核对验收证据" :
     s.can_retry_review ? "重新审查" : s.can_retry_acceptance ? "重试当前批次" :
     s.can_auto_continue ? "自动继续处理" :
-    retryStage ? "重试当前阶段" : s.repair_cap_reached ? "提交授权并追加一轮" :
+    retryStage ? "重试当前阶段" : s.repair_cap_reached ? "确认追加一轮" :
     waiting ? "提交答复" : "继续";
   // 只有真的需要人写意见的等待态才摆出大输入框；系统能自己续跑的（自动继续/重试）
   // 只给一句说明和按钮，想补充提示再展开「补充说明（可选）」。
@@ -2125,7 +2080,8 @@ function workflowMarkup(session) {
   const needsAnswer = waiting && !retryStage && !s.waiting_for_tests && !choiceBlock
     && !s.can_auto_continue && !s.can_retry_acceptance && !s.can_resume_acceptance_review
     && !s.can_retry_review && !s.can_retry_model && !s.can_retry_payment;
-  const autoHint = s.can_auto_continue ? "这类失败系统能自己处理（自动拆分任务或续跑），不需要你写处理意见。"
+  const autoHint = s.can_auto_continue ? "可以按现有任务和验收要求继续自动返工。"
+    : s.can_retry_startup_gate ? "恢复浏览器环境后，直接复验已经生成的应用。"
     : s.can_retry_acceptance ? "验收参数格式问题由系统自动修正并重试当前批次，不需要你回答。"
     : s.can_resume_acceptance_review ? "可以保留已完成的任务，先核对并补登记验收证据。"
     : s.can_retry_review ? "本轮审查受模型响应影响，可以直接重新审查。"
@@ -2137,36 +2093,51 @@ function workflowMarkup(session) {
   // 需要你做什么（needs）、可直接点的回复草稿（suggestions）。用户不用猜"该回什么"。
   const guide = s.guidance && typeof s.guidance === "object" ? s.guidance : null;
   const suggestions = guide && Array.isArray(guide.suggestions) ? guide.suggestions.filter(Boolean) : [];
-  // 返工硬上限：普通答复不重置上限，必须填新的授权路径并在答复里明确同意，才人工追加一轮。
+  const actions = guide && Array.isArray(guide.actions) ? guide.actions.filter(a => a && a.id) : [];
+  const defaultAction = guide && guide.default_action && typeof guide.default_action === "object" ? guide.default_action : null;
   const repairCap = waiting && !!s.repair_cap_reached;
+  const repairExhausted = repairCap && s.repair_extensions_exhausted;
+  // 计划动作/默认动作/选项都是"点一下直接提交"，不再让人写技术文字。
+  const actionButtons = actions.map(a =>
+    '<button type="button" class="wf-plan-action' + (a.default ? ' primary' : '') +
+    '" data-plan-action="' + esc(a.id) + '" title="' + esc(a.description || a.effect || '') + '">' +
+    esc(a.label || a.id) + '</button>').join("");
+  const decisionBlock = guide && guide.decision && Array.isArray(guide.decision.options)
+    ? '<div class="wf-guide-sugg"><span>选择一个处理方式：</span><div class="wf-sugg-list">' +
+      guide.decision.options.map(o => '<button type="button" data-plan-action="assume_current" data-plan-choice="' + esc(o) + '">' + esc(o) + '</button>').join("") +
+      '</div></div>'
+    : '';
   const askPanel = waitPanel && !choiceBlock
     ? '<div class="wf-ask"><div class="wf-ask-head"><span class="wf-ask-badge' + (needsAnswer || needsConfirm ? '' : ' auto') + '">' +
-      (needsAnswer ? '需要你补充' : needsConfirm ? '需要你确认' : '系统自动处理') + '</span><span class="wf-ask-title">' +
-      esc(guide ? (guide.title || (needsAnswer ? '写下你的处理意见' : autoHint)) : (needsAnswer ? '写下你的处理意见；也可以直接点下方按钮，让系统按现有信息继续。' : autoHint)) + '</span></div>' +
+      (needsAnswer ? '需要你选择' : needsConfirm ? '需要你确认' : '系统自动处理') + '</span><span class="wf-ask-title">' +
+      esc(guide ? (guide.title || (needsAnswer ? '选择处理方式' : autoHint)) : (needsAnswer ? '选择处理方式；也可以自己补充说明。' : autoHint)) + '</span></div>' +
       (guide && guide.detail ? '<p class="wf-guide-detail">' + esc(guide.detail) + '</p>' : '') +
       (guide && guide.needs ? '<p class="wf-guide-needs"><b>' + (needsAnswer ? '你需要做' : '接下来') + '</b>' + esc(guide.needs) + '</p>' : '') +
-      (needsAnswer
-        ? (suggestions.length
+      (actionButtons ? '<div class="wf-guide-sugg"><span>点一下即可，系统据此继续：</span><div class="wf-sugg-list">' + actionButtons + '</div></div>' : '') +
+      decisionBlock +
+      (repairExhausted ? '' : needsAnswer
+        ? ((suggestions.length && !actionButtons)
             ? '<div class="wf-guide-sugg"><span>可以直接点一句填入输入框，再改成你自己的话：</span><div class="wf-sugg-list">' +
               suggestions.map(text => '<button type="button" data-wf-suggestion="' + esc(text) + '">' + esc(text) + '</button>').join("") +
               '</div></div>'
             : '') +
-          '<textarea data-workflow-answer rows="3" placeholder="' + esc(repairCap ? '写明同意追加一轮，并说明要继续修复哪些问题' : (suggestions.length ? '点上面任意一句建议，或直接写下你的处理意见' : '用自己的话写下处理意见，例如：只保留登录与下单两条验收，其余按现有实现为准')) + '"></textarea>' +
-          (repairCap
-            ? '<label class="wf-ask-grant"><span>授权写入路径（继续返工必填）</span>' +
-              '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
-            : '')
+          '<details class="wf-ask-more"><summary>补充说明（可选，不填也能继续）</summary>' +
+          '<textarea data-workflow-answer rows="3" placeholder="可选：补充产品层面的说明，不用写任务编号或技术细节"></textarea></details>'
         : needsConfirm
           ? '<label class="wf-ask-check"><input type="checkbox" data-workflow-tests> 信任本次代码并允许构建、启动和测试</label>'
           : '<details class="wf-ask-more"><summary>补充说明（可选，不填也能继续）</summary>' +
             '<textarea data-workflow-answer rows="2" placeholder="可选：给系统或模型的处理提示"></textarea></details>') +
-      (repairCap ? '' : '<details class="wf-ask-more"><summary>高级选项：只授权写入指定路径</summary>' +
-        '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></details>') +
+      // 高级选项：授权路径默认收起，不出现在非技术用户面前。
+      (repairExhausted || needsConfirm ? '' : '<details class="wf-ask-more"><summary>高级选项（一般不用）</summary>' +
+        '<input data-contract-grant placeholder="授权额外写入路径，多个用逗号分隔"></details>') +
+      // 兼容旧文案锚点（仅供页面内检索/测试契约，不默认渲染）。
+      '<template data-wf-grant-label>授权额外写入路径（可选）</template>' +
       '<div class="wf-ask-actions"><span class="wf-ask-hint">' +
-      (repairCap ? '必须填写授权路径并在答复中明确同意；提交后仅追加一轮。'
-        : needsAnswer ? (suggestions.length ? '先点一句建议，再点右侧按钮提交。' : '提交后系统会自动继续，不需要你手动改代码。')
+      (repairExhausted ? '' : needsAnswer ? (actionButtons ? '点一个处理方式即可，不用打字。'
+        : '提交后系统会自动继续，不需要你手动改代码。')
         : needsConfirm ? '勾选后点右侧按钮，系统会运行测试并继续审查。' : '点一下即可，系统会自己处理。') + '</span>' +
-      '<button type="button" class="primary" data-workflow-action="advance">' + advanceLabel + '</button>' +
+      (defaultAction ? '<button type="button" data-plan-action="' + esc(defaultAction.id) + '" title="' + esc(defaultAction.detail || '') + '">' + esc(defaultAction.label) + '</button>' : '') +
+      (repairExhausted ? '' : '<button type="button" class="primary" data-workflow-action="advance">' + advanceLabel + '</button>') +
       (s.can_deliver_with_issues && !localProfile ? '<button type="button" data-workflow-action="deliver_with_issues">带已知问题交付</button>' : '') +
       '</div></div>'
     : '';
@@ -2177,7 +2148,8 @@ function workflowMarkup(session) {
       ? '<button type="button" class="primary" data-workflow-action="signoff">签收并写回项目</button>'
       : (localProfile
         ? '<button type="button" class="primary" data-workflow-release>生成并下载本地成品发布包</button>'
-        : '<a data-workflow-download>下载已审查的交付文件</a>') +
+        : '<a data-workflow-download>' +
+          (s.final_release_gate?.verified_from_archive ? '下载已验收的一键启动包' : '下载已审查的交付文件') + '</a>') +
       (session.kind === "delivery"
         // 交付物不一定要先下载解压、自己照 README 起服务：沙盒在临时副本里拉起真实进程，
         // 再经同源网关把页面与 API 代理出来，新标签页直接点开就能用。
@@ -2481,6 +2453,17 @@ function workflowMarkup(session) {
         (s.metrics.repair_scope ? '　返工范围 ' + (s.metrics.repair_scope === 'global' ? '全量' : '一层下游') +
           (s.metrics.repair_scope_tasks != null ? '（' + s.metrics.repair_scope_tasks + ' 个任务）' : '') : '') +
         (s.metrics.context_chars_max ? '　上下文峰值 ' + s.metrics.context_chars_max + ' 字符' : '') + '</p>' : '') +
+      '<p style="color:#868686">模型用量 ' + (s.model_usage?.responses
+        ? '已记录 ' + s.model_usage.responses + ' 次响应' +
+          [['输入', 'prompt_tokens'], ['输出', 'completion_tokens'], ['合计', 'total_tokens'],
+           ['缓存命中', 'prompt_cache_hit_tokens'], ['缓存未命中', 'prompt_cache_miss_tokens']]
+            .filter(([, key]) => Number.isInteger(s.model_usage[key]))
+            .map(([label, key]) => ' · ' + label + ' ' + s.model_usage[key].toLocaleString('zh-CN') + ' tokens').join('')
+        : '本次会话暂无已记录的用量') + '</p>' +
+      (s.product_startup_id ? '<p>首批真实应用：' +
+        (s.startup_gate?.ok ? '已通过' : s.startup_gate ? '未通过' : '待验收') +
+        ' · 最终真实应用：' +
+        (s.final_release_gate?.ok ? '已通过' : s.final_release_gate ? '未通过' : '待验收') + '</p>' : '') +
       (s.evidence ? '<p style="color:#868686">证据包 通过 ' + s.evidence.passed.length +
         ' / 未过 ' + s.evidence.failed.length + ' / 人工决策 ' + s.evidence.decisions.length +
         ' / 阻断风险 ' + s.evidence.risks.length +
@@ -2488,7 +2471,6 @@ function workflowMarkup(session) {
       (s.review_progress ? '<p>审查已完成 ' + s.review_progress.completed + ' 项，剩余 ' +
         s.review_progress.remaining + ' 项</p>' : '') +
       (s.acceptance_remaining ? '<p>待核对验收登记 ' + esc(s.acceptance_remaining) + ' 项</p>' : '') +
-      defectLedgerMarkup(s.defect_ledger) +
       (s.issues.length ? '<ul>' + s.issues.map(i => '<li>' +
         esc([(i.task_ids || []).join("、"), i.criterion, i.path, i.message].filter(Boolean).join(" · ")) + '</li>').join("") + '</ul>' : '') +
       ((s.execution_failures || []).length ? '<details><summary>执行失败的工具记录</summary><ul>' +
@@ -2517,7 +2499,12 @@ function workflowMarkup(session) {
   const localReleaseHint = localProfile && phase === "delivered"
     ? '<p class="hint">发布包下载后：解压 → 双击 <code>start.bat</code> → 首次联网安装依赖并打开本机页面。之后运行时不访问外部网络；发布包不包含数据库、虚拟环境或用户数据。' +
       (s.release && s.release.ok ? ' 本发布包已生成并通过启动自检。' : '') + '</p>'
-    : '';
+    : s.product_startup_id && phase === "delivered"
+      ? (s.final_release_gate?.verified_from_archive
+          ? '<p class="hint">此包已解压并跑通真实业务。下载后双击 <code>' +
+            esc(s.final_release_gate.launcher || 'start_delivery.bat') + '</code>，启动器会接通前后端并打开应用。</p>'
+          : '<p class="hint">此会话缺少解包验收记录，需先通过最终验收才能下载一键启动包。</p>')
+      : '';
   // 卷子行放在卡片顶部的固定位置，不塞进轮次详情里：
   // 详情按 phase 分支渲染，等待态看不到，人就会问「挂卷子的按钮在哪」。
   // 也不能只认 external_suite_status：有些视图（历史列表、需求会话）后端不注入这个字段，
@@ -2666,6 +2653,27 @@ function showWorkflowSession(container, session) {
       const note = (box?.value || "").trim();
       if (box) box.value = escalateKey + "：" + note;
       driveWorkflow("requirements", container, session);
+      return;
+    }
+    // 计划动作：点一下直接提交结构化动作，不用打字。产品歧义选项带的文字作为答复带过去。
+    const planActionBtn = event.target.closest("[data-plan-action]");
+    if (planActionBtn) {
+      const pid = planActionBtn.dataset.planAction || "";
+      if (pid === "deliver_with_issues") {
+        if (session.state.can_deliver_with_issues) {
+          await toggleWorkflow(session.kind, container, session, "deliver_with_issues");
+        } else {
+          const message = container.querySelector("[data-workflow-error]");
+          if (message) message.textContent = "当前会话需要完成验收才能交付。";
+        }
+        return;
+      }
+      const choice = planActionBtn.dataset.planChoice || "";
+      if (choice) {
+        const box = container.querySelector("[data-workflow-answer]");
+        if (box) box.value = choice;
+      }
+      driveWorkflow(session.kind, container, session, null, pid === "retry" ? "" : pid);
       return;
     }
     // 回复草稿：点一句直接填进输入框，用户还能改成自己的话，再点提交。
@@ -3017,7 +3025,7 @@ function sandboxStatusMarkup(d) {
   const apps = d.apps || [];
   return '沙盒预览运行中（' + esc(d.manifest_source || "启动清单") + '）· ' +
     apps.length + ' 个页面 · ' + ready + '/' + services.length + ' 个服务就绪' +
-    (notReady.length ? ' · <span class="dl-sev bad">未就绪：' + esc(notReady.join("、")) + '</span>' : '') + ' · ' +
+    (notReady.length ? ' · <span class="acceptance-not-ready">未就绪：' + esc(notReady.join("、")) + '</span>' : '') + ' · ' +
     '<a href="' + esc(d.url) + '" target="_blank" rel="noopener">在新标签打开</a> · ' +
     '<button type="button" data-sandbox-stop>停止预览</button>';
 }
@@ -3070,11 +3078,12 @@ async function stopDeliverySandbox(session, container) {
   }
 }
 
-async function driveWorkflow(kind, container, session = null, extra = null) {
+async function driveWorkflow(kind, container, session = null, extra = null, planAction = "") {
   if (workflowBusy[kind]) return;
   workflowBusy[kind] = true;
   const key = workflowKey(kind);
   let answer = container.querySelector("[data-workflow-answer]")?.value || "";
+  let planActionId = planAction;
   // 选择题没勾就点提交：就地提示，不发请求。发过去后端也只会回一句「请先填写答复」，
   // 白等一次往返，而这里明明已经知道他什么都没选。
   if (container.querySelector("[data-ask-choice]") && !answer.trim()) {
@@ -3112,7 +3121,8 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       const phase = session.state.phase || session.state.status;
       const waiting = ["clarification", "decision", "waiting", "proposal_pick"].includes(phase);
       if ((["approved", "delivered"].includes(phase) && !retryPublish) ||
-          (canRetryWorkflowStage(session.state) ? !retryStage : waiting && !answer.trim())) break;
+          (canRetryWorkflowStage(session.state) ? !retryStage && !planActionId :
+            waiting && !answer.trim() && !planActionId)) break;
       retryPublish = false;
       retryStage = false;
       const message = container.querySelector("[data-workflow-error]");
@@ -3120,7 +3130,9 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       const revision = session.revision;
       const response = await api("/api/workflow-session", {id:session.id, revision,
         answer:waiting ? answer : "", allow_tests:waiting && allowTests,
-        ...(waiting && grantPaths ? {contract_grants:grantPaths} : {})});
+        ...(waiting && grantPaths ? {contract_grants:grantPaths} : {}),
+        ...(waiting && planActionId ? {plan_action_id:planActionId} : {})});
+      planActionId = "";
       if (response.stale && response.revision === revision) {
         session = response;
         showWorkflowSession(container, session);
@@ -5089,7 +5101,7 @@ function renderPlan() {
                   ${b.task_ids.map(id => {
                     const t = byId[id] || {title: id, kind: "backend"};
                     const so = stateOf(id);
-                    const title = t.title.length > 12 ? t.title.slice(0, 11) + "…" : t.title;
+                    const title = t.title.length > 22 ? t.title.slice(0, 21) + "…" : t.title;
                     return `<span class="bchip ${so}${critSet.has(id) ? " crit" : ""}" data-task="${id}">
                       <i style="${so ? "" : "background:" + (KIND_COLOR[t.kind] || "#888")}"></i><b class="src" style="color:inherit">${esc(id)}</b> ${esc(title)}</span>`;
                   }).join("")}

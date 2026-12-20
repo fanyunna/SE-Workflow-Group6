@@ -46,6 +46,7 @@ _MODULE_FIELDS = {
     "features": ("功能点", "功能清单"),
     "interfaces": ("接口", "对外接口", "API"),
     "data": ("数据", "涉及数据", "涉及实体"),
+    "routes": ("路由", "页面路由", "接口路由", "handler", "处理入口"),
 }
 
 # 判据编号写进报告里：只说「不可施工」，评审时没法照着改。
@@ -54,6 +55,11 @@ BLOCKING_CODES = {
     "scope_creep": "设计里出现需求规格没有的模块（多做，且没经过需求评审）",
     "module_no_interface": "模块没有对外接口（无法确定任务边界）",
     "acceptance_missing": "有模块没有任务级验收映射（无法判定完成）",
+    "entity_multi_owner": "同一可变实体被多个模块声明所有权（状态必然四散）",
+    "route_no_handler": "页面或接口路由没有声明真实 handler",
+    "state_machine_multi_trigger": "同一状态流转有多个触发点（无法确定唯一入口）",
+    "state_machine_orphan": "状态机没有接进任何模块的主流程",
+    "persistence_undecided": "可变实体没有声明存储边界（内存与数据库职责不明）",
 }
 WARNING_CODES = {
     "stack_undecided": "技术栈未定",
@@ -62,6 +68,7 @@ WARNING_CODES = {
     "no_data_model": "没有数据模型",
     "no_nfr": "没有非功能实现方案",
     "template_missing": "设计规格书缺少模板章节",
+    "architecture_undeclared": "真实应用档未声明实体归属、存储边界、路由 handler 或状态机",
 }
 
 _UNDECIDED = ("待定", "未定", "tbd", "todo", "待补", "暂无", "n/a", "na")
@@ -145,7 +152,7 @@ def _parse_modules(block: str) -> List[Dict[str, Any]]:
             if match:
                 ident, name = match.group(1), match.group(2).strip()
             current = {"id": ident, "name": name or title, "serves": [], "duty": "",
-                       "deps": [], "features": [], "interfaces": [], "data": []}
+                       "deps": [], "features": [], "interfaces": [], "data": [], "routes": []}
             modules.append(current)
             continue
         if current is None:
@@ -162,6 +169,8 @@ def _parse_modules(block: str) -> List[Dict[str, Any]]:
                 continue
             if field == "interfaces":
                 current["interfaces"].append(value)
+            elif field == "routes":
+                current["routes"].append(value)
             elif field == "features":
                 current["features"].append(value)
             elif field == "duty":
@@ -197,9 +206,40 @@ def _parse_models(block: str) -> List[Dict[str, Any]]:
             if any(token in key for token in ("字段", "属性", "列")):
                 current["fields"].extend(
                     [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()])
+            elif any(token in key for token in ("归属", "owner", "负责模块")):
+                current["owner"] = _text(value, 80)
+            elif any(token in key for token in ("存储", "持久化", "storage")):
+                current["storage"] = _text(value, 80)
             elif not key:
                 current["fields"].append(value)
     return models
+
+
+def _parse_state_machines(block: str) -> List[Dict[str, Any]]:
+    """从附录解析状态机：`### 订单状态机` + `- 流转：A → B（触发：module）`。"""
+    machines: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+    for line in str(block or "").splitlines():
+        head = re.match(r"^#{3,4}\s*(.+?状态机)\s*$", line)
+        if head:
+            current = {"entity": _text(head.group(1), 40).replace("状态机", "").strip() or "实体",
+                       "states": [], "transitions": []}
+            machines.append(current)
+            continue
+        if current is None:
+            continue
+        for key, value in _bullets(line):
+            if any(token in key for token in ("状态", "states")):
+                current["states"].extend(
+                    [item.strip() for item in re.split(r"[、,，;；/]", value) if item.strip()])
+            elif any(token in key for token in ("流转", "迁移", "transition")):
+                match = re.match(r"^\s*(.+?)\s*(?:->|→|=>)\s*(.+?)(?:[（(]触发\s*[:：]\s*(.+?)[）)])?\s*$", value)
+                if match:
+                    current["transitions"].append({
+                        "from": _text(match.group(1), 40), "to": _text(match.group(2), 40),
+                        "trigger_module": _text(match.group(3) or "", 60),
+                    })
+    return machines
 
 
 def _table_rows(block: str) -> List[List[str]]:
@@ -287,6 +327,7 @@ def parse(markdown: str) -> Dict[str, Any]:
         "modules": _parse_modules(blocks.get("modules", "")),
         "ui": _block_text(blocks.get("ui", "")),
         "models": _parse_models(blocks.get("models", "")),
+        "state_machines": _parse_state_machines(blocks.get("appendix", "")),
         "acceptance_map": _parse_acceptance(blocks.get("acceptance", "")),
         "nfr": nfr,
         "history": history,
@@ -343,7 +384,7 @@ def _real_interface(text: Any) -> bool:
     return bool(re.sub(r"[\s`*_\-—:：,，。;；()（）\[\]{}<>/|]+", "", stripped))
 
 
-def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
+def audit(design: Dict[str, Any], requirements_markdown: str, profile: Any = None) -> Dict[str, Any]:
     """可施工性评审：能不能拿去派活，由判据说话。
 
     四类**阻断**都是「照这张图施工会出事」的情形：漏做、多做、任务边界不清、无法判定完成。
@@ -412,6 +453,73 @@ def audit(design: Dict[str, Any], requirements_markdown: str) -> Dict[str, Any]:
     if unmapped:
         blocking.append({"code": "acceptance_missing",
                          "detail": "这些模块没有任务级验收映射：" + "、".join(unmapped[:8])})
+
+    # 5) 单一所有权与持久化边界：四套 Order、三套 version 的根源就是没人说清谁是 owner。
+    profile_key = profile.get("key") if isinstance(profile, dict) else str(profile or "")
+    strict_arch = profile_key in ("real-app", "local-web")
+    owners: Dict[str, set] = {}
+    undeclared: List[str] = []
+    for model in design.get("models") or []:
+        name = _text(model.get("name") or "实体", 40)
+        key = "订单" if "订单" in name else (_norm(name) or name)
+        owner = _text(model.get("owner"))
+        storage = _text(model.get("storage"))
+        if owner and not _undecided(owner):
+            owners.setdefault(key, set()).add(_norm(owner))
+        if not owner or _undecided(owner) or not storage or _undecided(storage):
+            undeclared.append(name)
+    multi_owner = [key for key, values in owners.items() if len(values) > 1]
+    if multi_owner:
+        blocking.append({"code": "entity_multi_owner",
+                         "detail": "这些实体被多个模块声明所有权：" + "、".join(multi_owner[:8])})
+    # 同一类实体拆成多个模型时，owner 一个都没写也算冲突（默认谁都能改）。
+    if not multi_owner and len(owners.get("订单") or set()) > 1:
+        blocking.append({"code": "entity_multi_owner", "detail": "订单实体有多个归属模块"})
+    if undeclared:
+        detail = "这些实体没有声明归属模块或存储边界：" + "、".join(undeclared[:8])
+        if strict_arch:
+            blocking.append({"code": "persistence_undecided", "detail": detail})
+        else:
+            warnings.append({"code": "architecture_undeclared", "detail": detail})
+
+    # 6) 路由必须落到真实 handler；只有页面清单没有承接者等于前后端对不上。
+    routes: List[Tuple[str, str]] = []
+    for module in design.get("modules") or []:
+        for route in module.get("routes") or []:
+            routes.append((module.get("name") or "", _text(route, 200)))
+    no_handler = [f"{name}：{route}" for name, route in routes
+                  if ("→" not in route and "->" not in route)
+                  or _undecided(re.split(r"→|->", route, maxsplit=1)[-1].strip())]
+    if no_handler:
+        blocking.append({"code": "route_no_handler",
+                         "detail": "这些路由没有真实 handler：" + "、".join(no_handler[:8])})
+    elif strict_arch and not routes:
+        blocking.append({"code": "route_no_handler", "detail": "真实应用档必须声明每条路由由哪个 handler 承接"})
+
+    # 7) 状态机：唯一触发点 + 已接进主流程。
+    transitions: Dict[tuple, set] = {}
+    all_triggers: set = set()
+    for machine in design.get("state_machines") or []:
+        for item in machine.get("transitions") or []:
+            source, target = _text(item.get("from"), 40), _text(item.get("to"), 40)
+            trigger = _text(item.get("trigger_module"), 60)
+            if not source or not target:
+                continue
+            transitions.setdefault((source, target), set()).add(_norm(trigger))
+            if trigger and not _undecided(trigger):
+                all_triggers.add(_norm(trigger))
+    multi_trigger = [f"{a}→{b}" for (a, b), triggers in transitions.items() if len(triggers) > 1]
+    if multi_trigger:
+        blocking.append({"code": "state_machine_multi_trigger",
+                         "detail": "这些流转有多个触发点：" + "、".join(multi_trigger[:8])})
+    module_text = " ".join(
+        " ".join([str(module.get("duty") or ""), *(module.get("interfaces") or []),
+                  *(module.get("routes") or [])])
+        for module in design.get("modules") or [])
+    orphan = [trigger for trigger in all_triggers if trigger and trigger not in _norm(module_text)]
+    if orphan:
+        blocking.append({"code": "state_machine_orphan",
+                         "detail": "状态机触发模块未出现在任何业务模块里：" + "、".join(orphan[:8])})
 
     runtime = design.get("runtime") or {}
     if _undecided(runtime.get("stack")):
@@ -502,6 +610,9 @@ def render(design: Dict[str, Any], *, product: str = "", source: str = "",
             lines.append(f"- 接口：{item}")
         data = "、".join(_text(item, 40) for item in module.get("data") or []) or "无"
         lines.append(f"- 数据：{data}")
+        routes = [_text(item, 200) for item in module.get("routes") or [] if _text(item, 200)]
+        for item in routes:
+            lines.append(f"- 路由：{item}")
         lines.append("")
 
     lines.append("## 4. 非功能需求")
@@ -542,6 +653,10 @@ def render(design: Dict[str, Any], *, product: str = "", source: str = "",
             lines.append(f"### {_text(model.get('name') or '实体', 40)}")
             fields = "、".join(_text(item, 40) for item in model.get("fields") or []) or "待补"
             lines.append(f"- 字段：{fields}")
+            if _text(model.get("owner")):
+                lines.append(f"- 归属模块：{_text(model.get('owner'), 80)}")
+            if _text(model.get("storage")):
+                lines.append(f"- 存储：{_text(model.get('storage'), 80)}")
             lines.append("")
     else:
         lines.append("（可选：暂无数据模型）")
@@ -578,6 +693,14 @@ def render(design: Dict[str, Any], *, product: str = "", source: str = "",
         lines.append("")
         lines.append("### 10.3 参考文献")
         lines.append("待补")
+    for machine in design.get("state_machines") or []:
+        lines.append("")
+        lines.append(f"### {_text(machine.get('entity') or '实体', 40)}状态机")
+        states = "、".join(_text(item, 40) for item in machine.get("states") or []) or "待补"
+        lines.append(f"- 状态：{states}")
+        for transition in machine.get("transitions") or []:
+            lines.append(f"- 流转：{_text(transition.get('from'), 40)} → {_text(transition.get('to'), 40)}"
+                         f"（触发：{_text(transition.get('trigger_module') or '待补', 60)}）")
     lines.append("")
     return "\n".join(lines)
 
@@ -766,10 +889,10 @@ def generate(client: Any, requirements_markdown: str, *, product: str = "",
     return {"ok": True, "error": "", "markdown": markdown, "design": design}
 
 
-def review(requirements_markdown: str, design_markdown: str) -> Dict[str, Any]:
+def review(requirements_markdown: str, design_markdown: str, profile: Any = None) -> Dict[str, Any]:
     """评审入口：解析 + 判据 + 模板章节检查，返回可直接展示给评审人的报告。"""
     design = parse(design_markdown)
-    report = audit(design, requirements_markdown)
+    report = audit(design, requirements_markdown, profile=profile)
     structure = doc_templates.design_structure(design_markdown)
     report["template"] = structure
     if structure["missing"]:

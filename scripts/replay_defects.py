@@ -182,6 +182,11 @@ SCENES = {
         ], [
             evidence(criterion="C2", test_id="tests/test_order.py::test_place_order"),
         ]),
+        # 第 3 轮：换了策略后同一处问题又回来了 → 不再给第四次返工，转人工。
+        _round(3, [
+            issue("下单接口拼错变量名导致 500", path="app/order.py", criterion="C2", task_ids=("T1",)),
+            issue("下单按钮文案与设计稿不一致", path="web/order.js", task_ids=("T2",)),
+        ]),
         ],
     },
 }

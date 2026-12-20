@@ -111,6 +111,13 @@ class ClosureEvidenceTest(unittest.TestCase):
         self.assertEqual(closure["matched_by"], "criterion")
         self.assertEqual(closure["check"]["matched_test_id"], "test_submit")
 
+    def test_path_check_cannot_replace_criterion_evidence(self):
+        data = ledger.build([
+            record(1, [issue("提交后没有提示", path="app.js", criterion="C7")]),
+            record(2, [], [check(path="app.js", method="syntax")]),
+        ])
+        self.assertEqual(data["items"][0]["closure"]["strength"], "unverified")
+
     def test_path_check_verifies_closure(self):
         data = ledger.build([
             record(1, [issue("语法错误", path="src/a.js")]),
@@ -321,11 +328,15 @@ class WiringTest(unittest.TestCase):
         self._review_round([issue("白屏", path="src/a.js")])
         self.assertEqual(self.state["status"], "repair")
 
-    def test_oscillation_stops_for_human(self):
+    def test_oscillation_tries_a_new_strategy_before_stopping(self):
         # 第 1 轮报 A，第 2 轮 A 消失、同文件冒出新问题 B：改一处坏一处的形状。
         self._review_round([issue("变量名拼错", path="src/a.js")], digest="d1")
         self.state["cycle"] = 2
         self._review_round([issue("空指针", path="src/a.js")], digest="d2")
+        self.assertEqual(self.state["status"], "repair")
+        self.assertIn("换一种", self.state["repair_strategy"])
+        self.state["cycle"] = 3
+        self._review_round([issue("变量名拼错", path="src/a.js")], digest="d3")
         self.assertEqual(self.state["status"], "waiting")
         self.assertIn("原地来回", self.state["question"])
 

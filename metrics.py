@@ -258,7 +258,10 @@ def flow_summary(state: Dict[str, Any]) -> Dict[str, Any]:
 # 放在这里是因为「流程二状态机」和「复盘/证据包」都要用同一套判定，各存一份必然漂移。
 
 BLOCKING_REASONS = {"scope_dead_end", "authorization_dead_end", "invalid_acceptance_check",
-                    "test_tampered", "spec_drift", "conflict", "payment_required",
+                    "test_tampered", "spec_drift", "conflict", "payment_required", "style_class_regression",
+                    # 运行环境缺依赖/缺工具：检查没跑成，不能带着交付；但它不是代码问题，
+                    # 由流程转 waiting 并给出安装指引，不进入返工循环。
+                    "environment_dependency",
                     # 外部卷子（ADR-008）：判分依据被改动、或整卷不过，都属于必须拦的性质。
                     "external_tampered", "external_suite_failed"}
 BLOCKING_HINTS = ("被修改或删除", "规格在交付过程中被修改", "无法解决")

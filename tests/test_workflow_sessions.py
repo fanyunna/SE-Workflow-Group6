@@ -450,6 +450,10 @@ class DeliveryTest(unittest.TestCase):
 
         with patch.object(delivery, "_ask_with_timeout_retry", return_value={"mappings": {}}):
             delivery._repair_acceptance(state, Client(lambda *_: {}), Path("."))
+            self.assertEqual(state["status"], "repair")
+            state.update(status="acceptance", cycle=2,
+                         acceptance_repair={"pending": ["T-01-AC1"], "evidence": []})
+            delivery._repair_acceptance(state, Client(lambda *_: {}), Path("."))
         self.assertEqual(state["status"], "waiting")
         self.assertIn("没有可直接匹配的证据", state["question"])
         self.assertEqual(state["acceptance_repair"]["pending"], ["T-01-AC1"])
@@ -600,9 +604,9 @@ class DeliveryTest(unittest.TestCase):
 
             with patch.object(delivery, "_ask_with_timeout_retry", side_effect=response):
                 delivery._repair_acceptance(state, Client(lambda *_: {}), root)
-        self.assertEqual(state["status"], "waiting")
+        self.assertEqual(state["status"], "repair")
         self.assertNotIn("T-01-AC1", state["checks"])
-        self.assertTrue(state["acceptance_retry_blocked"])
+        self.assertEqual(state["issues"][0]["task_ids"], ["T-01"])
 
     def test_syntax_acceptance_references_require_a_successful_syntax_record(self):
         check = {"method": "syntax", "path": "server.py", "expected": "syntax"}
@@ -677,7 +681,7 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(state["repair_until"], 5)
         self.assertEqual(state["issues"][0]["reason"], "output_truncated")
 
-    def test_non_self_healing_failure_still_asks_user_at_repair_limit(self):
+    def test_task_failure_uses_remaining_automatic_repair_budget(self):
         state = delivery.start(SPEC, delivery_result())
         state.update(status="execute", cycle=3, batch=0)
 
@@ -686,8 +690,9 @@ class DeliveryTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response))
-        self.assertEqual(state["status"], "waiting")
-        self.assertIn("请补充处理意见", state["question"])
+        self.assertEqual(state["status"], "repair")
+        self.assertEqual(state["question"], "")
+        self.assertEqual(state["repair_until"], 5)
 
     def test_truncated_task_is_auto_split_when_repair_planner_asks_question(self):
         # 编排器只反问不给拆分时，被截断的任务走确定性兜底拆分（拆成骨架 + 收尾两步）。
@@ -722,8 +727,8 @@ class DeliveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(), Client(response), answer="")
         self.assertEqual(state["status"], "repair")
-        self.assertEqual(state["user_decisions"][-1]["answer"], "自动继续处理：拆小任务并小步写入")
-        self.assertEqual(state["repair_until"], 5)
+        self.assertFalse(state.get("user_decisions"))
+        self.assertEqual(state["repair_until"], delivery.MAX_REPAIR_CYCLE)
 
     def test_model_transport_timeout_is_typed(self):
         client = DeepSeekClient(LLMConfig(api_key="test-key"))
@@ -731,6 +736,21 @@ class DeliveryTest(unittest.TestCase):
             with self.subTest(error=error), patch("llm.urllib.request.urlopen", side_effect=error):
                 with self.assertRaises(LLMTimeout):
                     client.chat([{"role": "user", "content": "test"}])
+
+    def test_model_records_provider_usage_even_on_truncated_output(self):
+        client = DeepSeekClient(LLMConfig(api_key="test-key"))
+        records = []
+        client.on_usage = lambda model, counters: records.append((model, counters))
+        provider_response = {
+            "model": "deepseek-chat",
+            "usage": {"prompt_tokens": 320, "completion_tokens": 80,
+                      "prompt_cache_hit_tokens": 256, "prompt_cache_miss_tokens": 64},
+            "choices": [{"finish_reason": "length", "message": {"content": "partial"}}],
+        }
+        with patch.object(client, "_post", return_value=provider_response):
+            with self.assertRaises(IncompleteModelOutput):
+                client.chat([{"role": "user", "content": "test"}])
+        self.assertEqual(records, [("deepseek-chat", {**provider_response["usage"], "total_tokens": 400})])
 
     def test_partial_timeout_does_not_block_sibling_success(self):
         result = delivery_result()
@@ -1176,15 +1196,15 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(state["done"], ["T-01-S1", "T-01"])
             self.assertEqual((root / "counter.py").read_text(encoding="utf-8"), "count = 0\ncount += 1\n")
 
-    def test_legacy_limit_error_does_not_retry_without_split(self):
+    def test_legacy_limit_error_splits_automatically_when_planner_does_not(self):
         state = delivery.start(SPEC, delivery_result())
         state.update(status="repair", issues=[delivery._issue("执行 Agent 达到工具调用上限", ["T-01"])])
         with tempfile.TemporaryDirectory() as tmp:
             delivery.advance(state, Path(tmp), Pipeline(), OrchestrateConfig(),
                              Client(lambda *_: {"task_ids": ["T-01"]}))
-        self.assertEqual(state["status"], "waiting")
-        self.assertIn("T-01", state["question"])
-        self.assertEqual(state["cycle"], 1)
+        self.assertEqual(state["status"], "execute")
+        self.assertEqual(state["task_splits"][0]["tasks"]["T-01"], ["T-01-S1", "T-01"])
+        self.assertEqual(state["cycle"], 2)
 
     def test_failed_unit_test_triggers_repair_then_verified_delivery(self):
         seen = {}
@@ -1230,6 +1250,31 @@ class DeliveryTest(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(app._delivery_zip(Path(tmp), state))) as zipped:
                 self.assertIn("return 1", zipped.read("counter.py").decode())
                 self.assertIn(".se-workflow/verification.json", zipped.namelist())
+
+    def test_real_app_download_returns_the_exact_verified_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            workspace = path / "workspace"
+            workspace.mkdir()
+            state = delivery.start(SPEC, delivery_result())
+            state.update(product_startup_id="T-START", final_release_gate={"ok": True},
+                         requires_persistence=True)
+            with self.assertRaisesRegex(ValueError, "尚未通过解压"):
+                app._delivery_zip(path, state)
+            candidate = path / "candidate.zip"
+            app.sandbox_deploy._build_release_archive(workspace, candidate,
+                                                      requires_persistence=True, verification=None)
+            state["final_release_gate"].update(app.sandbox_deploy._store_verified_archive(candidate, workspace))
+            downloaded = app._delivery_zip(path, state)
+            self.assertEqual(downloaded, candidate.read_bytes())
+            with zipfile.ZipFile(io.BytesIO(downloaded)) as archive:
+                self.assertIn(b".se-workflow\\runtime\\launch.py", archive.read("start_delivery.bat"))
+                self.assertIn(".se-workflow/runtime/sandbox_deploy.py", archive.namelist())
+                self.assertEqual(json.loads(archive.read(".se-workflow/runtime/launch.json")),
+                                 {"requires_persistence": True})
+            (path / app.sandbox_deploy.VERIFIED_PACKAGE).write_bytes(downloaded + b"changed")
+            with self.assertRaisesRegex(ValueError, "与已验收版本不一致"):
+                app._delivery_zip(path, state)
 
     def test_waits_before_running_workspace_code(self):
         state = delivery.start(SPEC, delivery_result())
@@ -1480,7 +1525,7 @@ class WaitingInputHtmlTest(unittest.TestCase):
         self.assertIn(".wf-ask textarea{", self.HTML)
         self.assertIn("data-workflow-answer rows=\"3\"", self.HTML)
         self.assertIn("data-contract-grant", self.HTML)
-        self.assertIn("高级选项：只授权写入指定路径", self.HTML)
+        self.assertIn("授权额外写入路径（可选）", self.HTML)
 
     def test_auto_healing_states_hide_mandatory_textarea(self):
         self.assertIn("const needsAnswer = waiting && !retryStage", self.HTML)

@@ -16,6 +16,7 @@ from unittest import mock
 
 import config
 import delivery_workflow as dw
+import metrics
 import pm_agent
 import product_checks
 from contracts import Task, augment_task_scope
@@ -404,6 +405,280 @@ class ContractFieldTest(unittest.TestCase):
 
     def test_pm_prompt_requires_scope(self):
         self.assertIn("files_allowed", pm_agent.SYSTEM_PROMPT)
+
+
+class ReviewScopeGrantTest(unittest.TestCase):
+    """审查意见要求的新文件超出任务契约时，返工自动并入写入范围（F-1 自愈）。
+
+    这是"任务要求新增 tests/test_x.py 但 files allowed 仅限 backend/order/**"
+    导致返工撞上限转人工的回归：根因是审查能提新文件要求，修复编排却不能扩契约。
+    """
+
+    def _task(self, **overrides):
+        task = {
+            "task_id": "T1", "title": "修复下单状态", "files_allowed": ["backend/order/**"],
+            "files_forbidden": [], "acceptance_criteria": [], "deliverable": "backend/order/service.py",
+        }
+        task.update(overrides)
+        return task
+
+    def test_review_named_file_is_granted_to_its_task(self):
+        state = {"issues": [dw._issue(
+            "请新增 tests/test_order_status_no_merchant_id.py 覆盖无商户号分支",
+            ["T1"], path="backend/order/service.py")]}
+        tasks = {"T1": self._task()}
+        grants = dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertEqual(grants["T1"], ["tests/test_order_status_no_merchant_id.py"])
+        self.assertIn("tests/test_order_status_no_merchant_id.py", tasks["T1"]["files_allowed"])
+
+    def test_external_suite_path_is_never_granted(self):
+        state = {"external_suite": "grader/tests",
+                 "issues": [dw._issue("请修改 grader/tests/case1.py 的断言", ["T1"], path="grader/tests/case1.py")]}
+        tasks = {"T1": self._task()}
+        dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertNotIn("grader/tests/case1.py", tasks["T1"]["files_allowed"])
+
+    def test_forbidden_path_still_wins(self):
+        state = {"issues": [dw._issue("补 tests/test_a.py", ["T1"], path="tests/test_a.py")]}
+        tasks = {"T1": self._task(files_forbidden=["tests/**"])}
+        dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertNotIn("tests/test_a.py", tasks["T1"]["files_allowed"])
+
+    def test_unrelated_task_is_not_granted(self):
+        state = {"issues": [dw._issue("补 tests/test_a.py", ["T2"], path="tests/test_a.py")]}
+        tasks = {"T1": self._task(), "T2": self._task(task_id="T2")}
+        dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertNotIn("tests/test_a.py", tasks["T1"]["files_allowed"])
+
+    def test_already_allowed_path_is_not_duplicated(self):
+        state = {"issues": [dw._issue("改 backend/order/service.py 并用 tests/test_a.py 验证",
+                                      ["T1"], path="tests/test_a.py")]}
+        tasks = {"T1": self._task()}
+        dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertEqual(tasks["T1"]["files_allowed"].count("tests/test_a.py"), 1)
+
+    def test_unconstrained_task_is_not_narrowed(self):
+        # files_allowed 为空表示不约束；补一条反而会把任务限制成单文件，误伤其它合法写入。
+        state = {"issues": [dw._issue("补 tests/test_a.py", ["T1"], path="tests/test_a.py")]}
+        tasks = {"T1": self._task(files_allowed=[])}
+        dw._grant_review_file_paths(state, tasks, {"T1"}, {"T1"}, None)
+        self.assertEqual(tasks["T1"]["files_allowed"], [])
+
+
+class RepairFilesAllowedUpdateTest(unittest.TestCase):
+    """修复编排 updates 支持显式 files_allowed，且守外部卷子与 forbidden 护栏。"""
+
+    def _ctx(self):
+        state = {"external_suite": "", "issues": []}
+        tasks = {"T1": {"task_id": "T1", "files_allowed": ["backend/order/**"],
+                        "files_forbidden": [], "depends_on": [], "source_refs": [],
+                        "description": "", "acceptance_criteria": [], "deliverable": "backend/order/service.py"}}
+        requirements = {}
+        return state, tasks, requirements
+
+    def _apply(self, state, tasks, requirements, update):
+        # 借用真实 _apply_repair 的 updates 分支：用最小 result 走完整流程会触发 replan，
+        # 这里通过 patch pipeline 让它保留 tasks，从而只验证 updates 的字段处理。
+        result = {"task_ids": ["T1"], "updates": [update], "splits": []}
+
+        class FakePipeline:
+            def reorchestrate(self, payload, cfg):
+                return {"ok": True, "plan": {"blocked": []}, "tasks": payload["tasks"]}
+
+            def dynamic_replan(self, payload, cfg, recorder=None):
+                return {"ok": True, "plan": {"blocked": []}, "tasks": payload["tasks"]}
+
+        fake_state = {**state, "tasks": list(tasks.values()), "spec": {"requirements": []},
+                      "criteria": [], "plan": {}, "cycle": 1, "done": [], "status": "repair",
+                      "history": [], "plan_history": [], "impact_scope": []}
+        dw._apply_repair(fake_state, FakePipeline(), None, None, result, {"T1"},
+                         set(), False)
+        return fake_state
+
+    def test_explicit_files_allowed_is_merged(self):
+        state, tasks, requirements = self._ctx()
+        fake_state = self._apply(state, tasks, requirements,
+                                 {"task_id": "T1", "files_allowed": ["tests/test_a.py"]})
+        self.assertIn("tests/test_a.py", fake_state["tasks"][0]["files_allowed"])
+
+    def test_explicit_files_allowed_rejects_external_suite(self):
+        state, tasks, requirements = self._ctx()
+        state["external_suite"] = "grader/tests"
+        fake_state = self._apply(state, tasks, requirements,
+                                 {"task_id": "T1", "files_allowed": ["grader/tests/case1.py"]})
+        self.assertNotIn("grader/tests/case1.py", fake_state["tasks"][0]["files_allowed"])
+
+    def test_invalid_files_allowed_is_rejected(self):
+        state, tasks, requirements = self._ctx()
+        with self.assertRaises(ValueError):
+            self._apply(state, tasks, requirements,
+                        {"task_id": "T1", "files_allowed": "tests/test_a.py"})
+
+
+class TestsBaselineRestoreTest(unittest.TestCase):
+    """测试基线快照自愈：模型误改/误删测试时自动恢复，不再永久卡在 test_tampered。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "workspace"
+        (self.root / "tests").mkdir(parents=True)
+        (self.root / "tests" / "test_a.py").write_text(
+            "def test_a():\n    pass\n", encoding="utf-8")
+        self.state = dw.start("# 规格原文", minimal_result())
+        self.state["files"] = {"tests/test_a.py": ["T1"]}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_modified_test_is_auto_restored_from_snapshot(self):
+        original = (self.root / "tests" / "test_a.py").read_text(encoding="utf-8")
+        dw._tests_baseline(self.state, self.root)
+        (self.root / "tests" / "test_a.py").write_text("def test_a():\n    assert False\n", encoding="utf-8")
+        baseline, tampered = dw._tests_baseline(self.state, self.root)
+        self.assertEqual(tampered, ["tests/test_a.py"])
+        self.assertEqual((self.root / "tests" / "test_a.py").read_text(encoding="utf-8"), original)
+        self.assertEqual(dw._tests_unresolved(self.root, baseline, tampered), [])
+        _, again = dw._tests_baseline(self.state, self.root)
+        self.assertEqual(again, [])
+
+    def test_deleted_test_is_auto_restored_with_ownership(self):
+        dw._tests_baseline(self.state, self.root)
+        (self.root / "tests" / "test_a.py").unlink()
+        self.state["files"].pop("tests/test_a.py")
+        _, tampered = dw._tests_baseline(self.state, self.root)
+        self.assertEqual(tampered, ["tests/test_a.py"])
+        self.assertTrue((self.root / "tests" / "test_a.py").is_file())
+        self.assertIn("tests/test_a.py", self.state["files"])
+
+    def test_review_uses_restored_test_instead_of_blocking_tamper(self):
+        dw._tests_baseline(self.state, self.root)
+        (self.root / "tests" / "test_a.py").write_text("def test_a():\n    assert False\n", encoding="utf-8")
+        issues, _ = dw._local_review(self.state, self.root)
+        reasons = {issue.get("reason") for issue in issues}
+        self.assertNotIn("test_tampered", reasons)
+        self.assertIn("tests_restored", reasons)
+        restored = next(issue for issue in issues if issue.get("reason") == "tests_restored")
+        self.assertEqual(metrics.issue_severity(restored), "warning")
+
+
+class ChecksManifestBaselineTest(unittest.TestCase):
+    """验收清单冻结：不允许通过删检查项/降级检查把失败“关掉”。"""
+
+    BASE = [
+        {"id": "setup", "kind": "setup", "argv": ["python", "-c", "print(1)"]},
+        {"id": "unit", "kind": "unit", "argv": ["python", "-c", "print(2)"]},
+        {"id": "smoke", "kind": "smoke", "argv": ["python", "-c", "print(3)"]},
+    ]
+
+    def _write(self, root, commands):
+        (root / "workflow-checks.json").write_text(
+            json.dumps({"commands": commands}, ensure_ascii=False), encoding="utf-8")
+
+    def test_manifest_is_frozen_on_first_valid_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            root.mkdir()
+            self._write(root, self.BASE)
+            commands, info = dw._checks_baseline(root, web_product=False)
+            self.assertIsNone(info)
+            self.assertEqual([c["id"] for c in commands], ["setup", "unit", "smoke"])
+
+    def test_removed_baseline_command_is_auto_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            root.mkdir()
+            self._write(root, self.BASE)
+            dw._checks_baseline(root, web_product=False)
+            self._write(root, self.BASE[1:])
+            commands, info = dw._checks_baseline(root, web_product=False)
+            self.assertTrue(info and info["restored"])
+            self.assertEqual([c["id"] for c in commands], ["setup", "unit", "smoke"])
+            self.assertEqual(json.loads((root / "workflow-checks.json").read_text(encoding="utf-8"))["commands"],
+                             self.BASE)
+
+    def test_write_guard_rejects_dropping_baseline_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            root.mkdir()
+            self._write(root, self.BASE)
+            dw._checks_baseline(root, web_product=False)
+            state = {"web_product": False, "required_check_kinds": None}
+            problem = dw._checks_write_problem(
+                root, json.dumps({"commands": self.BASE[1:]}), state)
+            self.assertIn("setup", problem)
+            allowed = self.BASE + [{"id": "extra", "kind": "unit", "argv": ["python", "-c", "print(4)"]}]
+            self.assertEqual(dw._checks_write_problem(root, json.dumps({"commands": allowed}), state), "")
+
+
+class ProjectCommandEnvironmentTest(unittest.TestCase):
+    """项目命令的 Python 运行环境：能 import 项目根包、能识别环境缺依赖。"""
+
+    def test_script_in_subdir_can_import_project_root_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "greet.py").write_text("def hello():\n    return 'hi'\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts" / "check.py").write_text(
+                "import greet\nassert greet.hello() == 'hi'\nprint('OK')\n", encoding="utf-8")
+            manifest = {"commands": [
+                {"id": "unit", "kind": "unit", "argv": ["python", "scripts/check.py"]},
+                {"id": "smoke", "kind": "smoke", "argv": ["python", "scripts/check.py"]},
+            ]}
+            (root / product_checks.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+            evidence = product_checks.run(root, web_product=False)
+            self.assertEqual([(item["command_id"], item["ok"]) for item in evidence],
+                             [("unit", True), ("smoke", True)], evidence)
+
+    def test_missing_declared_dependency_is_marked_environment_not_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "requirements.txt").write_text("definitely-missing-pkg-xyz==1.0\n", encoding="utf-8")
+            manifest = {"commands": [
+                {"id": "unit", "kind": "unit",
+                 "argv": ["python", "-c", "import definitely_missing_pkg_xyz"]},
+                {"id": "smoke", "kind": "smoke", "argv": ["python", "-c", "print('ok')"]},
+            ]}
+            (root / product_checks.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+            with mock.patch.object(product_checks, "_auto_install", return_value=(False, "离线")):
+                evidence = product_checks.run(root, web_product=False)
+            self.assertFalse(evidence[0]["ok"])
+            self.assertEqual(evidence[0]["environment"]["kind"], "missing_python_module")
+            self.assertEqual(evidence[0]["environment"]["module"], "definitely_missing_pkg_xyz")
+
+    def test_diagnosis_ignores_local_project_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "backend").mkdir()
+            self.assertIsNone(product_checks.diagnose_environment(
+                "ModuleNotFoundError: No module named 'backend'", root))
+            self.assertIsNone(product_checks.diagnose_environment(
+                "ModuleNotFoundError: No module named 'requests'", root))
+
+    def test_diagnosis_detects_playwright_and_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            diag = product_checks.diagnose_environment(
+                "ModuleNotFoundError: No module named 'playwright'", Path(tmp))
+            self.assertEqual(diag["kind"], "missing_python_module")
+            self.assertEqual(diag["module"], "playwright")
+        browser = product_checks.diagnose_environment(
+            "Executable doesn't exist at C:/.../chromium; run playwright install chromium", None)
+        self.assertEqual(browser["kind"], "missing_browser")
+
+    def test_environment_issue_goes_waiting_instead_of_repair(self):
+        state = dw.start("# 规格原文", minimal_result())
+        issue = {**dw._issue("运行环境缺少依赖", ["T1"]), "reason": "environment_dependency"}
+        dw._failed(state, [issue])
+        self.assertEqual(state["status"], "waiting")
+        self.assertTrue(state.get("waiting_for_environment"))
+        self.assertEqual(metrics.issue_severity(issue), "blocking")
+
+    def test_review_retry_reason_detects_environment_failure(self):
+        state = dw.start("# 规格原文", minimal_result())
+        state.update(status="waiting", allow_tests=True, cycle=1)
+        state["history"].append({"cycle": 1, "issues": [], "evidence": [{
+            "kind": "project_command", "command_kind": "browser", "ok": False,
+            "environment": {"kind": "missing_browser"}}]})
+        self.assertEqual(dw.review_retry_reason(state), "运行环境缺少依赖")
 
 
 if __name__ == "__main__":

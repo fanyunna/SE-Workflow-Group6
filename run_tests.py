@@ -32,17 +32,20 @@ LAYERS: dict[str, list[str]] = {
                "test_decision_answer", "test_workflow_point_answer", "test_discussion_obs",
                "test_discussion_workflow_obs", "test_experts"],
     "设计层": ["test_design_spec"],
+    "验收口径层": ["test_real_app_gate", "test_integration_checks", "test_design_audit_arch",
+                 "test_tbd_ledger", "test_artifact_lint"],
     "规划层": ["test_pm_agent", "test_traceability", "test_dynamic_flow", "test_templates"],
     "编排层": ["test_orchestration"],
     "执行层": ["test_executor", "test_quality_checks", "test_export_gate", "test_versioning", "test_defect_ledger",
-               "test_replay_defects", "test_web_ledger", "test_web_export", "test_local_workspace"],
+               "test_replay_defects", "test_web_export", "test_local_workspace"],
     "本地成品层": ["test_local_product", "test_local_product_flow"],
     "流程层": ["test_pipeline", "test_workflow_sessions", "test_acceptance_registration", "test_spec_edit", "test_sandbox_deploy", "test_runs", "test_observability", "test_attention",
                "test_single_flow", "test_delivery_interaction", "test_flow2_context_metrics",
                "test_flow2_contract_closure", "test_flow2_evidence_contract",
                "test_flow2_gate_profile", "test_flow2_guardrails", "test_flow2_external_suite",
                "test_benchmark_adapters", "test_workflow_revision", "test_chat_offline",
-               "test_project_rebind", "test_acceptance_items", "test_suite_mount_wiring"],
+               "test_project_rebind", "test_acceptance_items", "test_suite_mount_wiring",
+               "test_wait_decisions"],
 }
 
 SLOW_LAYER = "流程层"

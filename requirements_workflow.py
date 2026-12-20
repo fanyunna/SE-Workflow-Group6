@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 
@@ -23,6 +24,7 @@ import discussion as ledger
 import discussion_obs
 import doc_templates
 import spec_edit
+import tbd_ledger
 from idea_to_spec import append_user_answer, classify_idea
 from spec_parser import parse_spec
 
@@ -212,7 +214,10 @@ def _coverage_gap(state):
     if not draft.strip():
         return None
     spec = parse_spec(draft)
+    # 用与覆盖表写入时相同的 scope 重算 source_id：面板写入带 session scope，
+    # 审批若用空 scope 会算出不同的哈希，人工核对过的句子在审批时被误判为未覆盖。
     coverage = spec_coverage.build(spec, spec_risk.inventory(draft, spec), _upstream_words(state),
+                                   scope=str(state.get("coverage_scope") or ""),
                                    records=state.get("coverage_records") or {})
     if not coverage["pending"]:
         return None
@@ -309,6 +314,13 @@ def advance(state, client=None, answer=""):
         if state.get("question_field") and _picked(answer, state.get("question_options")):
             entry["field"] = state["question_field"]
         state["answers"].append(entry)
+        closed = tbd_ledger.apply_answer(state, answer)
+        if not closed:
+            # 非技术默认出口：用户答了别的问题/说「不知道」时，未逐条指定的待确认项
+            # 一律按「本期不涉及、沿用现有解释」推迟，并留痕，绝不让规格卡在这里。
+            for item in tbd_ledger.pending(state):
+                tbd_ledger.defer(state, item["id"], "用户未逐条指定；本期不涉及，按现有解释继续",
+                                 source="默认答复")
         _clear_question(state)
         state["phase"] = "intake"
         return
@@ -357,6 +369,15 @@ def advance(state, client=None, answer=""):
             if question:
                 options = _gap_options(state["idea"], field)
                 multi = field == "功能"
+        # 待确认项闭环优先于继续辩论：规格里的「默认约定，待确认」不能原样流进实现。
+        if not question and state.get("draft"):
+            tbd_ledger.sync(state, state["draft"])
+            items = tbd_ledger.pending(state)
+            asked_now = {_norm_question(entry["question"]) for entry in state["answers"]}
+            if items and "待确认项尚未闭环" not in " ".join(asked_now):
+                lines = [f'{item["id"]}：{item.get("text", "")[:90]}' for item in items[:8]]
+                question = ("以下待确认项尚未闭环，请逐条回复「TBD-编号 已确认：结论」"
+                            "或「TBD-编号 推迟：理由」：\n" + "\n".join(lines))
         if question and _norm_question(question) in {
             _norm_question(entry["question"]) for entry in state["answers"]
         }:
@@ -567,6 +588,8 @@ def _finish_review(state):
         # 老会话没这个标记，照旧放行，避免一编辑旧规格就被「缺 引言」卡死。
         + _review_issues(state["draft"], require_template=state.get("template_required"))
     ))
+    # 待确认项在 intake 阶段提示闭环、交付门 `_approved_spec` 强制校验；
+    # 这里不再退回讨论，否则一次待确认就会多跑两轮账本，和真实的规格质量问题混在一起。
     if rejected:
         state["feedback"] = rejected
         state["returned_after"] = len(state["answers"])
@@ -701,6 +724,57 @@ def _sync_point(point, voters=()):
     ]
     point["summary"] = _point_summary(point, voters)
     return point
+
+
+def product_decision_point(question, options=None, *, requirements_id="", decision_id="", spec_version=""):
+    """执行态的产品歧义 → 需求台账的决策点（决策点 + 选项 + 三选一词汇）。
+
+    复用讨论层的数据结构，但不跑辩论：这是交付会话里冒出来的规格含糊，
+    只需人拍一个板，答复写进规格后冻结新版本，再回到交付。
+    """
+    choices = [str(o).strip() for o in (options or []) if str(o).strip()][:4]
+    if not choices:
+        choices = ["按现有解释继续", "推迟这个功能", "调整规格后重新执行"]
+    title = str(question or "需求需要确认").strip()[:14]
+    point = {
+        "index": "PD-" + hashlib.sha1((str(question) + "".join(choices)).encode("utf-8")).hexdigest()[:8].upper(),
+        "title": title, "question": str(question or "")[:500],
+        "options": choices, "default": choices[0],
+        "roles": ["产品分析", "验收审查"],
+        "status": ledger.STATUS_DEFERRED if hasattr(ledger, "STATUS_DEFERRED") else "deferred",
+    }
+    return {
+        "point": point,
+        "linked_requirements_id": str(requirements_id or "")[:80],
+        "linked_decision_id": str(decision_id or point["index"])[:80],
+        "spec_version": str(spec_version or "")[:80],
+    }
+
+
+def resolve_product_decision(state, decision, choice):
+    """把产品决策写进规格草稿，冻结新版本。返回新的 spec_version。
+
+    state 是需求会话：draft 会被追加一条用户结论，spec_version 按统一口径重算。
+    """
+    if not isinstance(decision, dict):
+        raise ValueError("缺少产品决策点")
+    point = decision.get("point") or {}
+    answer = str(choice or "").strip()
+    if not answer:
+        raise ValueError("请选择产品决策的处理方式")
+    draft = str(state.get("draft") or "").strip()
+    if draft:
+        state["draft"] = append_user_answer(
+            draft, str(point.get("index") or "PD"), str(point.get("title") or "产品决策"), answer)
+    state.setdefault("product_decisions", []).append({
+        "decision_id": str(decision.get("linked_decision_id") or point.get("index") or ""),
+        "requirements_id": str(decision.get("linked_requirements_id") or ""),
+        "spec_version_before": str(decision.get("spec_version") or ""),
+        "choice": answer, "at": datetime.datetime.now().isoformat(timespec="seconds"),
+    })
+    new_version = discussion_obs.spec_fingerprint(state["draft"])
+    state["spec_version"] = new_version
+    return {"ok": True, "spec_version": new_version, "choice": answer}
 
 
 def answer_deferred_point(state, index, answer):

@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import html
 import http.client
+import io
 import json
 import mimetypes
 import os
@@ -34,15 +36,21 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+import integration_checks
 import local_workspace
 import product_checks
 from config import KILL_WAIT_TIMEOUT
 
 MANIFEST = "workflow-serve.json"
+RELEASE_MANIFEST = "workflow-release.json"
+PACKAGED_START = "start_delivery.bat"
+VERIFIED_PACKAGE = "verified-delivery.zip"
+_TEST_ENTRY = re.compile(r"(^|[/_.-])(test|tests|fixtures?|scripts|mock|preview|demo|smoke|harness|examples?)(?=$|[/_.-])", re.I)
 START_TIMEOUT = 20.0
 PROXY_TIMEOUT = 120.0
 READY_INTERVAL = 0.15
@@ -580,7 +588,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path or "/"
         sb = self.sandbox
-        if path in ("/", "/index.html"):
+        release = sb.manifest.get("release")
+        if not release and path in ("/", "/index.html"):
             return self._html(_landing_page(sb))
         if path == "/__sandbox/health":
             return self._json({"ok": True, "status": sb.health(),
@@ -603,6 +612,15 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     }
                 }, 404)
             return self._proxy(route)
+        if release:
+            app = next((item for item in sb.apps
+                        if release["path"].startswith("/" + item["id"] + "/")), None)
+            if sb.apps and release["path"] == "/":
+                app = sb.apps[0]
+            if app:
+                return self._serve_static(app, path.lstrip("/"))
+            frontend = next(service for service in sb.services if service.id == release["frontend_service"])
+            return self._proxy_service(frontend)
         return self._json({"error": {"code": "NOT_FOUND", "message": "未找到：" + path}}, 404)
 
     # ---- 静态前端 ----
@@ -611,7 +629,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         if "\x00" in rel or "\\" in rel:
             return self._json({"error": {"code": "BAD_PATH", "message": "路径不合法"}}, 400)
         segments = [part for part in rel.split("/") if part not in ("", ".")]
-        if any(part == ".." for part in segments):
+        if any(part.startswith(".") for part in segments):
             return self._json({"error": {"code": "BAD_PATH", "message": "路径越界"}}, 400)
         base = self.sandbox.app_base(app)
         if not rel or rel.endswith("/"):
@@ -635,7 +653,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
     # ---- 同源 API 代理 ----
     def _proxy(self, route: _Route) -> None:
-        svc = route.service
+        self._proxy_service(route.service)
+
+    def _proxy_service(self, svc: _Service) -> None:
         if svc.state() != "running":
             return self._json({
                 "error": {"code": "SERVICE_DOWN", "message": f"服务 {svc.id} 未在运行（{svc.state()}）",
@@ -682,10 +702,11 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 class Sandbox:
     """一次部署对应的沙盒：临时副本 + 服务进程 + 网关。"""
 
-    def __init__(self, sid: str, base: Path, manifest: dict, source: str, warnings: list[str]):
+    def __init__(self, sid: str, base: Path, manifest: dict, source: str, warnings: list[str],
+                 *, workspace: Path | None = None):
         self.sid = sid
         self.base = base
-        self.dir = base / "workspace"
+        self.dir = workspace if workspace is not None else base / "workspace"
         self.log_dir = base / "logs"
         self.manifest = manifest
         self.manifest_source = source
@@ -717,7 +738,9 @@ class Sandbox:
         return "running" if all(svc.state() == "running" for svc in self.services) else "degraded"
 
     def view(self) -> dict:
-        url = f"http://127.0.0.1:{self.gateway_port}/"
+        release = self.manifest.get("release")
+        origin = f"http://127.0.0.1:{self.gateway_port or (self.services[0].port if release else 0)}"
+        url = origin + (release["path"] if release else "/")
         services = []
         for svc in self.services:
             state = svc.state()
@@ -727,10 +750,10 @@ class Sandbox:
                 item["error"] = svc.error or _tail(svc.log_path, 300)
             services.append(item)
         apps = [{"id": app["id"], "title": app["title"], "root": app["root"],
-                 "path": "/" + app["id"] + "/", "url": f"{url}{app['id']}/"} for app in self.apps]
+                 "path": "/" + app["id"] + "/", "url": f"{origin}/{app['id']}/"} for app in self.apps]
         return {
             "ok": True,
-            "status": self.health() if self.gateway is not None else "stopped",
+            "status": self.health() if not self._closed and (release or self.gateway is not None) else "stopped",
             "url": url,
             "sandbox": True,
             "manifest_source": self.manifest_source,
@@ -740,7 +763,7 @@ class Sandbox:
         }
 
     # ---- 关闭：先停服务，再停网关，最后删副本 ----
-    def close(self) -> None:
+    def close(self, *, cleanup: bool = True) -> None:
         if self._closed:
             return
         self._closed = True
@@ -765,7 +788,8 @@ class Sandbox:
         if self.gateway_thread is not None:
             self.gateway_thread.join(timeout=3)
             self.gateway_thread = None
-        shutil.rmtree(self.base, ignore_errors=True)
+        if cleanup:
+            shutil.rmtree(self.base, ignore_errors=True)
 
 
 def _copy_workspace(workspace: Path, target: Path) -> int:
@@ -809,8 +833,10 @@ def _start_services(sandbox: Sandbox) -> None:
         svc.log_path = log_path
         stream = open(log_path, "wb")
         try:
+            entry = next((item for item in sandbox.manifest["services"] if item["id"] == svc.id), None)
+            argv = product_checks._argv(entry["argv"], root=sandbox.dir) if entry else svc.argv
             svc.proc = subprocess.Popen(
-                svc.argv, cwd=str(sandbox.dir), env=env, stdin=subprocess.DEVNULL,
+                argv, cwd=str(sandbox.dir), env=env, stdin=subprocess.DEVNULL,
                 stdout=stream, stderr=subprocess.STDOUT, **options,
             )
         except OSError as exc:
@@ -848,13 +874,288 @@ def _start_gateway(sandbox: Sandbox) -> None:
     sandbox.gateway_port = int(gateway.server_address[1])
 
 
+def _start_release(sandbox: Sandbox) -> None:
+    _start_services(sandbox)
+    if sandbox.health() != "running":
+        unavailable = [service.id for service in sandbox.services if service.state() != "running"]
+        raise DeployError("交付应用所需服务未全部启动：" + "、".join(unavailable))
+    if (len(sandbox.services) > 1 or sandbox.apps) and sandbox.gateway is None:
+        _start_gateway(sandbox)
+
+
 # --------------------------------------------------------------------------- 对外入口
 
 _LOCK = threading.RLock()
 _SANDBOXES: dict[str, Sandbox] = {}
 
 
-def deploy(sid: str, workspace) -> dict:
+def _release_path(value):
+    if (not isinstance(value, str) or not value.startswith("/") or value.startswith("//")
+            or len(value) > 240 or not re.fullmatch(r"/[a-zA-Z0-9_./-]*", value)
+            or ".." in value.split("/") or _TEST_ENTRY.search(value)):
+        raise DeployError("应用或接口地址须指向真实产品的同源路径，不能使用测试或预览入口")
+    return value
+
+
+def _release_argv(root, argv, label):
+    """校验一条生产启动命令：必须是真实入口文件，不能是测试/预览装置。"""
+    if (not isinstance(argv, list) or len(argv) < 2 or argv[0] not in ("python", "project_python", "node")
+            or not isinstance(argv[1], str)):
+        raise DeployError(f"{label} 须指定 Python 或 Node 的生产入口文件")
+    entry = argv[1]
+    if (not re.fullmatch(r"[a-zA-Z0-9_./-]+\.(?:py|js|cjs|mjs)", entry)
+            or _TEST_ENTRY.search(entry) or not local_workspace.file_path(root, entry).is_file()):
+        raise DeployError(f"{label} 必须指向工作区中的实际应用入口文件")
+    if any(isinstance(arg, str) and re.match(r"^--?(?:preview|test|demo|mock|fixture)(?:=|$)", arg, re.I)
+           for arg in argv[2:]):
+        raise DeployError(f"{label} 不能开启预览或测试模式")
+    return list(argv)
+
+
+def _release_manifest(root, requires_persistence=False):
+    raw = json.loads((root / RELEASE_MANIFEST).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise DeployError(f"{RELEASE_MANIFEST} 须为 JSON 对象")
+    if "services" in raw:
+        # 多服务（后端 + 前端）：复用发布清单的同一套校验，禁止把测试装置写成服务。
+        raw_services = raw.get("services")
+        if not isinstance(raw_services, list) or not 1 <= len(raw_services) <= MAX_SERVICES:
+            raise DeployError(f"{RELEASE_MANIFEST} 的 services 须为 1–{MAX_SERVICES} 项数组")
+        services = []
+        for index, item in enumerate(raw_services):
+            if not isinstance(item, dict):
+                raise DeployError("services 的每一项须为对象")
+            argv = _release_argv(root, item.get("argv"), f"services[{index}].argv")
+            services.append({"id": str(item.get("id") or f"service{index + 1}"), "argv": argv,
+                             "routes": item.get("routes") or []})
+        manifest = _validate_manifest(root, {"services": services, "apps": raw.get("apps") or []})
+        if any(_TEST_ENTRY.search(app["root"]) for app in manifest["apps"]):
+            raise DeployError("静态应用须从实际前端目录提供，不能使用测试或预览目录")
+    else:
+        # 单服务旧格式继续可用。
+        argv = _release_argv(root, raw.get("argv"), "argv")
+        manifest = _validate_manifest(root, {"services": [{"id": "product", "argv": argv, "routes": []}]})
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    for service in manifest["services"]:
+        launch = " ".join(service["argv"])
+        if launch not in readme:
+            raise DeployError("README.md 须说明如何启动同一个应用入口：" + launch)
+    try:
+        manifest["integration"] = integration_checks.validate_integration(
+            raw.get("integration"), requires_persistence=requires_persistence)
+    except integration_checks.IntegrationError as exc:
+        raise DeployError(str(exc)) from exc
+    release = {"path": _release_path(raw.get("path"))}
+    uses_gateway = len(manifest["services"]) > 1 or bool(manifest["apps"])
+    frontend = raw.get("frontend_service", manifest["services"][0]["id"])
+    if not any(service["id"] == frontend for service in manifest["services"]):
+        raise DeployError("frontend_service 必须引用 services 中的服务 ID")
+    release["frontend_service"] = frontend
+    routes = []
+    if uses_gateway:
+        owners = {}
+        for service in manifest["services"]:
+            for path in service["routes"]:
+                if path in owners:
+                    raise DeployError(f"多个服务声明了同一个 API 路由：{path}")
+                owners[path] = service["id"]
+                routes.append(_Route(_Service(service), path))
+    for name in ("first", "final"):
+        journey = raw.get(name)
+        if not isinstance(journey, dict):
+            raise DeployError(f"缺少 {name} 浏览器业务流程")
+        steps, response = journey.get("steps"), journey.get("response")
+        if (not isinstance(steps, list) or not 2 <= len(steps) <= 24
+                or not isinstance(response, dict)
+                or response.get("method") not in ("POST", "PUT", "PATCH", "DELETE")
+                or type(response.get("status")) is not int or not 200 <= response["status"] < 300):
+            raise DeployError(f"{name} 须包含页面操作和预期的成功业务写入")
+        for step in steps:
+            if (not isinstance(step, dict) or step.get("action") not in ("click", "fill", "expect_text")
+                    or not isinstance(step.get("selector"), str) or not 1 <= len(step["selector"]) <= 240
+                    or (step["action"] in ("fill", "expect_text") and (
+                        not isinstance(step.get("value"), str) or not 1 <= len(step["value"]) <= 240))):
+                raise DeployError(f"{name} 仅支持 click、fill 和 expect_text，且每一步须指定选择器")
+        if not any(s["action"] == "click" for s in steps) or steps[-1]["action"] != "expect_text":
+            raise DeployError(f"{name} 必须通过页面点击触发业务，并在最后一步断言页面结果")
+        response_path = _release_path(response.get("path"))
+        if uses_gateway and not any(route.regex.fullmatch(response_path) for route in routes):
+            raise DeployError(f"{name} 的业务接口 {response_path} 没有匹配的服务 routes")
+        release[name] = {"steps": steps, "response": {**response, "path": response_path}}
+    manifest["release"] = release
+    return manifest
+
+
+def _stage_release(staged, requires_persistence=False):
+    # 只运行清单中声明的准备步骤。两次门禁和「打开应用」使用同一启动入口。
+    manifest = _release_manifest(staged, requires_persistence)
+    path = staged / product_checks.MANIFEST
+    if path.is_file():
+        raw_checks = json.loads(path.read_text(encoding="utf-8"))
+        commands = raw_checks.get("commands") if isinstance(raw_checks, dict) else None
+        if not isinstance(commands, list) or any(not isinstance(item, dict) for item in commands):
+            raise DeployError("项目检查清单中的 commands 必须是对象数组")
+        for command in commands:
+            if command.get("kind") in ("setup", "build"):
+                timeout = command.get("timeout", product_checks.PROJECT_CHECK_TIMEOUT)
+                if type(timeout) is not int or not 1 <= timeout <= product_checks.MAX_COMMAND_TIMEOUT:
+                    raise DeployError("准备命令超时时间无效")
+                ok, detail = product_checks._execute(staged, command.get("argv"), timeout=timeout)
+                if not ok:
+                    raise DeployError(f"干净副本的 {command['kind']} 未通过：{detail}")
+    return _release_manifest(staged, requires_persistence)
+
+
+def write_delivery_launcher(zipped, *, requires_persistence=False, launcher_name=PACKAGED_START):
+    root = Path(__file__).resolve().parent
+    runtime = ".se-workflow/runtime/"
+    for name in ("sandbox_deploy.py", "integration_checks.py", "product_checks.py",
+                 "local_workspace.py", "config.py"):
+        zipped.write(root / name, runtime + name)
+    zipped.write(root / "scripts" / "launch_delivery.py", runtime + "launch.py")
+    zipped.writestr(runtime + "launch.json", json.dumps({"requires_persistence": requires_persistence}))
+    launcher = (root / "scripts" / "start_delivery.bat").read_text(encoding="ascii")
+    zipped.writestr(launcher_name, launcher.replace("\n", "\r\n"))
+
+
+def _build_release_archive(snapshot, archive, *, requires_persistence, verification):
+    files = list(local_workspace.tracked_files(snapshot))
+    roots = {name.split("/", 1)[0].casefold() for name, _ in files}
+    launcher_name = PACKAGED_START
+    index = 0
+    while launcher_name.casefold() in roots:
+        index += 1
+        launcher_name = "open_verified_delivery" + (f"_{index}" if index > 1 else "") + ".bat"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
+        for name, artifact in files:
+            zipped.write(artifact, name)
+        write_delivery_launcher(zipped, requires_persistence=requires_persistence, launcher_name=launcher_name)
+        if verification is not None:
+            zipped.writestr(".se-workflow/verification.json", json.dumps(
+                verification, ensure_ascii=False, indent=2))
+    return launcher_name
+
+
+def _store_verified_archive(archive, workspace):
+    destination = workspace.parent / VERIFIED_PACKAGE
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as output:
+            temporary = Path(output.name)
+            digest = hashlib.sha256()
+            with archive.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    output.write(chunk)
+                    digest.update(chunk)
+        temporary.replace(destination)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+    return {"sha256": digest.hexdigest(), "verified_from_archive": True}
+
+
+def read_verified_archive(session_path, proof):
+    if not proof.get("ok") or not proof.get("verified_from_archive") or not proof.get("sha256"):
+        raise DeployError("交付包尚未通过解压后的真实业务验收")
+    try:
+        payload = (Path(session_path) / VERIFIED_PACKAGE).read_bytes()
+    except OSError as exc:
+        raise DeployError("找不到已验收的交付包，请重新运行最终验收") from exc
+    if hashlib.sha256(payload).hexdigest() != proof["sha256"]:
+        raise DeployError("交付包与已验收版本不一致，请重新运行最终验收")
+    return payload
+
+
+def run_release_check(workspace, phase, *, first_launch=None, requires_persistence=False,
+                      package=False, verification=None):
+    """平台直接驱动真实应用；项目的测试命令不参与这份通过证据。"""
+    integration: list[dict] = []
+    try:
+        workspace = Path(workspace)
+        with tempfile.TemporaryDirectory(prefix="se-release-") as directory:
+            base = Path(directory)
+            staged = base / "workspace"
+            staged.mkdir()
+            (base / "logs").mkdir()
+            archive = None
+            if phase == "final" and package:
+                snapshot = base / "package-source"
+                snapshot.mkdir()
+                product_checks._copy(workspace, snapshot)
+                archive = base / "candidate.zip"
+                launcher_name = _build_release_archive(snapshot, archive, requires_persistence=requires_persistence,
+                                                       verification=verification)
+                with zipfile.ZipFile(archive) as candidate:
+                    candidate.extractall(staged)
+            else:
+                product_checks._copy(workspace, staged)
+            manifest = _stage_release(staged, requires_persistence)
+            frontend = next(item for item in manifest["services"]
+                            if item["id"] == manifest["release"]["frontend_service"])
+            launch = {"argv": frontend["argv"], "path": manifest["release"]["path"]}
+            if phase == "final" and launch != first_launch:
+                raise DeployError("最终验收须使用首批验收通过的实际应用入口")
+            sandbox = Sandbox("", base, manifest, "release", [])
+            try:
+                _start_release(sandbox)
+                url = sandbox.view()["url"]
+
+                def restart_services():
+                    # 真实重启：停掉旧进程 → 不清理临时副本 → 用同一份落盘数据重新拉起。
+                    for service in sandbox.services:
+                        _terminate(service.proc)
+                        if service.log_stream is not None:
+                            try:
+                                service.log_stream.close()
+                            except OSError:
+                                pass
+                            service.log_stream = None
+                        service.proc, service.error = None, ""
+                    _start_release(sandbox)
+                    return sandbox.view()["url"]
+
+                integration = integration_checks.run(
+                    url, manifest.get("integration") or {}, restart=restart_services)
+                if any(not item["ok"] for item in integration):
+                    detail = "；".join(item["detail"] for item in integration if not item["ok"])
+                    raise DeployError("平台真实集成检查未通过：" + detail[:1500])
+                url = sandbox.view()["url"]
+
+                node = shutil.which("node")
+                if not node:
+                    raise DeployError("平台缺少 Node.js，无法运行真实浏览器验收")
+                browser_temp = base / "browser-temp"
+                browser_temp.mkdir()
+                env = product_checks.command_environment(browser_temp)
+                bundled = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+                if bundled.is_dir():
+                    env["NODE_PATH"] = str(bundled)
+                env["WORKFLOW_BROWSER_CHANNEL"] = os.environ.get("WORKFLOW_BROWSER_CHANNEL", "msedge")
+                script = Path(__file__).resolve().parent / "scripts" / "check_release.cjs"
+                result = subprocess.run([node, str(script)], cwd=script.parent, env=env,
+                                        input=json.dumps({"url": url, **manifest["release"][phase]}),
+                                        capture_output=True, encoding="utf-8", errors="replace", timeout=100)
+                if result.returncode:
+                    raise DeployError((result.stderr or result.stdout).strip()[-1600:] or "真实浏览器流程未通过")
+                proof = json.loads(result.stdout)
+                if proof.get("ok") is not True or sandbox.health() != "running":
+                    raise DeployError("真实应用未持续运行，或没有收到平台浏览器证据")
+                package_proof = {**_store_verified_archive(archive, workspace), "launcher": launcher_name} if archive else {}
+                return {"kind": "release", "phase": phase, "ok": True, "detail": proof["detail"],
+                        "launch": launch, "integration": integration, **package_proof}
+            finally:
+                sandbox.close()
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired, zipfile.BadZipFile) as exc:
+        detail = str(exc)[:2000]
+        environment = any(marker in detail for marker in (
+            "平台缺少 Node.js", "Cannot find module 'playwright'", "Executable doesn't exist",
+            "browserType.launch: EPERM",
+        ))
+        return {"kind": "release", "phase": phase, "ok": False, "detail": detail,
+                "environment": environment, "integration": integration}
+
+
+def deploy(sid: str, workspace, *, real_app=False, verified_archive=None) -> dict:
     """启动（或复用）某个交付会话的沙盒。workspace 是已交付工作区目录。"""
     workspace = Path(workspace)
     if not workspace.is_dir():
@@ -873,12 +1174,23 @@ def deploy(sid: str, workspace) -> dict:
             staged = base / "workspace"
             staged.mkdir(parents=True, exist_ok=True)
             (base / "logs").mkdir(parents=True, exist_ok=True)
-            if _copy_workspace(workspace, staged) == 0:
-                raise DeployError("交付物工作区为空，无法启动沙盒预览")
-            manifest, warnings, source = load_manifest(staged)
+            if real_app:
+                if verified_archive is None:
+                    product_checks._copy(workspace, staged)
+                else:
+                    with zipfile.ZipFile(io.BytesIO(verified_archive)) as packaged:
+                        packaged.extractall(staged)
+                manifest, warnings, source = _stage_release(staged), [], "release"
+            else:
+                if _copy_workspace(workspace, staged) == 0:
+                    raise DeployError("交付物工作区为空，无法启动沙盒预览")
+                manifest, warnings, source = load_manifest(staged)
             sandbox = Sandbox(sid, base, manifest, source, warnings)
-            _start_services(sandbox)
-            _start_gateway(sandbox)
+            if real_app:
+                _start_release(sandbox)
+            else:
+                _start_services(sandbox)
+                _start_gateway(sandbox)
             _SANDBOXES[sid] = sandbox
             return sandbox.view()
         except Exception:
@@ -887,6 +1199,30 @@ def deploy(sid: str, workspace) -> dict:
             else:
                 shutil.rmtree(base, ignore_errors=True)
             raise
+
+
+def run_packaged_release(workspace: Path, *, requires_persistence=False) -> None:
+    """Start the exact release configuration directly in an extracted delivery package."""
+    import webbrowser
+
+    manifest = _stage_release(workspace, requires_persistence)
+    with tempfile.TemporaryDirectory(prefix="se-delivery-") as directory:
+        base = Path(directory)
+        (base / "logs").mkdir()
+        sandbox = Sandbox("download", base, manifest, "release", [], workspace=workspace)
+        try:
+            _start_release(sandbox)
+            url = sandbox.view()["url"]
+            print(f"交付应用已启动：{url}", flush=True)
+            print("保持此窗口打开。按 Ctrl+C 停止应用。", flush=True)
+            if os.environ.get("SE_DELIVERY_HEADLESS") != "1":
+                webbrowser.open(url)
+            while sandbox.health() == "running":
+                time.sleep(1)
+            service = next(item for item in sandbox.services if item.state() != "running")
+            raise DeployError(f"服务 {service.id} 已停止：{_tail(service.log_path)}")
+        finally:
+            sandbox.close()
 
 
 def stop(sid: str) -> dict:

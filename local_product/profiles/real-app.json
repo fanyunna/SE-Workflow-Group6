@@ -1,0 +1,32 @@
+{
+  "key": "real-app",
+  "name": "真实可运行应用",
+  "version": 1,
+  "description": "前后端分离、扫码支付或多端共享后端等项目的交付档：必须有真实 HTTP 入口与真实浏览器验收，由平台从干净副本启动并自证；不禁止登录、支付或外部服务。",
+  "stack": {
+    "requirement": "必须提供真实 HTTP 服务与浏览器可打开的入口",
+    "persistence": "声明持久化时必须有落盘存储与重启后可读的证据"
+  },
+  "runtime": {
+    "single_user": false,
+    "authentication": true,
+    "external_services": true,
+    "bind": "127.0.0.1"
+  },
+  "workspace": {},
+  "scaffold": "",
+  "required_checks": [
+    "unit",
+    "smoke",
+    "browser"
+  ],
+  "first_run": {
+    "start_hint": "按 README.md 与 workflow-release.json 的 argv 启动真实服务"
+  },
+  "constraints": [
+    "必须提供真实 HTTP 入口，workflow-release.json 声明 argv、path、first、final 业务流程。",
+    "平台从干净副本启动真实服务，并用真实浏览器完成首批与最终验收；项目自带的本地回环测试装置不算验收证据。",
+    "规格要求保存、持久化或数据库时，必须声明 integration.persistence，并证明进程重启后数据仍可读取。"
+  ],
+  "blocked_features": {}
+}
