@@ -323,5 +323,48 @@ class RepairCapExtensionTest(unittest.TestCase):
                        grants=["tests/test_extra.py"])
 
 
+class ReadLoopClient:
+    """永远想读同一个文件——复现"文档任务找不到源码、反复读规格"那种死循环。"""
+
+    def __init__(self, path="docs/api.md"):
+        self.path = path
+        self.calls = 0
+
+    def chat_json(self, system, user):
+        self.calls += 1
+        return {"action": "read", "path": self.path}
+
+
+class DocOnlyReadLoopTest(unittest.TestCase):
+    """只产出文档的任务撞上重复读时，回话必须点明"事实在规格里、去写文档"。"""
+
+    def _run(self, files_allowed, budget=12):
+        result = minimal_result()
+        result["tasks"][0]["files_allowed"] = files_allowed
+        # deliverable 会被并入契约，一起改，否则任务还带着原来的 tests/ 路径
+        result["tasks"][0]["deliverable"] = files_allowed[0]
+        state = dw.start("# 规格原文", result, require_product_checks=False)
+        transcript = []
+        with self.assertRaises(dw.ToolCallLimit):
+            dw._run_worker(state, state["tasks"][0], Path(tempfile.mkdtemp()), ReadLoopClient(),
+                           1, transcript, {}, [], budget)
+        return transcript
+
+    def test_doc_only_task_gets_a_doc_specific_nudge(self):
+        transcript = self._run(["docs/api.md"])
+        skipped = [entry["result"] for entry in transcript
+                   if isinstance(entry.get("result"), str) and "本次读取已跳过" in entry["result"]]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("只产出文档", skipped[0])
+
+    def test_code_task_keeps_the_generic_nudge(self):
+        transcript = self._run(["tests/test_a.py"])
+        skipped = [entry["result"] for entry in transcript
+                   if isinstance(entry.get("result"), str) and "本次读取已跳过" in entry["result"]]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("完全相同的内容", skipped[0])
+        self.assertNotIn("只产出文档", skipped[0])
+
+
 if __name__ == "__main__":
     unittest.main()

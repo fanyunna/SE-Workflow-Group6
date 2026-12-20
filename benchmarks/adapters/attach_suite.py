@@ -219,6 +219,23 @@ def register(project, project_dir=None, instance="", index_path=INDEX_PATH):
     return {"status": "registered", "fingerprint": fingerprint, "path": source}
 
 
+def unregister(project, project_dir=None, index_path=INDEX_PATH):
+    """撤掉「这份规格 → 这份卷子」的登记。
+
+    只清项目配置不够：编排开始时按指纹会自动挂回来，
+    人以为卸下了、下次一跑又挂上，比不让卸更糟。
+    """
+    fingerprint = spec_fingerprint(project, project_dir)
+    if not fingerprint:
+        return {"status": "failed", "reason": "no_spec"}
+    index = load_index(index_path)
+    if fingerprint not in index.get("specs", {}):
+        return {"status": "absent", "fingerprint": fingerprint}
+    index["specs"].pop(fingerprint, None)
+    save_index(index, index_path)
+    return {"status": "removed", "fingerprint": fingerprint}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="按规格指纹自动挂外部卷子（人配一次，之后自动）")
     parser.add_argument("--projects", default=str(REPO / "projects"), help="项目根目录（扫 */project.json）")

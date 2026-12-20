@@ -274,6 +274,106 @@ def derive_manifest(root: Path) -> tuple[dict, list[str]]:
     return {"services": services, "apps": apps}, warnings
 
 
+FILE_BROWSER_DIR = "_file-browser"
+MAX_INLINE_FILE_BYTES = 96 * 1024
+MAX_INLINE_TOTAL_BYTES = 3 * 1024 * 1024
+PREVIEW_SUFFIXES = {
+    ".java", ".kt", ".js", ".mjs", ".ts", ".json", ".html", ".htm", ".css", ".md", ".txt",
+    ".xml", ".yml", ".yaml", ".py", ".wxml", ".wxss", ".sql", ".sh", ".bat", ".cmd",
+    ".properties", ".gradle", ".ini", ".conf", ".env", ".vue", ".go", ".cs", ".php", ".rb",
+}
+
+FILE_BROWSER_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>交付物清单</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2328;background:#fff}
+aside{width:330px;flex:none;border-right:1px solid #e5e7eb;display:flex;flex-direction:column;background:#fafafa}
+aside h1{margin:0;padding:14px 16px 6px;font-size:15px}
+aside p{margin:0;padding:0 16px 12px;color:#6b7280;font-size:12px;border-bottom:1px solid #e5e7eb}
+ul{list-style:none;margin:0;padding:6px 0;overflow:auto;flex:1}
+li{padding:6px 16px;cursor:pointer;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;word-break:break-all;color:#24292f}
+li:hover{background:#eef2f7}
+li.on{background:#e3edff;color:#0b57d0}
+li .size{color:#9ca3af;margin-left:6px}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+#meta{padding:12px 18px;border-bottom:1px solid #e5e7eb;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:#4b5563;white-space:nowrap;overflow:auto}
+pre{margin:0;padding:16px 18px;overflow:auto;flex:1;font:12.5px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.empty{color:#9ca3af;padding:40px 18px}
+</style></head>
+<body>
+<aside><h1>交付物清单</h1><p>这个工作区没有可直接运行的前端入口（例如后端服务 + 小程序页面）。下面列出全部交付文件，点一条看内容；小程序页面要用微信开发者工具打开 <code>miniprogram/</code> 目录才能预览。</p><ul id="list"></ul></aside>
+<main><div id="meta">未选择文件</div><pre id="content" class="empty">左侧点一条文件查看内容</pre></main>
+<script id="payload" type="application/json">__DATA__</script>
+<script>
+(function(){
+  var data = JSON.parse(document.getElementById('payload').textContent);
+  var list = document.getElementById('list');
+  var meta = document.getElementById('meta');
+  var body = document.getElementById('content');
+  function kb(n){ return n < 1024 ? n + ' B' : (n/1024).toFixed(1) + ' KB'; }
+  data.files.forEach(function(file, index){
+    var li = document.createElement('li');
+    li.textContent = file.name;
+    var span = document.createElement('span');
+    span.className = 'size';
+    span.textContent = kb(file.size);
+    li.appendChild(span);
+    li.onclick = function(){
+      Array.prototype.forEach.call(list.children, function(node){ node.classList.remove('on'); });
+      li.classList.add('on');
+      meta.textContent = file.name + ' · ' + kb(file.size) + (file.text === null ? ' · 二进制或超大，未内联' : '');
+      body.classList.remove('empty');
+      body.textContent = file.text === null
+        ? '这个文件没有内联预览（非文本，或超过单文件 96 KB / 总量 3 MB 的上限）。\\n完整内容在工作区的同名路径下。'
+        : file.text;
+      body.scrollTop = 0;
+    };
+    if (index === 0) { setTimeout(function(){ li.click(); }, 0); }
+    list.appendChild(li);
+  });
+})();
+</script>
+</body></html>
+"""
+
+
+def _write_file_browser(workspace: Path) -> dict:
+    """没有可运行入口时，生成一份能点开的交付物清单页。
+
+    现场踩过：交付的是 Java 后端 + 微信小程序页面，既没有 index.html 也没有
+    workflow-serve.json，「打开交付应用」就永远只报一句"既没有可启动的 HTTP 服务"——
+    等于到交付这一步还是打不开。这里退一步：至少让全部交付物能点开看。
+    """
+    files = []
+    total = 0
+    for name, path in local_workspace.tracked_files(workspace):
+        try:
+            size = os.stat(local_workspace.io_path(path)).st_size
+        except OSError:
+            continue
+        item = {"name": name, "size": size, "text": None}
+        leaf = name.rsplit("/", 1)[-1]
+        suffix = ("." + leaf.rsplit(".", 1)[-1].lower()) if "." in leaf else ""
+        if (suffix in PREVIEW_SUFFIXES and size <= MAX_INLINE_FILE_BYTES
+                and total + size <= MAX_INLINE_TOTAL_BYTES):
+            try:
+                with open(local_workspace.io_path(path), encoding="utf-8", errors="replace") as stream:
+                    item["text"] = stream.read()
+                total += size
+            except OSError:
+                item["text"] = None
+        files.append(item)
+    files.sort(key=lambda entry: entry["name"])
+    payload = json.dumps({"files": files}, ensure_ascii=False).replace("</", "<\\/")
+    folder = Path(workspace) / FILE_BROWSER_DIR
+    os.makedirs(local_workspace.io_path(folder), exist_ok=True)
+    local_workspace.write_text(folder / "index.html", FILE_BROWSER_HTML.replace("__DATA__", payload), newline="")
+    return {"id": "files", "title": "交付物清单（没有可直接运行的入口）", "root": FILE_BROWSER_DIR}
+
+
 def _resolve_argv(command) -> list[str]:
     """沿用 product_checks 的可执行白名单与参数校验；python 额外补 -X utf8。
 
@@ -772,8 +872,10 @@ def _copy_workspace(workspace: Path, target: Path) -> int:
     count = 0
     for name, source in local_workspace.tracked_files(workspace):
         dest = local_workspace.file_path(target, name)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        # 深度很深的产物（Maven 包路径）超过 Windows 260 字符上限，普通路径复制会报
+        # "系统找不到指定的文件"，一路冒到接口层就被说成"会话记录不在了"。
+        os.makedirs(local_workspace.io_path(dest.parent), exist_ok=True)
+        shutil.copyfile(local_workspace.io_path(source), local_workspace.io_path(dest))
         count += 1
     return count
 
@@ -875,7 +977,37 @@ def deploy(sid: str, workspace) -> dict:
             (base / "logs").mkdir(parents=True, exist_ok=True)
             if _copy_workspace(workspace, staged) == 0:
                 raise DeployError("交付物工作区为空，无法启动沙盒预览")
-            manifest, warnings, source = load_manifest(staged)
+            try:
+                manifest, warnings, source = load_manifest(staged)
+            except DeployError as exc:
+                # 没有入口不算失败：先试把小程序渲染成能点的离线预览，
+                # 不行再退到文件清单——总比一句"打不开"强。
+                if "既没有可启动的 HTTP 服务" not in str(exc):
+                    raise
+                preview_app = None
+                try:
+                    import mini_preview
+
+                    preview_app = mini_preview.build(staged, staged)
+                except Exception:  # noqa: BLE001 - 预览生成失败只降级，不阻断
+                    preview_app = None
+                if preview_app is not None:
+                    manifest = {"services": [], "apps": [preview_app]}
+                    warnings = [
+                        "这次打开的是小程序离线预览：页面脚本在浏览器里真跑（点按钮、输入、"
+                        "跳页都走页面自己的代码），但没有后端时接口按页面自身的失败分支显示。"
+                        "要继续用真实的接口与数据库，得把后端服务跑起来并在工作区写一份 "
+                        + MANIFEST + "。"
+                    ]
+                    source = "小程序离线预览"
+                else:
+                    manifest = {"services": [], "apps": [_write_file_browser(staged)]}
+                    warnings = [
+                        "工作区里没有可直接运行的入口（没有 "
+                        + MANIFEST + "，也没有 index.html），这次打开的是交付物清单："
+                        "可以逐个查看交付出来的文件；要让页面真正跑起来，得在工作区加一份启动清单。"
+                    ]
+                    source = "交付物清单"
             sandbox = Sandbox(sid, base, manifest, source, warnings)
             _start_services(sandbox)
             _start_gateway(sandbox)

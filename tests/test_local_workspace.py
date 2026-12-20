@@ -99,5 +99,40 @@ class WithinTest(unittest.TestCase):
         self.assertIn(".github/workflows/ci.yml", names)
         self.assertFalse([n for n in names if n.startswith(".git/")])
 
+class LongPathTest(unittest.TestCase):
+    """超过 Windows 260 字符的产物路径必须能列、能读写、能替换。
+
+    现场踩过：Maven 包路径叠上会话工作区前缀到了 261 字符，扫描能看到、普通 copyfile
+    却报"系统找不到指定的文件"，一路冒到接口层被说成"会话记录丢了"，刷新重试都撞同一面墙。
+    """
+
+    def test_long_file_round_trip_and_listing(self):
+        import shutil
+        import tempfile
+        # TemporaryDirectory 的自动清理自己也会撞 260 字符（实测 WinError 145），
+        # 所以这里手动建、用长路径删。
+        root = Path(tempfile.mkdtemp())
+        try:
+            # 本机 TMP 可能短到 D:\Temp，段数得按实际长度累加，不能写死。
+            deep = root
+            while len(str(deep)) + 1 + len("MerchantMenuController.java") < 262:
+                deep = deep / ("d" * 24)
+            target = deep / "MerchantMenuController.java"
+            self.assertGreaterEqual(len(str(target)), 260)
+            os.makedirs(local_workspace.io_path(target.parent), exist_ok=True)
+            local_workspace.write_text(target, "class A {}\n")
+            self.assertTrue(local_workspace.is_file(target))
+            self.assertEqual(local_workspace.read_text(target), "class A {}\n")
+            self.assertIsNotNone(local_workspace.digest(target))
+            holder = target.parent / ".wfc-text.tmp"
+            local_workspace.write_text(holder, "class B {}\n")
+            local_workspace.replace(holder, target)
+            self.assertEqual(local_workspace.read_text(target), "class B {}\n")
+            names = [name for name, _ in local_workspace.tracked_files(root)]
+            self.assertIn(target.relative_to(root).as_posix(), names)
+        finally:
+            shutil.rmtree(local_workspace.io_path(root), ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

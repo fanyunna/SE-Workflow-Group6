@@ -1160,7 +1160,10 @@ class DeliveryTest(unittest.TestCase):
             cfg = OrchestrateConfig()
             delivery.advance(state, root, Pipeline(), cfg, client)
             self.assertEqual(state["status"], "repair")
-            self.assertEqual(state["execution_failures"][0]["actions"], ["read"] * (delivery.MAX_REPEATED_READS + 1))
+            # 第一次撞上重复读只跳过、不判死（把「再读也没新东西」直接回给模型），
+            # 纠正过一轮还这样才终止：所以总次数是两轮阈值再多 2 次。
+            self.assertEqual(state["execution_failures"][0]["actions"],
+                             ["read"] * (delivery.MAX_REPEATED_READS * 2 + 2))
             self.assertIn("重复读取", state["execution_failures"][0]["message"])
             delivery.advance(state, root, Pipeline(), cfg, client)
             self.assertEqual(state["status"], "execute")
