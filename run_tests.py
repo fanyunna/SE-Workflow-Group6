@@ -39,9 +39,9 @@ LAYERS: dict[str, list[str]] = {
     "本地成品层": ["test_local_product", "test_local_product_flow"],
     # 节点契约层是 Router 动态化的前置门禁：先证明"节点可交付可验证"，再谈动态编排。
     "节点契约层": ["test_node_contract", "test_router"],
-    # 可视化守卫层不启浏览器：静态断言三屏/DAG/泳道/台账/待办卡片/拖拽五份交付物还在。
+    # 可视化守卫层不启浏览器：静态断言三屏/DAG/泳道/台账/待办卡片/拖拽/移动布局六份交付物还在。
     "可视化守卫层": ["test_visual_guard"],
-    # 拖拽语义层：拖动只改 depends_on，Python 参考实现与前端 JS 用同批向量对账。
+    # 拖拽语义层：依赖拖动只改 depends_on；位置拖动只改视图坐标。两者都与前端 JS 对账。
     "拖拽语义层": ["test_dag_drag"],
     "流程层": ["test_pipeline", "test_workflow_sessions", "test_acceptance_registration", "test_spec_edit", "test_sandbox_deploy", "test_runs", "test_observability", "test_attention",
                "test_single_flow", "test_delivery_interaction", "test_flow2_context_metrics",

@@ -139,6 +139,7 @@
   /* 拖拽重排：坐标只是渲染派生量，拖动真正改的是 depends_on。 */
   .node[data-task]{cursor:grab}
   svg.dag.dragging .node[data-task]{cursor:grabbing}
+  svg.dag.move-mode .node[data-task]{cursor:move}
   .node.drag-src>rect:first-child{stroke:#3e3e3e;stroke-width:2.6}
   .node.drag-target>rect:first-child{stroke:#4a4a4a;stroke-width:2.8;stroke-dasharray:4 3}
   svg.dag .drag-ghost{fill:none;stroke:#555;stroke-width:1.6;stroke-dasharray:5 3;pointer-events:none}
@@ -1859,6 +1860,9 @@ const state = {
   edgeMode: "all", viewMode: "kind", dagDir: "s", expandedGroups: {},
   failIds: [], doneIds: [], replanCount: 0,
   lastDrag: null, dragSuppressUntil: 0,  // 一次拖动＝一次可撤销操作
+  // 拖拽模式：deps=拖到别的卡片改依赖并重排；move=只改本屏布局坐标，不动依赖、不重排。
+  // dagPositions 只是视图层的位置覆盖，后端没有坐标字段，绝不回写规格/计划。
+  dragMode: "deps", dagPositions: {},
 };
 let ideaDraftBase = "";
 let ideaDraftCurrent = "";
@@ -3666,6 +3670,8 @@ function readOrchestrate() {
 
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
+  // 新计划=新层级布局，旧的位置覆盖会指到别的任务上，必须清掉。
+  state.dagPositions = {};
   // 手工改过的需求编号只保留还在规格里的（重跑后编号就算对不上也不会误放行）。
   specManual = specManual.filter(id => ((data.spec && data.spec.requirements) || []).some(r => r.req_id === id));
   state.traceGate = data.trace_gate || null;
@@ -5092,6 +5098,10 @@ function renderPlan() {
               <button type="button" data-v="all" class="${state.edgeMode === "all" ? "on" : ""}">全部连线</button>
               <button type="button" data-v="crit" class="${state.edgeMode === "crit" ? "on" : ""}">仅关键</button>
             </div>
+            <div class="seg" id="segDragMode" title="拖动任务卡片的含义">
+              <button type="button" data-v="deps" class="${state.dragMode === "deps" ? "on" : ""}">调整依赖</button>
+              <button type="button" data-v="move" class="${state.dragMode === "move" ? "on" : ""}">移动位置</button>
+            </div>
             <select id="heatMode" class="heat-select" title="热力着色">
               <option value="off"${state.heatMode === "off" ? " selected" : ""}>热力关闭</option>
               <option value="effort"${state.heatMode === "effort" ? " selected" : ""}>工作量热力</option>
@@ -5110,6 +5120,7 @@ function renderPlan() {
           <span id="heatLegendBox">${heatLegend(dagHeatData(state.tasks))}</span>
           <span class="drag-hint" id="dagDragHint">拖动到任务卡片＝建立依赖；拖到空白处＝清空依赖</span>
           <button type="button" class="mini-btn" id="dagUndoDrag" title="恢复本次拖动前的依赖" disabled>撤销拖动</button>
+          <button type="button" class="mini-btn" id="dagResetLayout" title="清除手动位置，恢复自动布局" disabled>重置布局</button>
         </div>
       </section>
 
@@ -5184,6 +5195,13 @@ function renderPlan() {
   bindDagDrag($("#planBody"));
   const undoDrag = $("#dagUndoDrag");
   if (undoDrag) undoDrag.onclick = undoLastDrag;
+  const resetLayout = $("#dagResetLayout");
+  if (resetLayout) resetLayout.onclick = () => {
+    if (!Object.keys(state.dagPositions || {}).length) return;
+    state.dagPositions = {};
+    logEvent("info", "orchestrate", "重置布局", "已恢复自动布局；依赖与计划未变");
+    renderPlan();
+  };
   // 分组卡片：点头部展开/收起任务明细
   $("#planBody").querySelectorAll("[data-group]").forEach(el => {
     el.onclick = () => {
@@ -5221,6 +5239,7 @@ function renderPlan() {
   segBind("#segView", "viewMode");
   segBind("#segDir", "dagDir");
   segBind("#segEdge", "edgeMode");
+  segBind("#segDragMode", "dragMode");
   const mask = $("#drawerMask");
   if (mask) mask.onclick = closeTaskDetail;
   if (state.planDiff) renderPlanDiff(state.planDiff);
@@ -5744,14 +5763,17 @@ function renderDag(tasks, plan, byId, critSet) {
 
   const NW = 190, NH = 62, GX = 96, GY = 22, PAD = 30;
   const maxRows = Math.max(...Object.values(cols).map(c => c.length), 1);
-  const width = PAD * 2 + Object.keys(cols).length * (NW + GX) - GX;
-  const height = PAD * 2 + maxRows * (NH + GY) - GY;
-  const pos = {};
+  const autoPos = {};
   Object.keys(cols).sort((a, b) => a - b).forEach((lv, ci) => {
     cols[lv].forEach((id, ri) => {
-      pos[id] = {x: PAD + ci * (NW + GX), y: PAD + ri * (NH + GY)};
+      autoPos[id] = {x: PAD + ci * (NW + GX), y: PAD + ri * (NH + GY)};
     });
   });
+  // 手动挪过的位置只作用于视图层；任务数据与重排请求仍然只有 depends_on。
+  const pos = applyDagPosition(autoPos, state.dagPositions);
+  const ext = Object.values(pos).reduce((m, p) => ({x: Math.max(m.x, p.x + NW), y: Math.max(m.y, p.y + NH)}), {x: 0, y: 0});
+  const width = Math.max(PAD * 2 + Object.keys(cols).length * (NW + GX) - GX, ext.x + PAD);
+  const height = Math.max(PAD * 2 + maxRows * (NH + GY) - GY, ext.y + PAD);
 
   // 传递约简：若存在 d⇒…⇒t 的间接路径，则丢弃直接边 d→t（线少一半，图才清楚）
   const reaches = (from, to) => {
@@ -5788,7 +5810,8 @@ function renderDag(tasks, plan, byId, critSet) {
     const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2 + spread;
     const crit = critSet.has(target) && critSet.has(d);
     const mx = (x1 + x2) / 2;
-    return `<path class="edge" data-from="${d}" data-to="${target}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}"
+    return `<path class="edge" data-from="${d}" data-to="${target}" data-x1="${x1}" data-y1="${y1}" data-x2="${x2}" data-y2="${y2}"
+      d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}"
       fill="none" stroke="${crit ? "#646464" : "#e8e8e8"}" stroke-width="${crit ? 2 : 1.1}"
       marker-end="url(#${crit ? "arrR" : "arr"})" opacity="${crit ? .95 : .42}"/>`;
   });
@@ -5831,7 +5854,7 @@ function renderDag(tasks, plan, byId, critSet) {
     </g>`;
   }).join("");
 
-  return `<svg class="dag" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  return `<svg class="dag${state.dragMode === "move" ? " move-mode" : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     <defs>
       <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
         <path d="M0,0 L6,3 L0,6" fill="none" stroke="#c9c9c9" stroke-width="1.2"/></marker>
@@ -6352,11 +6375,16 @@ function bindDagDrag(scope) {
   if (!svg) return;
   const hint = $("#dagDragHint");
   const grouped = !!svg.querySelector(".node[data-batch]");
+  const moving = state.dragMode === "move";
   if (hint) hint.textContent = grouped
-    ? "分组视图不支持拖拽：切到「任务」视图后可拖动卡片调整依赖"
-    : "拖到任务卡片＝建立依赖；拖到空白处＝清空依赖（随后自动重排）";
+    ? "分组视图不支持拖拽：切到「单任务」视图后可拖动卡片"
+    : moving
+      ? "移动位置＝只改本屏布局，依赖和计划不变；切回「调整依赖」可改依赖"
+      : "拖到任务卡片＝建立依赖；拖到空白处＝清空依赖（随后自动重排）";
   const undo = $("#dagUndoDrag");
-  if (undo) undo.disabled = !state.lastDrag;
+  if (undo) undo.disabled = moving || !state.lastDrag;
+  const reset = $("#dagResetLayout");
+  if (reset) reset.disabled = !Object.keys(state.dagPositions || {}).length;
   if (grouped) return;  // 分组卡片是聚合体，没有单任务节点
 
   const ns = "http://www.w3.org/2000/svg";
@@ -6384,11 +6412,27 @@ function bindDagDrag(scope) {
     };
     el.addEventListener("pointerdown", e => {
       if (e.button !== 0 || state.busy) return;
-      const ghost = document.createElementNS(ns, "path");
-      ghost.setAttribute("class", "drag-ghost");
-      svg.appendChild(ghost);
-      drag = { id: el.dataset.task, x0: e.clientX, y0: e.clientY,
-               moved: false, target: null, ghost, node: el, pid: null };
+      const id = el.dataset.task;
+      if (moving) {
+        // 位置模式：不建 ghost、不算命中目标，只记录起点与相关连线的原始端点。
+        const rect = el.querySelector("rect");
+        const base = rect
+          ? {x: Number(rect.getAttribute("x")), y: Number(rect.getAttribute("y"))}
+          : {x: 0, y: 0};
+        const edges = Array.prototype.slice.call(svg.querySelectorAll(".edge"))
+          .filter(x => x.dataset.from === id || x.dataset.to === id)
+          .map(x => ({el: x, from: x.dataset.from, to: x.dataset.to,
+                      x1: Number(x.dataset.x1), y1: Number(x.dataset.y1),
+                      x2: Number(x.dataset.x2), y2: Number(x.dataset.y2)}));
+        drag = {id, mode: "move", start: localPoint(e), base, dx: 0, dy: 0,
+                moved: false, node: el, edges, pid: null, ghost: null};
+      } else {
+        const ghost = document.createElementNS(ns, "path");
+        ghost.setAttribute("class", "drag-ghost");
+        svg.appendChild(ghost);
+        drag = { id, mode: "deps", x0: e.clientX, y0: e.clientY,
+                 moved: false, target: null, ghost, node: el, pid: null };
+      }
       el.classList.add("drag-src");
       svg.classList.add("dragging");
       try { svg.setPointerCapture(e.pointerId); drag.pid = e.pointerId; } catch (_) {}
@@ -6398,9 +6442,30 @@ function bindDagDrag(scope) {
 
   svg.addEventListener("pointermove", e => {
     if (!drag) return;
-    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) {
+    if (drag.mode === "deps" && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) {
+      if (!drag.moved) svg.classList.remove("focusing");  // 悬停压暗会盖掉拖拽吸附高亮
       drag.moved = true;
-      svg.classList.remove("focusing");  // 悬停压暗会盖掉拖拽吸附高亮
+    }
+    if (drag.mode === "move") {
+      const p = localPoint(e);
+      if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 3) {
+        if (!drag.moved) svg.classList.remove("focusing");
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+      drag.dx = p.x - drag.start.x;
+      drag.dy = p.y - drag.start.y;
+      drag.node.setAttribute("transform", "translate(" + drag.dx + "," + drag.dy + ")");
+      // 连线实时跟随：只有本节点那一端位移，另一端保持原位。
+      drag.edges.forEach(g => {
+        const nx1 = g.x1 + (g.from === drag.id ? drag.dx : 0);
+        const ny1 = g.y1 + (g.from === drag.id ? drag.dy : 0);
+        const nx2 = g.x2 + (g.to === drag.id ? drag.dx : 0);
+        const ny2 = g.y2 + (g.to === drag.id ? drag.dy : 0);
+        const mx = (nx1 + nx2) / 2;
+        g.el.setAttribute("d", "M" + nx1 + "," + ny1 + " C" + mx + "," + ny1 + " " + mx + "," + ny2 + " " + (nx2 - 6) + "," + ny2);
+      });
+      return;
     }
     const hit = document.elementFromPoint(e.clientX, e.clientY);
     const node = hit && hit.closest ? hit.closest(".node[data-task]") : null;
@@ -6427,10 +6492,21 @@ function bindDagDrag(scope) {
     drag = null;
     cur.node.classList.remove("drag-src");
     svg.classList.remove("dragging");
-    if (cur.ghost.parentNode) cur.ghost.parentNode.removeChild(cur.ghost);
+    if (cur.ghost && cur.ghost.parentNode) cur.ghost.parentNode.removeChild(cur.ghost);
     try { if (cur.pid != null) svg.releasePointerCapture(cur.pid); } catch (_) {}
-    if (cancelled || !cur.moved) return;  // 纯点击仍交给 onclick 看详情
+    if (cancelled || !cur.moved) {
+      // 位置模式的取消要撤销临时 transform 与连线偏移，否则卡片停在半路。
+      if (cancelled && cur.mode === "move" && cur.moved) renderDagOnly();
+      return;  // 纯点击仍交给 onclick 看详情
+    }
     state.dragSuppressUntil = Date.now() + 350;
+    if (cur.mode === "move") {
+      state.dagPositions = moveDagPosition(state.dagPositions, cur.id, cur.dx, cur.dy, cur.base);
+      logEvent("info", "orchestrate", "移动任务卡片", cur.id + " 的位置已调整；依赖与计划未变");
+      if (reset) reset.disabled = false;
+      renderDagOnly();  // 只重绘本屏，绝不 rePlan
+      return;
+    }
     const mode = target ? "add" : "clear";
     const r = dragGate(state.tasks, cur.id, target, mode);
     if (!r.ok) { logEvent("error", "orchestrate", "拖拽被拒", r.message); return; }
@@ -6841,6 +6917,27 @@ function renderNodeContracts(report, verify) {
 }
 
 /* ---------------- DAG 拖拽语义（与 dag_drag.py 对账，勿在此块内引用 DOM） ---------------- */
+/* DAG_LAYOUT_SEMANTICS_BEGIN */
+/* 位置覆盖是纯视图语义：只影响本屏渲染，不进任务数据、不进重排请求。
+   与 dragGate 分开放，避免把「挪位置」误当成「改依赖」。 */
+function applyDagPosition(pos, overrides) {
+  const out = {};
+  Object.keys(pos || {}).forEach(id => {
+    const p = pos[id];
+    const o = (overrides || {})[id];
+    out[id] = o && Number.isFinite(o.x) && Number.isFinite(o.y)
+      ? {x: o.x, y: o.y} : {x: p.x, y: p.y};
+  });
+  return out;
+}
+function moveDagPosition(overrides, id, dx, dy, base) {
+  const cur = (overrides || {})[id] || base || {x: 0, y: 0};
+  const next = Object.assign({}, overrides || {});
+  next[id] = {x: Math.max(8, Math.round(cur.x + dx)), y: Math.max(8, Math.round(cur.y + dy))};
+  return next;
+}
+/* DAG_LAYOUT_SEMANTICS_END */
+
 /* DAG_DRAG_SEMANTICS_BEGIN */
 function dragIndex(tasks) {
   const m = {};

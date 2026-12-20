@@ -16,13 +16,13 @@ class ContractTest(unittest.TestCase):
     def test_real_page_passes(self):
         rep = vg.check(HTML)
         self.assertTrue(rep["ok"], rep["findings"])
-        self.assertEqual(len(rep["contract_items"]), 5)
+        self.assertEqual(len(rep["contract_items"]), 6)
         self.assertEqual(len(rep["findings"]), 0)
 
     def test_real_page_has_all_five_deliverables(self):
         rep = vg.check(HTML)
         self.assertEqual(set(rep["contract_items"]),
-                         {"三屏展示", "DAG/泳道", "台账表", "等你处理卡片", "拖拽重排"})
+                         {"三屏展示", "DAG/泳道", "台账表", "等你处理卡片", "拖拽重排", "移动布局"})
 
     def test_no_duplicate_functions_in_real_page(self):
         rep = vg.check(HTML)
@@ -37,7 +37,7 @@ class ContractTest(unittest.TestCase):
     def test_format_report_contains_result(self):
         text = vg.format_report(vg.check(HTML))
         self.assertIn("结果：通过", text)
-        self.assertIn("契约项 5 类", text)
+        self.assertIn("契约项 6 类", text)
 
 
 class PaletteTest(unittest.TestCase):
@@ -143,6 +143,28 @@ class MutationTest(unittest.TestCase):
         rep = vg.check(broken)
         self.assertFalse(rep["ok"])
         self.assertTrue(any(f["kind"] == "missing_id" and f["detail"] == "dagUndoDrag"
+                            for f in rep["findings"]))
+
+    def test_missing_move_mode_switch_is_blocked(self):
+        broken = HTML.replace('id="segDragMode"', 'id="segDragModeGone"')
+        rep = vg.check(broken)
+        self.assertFalse(rep["ok"])
+        self.assertTrue(any(f["kind"] == "missing_id" and f["detail"] == "segDragMode"
+                            for f in rep["findings"]))
+
+    def test_missing_reset_layout_button_is_blocked(self):
+        broken = HTML.replace('id="dagResetLayout"', 'id="dagResetLayoutGone"')
+        rep = vg.check(broken)
+        self.assertFalse(rep["ok"])
+        self.assertTrue(any(f["kind"] == "missing_id" and f["detail"] == "dagResetLayout"
+                            for f in rep["findings"]))
+
+    def test_missing_position_helper_is_blocked(self):
+        broken = HTML.replace("function applyDagPosition(pos, overrides)",
+                              "function applyDagPositionGone(pos, overrides)")
+        rep = vg.check(broken)
+        self.assertFalse(rep["ok"])
+        self.assertTrue(any(f["kind"] == "missing_function" and f["detail"] == "applyDagPosition"
                             for f in rep["findings"]))
 
     def test_allowed_duplicate_ids_not_reported(self):

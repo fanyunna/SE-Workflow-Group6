@@ -51,7 +51,7 @@ jobs:
           SE_WORKFLOW_OFFLINE: "1"
         run: python -X utf8 -m unittest tests.test_node_contract tests.test_router -v
 
-      # 可视化结构门禁：不装浏览器，直接断言四份可视化交付物的锚点还在、无人覆盖函数。
+      # 可视化结构门禁：不装浏览器，直接断言六份可视化交付物的锚点还在、无人覆盖函数。
       # 交互行为仍由 scripts/check_preview.cjs（Playwright）负责，两者互补。
       - name: Visual structure gate
         env:

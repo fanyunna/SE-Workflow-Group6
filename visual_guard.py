@@ -58,6 +58,13 @@ CONTRACT: Dict[str, Dict[str, Sequence[str]]] = {
         "classes": [".drag-ghost", ".node.drag-target", ".drag-hint"],
         "markers": ["DAG_DRAG_SEMANTICS_BEGIN", "dragGate(state.tasks", "rePlan()"],
     },
+    # 移动位置：纯视图布局覆盖，与依赖重排互斥。删掉模式开关/重置入口/位置纯函数都得红灯。
+    "移动布局": {
+        "ids": ["segDragMode", "dagResetLayout"],
+        "functions": ["applyDagPosition", "moveDagPosition", "bindDagDrag"],
+        "classes": ["svg.dag.move-mode", ".drag-src", ".dag-foot"],
+        "markers": ["DAG_LAYOUT_SEMANTICS_BEGIN", "state.dagPositions", "移动位置＝只改本屏布局"],
+    },
 }
 
 # 已知合法的重复 id：这些出现在模板字符串里，同一时刻只渲染一个按钮。

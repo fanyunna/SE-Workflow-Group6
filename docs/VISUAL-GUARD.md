@@ -1,6 +1,6 @@
 # 可视化结构守卫
 
-> 归属：可视化分块（张吴博）。交付物：三屏展示、DAG/泳道、台账表、等你处理卡片。
+> 归属：可视化分块（张吴博）。交付物：三屏展示、DAG/泳道、台账表、等你处理卡片、DAG 拖拽重排、移动布局。
 
 ## 为什么需要它
 
@@ -9,13 +9,13 @@
 - **单文件两人共管** —— `web/index.html` 由展示渲染与交互绑定两套函数共用，改动容易互相覆盖；
 - **浏览器实测难自动化** —— 真正的交互检查（`scripts/check_preview.cjs`）要 Playwright + Edge/Chrome、起进程、锁端口，CI 里不稳定。
 
-守卫取的是另一条路：**不启浏览器，只读 HTML 文本，把四类交付物变成可断言的契约**。
+守卫取的是另一条路：**不启浏览器，只读 HTML 文本，把六类交付物变成可断言的契约**。
 它查的是"东西还在不在、有没有被谁覆盖"，不是"按钮点下去对不对"——后者仍归 Playwright 脚本，两者互补。
 
 ## 单一来源
 
 `visual_guard.py` 的 `CONTRACT` 既是交付物清单（人读）也是门禁规则（机器跑），避免
-"文档说有三屏，代码里其实删了一个"的漂移。四类契约：
+"文档说有三屏，代码里其实删了一个"的漂移。六类契约：
 
 | 交付物 | 断言的关键锚点 |
 |---|---|
@@ -23,6 +23,8 @@
 | DAG/泳道 | `dagBox`、`segDir`、`segView`、`heatLegendBox`、`renderDag`、`renderDagGrouped`、SVG 与关键路径链 |
 | 台账表 | `defectLedgerMarkup`、`.dl-t/.dl-m`、"缺陷台账"标记 |
 | 等你处理卡片 | `attentionPanel`、`nAttention`、`loadAttention`、`focusAttentionItem`、`/api/attention` |
+| DAG 拖拽重排 | `dagUndoDrag`、`dagDragHint`、`dragGate`、`dragPath`、`bindDagDrag`、`DAG_DRAG_SEMANTICS_BEGIN` |
+| 移动布局 | `segDragMode`、`dagResetLayout`、`applyDagPosition`、`moveDagPosition`、`DAG_LAYOUT_SEMANTICS_BEGIN`、`state.dagPositions` |
 
 ## 检查项与严重度
 
