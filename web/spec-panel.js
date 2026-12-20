@@ -163,8 +163,14 @@ let coverageSaved=false;
 const coverageCSS=`
 .spec-review .trace-panel {margin-top:12px;line-height:1.65;overflow-wrap:anywhere}
 .spec-review .trace-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
-.spec-review .trace-bar input,.spec-review .trace-bar select,.spec-review .trace-reason {min-width:0;max-width:100%;padding:8px;border:1px solid #b7ccd3;border-radius:6px;background:white;color:#183547}
-.spec-review .trace-bar input {flex:1;min-width:min(190px,100%)}
+.spec-review .trace-bar input[type=search],.spec-review .trace-bar select,.spec-review .trace-reason {min-width:0;max-width:100%;padding:8px;border:1px solid #b7ccd3;border-radius:6px;background:white;color:#183547}
+.spec-review .trace-bar input[type=search] {flex:1;min-width:min(190px,100%)}
+.spec-review .trace-bulk {gap:6px 16px;padding:8px 12px;font-size:14px;color:#193347}
+.spec-review .trace-bulk > * {flex:none;white-space:nowrap}
+.spec-review .trace-bulk .trace-choice {align-items:center;padding:0}
+.spec-review .trace-bulk [data-all] {margin:0}
+.spec-review .trace-bulk [data-picked] {color:#526878}
+.spec-review .trace-bulk [data-bulk] {margin-left:auto;font-size:inherit}
 .spec-review .trace-card {background:#edf7f5;padding:14px;border-radius:10px;margin:10px 0}
 .spec-review .trace-card progress {width:100%;height:12px;accent-color:#126966}
 .spec-review .trace-line {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-bottom:1px solid #dae4ea;padding:12px 4px}
@@ -214,8 +220,8 @@ function traceList(root,c,filter,query,temporary) {
       <div>${stats}</div><small>进度只表示已建立的追溯关系，不代表功能完成率。待处理不为 0 时审批不放行。</small></div>
     <div class="trace-bar"><select aria-label="关联状态">${["全部","待处理","已关联","自动关联","人工关联","待确认","待补充","待复核","关联失效","本期不涉及","无需关联"].map(s=>`<option>${s}</option>`).join("")}</select>
     <input type="search" aria-label="搜索原始需求" placeholder="搜索原始需求或编号"></div>
-    <div class="trace-bar"><label class="trace-choice"><input type="checkbox" data-all>全选当前结果</label>
-      <button data-bulk>批量处理所选</button><span data-picked></span></div>
+    <div class="trace-bar trace-bulk"><label class="trace-choice"><input type="checkbox" data-all>全选当前结果</label>
+      <span data-picked aria-live="polite"></span><button data-bulk>批量处理所选</button></div>
     <div data-trace-list></div>`;
   const select=root.querySelector("select"), search=root.querySelector("input[type=search]");
   const box=root.querySelector("[data-all]"), bulk=root.querySelector("[data-bulk]"), counter=root.querySelector("[data-picked]");
@@ -229,7 +235,7 @@ function traceList(root,c,filter,query,temporary) {
   }
   function syncCount() {
     const rows=visible();
-    counter.textContent=picked.size?"已选 "+picked.size+" 条":"";
+    counter.textContent="已选择 "+picked.size+" 条";
     box.checked=rows.length>0 && rows.every(({r})=>picked.has(r.source_id));
   }
   function draw() {
