@@ -212,7 +212,11 @@ def _coverage_gap(state):
     if not draft.strip():
         return None
     spec = parse_spec(draft)
+    # scope 必须和写入覆盖表时用的一致（session:<id>）。
+    # 写入端 source_id = digest(scope + 原文)，这里漏了 scope 就等于换了命名空间：
+    # 用户明明把所有原话都人工关联过，审批仍按"没处理"再拦一次。
     coverage = spec_coverage.build(spec, spec_risk.inventory(draft, spec), _upstream_words(state),
+                                   scope=str(state.get("coverage_scope") or ""),
                                    records=state.get("coverage_records") or {})
     if not coverage["pending"]:
         return None
@@ -220,7 +224,9 @@ def _coverage_gap(state):
     return (f"还有 {coverage['pending']} 句原话没有落到任何需求上："
             + "；".join(quotes)
             + ("……" if coverage["pending"] > 3 else "")
-            + "。请先在「原始需求追溯」里逐条处理（人工关联 / 本期不涉及），处理完再审批")
+            + "。请点规格下方的「章节与质量检查」，在「原始需求核对」里逐条处理"
+              "（人工关联 / 本期不涉及 / 无需关联）。处理完回到这里，"
+              "重新点一次你刚才选的那个方案就行，讨论和方案不会重跑")
 
 
 def choose_proposal(state, name):

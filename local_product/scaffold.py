@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Dict, List
 
+import local_workspace
+
 BS = Path(__file__).resolve().parent / "scaffolds" / "local-web"
 TEXT_SUFFIXES = {".md", ".json", ".html", ".py", ".css", ".txt", ".in"}
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".venv", "data", "logs"}
@@ -44,12 +46,12 @@ def _replace_tokens(path: Path, values: Dict[str, str]) -> None:
     if path.suffix.lower() not in TEXT_SUFFIXES:
         return
     try:
-        text = path.read_text(encoding="utf-8")
+        text = local_workspace.read_text(path)
     except (OSError, UnicodeDecodeError):
         return
     for token, value in values.items():
         text = text.replace(token, value)
-    path.write_text(text, encoding="utf-8", newline="")
+    local_workspace.write_text(path, text, newline="")
 
 
 def _write_windows_script(path: Path) -> None:
@@ -60,9 +62,10 @@ def _write_windows_script(path: Path) -> None:
     the generated Windows artifact is normalized here instead of trusting the
     checkout.  Keep UTF-8 without BOM; chcp 65001 in the script handles output.
     """
-    text = path.read_text(encoding="utf-8-sig")
+    with open(local_workspace.io_path(path), encoding="utf-8-sig") as stream:
+        text = stream.read()
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    path.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline="")
+    local_workspace.write_text(path, text.replace("\n", "\r\n"), newline="")
 
 
 def materialize(root: Path, product: str, *, project_id: str = "",
@@ -96,12 +99,12 @@ def materialize(root: Path, product: str, *, project_id: str = "",
             continue
         target = root / relative
         if source.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
+            os.makedirs(local_workspace.io_path(target), exist_ok=True)
             continue
         if target.exists():
             raise ValueError("工作区不是空目录：" + relative.as_posix())
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        os.makedirs(local_workspace.io_path(target.parent), exist_ok=True)
+        shutil.copyfile(local_workspace.io_path(source), local_workspace.io_path(target))
         if relative.as_posix() != "product.json":
             _replace_tokens(target, values)
         if target.suffix.lower() in WINDOWS_SCRIPT_SUFFIXES:

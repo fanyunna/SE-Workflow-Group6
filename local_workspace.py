@@ -34,6 +34,43 @@ def _is_public_dotfile(name):
     return name.lower() in PUBLIC_DOTFILES
 
 
+# Windows 单条路径上限 260 字符，超过之后 open / os.replace 一律报
+# "系统找不到指定的文件/路径"（Errno 2、WinError 3）——看上去像文件不存在，
+# 其实是长度越界。Maven 那种深层包路径（…/src/main/java/com/campus/canteen/
+# merchant/menu/MerchantMenuController.java）叠上会话工作区前缀就正好越界，
+# 于是同一个文件每轮都"读不到/写不进"，人只能反复点继续。
+# 加 \\?\ 前缀后 Windows 走长路径 API，长度不再受限。
+LONG_PATH_THRESHOLD = 240
+
+
+def io_path(path):
+    """给超长路径加上 Windows 长路径前缀；其余原样返回。"""
+    text = os.fspath(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    absolute = os.path.abspath(text)
+    return "\\\\?\\" + absolute if len(absolute) >= LONG_PATH_THRESHOLD else absolute
+
+
+def read_text(path):
+    with open(io_path(path), encoding="utf-8") as stream:
+        return stream.read()
+
+
+def write_text(path, text, newline=None):
+    with open(io_path(path), "w", encoding="utf-8", newline=newline) as stream:
+        stream.write(text)
+
+
+def replace(source, target):
+    os.replace(io_path(source), io_path(target))
+
+
+def is_file(path):
+    return os.path.isfile(io_path(path))
+
+
+
 def _is_public_dotpart(part, is_last):
     """点开头的路径段是否允许：目录段看 PUBLIC_DOT_DIRS，文件段看 PUBLIC_DOTFILES。"""
     if not part.startswith("."):
@@ -192,19 +229,22 @@ def tracked_files(root):
             path = base / name
             relative = path.relative_to(root).as_posix()
             try:
-                if file_path(root, relative).is_file():
+                # 深度很深的工作区文件（Maven 包路径）超 260 字符，普通 is_file() 会当成不存在，
+                # 于是这些产物永远进不了登记表，后面就被判成"少了个文件"。
+                if is_file(file_path(root, relative)):
                     yield relative, path
             except ValueError:
                 continue
 
 
 def digest(path):
-    if not path.exists():
+    full = io_path(path)
+    if not os.path.exists(full):
         return None
-    if not path.is_file():
+    if not os.path.isfile(full):
         raise ValueError(f"文件位置已被目录占用：{path.name}")
     h = hashlib.sha256()
-    with path.open("rb") as stream:
+    with open(full, "rb") as stream:
         for block in iter(lambda: stream.read(65536), b""):
             h.update(block)
     return h.hexdigest()
@@ -218,12 +258,12 @@ def snapshot(root, staged):
         if len(baseline) >= MAX_FILES or size > MAX_BYTES:
             raise ValueError("工作区超过 3000 个文件或 100 MB，请选用更小的项目目录")
         target = file_path(staged, name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        os.makedirs(io_path(target.parent), exist_ok=True)
+        shutil.copyfile(io_path(source), io_path(target))
         baseline[name] = digest(target)
-        if target.stat().st_size <= 1_000_000:
+        if os.path.getsize(io_path(target)) <= 1_000_000:
             try:
-                if "\0" not in target.read_text(encoding="utf-8"):
+                if "\0" not in read_text(target):
                     text_files[name] = []
             except UnicodeDecodeError:
                 pass
@@ -270,19 +310,19 @@ def publish(root, staged, baseline, names):
                     raise PublishConflict([name])
                 backup = scratch / f"{index}.backup"
                 if expected is not None:
-                    shutil.copy2(target, backup)
+                    shutil.copy2(io_path(target), io_path(backup))
                 replacement = scratch / f"{index}.new"
-                shutil.copyfile(source, replacement)
+                shutil.copyfile(io_path(source), io_path(replacement))
                 if expected is not None:
-                    shutil.copymode(target, replacement)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(replacement, target)
+                    shutil.copymode(io_path(target), io_path(replacement))
+                os.makedirs(io_path(target.parent), exist_ok=True)
+                replace(replacement, target)
                 completed.append((target, backup, expected, digest(source)))
         except (OSError, ValueError):
             for target, backup, expected, written in reversed(completed):
                 if digest(target) == written:
                     if expected is None:
-                        target.unlink()
+                        os.unlink(io_path(target))
                     else:
-                        os.replace(backup, target)
+                        replace(backup, target)
             raise
