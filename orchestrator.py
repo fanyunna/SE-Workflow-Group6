@@ -429,6 +429,13 @@ def _stats(
     serial_days = sum(
         max((graph.tasks[tid].estimate_days for tid in b.task_ids), default=0.0) for b in batches
     )
+    # 子图会剔除被阻塞的任务，缺失依赖必须从完整任务集算，否则统计里看不到断链。
+    known_ids = {t.task_id for t in all_tasks}
+    missing_deps = {
+        t.task_id: sorted(d for d in t.depends_on if d not in known_ids)
+        for t in all_tasks
+    }
+    missing_deps = {tid: deps for tid, deps in missing_deps.items() if deps}
     return {
         "task_count": len(all_tasks),
         "batch_count": len(batches),
@@ -439,6 +446,7 @@ def _stats(
         "scheduled_wall_days": round(serial_days, 1),
         "parallel_saving_days": round(total_days - serial_days, 1) if batches else 0.0,
         "blocked_count": len(blocked),
+        "missing_dependencies": missing_deps,
         "slack_days": dict(slack),
         "max_slack_days": max(slack.values(), default=0.0),
         "redundant_edges": [list(e) for e in redundant],

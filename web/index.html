@@ -1814,7 +1814,7 @@
 const $ = (s) => document.querySelector(s);
 const state = {
   spec: null, tasks: [], plan: null, coverage: null, meta: null,
-  events: [], planDiff: null, history: [],
+  events: [], planDiff: null, planDelta: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
   // 参会专家：roles 是任务显式选定的 key；rolesImplicit 表示这个任务根本没有 roles 字段
@@ -3637,6 +3637,7 @@ function applyResult(data, keepTab) {
   state.coverage = data.coverage; state.validation = data.validation || null; state.meta = data.meta || state.meta;
   if (data.meta && data.meta.llm) updateLlmBadge(data.meta.llm);
   state.planDiff = data.plan_diff || null;
+  state.planDelta = data.plan_delta || null;
   state.selected = null;
   state.simIndex = -1;
   renderSpec(); renderTasks(); renderPlan(); updateCounts();
@@ -4949,7 +4950,8 @@ async function rePlan() {
   if (state.busy || !state.tasks.length) return;
   setBusy(true);
   try {
-    const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate() };
+    const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate(),
+      decompose: state.meta?.decompose_config || {} };
     if (state.project) reoPayload.project_id = state.project.id;
     if (specManual.length) reoPayload.manual_req_ids = specManual.slice();
     if (approvedRequirements?.id && approvedRequirements.text?.trim() === $("#specText").value.trim()) {
@@ -4976,7 +4978,7 @@ async function rePlan() {
     }
     applyResult(data, true);
     switchTab("plan");
-    renderPlanDiff(data.plan_diff);
+    renderPlanDiff(data.plan_diff, data.plan_delta);
     saveWorkflow();
   } catch (e) {
     logEvent("error", "orchestrate", "重排失败", e.message);
@@ -5035,6 +5037,7 @@ function renderPlan() {
       </div>
     </section>
 
+    ${planDiagnosticsHtml(st)}
     <section id="deliverySession" aria-live="polite" hidden></section>
     <div class="plan-grid">
       <section class="card plan-card">
@@ -5840,17 +5843,35 @@ function closeTaskDetail() {
   if (mask) mask.classList.remove("on");
 }
 
-function renderPlanDiff(diff) {
+function planDiagnosticsHtml(st) {
+  const paths = st.critical_paths || [];
+  const missing = Object.entries(st.missing_dependencies || {});
+  if (!paths.length && !missing.length) return "";
+  const pathLine = paths.length
+    ? `<li>并列关键路径：${paths.map(p => esc((p || []).join(" → "))).join(" ／ ")}</li>`
+    : "";
+  const missingLine = missing.length
+    ? `<li class="warn">缺失依赖：${missing.map(([tid, deps]) =>
+        `${esc(tid)} ← ${esc((deps || []).join("、"))}`).join("；")}</li>`
+    : "";
+  return `<section class="card plan-diag"><h4>编排诊断<span class="sub">来自 plan.stats</span></h4><ul class="plain">${pathLine}${missingLine}</ul></section>`;
+}
+
+function renderPlanDiff(diff, delta = state.planDelta) {
   const box = $("#planDiffBox");
-  if (!box || !diff) return;
+  if (!box || (!diff && !delta)) return;
   const p = state.plan || {};
   const sup = p.supersedes || {};
   const verLine = (p.version || 1) > 1
     ? `<li class="ver-line">版本 v${sup.version || "?"} → <b>v${p.version}</b>：v${sup.version || "?"}（${esc(sup.plan_id || "旧计划")}）已冻结不可变，执行数据仍可回溯对比</li>`
     : "";
+  const d = delta || {};
+  const counts = d.changed ? `<div class="delta-counts">新增 ${(d.added || []).length} · 移出 ${(d.removed || []).length} · 调整 ${(d.moved || []).length} · 阻塞 ${((d.blocked || {}).added || []).length} · 批次 ${((d.batch_count || {}).from || 0)} → ${((d.batch_count || {}).to || 0)}</div>` : "";
+  const lines = diff && diff.length ? diff : (d.changed ? [] : ["计划内容与上一版一致"]);
   box.innerHTML = `<div class="card">
     <h4>计划版本差异<span class="sub">与上一版对比：人工审核或换策略后变了什么</span></h4>
-    <ul class="plain">${verLine}${diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul></div>`;
+    ${counts}
+    <ul class="plain">${verLine}${lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>`;
 }
 
 /* ---------------- 运行记录与复盘 ---------------- */
@@ -6591,6 +6612,7 @@ async function injectFailAndReplan(presetVictim) {
       spec: state.spec, tasks: state.tasks, plan: state.plan,
       failed_task_ids: [victim.task_id], done_task_ids: doneIds,
       orchestrate: readOrchestrate(), cause: "injected",
+      decompose: state.meta?.decompose_config || {},
     };
     if (state.runId) replanPayload.run_id = state.runId;
     const data = await api("/api/replan", replanPayload);

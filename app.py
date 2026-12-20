@@ -1586,7 +1586,9 @@ class Handler(BaseHTTPRequestHandler):
                                                      user_source=_user_words(reo_pid),
                                                      document_source=_user_documents(reo_pid),
                                                      approved_source=approved_source,
-                                                     manual_source=manual_source)
+                                                     manual_source=manual_source,
+                                                     require_source_refs=_decompose_cfg(
+                                                         body.get("decompose") or {}).require_source_refs)
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1674,7 +1676,9 @@ class Handler(BaseHTTPRequestHandler):
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 rec, run_id = _attach_run(body.get("run_id"))
                 with _LOCK:
-                    result = _PIPELINE.dynamic_replan(body, ocfg, recorder=rec)
+                    result = _PIPELINE.dynamic_replan(
+                        body, ocfg, recorder=rec,
+                        require_source_refs=_decompose_cfg(body.get("decompose") or {}).require_source_refs)
                 if rec is not None:
                     _finish_run(rec, "ok")
                     result["run_id"] = run_id

@@ -333,17 +333,18 @@ def self_missing(task: Task) -> bool:
     return not task.deliverable.strip() or not task.acceptance_criteria
 
 
-def normalize_task_status(tasks: List[Task], spec: DesignSpec) -> None:
+def normalize_task_status(tasks: List[Task], spec: DesignSpec, require_source_refs: bool = True) -> None:
     """按契约把"没有出处"或"字段不全"的任务降级为 pending，并写明原因。
 
-    这是"不把推测内容伪装成已确认要求"的落地手段：只要任务没有可追溯的
-    source_refs，或缺少交付物/验收标准，就不允许它进入正式执行计划。
+    这是"不把推测内容伪装成已确认要求"的落地手段。require_source_refs=False
+    只放开"无规格出处"这一条；缺交付物/验收标准仍然降级，避免把字段不全的
+    任务伪装成可执行。
     """
     valid_reqs = set(spec.requirement_ids())
     for t in tasks:
         t.source_refs = [r for r in t.source_refs if r.req_id in valid_reqs]
         reasons = []
-        if not t.source_refs:
+        if require_source_refs and not t.source_refs:
             reasons.append("无规格出处（未引用任何需求编号）")
         if not t.deliverable.strip():
             reasons.append("缺交付物")

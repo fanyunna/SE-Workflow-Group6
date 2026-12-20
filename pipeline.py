@@ -349,7 +349,8 @@ class Pipeline:
                       user_source: Optional[List[str]] = None,
                       document_source: Optional[List[str]] = None,
                       approved_source: Optional[List[str]] = None,
-                      manual_source: Optional[List[str]] = None) -> Dict[str, Any]:
+                      manual_source: Optional[List[str]] = None,
+                      require_source_refs: bool = True) -> Dict[str, Any]:
         """人工审核后重排：接收前端编辑过的任务集，产出新计划与差异。
 
         manual_source 是用户亲手改过/新增的需求编号（改了规格表之后重排）：
@@ -357,7 +358,7 @@ class Pipeline:
         """
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
-        tasks = _tasks_from_payload(payload.get("tasks") or [], spec)
+        tasks = _tasks_from_payload(payload.get("tasks") or [], spec, require_source_refs=require_source_refs)
         if not tasks:
             return {"ok": False, "error": "没有可编排的任务", "events": _ev(log)}
 
@@ -417,7 +418,8 @@ class Pipeline:
             "events": _ev(log),
         }
 
-    def dynamic_replan(self, payload: Dict[str, Any], ocfg: OrchestrateConfig, recorder=None) -> Dict[str, Any]:
+    def dynamic_replan(self, payload: Dict[str, Any], ocfg: OrchestrateConfig, recorder=None,
+                       require_source_refs: bool = True) -> Dict[str, Any]:
         """编排动态化：执行中注入失败后自动重排。
 
         failed_task_ids：演练/执行中失败的任务 → 重新纳入排期（返工）；
@@ -426,7 +428,7 @@ class Pipeline:
         """
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
-        tasks = _tasks_from_payload(payload.get("tasks") or [], spec)
+        tasks = _tasks_from_payload(payload.get("tasks") or [], spec, require_source_refs=require_source_refs)
         if not tasks:
             return {"ok": False, "error": "没有可编排的任务", "events": _ev(log)}
         known = {t.task_id for t in tasks}
@@ -626,6 +628,10 @@ def diff_plans(old, new, done_ids=None) -> List[str]:
         out.append(f"{tid} 转为阻塞")
     for tid in delta["blocked"]["removed"]:
         out.append(f"{tid} 解除阻塞")
+    if delta["critical_path"]["changed"]:
+        old_cp = " → ".join(delta["critical_path"]["from"]) or "无"
+        new_cp = " → ".join(delta["critical_path"]["to"]) or "无"
+        out.append(f"关键路径：[{old_cp}] → [{new_cp}]")
     if delta["batch_count"]["changed"]:
         out.append(f"批次数：{delta['batch_count']['from']} → {delta['batch_count']['to']}")
     if not out:
@@ -688,7 +694,8 @@ def _spec_from_dict(d: Dict[str, Any]) -> DesignSpec:
     return spec
 
 
-def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec) -> List[Task]:
+def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec,
+                        require_source_refs: bool = True) -> List[Task]:
     from contracts import SourceRef, normalize_task_status
 
     tasks: List[Task] = []
@@ -720,7 +727,7 @@ def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec) -> List[T
             )
         )
     tasks = [t for t in tasks if t.title]
-    normalize_task_status(tasks, spec)
+    normalize_task_status(tasks, spec, require_source_refs=require_source_refs)
     return tasks
 
 

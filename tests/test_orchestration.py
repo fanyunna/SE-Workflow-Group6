@@ -16,10 +16,12 @@ sys.path.insert(0, ROOT)
 os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 
 from config import DecomposeConfig, OrchestrateConfig  # noqa: E402
-from contracts import Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task  # noqa: E402
+from contracts import (  # noqa: E402
+    Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task, normalize_task_status,
+)
 from graph import TaskGraph  # noqa: E402
 from orchestrator import _by_greedy, orchestrate  # noqa: E402
-from pipeline import Pipeline, diff_plans, plan_delta  # noqa: E402
+from pipeline import Pipeline, _tasks_from_payload, diff_plans, plan_delta  # noqa: E402
 
 
 def _spec() -> DesignSpec:
@@ -218,6 +220,35 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("B 由第 1 批调整为第 2 批", lines)
         self.assertEqual(diff_plans(old, old), ["计划内容与上一版一致"])
 
+    def test_diff_plans_reports_critical_path_change(self):
+        old = _plan("dependency_first", [["A"]], critical_path=["A", "C"])
+        new = _plan("dependency_first", [["A"]], critical_path=["A", "B"])
+        self.assertIn("关键路径：[A → C] → [A → B]", diff_plans(old, new))
+
+    def test_require_source_refs_flag_controls_only_missing_source(self):
+        spec = _spec()
+        loose = _task("A")
+        loose.source_refs = []
+        incomplete = _task("B")
+        incomplete.source_refs = []
+        incomplete.deliverable = ""
+
+        normalize_task_status([loose], spec, require_source_refs=True)
+        self.assertEqual(loose.status, "pending")
+        self.assertIn("无规格出处", loose.pending_reason)
+
+        normalize_task_status([loose], spec, require_source_refs=False)
+        self.assertEqual(loose.status, "ready")
+
+        normalize_task_status([incomplete], spec, require_source_refs=False)
+        self.assertEqual(incomplete.status, "pending")
+        self.assertIn("缺交付物", incomplete.pending_reason)
+
+    def test_payload_tasks_respect_require_source_refs(self):
+        raw = [{"task_id": "A", "title": "A", "deliverable": "a.txt", "acceptance_criteria": ["可验收"]}]
+        self.assertEqual(_tasks_from_payload(raw, _spec(), require_source_refs=False)[0].status, "ready")
+        self.assertEqual(_tasks_from_payload(raw, _spec())[0].status, "pending")
+
     def test_critical_paths_exposed_in_plan_stats(self):
         plan = orchestrate(
             [
@@ -230,6 +261,14 @@ class TestOrchestration(unittest.TestCase):
             OrchestrateConfig(),
         )
         self.assertEqual(plan.stats["critical_paths"], [["A", "B"], ["C", "D"]])
+
+    def test_missing_dependencies_exposed_in_plan_stats(self):
+        plan = orchestrate(
+            [_task("A", ["X"]), _task("B")],
+            _spec(),
+            OrchestrateConfig(),
+        )
+        self.assertEqual(plan.stats["missing_dependencies"], {"A": ["X"]})
 
     def test_pipeline_result_carries_plan_delta(self):
         with open(os.path.join(ROOT, "examples", "spec_case_a.md"), encoding="utf-8") as source:
