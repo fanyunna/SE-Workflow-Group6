@@ -4,6 +4,7 @@
 这份门禁才有意义，否则只是对当前文件的一次拍照。
 """
 
+import re
 import unittest
 
 import visual_guard as vg
@@ -37,6 +38,42 @@ class ContractTest(unittest.TestCase):
         text = vg.format_report(vg.check(HTML))
         self.assertIn("结果：通过", text)
         self.assertIn("契约项 5 类", text)
+
+
+class PaletteTest(unittest.TestCase):
+    """任务类别必须彩色且互不相同：防止改回全灰后图例/节点/泳道又没法区分。"""
+
+    @staticmethod
+    def _palette():
+        block = re.search(r"const KIND_COLOR = \{(.*?)\};", HTML, re.S).group(1)
+        return dict(re.findall(r'(\w+)\s*:\s*"(#[0-9a-fA-F]{6})"', block))
+
+    @staticmethod
+    def _rgb(value):
+        return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+
+    def test_all_seven_kinds_have_colors(self):
+        colors = self._palette()
+        self.assertEqual(set(colors), {"contract", "backend", "frontend", "data",
+                                       "test", "ops", "doc"})
+
+    def test_no_color_is_gray(self):
+        # 灰阶的 RGB 三通道几乎相等；曾用全灰配色，图例和节点完全无法区分。
+        for kind, value in self._palette().items():
+            channels = self._rgb(value)
+            self.assertGreater(max(channels) - min(channels), 40,
+                               f"{kind}={value} 看起来仍是灰阶")
+
+    def test_colors_are_distinct(self):
+        colors = self._palette()
+        self.assertEqual(len(set(colors.values())), len(colors))
+        # 色相足够分散：任意两种颜色的通道差异不能太小（小图例块也要能分辨）。
+        for a, va in colors.items():
+            for b, vb in colors.items():
+                if a >= b:
+                    continue
+                distance = sum(abs(x - y) for x, y in zip(self._rgb(va), self._rgb(vb)))
+                self.assertGreater(distance, 80, f"{a}={va} 与 {b}={vb} 太接近")
 
 
 class MutationTest(unittest.TestCase):

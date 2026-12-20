@@ -1874,9 +1874,17 @@ let ideaDrafting = false;
 let entrySaveTimer = null;
 let restoringEntry = false;
 
+// 任务类别配色：七类必须用不同色相区分。早先这里全是灰阶，
+// 导致图例/节点色条/泳道条看起来一样，读者分不清任务属于哪一类。
+// 改色时请同步 tests/test_visual_guard.py 的调色板断言（含"非灰、互不重复"）。
 const KIND_COLOR = {
-  contract:"#6f6f6f", backend:"#6a6a6a", frontend:"#7e7e7e",
-  data:"#808080", test:"#707070", ops:"#696969", doc:"#939393",
+  contract:"#7C3AED", // 契约 · 紫
+  backend:"#2563EB",  // 后端 · 蓝
+  frontend:"#0891B2", // 前端 · 青
+  data:"#16A34A",     // 数据 · 绿
+  test:"#D97706",     // 测试 · 琥珀
+  ops:"#B91C1C",      // 基础 · 红
+  doc:"#DB2777",      // 文档 · 品红
 };
 const KIND_ZH = {contract:"契约",backend:"后端",frontend:"前端",data:"数据",test:"测试",ops:"基础",doc:"文档"};
 const STATUS_ZH = {ready:"可执行",pending:"待确认",blocked:"被阻塞",done:"已完成"};
@@ -5816,7 +5824,7 @@ function renderDag(tasks, plan, byId, critSet) {
     return `<g class="node" data-task="${t.task_id}" opacity="${done && !heat && !failed ? .5 : 1}">
       <rect x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="8" fill="${hf.fill}" stroke="${stroke}" ${dash} stroke-width="${strokeWidth}"/>
       <rect x="${p.x}" y="${p.y}" width="4" height="${NH}" rx="2" fill="${color}"/>
-      <text x="${p.x + 14}" y="${p.y + 19}" font-size="12" fill="${hf.text === "#fff" ? "rgba(255,255,255,.85)" : "#939393"}" font-family="monospace">${esc(t.task_id)} · ${KIND_ZH[t.kind] || t.kind}</text>
+      <text x="${p.x + 14}" y="${p.y + 19}" font-size="12" fill="${hf.text === "#fff" ? "rgba(255,255,255,.88)" : color}" font-family="monospace">${esc(t.task_id)} · ${KIND_ZH[t.kind] || t.kind}</text>
       <text x="${p.x + 14}" y="${p.y + 40}" font-size="14" fill="${hf.text}">${esc(title)}</text>
       <text x="${p.x + 14}" y="${p.y + NH - 9}" font-size="11.5" text-anchor="start" fill="${hf.text === "#fff" ? "rgba(255,255,255,.85)" : "#939393"}">${esc(t.estimate_days)}d · ${esc(t.suggested_role)}${downstream ? " · 被依赖" : ""}</text>
       ${badge}${runTag}
