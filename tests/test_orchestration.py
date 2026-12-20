@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import copy
 import os
+import random
 import sys
 import unittest
 from unittest import mock
@@ -168,6 +170,33 @@ class TestOrchestration(unittest.TestCase):
                     f"{strategy} 第 {batch.batch_index} 批违反角色 WIP：{batch.task_ids}",
                 )
 
+    def test_random_dags_keep_all_tasks_across_strategies(self):
+        rng = random.Random(20261220)
+        strategies = ("dependency_first", "max_parallel", "role_batch", "critical_path")
+        roles = ("backend", "frontend", "qa", "devops")
+        for _ in range(24):
+            size = rng.randint(6, 14)
+            tasks = [
+                _task(
+                    f"T{i:02d}",
+                    [f"T{j:02d}" for j in range(i) if rng.random() < 0.28],
+                    days=rng.choice([0.5, 1.0, 1.5, 2.0]),
+                    role=rng.choice(roles),
+                )
+                for i in range(size)
+            ]
+            strategy = rng.choice(strategies)
+            plan = orchestrate(
+                tasks, _spec(),
+                OrchestrateConfig(strategy=strategy, max_parallel=3, per_role_wip_limit=0),
+            )
+            self.assertTrue(plan.valid, f"{strategy}: {plan.errors}")
+            scheduled = [tid for batch in plan.batches for tid in batch.task_ids]
+            self.assertEqual(len(scheduled), len(set(scheduled)), f"{strategy} 出现重复排期")
+            self.assertEqual(set(scheduled), {t.task_id for t in tasks}, f"{strategy} 漏掉任务")
+            self.assertEqual(plan.stats["task_count"], size)
+            self.assertEqual(plan.stats["missing_dependencies"], {})
+
     def test_plan_version_snapshot(self):
         plan = orchestrate(
             [_task("A"), _task("B", ["A"])],
@@ -278,6 +307,22 @@ class TestOrchestration(unittest.TestCase):
         delta = result["plan_delta"]
         self.assertTrue(delta["changed"])
         self.assertTrue(delta["added"])
+
+    def test_plan_snapshot_unchanged_after_reorchestrate(self):
+        with open(os.path.join(ROOT, "examples", "spec_case_a.md"), encoding="utf-8") as source:
+            spec_text = source.read()
+        pipeline = Pipeline()
+        result = pipeline.run(spec_text, DecomposeConfig(), OrchestrateConfig())
+        self.assertTrue(result["ok"])
+        old_plan = copy.deepcopy(result["plan"])
+
+        out = pipeline.reorchestrate(
+            {"spec": result["spec"], "tasks": result["tasks"], "plan": result["plan"]},
+            OrchestrateConfig(strategy="max_parallel"),
+        )
+        self.assertTrue(out["ok"], out.get("error"))
+        self.assertEqual(result["plan"], old_plan)
+        self.assertNotEqual(out["plan"]["plan_id"], old_plan["plan_id"])
 
     def test_greedy_reports_unplaceable_tasks(self):
         tasks = [_task("A", ["B"]), _task("B", ["A"])]
