@@ -8,7 +8,7 @@ import shutil
 from config import LLMConfig
 from executor import execute
 from workflow_benchmark import evaluate
-from quality_checks import browser_checks, report
+from quality_checks import browser_checks, report, style_class_gaps
 
 
 class QualityChecksTest(unittest.TestCase):
@@ -102,3 +102,46 @@ class QualityChecksTest(unittest.TestCase):
         self.assertIn("删除", generate.call_args.args[2])
         checks.side_effect = [[dict(name="删除", ok=False)]]
         self.assertEqual(len(evaluate("救助上报", "B", LLMConfig(api_key="fake"))["rounds"]), 1)
+
+    def test_style_class_gaps_scans_html_and_js(self):
+        with TemporaryDirectory() as root:
+            (Path(root) / "sections").mkdir()
+            (Path(root) / "scripts").mkdir()
+            (Path(root) / "sections" / "01-page.html").write_text(
+                '<style>.defined{color:red}.combo .part{color:blue}.detail-notice{}</style>'
+                '<section class="defined"><div class="missing"></div></section>',
+                encoding="utf-8",
+            )
+            (Path(root) / "scripts" / "01.js").write_text(
+                'html += \'<button class="js-missing">x</button>\';\n'
+                "el.className = 'other-missing';\n"
+                "el.className = 'detail-notice is-' + kind;\n"
+                "el.classList.add('listed-missing');\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                style_class_gaps(root),
+                ["js-missing", "listed-missing", "missing", "other-missing"],
+            )
+            (Path(root) / "sections" / "02-style.html").write_text(
+                "<style>.missing{}.js-missing{}.listed-missing{}.other-missing{}</style>",
+                encoding="utf-8",
+            )
+            self.assertEqual(style_class_gaps(root), [])
+
+    def test_report_records_style_class_consistency(self):
+        with TemporaryDirectory() as root:
+            (Path(root) / "sections").mkdir()
+            (Path(root) / "sections" / "01-page.html").write_text(
+                '<section class="ghost">x</section>', encoding="utf-8"
+            )
+            item = next(c for c in report([], {}, [], root, "web", "# 规格")
+                        if c["name"] == "样式类一致性")
+            self.assertIs(item["ok"], False)
+            self.assertIn(".ghost", item["detail"])
+            (Path(root) / "sections" / "02-style.html").write_text(
+                "<style>.ghost{color:red}</style>", encoding="utf-8"
+            )
+            item = next(c for c in report([], {}, [], root, "web", "# 规格")
+                        if c["name"] == "样式类一致性")
+            self.assertIs(item["ok"], True)

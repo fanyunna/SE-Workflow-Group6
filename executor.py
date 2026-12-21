@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from llm import IncompleteModelOutput
 from pipeline import _emit
-from quality_checks import report, syntax_error
+from quality_checks import defined_style_classes, report, style_class_gaps, syntax_error
 
 MAX_FILE_BYTES = 200_000          # 单文件上限，防模型失控输出
 MAX_FILES_PER_TASK = 4            # 单任务最多产出文件数
@@ -104,6 +104,8 @@ EXEC_SYSTEM = (
     "只输出 JSON：{\"files\":[{\"path\":\"相对路径\",\"content\":\"完整文件内容\"}]}。"
     "content 必须是完整可运行的文件内容，不要占位省略、不要输出 JSON 以外的任何文字。"
     "生成的代码要与已存在的其他文件协同（见已有文件清单），不要重写别人的文件。"
+    "HTML/JS 中出现的每个 CSS class 都必须在本文件 <style> 或项目内共享样式文件里有选择器定义；"
+    "JS 动态拼出的类名也要逐字对齐样式定义，跨文件复用同一类名时沿用已有样式契约，不要另造同义类。"
 )
 
 
@@ -190,11 +192,25 @@ def _feedback_block(feedback: Optional[List[Dict[str, Any]]]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> str:
+def _style_contract_block(style_classes: Optional[List[str]]) -> str:
+    """把已有样式 class 摘要注入 prompt，让后续任务复用而不是另造同义类。"""
+    if not style_classes:
+        return ""
+    unique = list(dict.fromkeys(style_classes))[:60]
+    lines = ["【已有样式契约（后续任务必须复用这些类名及样式，不要另造同义类）】"]
+    lines += ["- ." + name for name in unique]
+    extra = len(style_classes) - len(unique)
+    if extra > 0:
+        lines.append(f"- ……（另有 {extra} 个，沿用相同口径）")
+    return "\n".join(lines) + "\n\n"
+
+
+def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None, style_classes: Optional[List[str]] = None) -> str:
     acs = "\n".join(f"- {a}" for a in (task.get("acceptance_criteria") or [])) or "-（无）"
     peers = "\n".join(existing) or "（暂无，你是最先实现的）"
     design_block = _design_block(design, task)
     feedback_block = _feedback_block(feedback)
+    style_block = _style_contract_block(style_classes)
     return (
         f"项目形态：{kind}。\n\n【项目规格摘要】\n{spec_text[:4000]}\n\n"
         f"{design_block}"
@@ -204,6 +220,7 @@ def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str
         f"角色：{task.get('suggested_role')}\n描述：{task.get('description')}\n"
         f"交付物：{task.get('deliverable')}\n验收标准：\n{acs}\n\n"
         f"【项目已有文件（只读，不要重复实现）】\n{peers}\n\n"
+        f"{style_block}"
         f"【要求】\n"
         f"1. 把上面这个任务实现为真实可用的代码，主文件写到：{file_path}\n"
         f"2. 如确有必要可附带至多 {MAX_FILES_PER_TASK - 1} 个辅助文件；一般只交主文件即可。\n"
@@ -212,6 +229,8 @@ def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str
         + ("4. 只交主文件。直接输出完整文件内容，无需 JSON 或外层 Markdown 代码围栏。"
            "保留验收标准要求的内容，省去冗长示例和重复说明。"
            if single_file else "4. 只输出 JSON。")
+        + "\n5. 本任务新增或使用的 class 必须在当前文件 <style> 或项目内共享样式文件中有选择器定义；"
+          "JS 动态拼出的 class 同样要定义，跨文件复用请沿用【已有样式契约】。"
     )
 
 
@@ -259,8 +278,8 @@ def _template_content(task: Dict[str, Any], file_path: str, kind: str) -> str:
 
 # ---------------------------------------------------------------- LLM 生成
 
-def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[str, str]]:
-    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing, design=design, feedback=feedback))
+def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None, style_classes: Optional[List[str]] = None) -> List[Tuple[str, str]]:
+    data = client.chat_json(EXEC_SYSTEM, _task_prompt(spec_text, task, file_path, kind, existing, design=design, feedback=feedback, style_classes=style_classes))
     files = data.get("files") if isinstance(data, dict) else None
     if not isinstance(files, list) or not files:
         raise ValueError("模型未返回 files 列表")
@@ -282,6 +301,27 @@ def _gen_via_llm(client: Any, spec_text: str, task: Dict[str, Any], file_path: s
     if not out:
         raise ValueError("模型返回的文件均无效")
     return out
+
+
+def _repair_style_contract(client: Any, spec_text: str, gaps: List[str], out_dir: str, existing: List[str], design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None) -> List[Tuple[str, str]]:
+    """样式类缺失时，定向生成一个内联样式片段补齐，不重写别人已交付的文件。"""
+    detail = "未定义 class：" + "、".join("." + name for name in gaps[:12])
+    task = {
+        "task_id": "STYLE",
+        "title": "样式契约补齐",
+        "description": detail + "。请新增一个页面局部片段，用内联 <style> 为所有缺失 class 补选择器；不要改其他文件。",
+        "acceptance_criteria": ["所有缺失 class 都有本地 CSS 选择器定义"],
+        "deliverable": "sections/99-style-contract.html",
+        "kind": "frontend",
+        "suggested_role": "frontend",
+        "depends_on": [],
+    }
+    repair_feedback = list(feedback or []) + [{"name": "样式类一致性", "detail": detail}]
+    return _gen_via_llm(
+        client, spec_text, task, "sections/99-style-contract.html",
+        detect_project_kind(spec_text), existing, design=design,
+        feedback=repair_feedback, style_classes=defined_style_classes(out_dir),
+    )
 
 
 # ---------------------------------------------------------------- 组装
@@ -473,6 +513,7 @@ def execute(
             _emit(recorder, "task.start", stage="execute", actor="executor", data=meta)
 
             main_file = plan_task_file(t, b.get("batch_index") or len(task_results) + 1, kind)
+            style_classes = defined_style_classes(out_dir) if client is not None else []
             files: List[Tuple[str, str]] = []
             error = ""
             single_file = False
@@ -483,7 +524,7 @@ def execute(
                     elif single_file:
                         content = client.chat([
                             {"role": "system", "content": "实现指定任务，直接输出指定主文件的完整内容。"},
-                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True, design=design, feedback=feedback)},
+                            {"role": "user", "content": _task_prompt(spec_text, t, main_file, kind, existing_files, single_file=True, design=design, feedback=feedback, style_classes=style_classes)},
                         ]).strip()
                         fenced = re.fullmatch(r"```[^\n]*\n(.*?)\n```", content, flags=re.S)
                         if fenced and main_file.rsplit(".", 1)[-1] != "md":
@@ -495,7 +536,7 @@ def execute(
                         prompt = spec_text
                         if error:
                             prompt = "上轮检查失败，请修正并重新提交完整文件：" + error + "\n" + spec_text
-                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design, feedback=feedback)
+                        files = _gen_via_llm(client, prompt, t, main_file, kind, existing_files, design=design, feedback=feedback, style_classes=style_classes)
                     # 占位符拦截：真实生成的文件里若残留 dom_placeholders/TODO 等未填标记，
                     # 当作本次生成失败走重试，避免草案占位符泄漏到最终产物。
                     if client is not None:
@@ -548,7 +589,32 @@ def execute(
     if Path(out_dir, entry).is_file():
         existing_files.append(entry)
 
-    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser, evidence) if verify else []
+    style_gaps = style_class_gaps(out_dir) if (verify and kind != "python") else []
+    style_repaired = False
+    if style_gaps and client is not None:
+        ev("info", "", "样式类一致性未通过（" + "、".join("." + n for n in style_gaps[:6]) + "），触发一次定向补齐")
+        try:
+            repair_files = _repair_style_contract(
+                client, spec_text or "", style_gaps, out_dir, existing_files,
+                design=design, feedback=feedback,
+            )
+        except Exception as exc:  # 补齐失败不能吞掉原始缺陷，只记录证据后继续复检
+            ev("info", "", "样式契约补齐失败：" + str(exc)[:120])
+            repair_files = []
+        for rel, content in repair_files:
+            fp = os.path.join(out_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "w", encoding="utf-8") as f:
+                f.write(content)
+            if rel not in existing_files:
+                existing_files.append(rel)
+        if repair_files:
+            style_repaired = True
+            _assemble_web(out_dir, product, offline=False)
+            style_gaps = style_class_gaps(out_dir)
+            ev("info", "", "样式契约补齐后复检：" + ("通过" if not style_gaps else "仍有 " + "、".join("." + n for n in style_gaps[:6])))
+
+    checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser, evidence, style_gaps=style_gaps) if verify else []
     manifest = {
         "checks": checks,
         "kind": kind,
@@ -561,12 +627,14 @@ def execute(
         "retried_task_ids": retried,
         "deferred_task_ids": deferred,
         "rework_feedback": feedback if isinstance(feedback, list) else None,
+        "style_gaps": style_gaps,
+        "style_repaired": style_repaired,
     }
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
     return {
-        "ok": not failed,
+        "ok": not failed and not style_gaps,
         "checks": checks,
         "kind": kind,
         "out_dir": out_dir,
@@ -580,4 +648,6 @@ def execute(
         "assembled": assembled,
         "mode": manifest["mode"],
         "rework_feedback": feedback if isinstance(feedback, list) else None,
+        "style_gaps": style_gaps,
+        "style_repaired": style_repaired,
     }

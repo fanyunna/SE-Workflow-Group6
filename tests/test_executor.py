@@ -18,10 +18,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from executor import (
+    EXEC_SYSTEM,
     detect_project_kind,
     execute,
     plan_task_file,
     _safe_relpath,
+    _task_prompt,
 )
 from llm import LLMError
 
@@ -336,6 +338,63 @@ class TestJsonSalvage(unittest.TestCase):
         excerpt = _error_excerpt(text, "JSON 解析失败：Expecting ',' delimiter: line 1 column 5003 (char 5002)")
         self.assertLess(len(excerpt), 400)
         self.assertIn("第 5003 字符附近", excerpt)
+
+
+class TestStyleContractAndRepair(unittest.TestCase):
+    def test_prompt_carries_existing_style_contract(self):
+        self.assertIn("每个 CSS class", EXEC_SYSTEM)
+        prompt = _task_prompt(
+            "# 规格", _task("T1", "首页模块"), "sections/01-x.html", "web",
+            ["sections/00-base.html"], style_classes=["card", "hero"],
+        )
+        self.assertIn("【已有样式契约", prompt)
+        self.assertIn(".hero", prompt)
+        self.assertIn("必须在当前文件 <style>", prompt)
+
+    def test_style_gap_triggers_repair_and_recheck(self):
+        class StyleClient(FakeClient):
+            def __init__(self):
+                super().__init__()
+                self.prompts = []
+
+            def chat_json(self, system, user):
+                self.prompts.append(user)
+                if len(self.prompts) == 1:
+                    return {"files": [{"path": "sections/01-x.html",
+                                       "content": '<section class="ghost">x</section>'}]}
+                return {"files": [{"path": "sections/99-style-contract.html",
+                                   "content": "<section><style>.ghost{color:red}</style></section>"}]}
+
+        client = StyleClient()
+        with tempfile.TemporaryDirectory() as out:
+            res = execute([_task("T1", "首页模块")],
+                          {"batches": [{"batch_index": 1, "task_ids": ["T1"]}]},
+                          "# 社区平台", out, client=client)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["style_gaps"], [])
+            self.assertTrue(res["style_repaired"])
+            self.assertEqual(len(client.prompts), 2)
+            self.assertIn("未定义 class", client.prompts[1])
+            html = open(os.path.join(out, "index.html"), encoding="utf-8").read()
+            self.assertIn(".ghost{color:red}", html)
+            check = next(c for c in res["checks"] if c["name"] == "样式类一致性")
+            self.assertTrue(check["ok"])
+
+    def test_unrepaired_style_gap_is_not_ok(self):
+        class AlwaysMissing(FakeClient):
+            def chat_json(self, system, user):
+                return {"files": [{"path": "sections/01-x.html",
+                                   "content": '<section class="ghost">x</section>'}]}
+
+        with tempfile.TemporaryDirectory() as out:
+            res = execute([_task("T1", "首页模块")],
+                          {"batches": [{"batch_index": 1, "task_ids": ["T1"]}]},
+                          "# 社区平台", out, client=AlwaysMissing())
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["style_gaps"], ["ghost"])
+            check = next(c for c in res["checks"] if c["name"] == "样式类一致性")
+            self.assertIs(check["ok"], False)
+            self.assertIn(".ghost", check["detail"])
 
 
 if __name__ == "__main__":

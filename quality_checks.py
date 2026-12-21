@@ -1,12 +1,77 @@
 """Independent checks for the quick executor and the fixed web benchmark."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+
+_STYLE_SUFFIXES = {".css", ".wxss"}
+_MARKUP_SUFFIXES = {".html", ".htm", ".wxml"}
+_SCRIPT_SUFFIXES = {".js", ".jsx", ".ts", ".tsx"}
+_STYLE_BLOCK = re.compile(r"<style[^>]*>(.*?)</style>", re.S | re.I)
+_CLASS_ATTR = re.compile(r"class\s*=\s*[\"']([^\"']+)[\"']")
+_CLASSNAME_ASSIGN = re.compile(r"className\s*=\s*[\"']([^\"']+)[\"']")
+_CLASS_LIST_CALL = re.compile(r"classList\.(?:add|remove|toggle)\s*\(([^)]*)\)")
+_QUOTED = re.compile(r"[\"']([^\"']+)[\"']")
+_CSS_CLASS = re.compile(r"(?<![0-9\\])\.([A-Za-z_-][A-Za-z0-9_-]*)")
+_CLASS_NAME = re.compile(r"[-_a-zA-Z][-_a-zA-Z0-9]*\Z")
+
+
+def _class_tokens(value):
+    # 以连字符结尾的 token 多为 'is-' + variable 这类动态拼接前缀，不能当完整 class 名。
+    return {token for token in (value or "").split()
+            if _CLASS_NAME.fullmatch(token) and not token.endswith("-")}
+
+
+def _read_text(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def defined_style_classes(root):
+    """返回项目内本地样式选择器里的 class 名（HTML <style> / CSS / WXSS）。"""
+    out = set()
+    for path in sorted(Path(root).rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix in _MARKUP_SUFFIXES:
+            for block in _STYLE_BLOCK.findall(_read_text(path)):
+                out.update(_CSS_CLASS.findall(block))
+        elif suffix in _STYLE_SUFFIXES:
+            out.update(_CSS_CLASS.findall(_read_text(path)))
+    return sorted(out)
+
+
+def used_style_classes(root):
+    """返回 HTML 标签、JS 拼出的 class/className/classList 里静态出现的 class 名。"""
+    out = set()
+    for path in sorted(Path(root).rglob("*")):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in _MARKUP_SUFFIXES and suffix not in _SCRIPT_SUFFIXES:
+            continue
+        text = _read_text(path)
+        for match in _CLASS_ATTR.finditer(text):
+            out.update(_class_tokens(match.group(1)))
+        for match in _CLASSNAME_ASSIGN.finditer(text):
+            out.update(_class_tokens(match.group(1)))
+        for match in _CLASS_LIST_CALL.finditer(text):
+            for quoted in _QUOTED.findall(match.group(1)):
+                out.update(_class_tokens(quoted))
+    return sorted(out)
+
+
+def style_class_gaps(root):
+    """返回「用了但没有本地选择器定义」的 class 名。"""
+    return sorted(set(used_style_classes(root)) - set(defined_style_classes(root)))
 
 
 def _node_error(content):
@@ -71,7 +136,7 @@ def browser_checks(html, sample=None, label=None):
         return [dict(name="浏览器环境", ok=None, detail=str(error)[:250])]
 
 
-def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None):
+def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None, style_gaps=None):
     """生成检查报告。
 
     evidence 是外部绑定的业务验收结果（列表，元素含 name/ok/detail），
@@ -101,6 +166,11 @@ def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None)
                     record(row["task_id"] + " 语法", None, path + " 检查器不可用，已跳过语法检查")
                 else:
                     record(row["task_id"] + " 语法", not error, path + " " + error)
+    if kind != "python":
+        gaps = style_class_gaps(root) if style_gaps is None else list(style_gaps)
+        record("样式类一致性", not gaps,
+               "已核对 class 与本地样式定义" if not gaps else
+               "未定义 class：" + "、".join("." + name for name in gaps[:8]))
     if entry.is_file() and kind != "python" and browser:
         checks.extend(browser_checks(entry.read_text(encoding="utf-8")))
     else:
