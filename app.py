@@ -286,12 +286,22 @@ def _run_artifacts(run_id: str) -> dict:
     return out
 
 
-def _read_json_file(path: str):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
+def _read_json_file(path: str, attempts: int = 4):
+    """读 JSON；Windows 上目标正被 os.replace 顶掉时会短暂读不到，重试几次再认输。
+
+    以前一次失败就返回 None，调用方据此报「会话不存在」：一次瞬时锁冲突就变成
+    "对话记录被清理了"，而文件其实完好。这类误判比错误文案更误导人——用户会以为
+    任务白做了，转而去重开一个会话。
+    """
+    for index in range(attempts):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            if index == attempts - 1:
+                return None
+            time.sleep(0.04)
+    return None
 
 
 def _review_payload(run_id: str) -> dict:
@@ -697,6 +707,20 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _json(self, data, code: int = 200) -> None:
+        # 会话打不开这类问题只有一句红字，事后无法复盘到底哪个编号、哪条路径。
+        # 失败时把「方法 + 带 id 的路径 + 原因」落到 logs/session-errors.log，
+        # 事后看文件就能定位，不必再靠用户复述点了什么。写失败不影响响应。
+        if code >= 400 and "workflow-session" in str(getattr(self, "path", "")):
+            try:
+                body = getattr(self, "_request_body", None)
+                body_id = body.get("id") if isinstance(body, dict) else None
+                os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+                with open(os.path.join(ROOT, "logs", "session-errors.log"), "a", encoding="utf-8") as fh:
+                    fh.write("%s %s %s body_id=%s code=%s reason=%s error=%s\n" % (
+                        _now(), self.command, self.path, body_id, code,
+                        (data or {}).get("reason"), (data or {}).get("error")))
+            except OSError:
+                pass
         self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _read_json(self) -> dict:
@@ -806,6 +830,19 @@ class Handler(BaseHTTPRequestHandler):
                 # 健康检查端点：前端页面加载时用它判断后端是否在线（探活），
                 # 返回 pid 便于开发期确认服务重启生效。已纳入①接口约定。
                 return self._json({"ok": True, "service": "se-workflow", "pid": os.getpid()})
+            if path == "/api/workflow-sessions":
+                # 列出某个项目名下已有的会话。前端"查看已有执行"只认浏览器里存的会话号，
+                # 那个号一旦被清（换机器、清缓存、上一轮 404 后清理），人就会以为记录丢了，
+                # 而会话其实完整躺在 projects/_workflow 里。这里给它一个找回来的入口。
+                pid = (query.get("project_id") or [""])[0] or None
+                if pid:
+                    try:
+                        pid = _project_id(pid)
+                    except ValueError:
+                        return self._json({"ok": False, "error": "任务编号无效"}, 400)
+                kind = (query.get("kind") or [""])[0] or None
+                limit = min(max(_int_or_zero((query.get("limit") or ["20"])[0]) or 20, 1), 50)
+                return self._json({"ok": True, "sessions": _list_workflow_sessions(pid, kind, limit)})
             if path in ("/api/workflow-session", "/api/workflow-artifacts"):
                 sid = (query.get("id") or [""])[0]
                 try:
@@ -813,7 +850,7 @@ class Handler(BaseHTTPRequestHandler):
                     with _session_lock(sid):
                         session = _read_json_file(str(session_path / "state.json"))
                         if not session or _project_deleted(session.get("project_id")):
-                            return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                            return self._json(_session_missing_payload(sid), 404)
                         if path == "/api/workflow-session":
                             # 选择题上线前建的会话停在澄清，没有候选可点。加载时补一次并落盘，
                             # 否则用户得重开一个会话才看得到——而"刷新一下就有了"本来能做到。
@@ -842,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                     filename, data = _local_release_download(sid)
                     return self._send(200, data, "application/zip", attachment=filename)
                 except FileNotFoundError:
-                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                    return self._json(_session_missing_payload(sid), 404)
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 409)
             if path == "/api/config":
@@ -1029,6 +1066,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
         except ValueError as e:
             return self._json({"ok": False, "error": str(e)}, 400)
+        # 记下请求体，供 _json 在 4xx 日志里带上到底是哪个会话号
+        self._request_body = body
 
         try:
             if (path.startswith("/api/project") or path == "/api/workflow-session"
@@ -1045,8 +1084,26 @@ class Handler(BaseHTTPRequestHandler):
                     if not workspace.is_dir():
                         return self._json({"ok": False, "error": "交付物工作区不存在，无法启动沙盒预览"}, 409)
                     return self._json(sandbox_deploy.deploy(sid, workspace))
-                except FileNotFoundError:
-                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                except FileNotFoundError as exc:
+                    request_sid = body.get("id") if isinstance(body, dict) else None
+                    # 会话记录还在、只是复制工作区时某个文件读不到（深层包路径超 260 字符）时，
+                    # 不能说成"对话记录已经不在了"——那会让操作的人以为进度丢了，反复重开。
+                    record = _read_json_file(str(_session_path(request_sid) / "state.json")) if isinstance(request_sid, str) and re.fullmatch(r"[0-9a-f]{32}", request_sid) else None
+                    if record:
+                        try:
+                            os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+                            with open(os.path.join(ROOT, "logs", "workflow-crash.log"), "a", encoding="utf-8") as fh:
+                                fh.write("%s sandbox-deploy sid=%s\n%s\n" % (_now(), request_sid, traceback.format_exc()))
+                        except OSError:
+                            pass
+                        return self._json({"ok": False, "recoverable": True, "reason": "sandbox_internal",
+                                           "detail": str(exc),
+                                           "error": "沙盒启动失败：复制交付物时有个文件读不到（"
+                                                    + str(exc) + "）。会话进度没有丢，刷新后可以再点一次"
+                                                    "「打开交付应用」。"}, 409)
+                    return self._json(_session_missing_payload(
+                        request_sid if isinstance(request_sid, str) else str(exc),
+                        request_sid, str(exc)), 404)
                 except sandbox_deploy.DeployError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 409)
                 except ValueError as exc:
@@ -1096,8 +1153,25 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/workflow-session":
                 try:
                     return self._json(_workflow_session(body))
-                except FileNotFoundError:
-                    return self._json({"ok": False, "error": "工作流会话不存在"}, 404)
+                except FileNotFoundError as exc:
+                    # 用请求里的会话号判定成因，异常消息只作为解释附在 detail 里：
+                    # `_workflow_session` 内部还抛"任务已删除"这类中文提示，直接拿它
+                    # 当编号会误报"编号无效"（会话其实是好的，下一步换个动作就正常）。
+                    request_sid = body.get("id") if isinstance(body, dict) else None
+                    # 落一份完整调用栈：这类崩溃只在真实会话上出现，光看一句消息反复猜位置
+                    # 已经让同一个人撞了三次墙，下次直接看文件里的行号。
+                    try:
+                        os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+                        with open(os.path.join(ROOT, "logs", "workflow-crash.log"), "a", encoding="utf-8") as fh:
+                            fh.write("%s sid=%s action=%s\n%s\n" % (
+                                _now(), request_sid,
+                                (body or {}).get("action") if isinstance(body, dict) else "",
+                                traceback.format_exc()))
+                    except OSError:
+                        pass
+                    return self._json(_session_missing_payload(
+                        request_sid if isinstance(request_sid, str) else str(exc),
+                        request_sid, str(exc)), 404)
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
                 except LLMError as exc:
@@ -1228,6 +1302,22 @@ class Handler(BaseHTTPRequestHandler):
                     project["external_suite"] = staged or target
                     project["updated_at"] = _now()
                     _save_project(project)
+                else:
+                    # 卸下卷子：清项目配置，同时撤掉指纹登记。
+                    # 只清配置不够——编排开始时会按指纹自动挂回来，
+                    # 人以为卸下了、下次一跑又挂上，比不给卸更糟。
+                    had = str(project.get("external_suite_source") or "").strip()
+                    project["external_suite"] = ""
+                    project["external_suite_source"] = ""
+                    project["updated_at"] = _now()
+                    _save_project(project)
+                    try:
+                        dropped = attach_suite.unregister(project, project_dir=str(project_dir))
+                    except Exception as exc:  # 索引损坏不该让卸载失败
+                        dropped = {"status": "failed", "reason": str(exc)[:120]}
+                    return self._json({"ok": True, "detached": True, "had_suite": had,
+                                       "unregister": dropped,
+                                       "suite_source": "", "suite_target": ""})
                 fingerprint = attach_suite.spec_fingerprint(project, project_dir=str(project_dir))
                 result = {"ok": True, "spec_fingerprint": fingerprint,
                           "suite_source": project.get("external_suite_source") or "",
@@ -1640,7 +1730,9 @@ class Handler(BaseHTTPRequestHandler):
                                                      user_source=_user_words(reo_pid),
                                                      document_source=_user_documents(reo_pid),
                                                      approved_source=approved_source,
-                                                     manual_source=manual_source)
+                                                     manual_source=manual_source,
+                                                     require_source_refs=_decompose_cfg(
+                                                         body.get("decompose") or {}).require_source_refs)
                 return self._json(result)
 
             if path == "/api/simulate":
@@ -1728,7 +1820,9 @@ class Handler(BaseHTTPRequestHandler):
                 ocfg = _orchestrate_cfg(body.get("orchestrate") or {})
                 rec, run_id = _attach_run(body.get("run_id"))
                 with _LOCK:
-                    result = _PIPELINE.dynamic_replan(body, ocfg, recorder=rec)
+                    result = _PIPELINE.dynamic_replan(
+                        body, ocfg, recorder=rec,
+                        require_source_refs=_decompose_cfg(body.get("decompose") or {}).require_source_refs)
                 if rec is not None:
                     _finish_run(rec, "ok")
                     result["run_id"] = run_id
@@ -1863,7 +1957,13 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError) as e:
             return self._json({"ok": False, "error": str(e)}, 400)
         except Exception as e:  # noqa: BLE001
-            traceback.print_exc()
+            # stderr 在后台启动的服务上根本看不到，落到文件里才算留证据。
+            try:
+                os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+                with open(os.path.join(ROOT, "logs", "workflow-crash.log"), "a", encoding="utf-8") as fh:
+                    fh.write("%s %s %s\n%s\n" % (_now(), self.command, self.path, traceback.format_exc()))
+            except OSError:
+                traceback.print_exc()
             return self._json({"ok": False, "error": f"服务端异常：{e}"}, 500)
 
     def _serve_file(self, fp: str, ctype: str) -> None:
@@ -2387,6 +2487,49 @@ def _save_spec_session(path, session):
 
 
 def _workflow_session(body):
+    """入口兜底：只要会话本身还在，就不许把"内部某个文件读不到"说成"会话不存在"。
+
+    `FileNotFoundError` 在整条链路里既可能是"会话目录/state.json 没了"，也可能是
+    执行/审查阶段读到工作区里一个没写出来的产物。前者该报 404，后者只是这一轮没跑完。
+    以前两者混在一起，人会看到"对话记录已经不在了"然后反复点继续，每次都被同一面墙挡住。
+    这里把第二种降级成一条可见的问题说明 + 保留会话，让人还能继续操作。
+    """
+    try:
+        return _workflow_session_impl(body)
+    except FileNotFoundError as exc:
+        sid = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(sid, str) or not sid:
+            raise
+        path = _session_path(sid)
+        session = _read_json_file(str(path / "state.json"))
+        if not session or _project_deleted(session.get("project_id")):
+            raise  # 会话真的没了，交给上层报 404 并给出成因
+        missing = getattr(exc, "filename", None) or str(exc)
+        # 落一份完整调用栈：只记"哪个文件读不到"没法定位是哪段代码在读。
+        try:
+            os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+            with open(os.path.join(ROOT, "logs", "workflow-crash.log"), "a", encoding="utf-8") as fh:
+                fh.write("%s sid=%s degraded\n%s\n" % (_now(), sid, traceback.format_exc()))
+        except OSError:
+            pass
+        message = ("这一轮没跑完：工作区里有个登记过的文件读不到（%s）。"
+                   "可以再点一次继续，系统会在这一轮重新补齐；如果反复出现在同一处，把这句发给我。" % missing)
+        issues = session["state"].setdefault("notices", [])
+        if message not in issues:
+            issues.append(message)
+        try:
+            _write_json(str(path / "state.json"), session)
+        except OSError:
+            pass
+        try:
+            view = _session_view(session)
+        except Exception:  # 兜底里再挂一次就前功尽弃，宁可给一份最小视图
+            view = {"id": sid, "kind": session.get("kind"), "revision": session.get("revision"),
+                    "project_id": session.get("project_id"), "state": session.get("state") or {}}
+        return {**view, "warning": message}
+
+
+def _workflow_session_impl(body):
     if not isinstance(body, dict):
         raise ValueError("工作流输入应为 JSON 对象")
     sid = body.get("id") or uuid.uuid4().hex
@@ -2903,10 +3046,15 @@ def _workflow_session(body):
                                                  or {}).get("records") or {}
                 except (OSError, ValueError, json.JSONDecodeError):
                     state["coverage_records"] = {}
+                # 记录按 source_id 存，而 source_id = digest(scope + 原文)。
+                # 这里不把 scope 一起给状态机，审批侧算出来的 id 全是另一套，
+                # 记录一条也命不中——表现就是"我明明全关联了，还拦我"。
+                state["coverage_scope"] = "session:" + str(session["id"])
             try:
                 requirements_workflow.advance(state, client, answer)
             finally:
                 state.pop("coverage_records", None)
+                state.pop("coverage_scope", None)
             discussion_obs.emit_requirements_diff(rec, before_state, state)
             # 澄清够了就由这里跑辩论：需求模块不持有模型编排能力，硬塞进去会
             # 把 build_draft 的一整串依赖拖进状态机文件。
@@ -3014,6 +3162,105 @@ def _project_dir(pid: str) -> str:
     return os.path.join(PROJECTS, _project_id(pid))
 
 
+def _list_workflow_sessions(pid=None, kind=None, limit=20):
+    """列出可恢复的会话（按更新时间倒序）。
+
+    只列读得出来的：项目已被删除的会话不列——它打不开，列出来只会再撞一次墙。
+    """
+    base = Path(PROJECTS) / "_workflow"
+    rows = []
+    if not base.is_dir():
+        return rows
+    for folder in base.iterdir():
+        if not folder.is_dir() or not re.fullmatch(r"[0-9a-f]{32}", folder.name):
+            continue
+        session = _read_json_file(str(folder / "state.json"))
+        if not isinstance(session, dict) or not session:
+            continue
+        if pid and session.get("project_id") != pid:
+            continue
+        if kind and session.get("kind") != kind:
+            continue
+        if _project_deleted(session.get("project_id")):
+            continue
+        state = session.get("state") or {}
+        rows.append({
+            "id": folder.name,
+            "kind": session.get("kind"),
+            "status": state.get("status") or state.get("phase"),
+            "cycle": state.get("cycle"),
+            "revision": session.get("revision"),
+            "updated_at": session.get("updated_at"),
+            "project_id": session.get("project_id"),
+            "question": str(state.get("question") or "")[:120],
+            "delivered": bool(state.get("status") == "delivered"),
+        })
+    rows.sort(key=lambda row: str(row.get("updated_at") or ""), reverse=True)
+    return rows[:limit]
+
+
+def _session_missing_payload(sid, requested=None, detail=""):
+    """会话打不开时给出成因，而不是一句"工作流会话不存在"就没了下文。
+
+    三种成因完全不同，用户能做的事也不同：
+    - 项目被删（记录已归档到 projects/_deleted）：会话本身还在，但它归属的项目没了，
+      列表里也看不到这个项目，只能回到现存项目里重开；
+    - 会话记录本身不见了（目录被清理、换机器没带过来）：同样只有重开一条路，
+      但要说清是记录丢了，否则人会以为是服务坏了、反复点继续；
+    - 请求本身带的是一个会话号，但事务里读不到它引用的项目（`_read_project` 抛的
+      "任务不存在"，不是会话号）——这跟"会话记录丢了"完全是两件事，不能混着报。
+
+    `detail` 是上层异常的原话。它**不能**拿来当会话号用：`_workflow_session` 内部
+    抛的 FileNotFoundError 消息可能是"任务已删除""还没有生成设计规格"，一旦当成
+    编号去校验，就会被误判成"编号无效"，而真正的会话号其实是好的（现场踩过：
+    同一个 id 先能提交、下一步就报编号无效）。
+    """
+    try:
+        session_path = _session_path(sid) / "state.json"
+    except ValueError:
+        session_path = None
+    looked = _read_json_file(str(session_path)) if session_path else None
+    looked = looked or {}
+    if not looked and session_path is not None and session_path.is_file():
+        # 文件在、但重试后仍读不出来：多半是另一个请求正在写它。
+        # 这不是"记录丢了"，等这次执行结束再点就能继续。
+        return {"ok": False, "recoverable": True, "reason": "session_busy",
+                "requested": requested,
+                "error": "这个会话的记录现在读不出来，通常是它正在被另一个操作写盘。"
+                         "等这次执行停下来，刷新页面再点一次继续即可，进度没有丢。"}
+    pid = looked.get("project_id")
+    text = str(sid or "")
+    if not looked and not re.fullmatch(r"[0-9a-f]{32}", text):
+        if text == "任务不存在":
+            # 抛上来的不是会话号，而是 `_read_project` 的“任务不存在”：
+            # 会话引用的项目读不到，与“会话记录被清理”是两件事。
+            return {"ok": False, "recoverable": True, "reason": "project_missing",
+                    "requested": requested,
+                    "error": "这个会话引用的项目已经找不到了（项目可能被删除过）。"
+                             "先在左侧选一个还存在的项目，再重新开始一次。"}
+        # 上层校验一般会先给出 400，走到这里的多是旧版页面或手工调用。
+        return {"ok": False, "recoverable": True, "reason": "invalid_id",
+                "requested": requested,
+                "error": "这个请求带的会话编号不是有效的编号。"
+                         "刷新页面后，在当前项目里重新开始一次。"}
+    if pid and _project_deleted(pid):
+        return {"ok": False, "recoverable": True, "reason": "project_deleted",
+                "error": "这个会话所属的项目已被删除，所以打不开了。项目列表里也已经没有它；"
+                         "要继续做，就在当前项目里重新开始一次。"}
+    if looked:
+        # 记录读得到（还能走到这里说明是内部异常冒上来的），就绝不能反过来说"记录不在了"。
+        return {"ok": False, "recoverable": True, "reason": "internal_error",
+                "requested": requested, "detail": detail,
+                "error": "这一轮没跑完（内部异常），会话进度没有丢，刷新后可以再点一次继续。"
+                         + (f"（内部提示：{detail}）" if detail else "")}
+    return {"ok": False, "recoverable": True, "reason": "session_missing",
+            "requested": requested,
+            "detail": detail,
+            "error": "这个会话的对话记录已经不在了（被清理过，或换机器时没带过来）。"
+                     "要继续做，就在当前项目里重新开始一次。"
+                     + (f"（内部提示：{detail}）" if detail else "")}
+
+
 def _project_deleted(pid) -> bool:
     return bool(isinstance(pid, str) and re.fullmatch(r"[0-9a-f]{32}", pid)
                 and (Path(PROJECTS) / "_deleted" / pid).is_dir())
@@ -3085,7 +3332,7 @@ def _carry_artifacts(old_root, new_root, names):
         except ValueError:
             conflicts.append(rel)
             continue
-        if not source.is_file():
+        if not local_workspace.is_file(source):
             continue                      # 旧工作区本来就没有这份（例如从没交付过），不算失败
         here = local_workspace.digest(source)
         there = local_workspace.digest(target)
@@ -3096,8 +3343,8 @@ def _carry_artifacts(old_root, new_root, names):
             else:
                 conflicts.append(rel)
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(source), str(target))
+        os.makedirs(local_workspace.io_path(target.parent), exist_ok=True)
+        shutil.move(local_workspace.io_path(source), local_workspace.io_path(target))
         baseline[rel] = local_workspace.digest(target) or here
         moved.append(rel)
     return {"moved": moved, "skipped": skipped, "conflicts": conflicts, "baseline": baseline}

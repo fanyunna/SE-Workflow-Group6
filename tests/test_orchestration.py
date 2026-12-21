@@ -5,20 +5,25 @@
 """
 from __future__ import annotations
 
+import copy
 import os
+import random
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 os.environ["SE_WORKFLOW_OFFLINE"] = "1"
 
-from config import OrchestrateConfig  # noqa: E402
-from contracts import Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task  # noqa: E402
+from config import DecomposeConfig, OrchestrateConfig  # noqa: E402
+from contracts import (  # noqa: E402
+    Batch, BlockedTask, DesignSpec, ExecutionPlan, Requirement, SourceRef, Task, normalize_task_status,
+)
 from graph import TaskGraph  # noqa: E402
-from orchestrator import orchestrate  # noqa: E402
-from pipeline import diff_plans, plan_delta  # noqa: E402
+from orchestrator import _by_greedy, orchestrate  # noqa: E402
+from pipeline import Pipeline, _tasks_from_payload, diff_plans, plan_delta  # noqa: E402
 
 
 def _spec() -> DesignSpec:
@@ -165,6 +170,33 @@ class TestOrchestration(unittest.TestCase):
                     f"{strategy} 第 {batch.batch_index} 批违反角色 WIP：{batch.task_ids}",
                 )
 
+    def test_random_dags_keep_all_tasks_across_strategies(self):
+        rng = random.Random(20261220)
+        strategies = ("dependency_first", "max_parallel", "role_batch", "critical_path")
+        roles = ("backend", "frontend", "qa", "devops")
+        for _ in range(24):
+            size = rng.randint(6, 14)
+            tasks = [
+                _task(
+                    f"T{i:02d}",
+                    [f"T{j:02d}" for j in range(i) if rng.random() < 0.28],
+                    days=rng.choice([0.5, 1.0, 1.5, 2.0]),
+                    role=rng.choice(roles),
+                )
+                for i in range(size)
+            ]
+            strategy = rng.choice(strategies)
+            plan = orchestrate(
+                tasks, _spec(),
+                OrchestrateConfig(strategy=strategy, max_parallel=3, per_role_wip_limit=0),
+            )
+            self.assertTrue(plan.valid, f"{strategy}: {plan.errors}")
+            scheduled = [tid for batch in plan.batches for tid in batch.task_ids]
+            self.assertEqual(len(scheduled), len(set(scheduled)), f"{strategy} 出现重复排期")
+            self.assertEqual(set(scheduled), {t.task_id for t in tasks}, f"{strategy} 漏掉任务")
+            self.assertEqual(plan.stats["task_count"], size)
+            self.assertEqual(plan.stats["missing_dependencies"], {})
+
     def test_plan_version_snapshot(self):
         plan = orchestrate(
             [_task("A"), _task("B", ["A"])],
@@ -216,6 +248,110 @@ class TestOrchestration(unittest.TestCase):
         self.assertIn("编排策略：dependency_first → max_parallel", lines)
         self.assertIn("B 由第 1 批调整为第 2 批", lines)
         self.assertEqual(diff_plans(old, old), ["计划内容与上一版一致"])
+
+    def test_diff_plans_reports_critical_path_change(self):
+        old = _plan("dependency_first", [["A"]], critical_path=["A", "C"])
+        new = _plan("dependency_first", [["A"]], critical_path=["A", "B"])
+        self.assertIn("关键路径：[A → C] → [A → B]", diff_plans(old, new))
+
+    def test_require_source_refs_flag_controls_only_missing_source(self):
+        spec = _spec()
+        loose = _task("A")
+        loose.source_refs = []
+        incomplete = _task("B")
+        incomplete.source_refs = []
+        incomplete.deliverable = ""
+
+        normalize_task_status([loose], spec, require_source_refs=True)
+        self.assertEqual(loose.status, "pending")
+        self.assertIn("无规格出处", loose.pending_reason)
+
+        normalize_task_status([loose], spec, require_source_refs=False)
+        self.assertEqual(loose.status, "ready")
+
+        normalize_task_status([incomplete], spec, require_source_refs=False)
+        self.assertEqual(incomplete.status, "pending")
+        self.assertIn("缺交付物", incomplete.pending_reason)
+
+    def test_payload_tasks_respect_require_source_refs(self):
+        raw = [{"task_id": "A", "title": "A", "deliverable": "a.txt", "acceptance_criteria": ["可验收"]}]
+        self.assertEqual(_tasks_from_payload(raw, _spec(), require_source_refs=False)[0].status, "ready")
+        self.assertEqual(_tasks_from_payload(raw, _spec())[0].status, "pending")
+
+    def test_critical_paths_exposed_in_plan_stats(self):
+        plan = orchestrate(
+            [
+                _task("A", days=2.0),
+                _task("B", ["A"], days=3.0),
+                _task("C", days=2.0),
+                _task("D", ["C"], days=3.0),
+            ],
+            _spec(),
+            OrchestrateConfig(),
+        )
+        self.assertEqual(plan.stats["critical_paths"], [["A", "B"], ["C", "D"]])
+
+    def test_missing_dependencies_exposed_in_plan_stats(self):
+        plan = orchestrate(
+            [_task("A", ["X"]), _task("B")],
+            _spec(),
+            OrchestrateConfig(),
+        )
+        self.assertEqual(plan.stats["missing_dependencies"], {"A": ["X"]})
+
+    def test_pipeline_result_carries_plan_delta(self):
+        with open(os.path.join(ROOT, "examples", "spec_case_a.md"), encoding="utf-8") as source:
+            spec_text = source.read()
+        result = Pipeline().run(spec_text, DecomposeConfig(), OrchestrateConfig())
+        self.assertTrue(result["ok"])
+        delta = result["plan_delta"]
+        self.assertTrue(delta["changed"])
+        self.assertTrue(delta["added"])
+
+    def test_plan_snapshot_unchanged_after_reorchestrate(self):
+        with open(os.path.join(ROOT, "examples", "spec_case_a.md"), encoding="utf-8") as source:
+            spec_text = source.read()
+        pipeline = Pipeline()
+        result = pipeline.run(spec_text, DecomposeConfig(), OrchestrateConfig())
+        self.assertTrue(result["ok"])
+        old_plan = copy.deepcopy(result["plan"])
+
+        out = pipeline.reorchestrate(
+            {"spec": result["spec"], "tasks": result["tasks"], "plan": result["plan"]},
+            OrchestrateConfig(strategy="max_parallel"),
+        )
+        self.assertTrue(out["ok"], out.get("error"))
+        self.assertEqual(result["plan"], old_plan)
+        self.assertNotEqual(out["plan"]["plan_id"], old_plan["plan_id"])
+
+    def test_greedy_reports_unplaceable_tasks(self):
+        tasks = [_task("A", ["B"]), _task("B", ["A"])]
+        batches, fallback = _by_greedy(
+            tasks, {"A": 1, "B": 1}, OrchestrateConfig(), set(), False, []
+        )
+        self.assertEqual(fallback, ["A", "B"])
+        self.assertEqual([b.task_ids for b in batches], [["A"], ["B"]])
+        self.assertTrue(all("兜底" in batch.rationale for batch in batches))
+
+    def test_greedy_fallback_marks_plan_invalid(self):
+        with mock.patch("orchestrator._by_greedy", return_value=([Batch(1, 3, ["A"])], ["A"])):
+            plan = orchestrate([_task("A")], _spec(), OrchestrateConfig(strategy="max_parallel"))
+        self.assertFalse(plan.valid)
+        self.assertTrue(any("兜底批次" in message for message in plan.errors))
+        self.assertTrue(any("兜底批次" in line for line in plan.rationale))
+
+    def test_empty_task_list_is_invalid(self):
+        plan = orchestrate([], _spec(), OrchestrateConfig())
+        self.assertFalse(plan.valid)
+        self.assertEqual(plan.batches, [])
+        self.assertTrue(any("没有可编排的任务" in message for message in plan.errors))
+
+    def test_all_done_tasks_remain_valid(self):
+        task = _task("A")
+        task.status = "done"
+        plan = orchestrate([task], _spec(), OrchestrateConfig())
+        self.assertTrue(plan.valid)
+        self.assertEqual(plan.batches, [])
 
 
 if __name__ == "__main__":

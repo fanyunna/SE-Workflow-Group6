@@ -122,6 +122,26 @@ class ApprovalGateTest(unittest.TestCase):
             spec_version="", content_hashes={}, originals={})}
         self.assertIsNone(rw._coverage_gap(state))
 
+    def test_records_only_count_under_the_same_scope(self):
+        """覆盖记录按 scope 生成 id：审批侧换了命名空间就一条也命不中。
+
+        这是真实踩过的坑——用户在面板里把 10 句全关联完，审批仍报「还有 10 句」，
+        因为写记录用 session:<id>，审批时 build() 用了空 scope。
+        """
+        words = ["快速点餐", "还想加个会员积分"]
+        state = dict(idea="快速点餐\n还想加个会员积分", draft=CLEAN)
+        scoped = inspect_spec(CLEAN, upstream=words, scope="session:s1")["coverage"]
+        row = next(r for r in scoped["rows"] if r["pending"])
+        state["coverage_records"] = {row["source_id"]: dict(
+            source_id=row["source_id"], source_text=row["source"], status="本期不涉及",
+            requirement_ids=[], reason="本期不做", revision=1, confirmed_at="",
+            spec_version="", content_hashes={}, originals={})}
+        # 没带 scope：记录命中不了，仍然拦
+        self.assertIn("没有落到任何需求上", rw._coverage_gap(state))
+        # 带上同一 scope：放行
+        state["coverage_scope"] = "session:s1"
+        self.assertIsNone(rw._coverage_gap(state))
+
 
 class ConflictTest(unittest.TestCase):
     """同一模块里一个允许、一个禁止，要报出来让人裁决。"""

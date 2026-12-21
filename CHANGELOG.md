@@ -30,6 +30,19 @@
 - **三个判断**：①**守卫查结构，Playwright 查行为**：前者不装浏览器、每次提交都能跑；后者只验交互，两者互补而非替代。②**守卫不该为坏习惯让步**：与其给重复 id 开例外，不如把源头改成属性选择器。③**可视化接验证体系而不是另起炉灶**：契约内容来自后端 `node_contract.py`，前端只渲染，避免两套口径漂移。
 - **验收**：`py -3 -X utf8 visual_guard.py` 全绿（4 类契约、219 函数、239 DOM id、9 tab）；`run_tests.py --layer 可视化守卫层` 14 条全过；抽取 `<script>` 后 `node --check` 语法通过；接口实测 `/api/node-contracts` 返回 8 份合法契约、`/api/router/verify` 空证据 0/7 且标出 1 处人工 Gate；全量 `run_tests.py` 1026 条全部通过。
 
+## 2026-12-20 · 交付产物点开就能跑：小程序在沙盒里真跑起来，不再是"交付物清单 0/0 服务"
+
+- 现象：交付会话已经 `delivered`，点「打开交付应用」出来一张「沙盒预览运行中（交付物清单）· 0/0 个服务就绪」，看到的是一堆源文件，没有任何界面能点。用户的原话是"怎么改让产物可以直接运行，每次生成都可以直接运行"。
+- 为什么后端起不来（是交付物的问题，不是环境的问题）：`server/pom.xml` 是单模块，只编 `server/src/main/java`（仅 `CanteenApplication` 与三个 config 类），业务源码散落在 `server/{menu,auth,cart,order,merchant,storage}/…`，pom 根本不含这些目录；且依赖 MySQL + Flyway + Redis，本机也没有 `mvn` 与这两个中间件。这条路上"真跑 Java"客观不可行，继续折腾只是换个方式失败。
+- 改法：新增 `mini_preview.py`，把 `miniprogram/` 在浏览器里**离线真跑**——解释 WXML（`wx:if/elif/else` 兄弟链、`wx:for` 继承 item/index、`{{}}` 表达式、`block`）、`rpx` 按 750 基准换算、执行页面 JS（`Page/Component/App/getApp`、`wx.*` 全套模拟：`request/storage/toast/navigateTo/redirectTo/switchTab/reLaunch/navigateBack/getSystemInfoSync`），`this` 用 `Object.create(页面定义)` 建实例。沙盒 `deploy()` 的降级链变成：启动清单 → 小程序离线预览 → 交付物清单；`manifest_source` 记「小程序离线预览」。
+- 页面实例的一个真 bug：以前只把 `data/setData` 挂到 `this`，`this.refreshMenu()` 这类页面方法取不到，`onLoad` 静默抛错、页面永远停在空态。改成以页面定义做原型后，`onLoad/onShow/自定义方法` 全部可用。
+- 演示数据：交付物没有后端也没有种子数据，页面只能显示空态。预览顶栏加「演示数据」开关，勾上时**只读接口**（`/api/menu/today`、`/api/menu/dishes/{id}`）用交付物自带测试里的 `new Dish(...)` 样例回放（现抽到 6 条，扫描上限 24 条），写操作（下单/登录）仍打真实后端，按页面自己的失败分支走——不伪造接口结果。
+- 顺手加了一条质量诊断：把 WXML 里出现的 `class` 与 WXSS 里的选择器做差集，列出"用了但没定义"的类。本次交付查出 **40 个**（`item-image / item-info / item-actions / cart-list / footer-bar …`）——因为 WXSS 写的是 `.cart-item-image`，WXML 写的是 `.item-image`，所以购物车卡片才会挤成一团。这条不修预览，只把根因指出来。
+- 默认页与直链：没有 `app.json` 时页面按目录名排序会把购物车排第一，改为首页/菜单优先；`/app/#pages/menu/menu` 可直接定位某一页，方便把某一页的链接发给别人。
+- 实测（重启后）：`POST /api/sandbox/deploy` 对 `0eda479e…` 返回 `status=running`、`manifest_source=小程序离线预览`、`/app/` 130 KB；无头 Edge 截图确认菜单页渲染出菜品列表（橙色「加购」、售罄灰按钮、底部购物车条）；再用 CDP 真点一遍：点「加购」→ toast「已加入购物车」、底栏「已选 1 件 ¥12.5」、`localStorage` 写入 `mp:canteen_local_cart` → 点「去购物车」→ 跳到购物车页并显示「宫保鸡丁 ¥12.5 / 小计 ¥12.5 / 移除 / 合计 ¥12.5」；页面无 JS 报错。
+- 验收：`node --check` 通过（内联运行时 20 KB）；全量 1234 项通过、2 项跳过（含本轮之后重跑）。
+- 建议提交 `feat(sandbox): 小程序交付物在沙盒里离线真跑，无后端时按页面自身分支并把样式对不上的 class 点出来`。
+
 ## 2026-12-19 · 需求规格 V2.5 · 原话到需求的闭环
 
 - 待确认原话成为审批门禁。spec_coverage.py 将原话、专家答案（A-01…）、用户决策（D-01…）统一编号并标出处；requirements_workflow.py 新增 `_coverage_gap`，在选定方案写版本之前检查，仍有未归类原话时直接拒绝并列出前三条，不重置阶段，处理完可立即再审批。
@@ -41,6 +54,87 @@
 - 界面口径修正。项目列表接口 `_list_projects` 的字段白名单补上 external_suite / external_suite_source，以前列表项不带这两个字段，挂完卷子刷新页面顶部又显示「未挂」；`renderProjectSuiteBar` 改为先按服务端 current 再刷一次，挂载成功直接用返回值重绘，避免异步清单把「已挂上」提示冲掉。卷子清单加「收起」按钮，首页两个入口（列选项、切句预览）改为有边界的按钮样式，选中态由点击决定（`.on` 加加深色，两颗互斥，再点同一颗收起）。`/api/external-suites` 增加 active 字段（未完成会话实际用的卷子），项目配置与本次运行不一致时顶部条标黄说明「这次跑完再换才生效」。
 - 验收：新增 tests/test_requirement_upstream.py 17 项（切句、出处回指、批量、匹配、审批门禁、冲突、影响面）；全量 1181 项通过、2 项跳过；app.py、spec_*.py、requirements_workflow.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
 - 建议提交 `feat(spec): 原话到需求全链路可追溯，待确认拦审批、切句预览、批量裁决与改动影响面`。
+
+## 2026-12-20 · 外部卷子可卸下
+
+- 以前只能「换一份卷子」，没有「不挂卷子」的出口。现在卷子清单底部多了「不挂卷子（卸下当前卷子）」，只在当前已挂时出现。
+- 只清项目字段不够：编排开始时 `_auto_external_suite` 会按规格指纹从 `benchmarks/external/index.json` 把卷子自动挂回来，人以为卸下了、下次一跑又挂上。因此 `attach_suite.unregister` 同时撤掉索引登记，后端在 `suite_source` 为空时走卸载分支，返回 `detached / had_suite / unregister`，不再落到旧的「空 source 等于什么都不做」。
+- 文案区分：未挂时的说明从「判分只看卷子」改为「判分只剩自审，AI 说通过就是通过」，把卸下的后果说白。
+- 验收：临时端口实测 dc 项目（挂 ordering-contract）→ 调用卸下接口返回 `detached=True / unregister=removed` → 项目字段与索引条目同步清空，再查 `current` 为空；测试后现场已还原。全量 1211 项通过、2 项跳过；index.html 内联脚本通过 node 语法检查。
+- 建议提交 `feat(suite): 支持卸下项目外部卷子并同步撤销指纹登记`。
+
+## 2026-12-20 · 「原始需求核对」入口找不到
+
+- 三处叫法各说各话：界面按钮是「需求关联」，面板标题是「原始需求核对」，而拦截审批的报错让人去「原始需求追溯」里处理——三个名字指同一个地方，用户按提示找不到，图上就是这一条。
+- 统一为「原始需求核对」：弹窗第二排按钮、面板标题、帮助弹窗标题一并改齐；`spec-panel.js` 里那行动态赋值也换掉，否则首屏是新的、检测一次又变回旧名。
+- 入口会自己喊人：核查结果里仍有待处理原话时，按钮变琥珀底并带条数（`data-alert="true"`），鼠标悬停写明「还有 N 句原话没落到任何需求上，处理完才能审批」。
+- 报错直达：后端拦截文案改为可照做的路径——「请点规格下方的『章节与质量检查』，在『原始需求核对』里逐条处理」；前端 `driveWorkflow` 捕获到这类错误时，在提示后面追加「去核对这几句」按钮，点一下直接打开核对视图（`openSpecPanel(..., view="trace")`），不必再自己翻弹窗。
+- 验收：tests/test_spec_quality 与 tests/test_requirement_upstream 共 54 项通过；全量 1211 项通过、2 项跳过；spec-panel.js 与 index.html 内联脚本通过 node 语法检查。修的过程中被 `PanelNavigationTest` 抓到一次真实回归：用 `dataset`/`title` 赋值会抛错，被 `check()` 的 catch 吞掉、导致章节导航不再绑定；改用 `setAttribute` 后恢复。
+- 建议提交 `feat(spec): 统一原始需求核对入口，待处理时高亮并从审批报错直达`。
+
+## 2026-12-20 · 核对完仍被判「没落到需求上」
+
+- 根因是命名空间错位。覆盖记录的键是 `source_id = digest(scope + 原文)`，面板写入时 scope 是 `session:<会话号>`；而审批门禁 `_coverage_gap` 重建覆盖表时没传 scope，算出来的是另一套 id，一条也命不中。表现就是：用户把 10 句全人工关联、进度 100%，点方案仍被同一句拦下，而且每点一次都重来一遍，看起来像"回退到重选方案"。
+- 修法：`_coverage_gap` 从 `state["coverage_scope"]` 取 scope 传给 `build()`；`_workflow_session` 注入了 records 的地方同时注入 scope，并在 `finally` 里一起弹出（仍然不写回会话状态，保持只读接口不落盘）。
+- 提示不再赖着不走。核对面板关窗时，若本次真的写过记录，清掉页面上那句旧的「还有 N 句…」——它只是文本，不会自己消失，留着等于告诉用户"没生效"。全核完时摘要行追加「✓ 原始需求已全部核对完，关掉本窗口回到会话继续审批即可」。
+- 拦截文案补一句"重新点一次你刚才选的那个方案就行，讨论和方案不会重跑"，把"会不会重跑一遍"讲明；代码层面 `choose_proposal` 在写版本之前抛错，阶段不重置，方案与讨论记录都还在。
+- 验收：新增 `test_records_only_count_under_the_same_scope`（不带 scope 仍拦、带同一 scope 放行）；全量 1212 项通过、2 项跳过；spec-panel.js 与 app.py、requirements_workflow.py 语法检查通过。
+- 建议提交 `fix(spec): 修复覆盖记录 scope 错位导致审批判定失效，并清理过期拦截提示`。
+
+## 2026-12-20 · 「查看已有执行」只认浏览器里存的会话号
+
+- 「记录丢了」是错觉。会话一直完整躺在 `projects/_workflow` 里，但「查看已有执行 / 继续已有需求会话」只读 `localStorage` 里存的那个会话号：这个号一旦不在（清了缓存、换机器、上一轮 404 后被清理），界面就直接答「当前任务没有已保存的执行」，连一次查询都不发。等于把人挡在自己数据外面。
+- 新增 `GET /api/workflow-sessions?project_id=&kind=&limit=`：按项目与类型列出可恢复的会话，返回状态、轮次、更新时间、是否已交付；已删除项目名下的会话不列（列出来也打不开），读不出来的记录跳过不影响整份列表。实测校园食堂：delivery → `a541aeff`（执行任务 · 第 6 轮）；requirements → `a18aa2b9`（已通过）、`a845f7eb`（澄清中）。
+- 前端抽出 `resumeWorkflowFromServer(kind, container)`，两颗按钮都改走它：有本地号码就直接恢复；没有就向后端要一份列表，按行显示「状态 · 第 N 轮 · 更新时间 · 会话短号」加一颗「继续这个」，选中后写回 localStorage 再进入会话。列表为空时才说"还没有执行记录"。
+- 这同时补上上一轮的短板：404 后清掉本地编号是对的，但清了没有找回来的路，等于把"记录丢了"做实。
+- 验收：tests/test_session_missing.py 增到 9 项（按项目/类型过滤、隐藏已删项目的会话、按更新时间倒序、坏记录跳过）；全量 1223 项通过、2 项跳过；app.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
+- 建议提交 `feat(session): 新增按项目列会话接口，「查看已有执行」改为从服务端找回`。
+
+## 2026-12-20 · 「工作流会话不存在」不说为什么
+
+- 这句 404 以前是同一条文案，覆盖两种完全不同的成因：会话所属项目已被删除（记录归档到 `projects/_deleted`），以及会话记录本身不见了（目录被清理、换机器没带过来）。用户看到的只有一句"不存在"，点继续、刷新、再点，都撞同一面墙。
+- 后端 `_session_missing_payload` 分开报：项目被删 → 「这个会话所属的项目已被删除，所以打不开了。项目列表里也已经没有它；要继续做，就在当前项目里重新开始一次。」；记录丢失 → 「这个会话的对话记录已经不在了（被清理过，或换机器时没带过来）…」。两处 GET/POST 会话接口、交付包下载、沙盒预览统一改用它；返回体带 `reason` 与 `recoverable`，不再只有一个 error 字符串。
+- 前端 `api()` 把非 2xx 的响应体挂到 `Error.payload` 上，`driveWorkflow` 捕获到 `recoverable` 时就地清掉 localStorage 里那个失效的会话编号，并在提示后加一颗「重新开始一次」按钮，不再让红字孤零零挂着。
+- 追查中发现两个更误导人的误判，一并修掉：
+  - `_read_json_file` 原先一次读失败就返回 None，调用方据此报「会话不存在」。而 Windows 上会话正在跑时 `os.replace` 顶掉 `state.json`，读取方会短暂读不到——用户看到的是"对话记录被清理了"，实际上文件完好、进度一点没丢。现在读失败重试 4 次（每次 40ms），仍失败才继续判定；且文件明明存在却读不出来时单独报 `session_busy`：「这个会话的记录现在读不出来，通常是它正在被另一个操作写盘……进度没有丢」。
+  - `_workflow_session` 新建路径里 `_read_project` 抛的「任务不存在」也被当成会话问题吞了。现在按异常内容区分 `project_missing`（会话引用的项目找不到）与 `invalid_id`（编号格式不对），不再一律说成记录丢了。
+- 加了一行排查用的日志：`/api/workflow-session` 返回 4xx 时写 `logs/session-errors.log`，含时间、方法、路径、body 里的会话号、code、reason、error。以前这类问题只有一句红字，事后完全无法复盘是哪个编号、哪条路径；现在看文件即可。写日志失败不影响响应。
+- 实测（重启后）：已删项目名下的会话 → 404 `reason=project_deleted`；随机不存在的编号 → 404 `reason=session_missing`；state.json 写入非法内容 → 404 `reason=session_busy`；正在跑的校园食堂交付会话 → 200。
+- 验收：新增 tests/test_session_missing.py 五项（项目被删、记录丢失、记录不可读按"正忙"报、项目读取失败、编号不合法不抛错）；全量 1219 项通过、2 项跳过；app.py 编译通过，spec-panel.js 与 index.html 内联脚本通过 node 语法检查。
+- 建议提交 `fix(session): 会话打不开时区分四种成因，读盘失败先重试再判定，并记录 4xx 排查日志`。
+
+## 2026-12-20 · 「打开交付应用」同样报会话记录不存在，纯后端交付永远打不开
+
+- 现象：长路径修完之后，点「打开交付应用」仍然弹「这个会话的对话记录已经不在了」，内部提示还是指 `…\0eda479e…\workspace\server\merchant\`。同一条错的解释第二次出现，人只会认为"根本没修"。
+- 根因一：沙盒复制副本走 `shutil.copyfile(普通路径)`。`tracked_files` 已经能列出那条 261 字符的产物，复制却报"系统找不到指定的文件"，异常冒到 `/api/sandbox/deploy` 的 `except FileNotFoundError`，被当成会话号问题。修法：`_copy_workspace` 两侧都走 `local_workspace.io_path`；该路由改为先读 `state.json`——记录在就返回 409 `reason=sandbox_internal`（「沙盒启动失败：复制交付物时有个文件读不到（具体路径）。会话进度没有丢，刷新后可以再点一次」），记录真的不在才走 404。
+- 根因二：`_session_missing_payload` 末尾缺一条防线。记录读得到、项目也没删，却仍然落到 `session_missing`。新增分支：只要能读到记录就返回 `internal_error`（「这一轮没跑完（内部异常），会话进度没有丢」），与 `project_deleted` 一样按真实成因说。
+- 根因三（这次打不开的真正原因）：交付物是 Java 后端 + 微信小程序页面，既没有 `index.html` 也没有 `workflow-serve.json`，沙盒推导启动清单只能报「既没有可启动的 HTTP 服务」。也就是说这类交付**到交付这一步必然打不开**。现在退一步：推导失败时生成一张交付物清单页（`_file-browser/index.html`，内联文件树 + 文本内容，单文件 ≤96 KB、总量 ≤3 MB），沙盒照常起网关，`manifest_source` 记为「交付物清单」，并在提醒里写明"要让页面真正跑起来，得在工作区加一份启动清单"。
+- 前端同步两处：交付卡片状态行把沙盒 `warnings` 第一条显示出来（否则会以为应用本身长这样）；`driveWorkflow` 的 catch 原先见到 `recoverable` 就清掉 localStorage 里的会话号，新的 `internal_error` / `sandbox_internal` 也带这个标记，会把好好的会话真的踢掉——改为只对 `session_missing` / `project_deleted` / `invalid_id` 清号。
+- 顺带把其余还会撞 260 字符的拷贝一次性收口：`product_checks._copy`（跑验收命令前的暂存副本）、外部卷子搬进工作区（不再 `copytree`，逐文件走长路径）、换绑工作区搬产物、本地成品脚手架复制模板。
+- 实测（重启后）：`POST /api/sandbox/deploy` 对 `0eda479e…` 返回 `status=running`、`manifest_source=交付物清单`、`apps=[files]`；`/files/` 页面 482 KB，能搜到 `MerchantMenuController.java` 与 `menu.wxml`。
+- 验收：`tests/test_local_workspace.py` 增 `LongPathTest`（真造 ≥260 字符路径，验证读、写、替换、摘要、登记表全通）；`tests/test_sandbox_deploy.py` 增「无入口交付退化为文件清单」；`tests/test_session_missing.py` 的 `test_internal_message_is_never_treated_as_session_id` 改为断言 `internal_error` 且不含"已经不在了"；全量 1234 项通过、2 项跳过；前端内联脚本通过 node 语法检查。
+- 建议提交 `fix(sandbox): 复制交付物走长路径，打不开时按真实成因报错，无入口交付降级为文件清单`。
+
+## 2026-12-20 · 刷新后点继续必挂：Windows 长路径把整轮合并卡死
+
+- 现象：交付会话每轮在合并阶段崩溃，接口层报「对话记录已经不在了」或「会话编号不是有效的编号」，刷新、重试、再点继续全部复现，而会话本身完好。日志里的异常指向 `…\workspace\server\merchant\menu\src\main\java\com\campus\canteen\merchant\menu\.MerchantMenuController.java.tmp`。
+- 根因不在会话，是 Windows 单条路径 260 字符上限：会话工作区前缀叠上 Maven 标准包路径后，目标文件已经 261 字符，`\\.文件名.tmp` 临时名更长。`mkdir` 正常（父目录 233 字符），紧接着 `open` 就报 Errno 2 / WinError 3——"系统找不到指定的路径"，看上去像文件不存在，其实一步都没执行。同一个文件每轮都撞，人只能反复点继续。实测复现：261 字符路径 `write_text` 失败、加 `\\?\` 前缀后读写与 `os.replace` 全部通过。
+- 修法：`local_workspace` 新增 `io_path`（超 240 字符自动加 Windows 长路径前缀）与配套的 `read_text / write_text / replace / is_file`，`tracked_files`、`snapshot`、`digest`、`publish`、交付侧的合并写入、审查读源码、单测复制、人工接管校验统一改走它；`_merge` 的临时名从 `.文件名.tmp` 换成短名 `.wfc-xxxxxxxx.tmp`，写不进去时直接覆盖目标，不再让整轮合并挂在临时名上。
+- 顺带修掉两个把这个错误放大的地方：
+  - `_context` 与 `_advance` 里三处硬取 `issue["task_ids"]`，一条不带该字段的会话级提示进来整个执行线程就 `KeyError`；改成按缺省空列表处理。
+  - 接口层以前把内部 `FileNotFoundError` 一律当"会话不存在"。现在只要 `state.json` 还在，就降级成「这一轮没跑完：工作区里有个登记过的文件读不到（具体路径）」，写进会话级 `notices` 并在页面提示，会话照常可继续；只有会话真没了才报 404。同时把 4xx 与 500 的完整调用栈落到 `logs/workflow-crash.log`，不必再靠猜。
+- 实测：校园食堂交付会话连续三次"继续"由 revision 32→35、batch 3→4，此前一直写不进去的 `MerchantMenuController.java` 落盘 5742 字节，页面无红字；261 字符路径读写、替换、摘要全部通过。
+- 验收：`tests/test_session_missing.py` 增至 13 项（内部缺件降级为可继续、会话真没了仍报 404、提示不进任务问题列表），`tests/test_delivery_interaction.py` 增 1 项（无 `task_ids` 的提示不打崩执行线程）；全量 1232 项通过、2 项跳过；app.py、delivery_workflow.py、local_workspace.py 语法检查通过，前端内联脚本通过 node 语法检查。
+- 建议提交 `fix(workspace): 支持 Windows 长路径，修复合并阶段反复崩溃与被误报成会话丢失`。
+
+## 2026-12-20 · 执行 Agent 反复读取同一处内容
+
+- 现象：交付阶段 T-01 连续几轮报「连续重复读取相同内容，未继续实现或提交，已结束本次调用」，任务被一次次拆成 T-01-S1…S7 仍然过不去。
+- 直接原因是熔断太早：`_read_streak` 一到 `MAX_REPEATED_READS`（3）就抛 `ToolCallLimit`，模型往往只是"想再确认一遍再动手"，整个任务白跑一轮，额度也白花。现在改成两段式：第一次撞线不判死，把这一次的读取结果换成「本次读取已跳过：…请立刻 write 或 finish」，结果变了、重复计数自然归零，等于强制它换个动作；纠正过一轮还原地打转，才终止调用省额度。
+- 根因是任务本身没料可读：T-01 只允许写 `docs/api-contract.md`、`docs/data-model.md`，却被排在所有编码任务之前，且 T-02 起全部依赖它。源码还没写，文档任务去读源码当然读不到，只能反复读规格。因此对"契约里全是文档路径"的任务（`doc_only`）单独加了提示：事实都在设计规格里，源码此时可能尚未实现，不要再读源码目录或重复读同一段规格，直接按规格 write；跳过读取的文案也换成文档版，明确"同一处再读不会出现新内容，请立刻写出文档"。
+- 建议：这类"文档补缺口"任务不要挡住第一条编码任务，或直接由编排阶段把文档任务排在对应编码任务之后；否则提示词只是让模型别再空转，任务本身仍然无代码事实可依。
+- 验收：新增 `DocOnlyReadLoopTest` 两项（文档任务拿到文档版提示、代码任务仍是通用提示）；`test_tool_limit_records_attempt_and_schedules_independent_subtasks` 的读取次数期望改为两轮阈值再多 2 次（8 次）；全量 1214 项通过、2 项跳过。
+- 建议提交 `fix(delivery): 重复读取先跳过再熔断，并对纯文档任务给出专属引导`。
 
 ## 2026-12-18 · 需求规格 V2.4 · 需求追溯与人工确认
 

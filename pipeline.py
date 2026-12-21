@@ -336,6 +336,7 @@ class Pipeline:
             "spec": spec.to_dict(),
             "tasks": [t.to_dict() for t in tasks],
             "plan": plan.to_dict(),
+            "plan_delta": plan_delta(None, plan),
             "coverage": coverage,
             "validation": validation,
             "traceability": trace,
@@ -348,7 +349,8 @@ class Pipeline:
                       user_source: Optional[List[str]] = None,
                       document_source: Optional[List[str]] = None,
                       approved_source: Optional[List[str]] = None,
-                      manual_source: Optional[List[str]] = None) -> Dict[str, Any]:
+                      manual_source: Optional[List[str]] = None,
+                      require_source_refs: bool = True) -> Dict[str, Any]:
         """人工审核后重排：接收前端编辑过的任务集，产出新计划与差异。
 
         manual_source 是用户亲手改过/新增的需求编号（改了规格表之后重排）：
@@ -356,7 +358,7 @@ class Pipeline:
         """
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
-        tasks = _tasks_from_payload(payload.get("tasks") or [], spec)
+        tasks = _tasks_from_payload(payload.get("tasks") or [], spec, require_source_refs=require_source_refs)
         if not tasks:
             return {"ok": False, "error": "没有可编排的任务", "events": _ev(log)}
 
@@ -399,6 +401,7 @@ class Pipeline:
         if isinstance(self.last_plan, type(new_plan)):
             diff = diff_plans(self.last_plan, new_plan)
             log.push("diff", "info", f"与上一版计划差异 {len(diff)} 条" if diff else "与上一版计划一致")
+        delta = plan_delta(self.last_plan, new_plan)
         self.last_plan = new_plan
 
         coverage = check_coverage(tasks, spec)
@@ -408,13 +411,15 @@ class Pipeline:
             "tasks": [t.to_dict() for t in tasks],
             "plan": new_plan.to_dict(),
             "plan_diff": diff,
+            "plan_delta": delta,
             "coverage": coverage,
             "traceability": trace,
             "trace_gate": trace_gate,
             "events": _ev(log),
         }
 
-    def dynamic_replan(self, payload: Dict[str, Any], ocfg: OrchestrateConfig, recorder=None) -> Dict[str, Any]:
+    def dynamic_replan(self, payload: Dict[str, Any], ocfg: OrchestrateConfig, recorder=None,
+                       require_source_refs: bool = True) -> Dict[str, Any]:
         """编排动态化：执行中注入失败后自动重排。
 
         failed_task_ids：演练/执行中失败的任务 → 重新纳入排期（返工）；
@@ -423,7 +428,7 @@ class Pipeline:
         """
         log = EventLog(self.sink)
         spec = _spec_from_dict(payload.get("spec") or {})
-        tasks = _tasks_from_payload(payload.get("tasks") or [], spec)
+        tasks = _tasks_from_payload(payload.get("tasks") or [], spec, require_source_refs=require_source_refs)
         if not tasks:
             return {"ok": False, "error": "没有可编排的任务", "events": _ev(log)}
         known = {t.task_id for t in tasks}
@@ -475,10 +480,13 @@ class Pipeline:
         )
 
         diff: List[str] = []
+        delta_old = None
         if isinstance(old_raw, dict) and old_raw.get("batches"):
             old = _PlanShim(old_raw)
+            delta_old = old
             diff = diff_plans(old, new_plan, done_ids)
             log.push("diff", "info", f"与失败前计划差异 {len(diff)} 条")
+        delta = plan_delta(delta_old, new_plan, done_ids)
         _emit(
             recorder,
             "replan.done",
@@ -492,6 +500,7 @@ class Pipeline:
             "tasks": [t.to_dict() for t in tasks],
             "plan": new_plan.to_dict(),
             "plan_diff": diff,
+            "plan_delta": delta,
             "events": _ev(log),
         }
 
@@ -535,9 +544,9 @@ class _BlockedShim:
 
 
 def _batch_positions(plan) -> Dict[str, int]:
-    """任务 → 所在批次；同一任务重复出现时以最后一次为准。"""
+    """任务 → 所在批次；同一任务重复出现时以最后一次为准。plan=None 视为空计划。"""
     positions: Dict[str, int] = {}
-    for b in plan.batches:
+    for b in getattr(plan, "batches", []) or []:
         for tid in b.task_ids:
             positions[tid] = b.batch_index
     return positions
@@ -548,10 +557,13 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
 
     与 diff_plans() 使用同一套判定口径，但返回字段而不是文案：
     added / removed / moved / blocked / critical_path / batch_count / strategy。
+    old=None 表示首版计划，此时所有任务都算新增。
     done_ids 里的任务从计划中消失时记为 reason=done，不再误报成阻塞。
     """
     done = set(done_ids or [])
     ow, nw = _batch_positions(old), _batch_positions(new)
+    old_batches = getattr(old, "batches", []) or []
+    new_batches = getattr(new, "batches", []) or []
     old_ids, new_ids = set(ow), set(nw)
     added = [{"task_id": tid, "batch": nw[tid]} for tid in sorted(new_ids - old_ids)]
     removed = [
@@ -562,14 +574,16 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
         {"task_id": tid, "from_batch": ow[tid], "to_batch": nw[tid]}
         for tid in sorted(old_ids & new_ids) if ow[tid] != nw[tid]
     ]
-    old_blocked = {b.task_id for b in old.blocked}
-    new_blocked = {b.task_id for b in new.blocked}
+    old_blocked = {b.task_id for b in (getattr(old, "blocked", []) or [])}
+    new_blocked = {b.task_id for b in (getattr(new, "blocked", []) or [])}
     blocked_added = sorted(new_blocked - old_blocked)
     blocked_removed = sorted(old_blocked - new_blocked)
     old_critical = list(getattr(old, "critical_path", []) or [])
     new_critical = list(getattr(new, "critical_path", []) or [])
-    strategy_changed = old.strategy != new.strategy
-    batch_count_changed = len(old.batches) != len(new.batches)
+    old_strategy = getattr(old, "strategy", "") or ""
+    new_strategy = getattr(new, "strategy", "") or ""
+    strategy_changed = old_strategy != new_strategy
+    batch_count_changed = len(old_batches) != len(new_batches)
     critical_changed = old_critical != new_critical
     changed = bool(
         added or removed or moved or blocked_added or blocked_removed
@@ -577,13 +591,13 @@ def plan_delta(old, new, done_ids=None) -> Dict[str, Any]:
     )
     return {
         "changed": changed,
-        "strategy": {"from": old.strategy, "to": new.strategy, "changed": strategy_changed},
+        "strategy": {"from": old_strategy, "to": new_strategy, "changed": strategy_changed},
         "added": added,
         "removed": removed,
         "moved": moved,
         "blocked": {"added": blocked_added, "removed": blocked_removed},
         "critical_path": {"from": old_critical, "to": new_critical, "changed": critical_changed},
-        "batch_count": {"from": len(old.batches), "to": len(new.batches), "changed": batch_count_changed},
+        "batch_count": {"from": len(old_batches), "to": len(new_batches), "changed": batch_count_changed},
     }
 
 
@@ -614,6 +628,10 @@ def diff_plans(old, new, done_ids=None) -> List[str]:
         out.append(f"{tid} 转为阻塞")
     for tid in delta["blocked"]["removed"]:
         out.append(f"{tid} 解除阻塞")
+    if delta["critical_path"]["changed"]:
+        old_cp = " → ".join(delta["critical_path"]["from"]) or "无"
+        new_cp = " → ".join(delta["critical_path"]["to"]) or "无"
+        out.append(f"关键路径：[{old_cp}] → [{new_cp}]")
     if delta["batch_count"]["changed"]:
         out.append(f"批次数：{delta['batch_count']['from']} → {delta['batch_count']['to']}")
     if not out:
@@ -676,7 +694,8 @@ def _spec_from_dict(d: Dict[str, Any]) -> DesignSpec:
     return spec
 
 
-def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec) -> List[Task]:
+def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec,
+                        require_source_refs: bool = True) -> List[Task]:
     from contracts import SourceRef, normalize_task_status
 
     tasks: List[Task] = []
@@ -708,7 +727,7 @@ def _tasks_from_payload(items: List[Dict[str, Any]], spec: DesignSpec) -> List[T
             )
         )
     tasks = [t for t in tasks if t.title]
-    normalize_task_status(tasks, spec)
+    normalize_task_status(tasks, spec, require_source_refs=require_source_refs)
     return tasks
 
 

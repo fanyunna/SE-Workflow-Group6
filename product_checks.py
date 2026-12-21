@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from local_workspace import file_path, tracked_files
+from local_workspace import file_path, io_path, tracked_files, write_text as workspace_write
 from config import PROJECT_COMMAND_TIMEOUT, WORKER_COMMAND_TIMEOUT, KILL_WAIT_TIMEOUT
 
 MANIFEST = "workflow-checks.json"
@@ -113,7 +113,7 @@ def _copy(root, destination):
     total = 0
     for name, source in tracked_files(root):
         try:
-            size = source.stat().st_size
+            size = os.stat(io_path(source)).st_size
         except OSError as exc:
             raise ValueError(f"无法读取待拷贝文件 {name}：{exc}") from exc
         if size > MAX_STAGE_FILE_BYTES:
@@ -128,8 +128,10 @@ def _copy(root, destination):
                 % (MAX_STAGE_TOTAL_BYTES / 1048576)
             )
         target = file_path(destination, name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        # 工作区里的 Maven 包路径能到 261 字符，普通 copyfile 会报"找不到指定路径"，
+        # 让一整轮验收在拷贝阶段就失败。source/target 两侧都走长路径。
+        os.makedirs(io_path(target.parent), exist_ok=True)
+        shutil.copyfile(io_path(source), io_path(target))
 
 
 def run_worker_command(root, changes, command):
@@ -139,8 +141,8 @@ def run_worker_command(root, changes, command):
             _copy(root, stage)
             for name, content in changes.items():
                 path = file_path(stage, name)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8", newline="")
+                os.makedirs(io_path(path.parent), exist_ok=True)
+                workspace_write(path, content)
             ok, detail = _execute(stage, command, timeout=WORKER_COMMAND_TIMEOUT)
         return {"ok": ok, "detail": detail}
     except MemoryError:

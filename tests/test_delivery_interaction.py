@@ -217,5 +217,21 @@ class BatchEventTest(unittest.TestCase):
         self.assertEqual(state["status"], "execute")
 
 
+class SessionLevelIssueTest(unittest.TestCase):
+    """会话级提示（没有 task_ids）不能把执行线程打崩。"""
+
+    def test_context_tolerates_issue_without_task_ids(self):
+        state = dw.start("# 规格", minimal_result())
+        state["issues"] = [{"message": "这一轮没跑完：工作区里有个文件读不到", "level": "warn"}]
+        task = state["plan"]["batches"][0]["task_ids"][0]
+        task_obj = next(t for t in state["tasks"] if t["task_id"] == task)
+        context = dw._context(state, task_obj)  # 以前这里 KeyError: 'task_ids'
+        self.assertEqual(len(context["issues"]), 1)
+        # 引用具体任务时也只带该任务的问题
+        tagged = {"message": "某个任务的问题", "task_ids": ["T-OTHER"]}
+        state["issues"] = [tagged]
+        self.assertEqual(dw._context(state, task_obj)["issues"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

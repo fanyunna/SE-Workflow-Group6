@@ -126,7 +126,7 @@ class EscalationTest(unittest.TestCase):
         self.assertEqual(state["ledger"][0]["status"], ledger.STATUS_OPEN)
         self.assertTrue(state["escalation"]["needed"])
         self.assertEqual([option["key"] for option in state["escalation"]["options"]],
-                         ["merge_with_dissent", "continue_debate", "facilitator_rules"])
+                         ["return_question", "merge_with_dissent", "continue_debate", "facilitator_rules"])
 
     def test_choice_without_dissent_note_is_rejected(self):
         state = make_state("discussion")
@@ -183,19 +183,19 @@ class EscalationTest(unittest.TestCase):
                                  exchanges_per_point=requirements._exchange_budget(state))
         self.assertFalse(plan["stop"], plan["reason"])
 
-    def test_plain_text_answer_defaults_to_merge_with_dissent(self):
+    def test_plain_text_answer_defaults_to_return_question(self):
         """旧界面只给一个文本框。纯文本一律按默认项处理，不能当成裁决。
 
         把「用户没明确授权」记成「用户授权裁决」，会让账本出现一条
-        谁都没做过的决定。
+        谁都没做过的决定。默认返回问题，让用户到质量与检查里自己改。
         """
         state = make_state("discussion")
         vote(state, "产品分析", ledger.LEVEL_OPPOSE, index="D1", reason="缺上限会刷分")
         vote(state, "测试审查员", ledger.LEVEL_OPPOSE, index="D1", reason="缺上限会刷分")
         run_until(state, lambda s: s["phase"] == "decision")
         requirements.advance(state, None, "先按现在的写法走，后面再说")
-        self.assertEqual(archived(state, "discussion")[0]["status"], ledger.STATUS_DISSENT)
-        self.assertEqual(state["user_decisions"][0]["choice"], "merge_with_dissent")
+        self.assertEqual(archived(state, "discussion")[0]["status"], ledger.STATUS_DEFERRED)
+        self.assertEqual(state["user_decisions"][0]["choice"], "return_question")
 
     def test_extra_round_carries_user_sentence_into_prompt(self):
         """「再吵一轮」必须把用户那句话带进下一轮的输入。
@@ -217,7 +217,8 @@ class EscalationTest(unittest.TestCase):
         self.assertIn("上限先按每天 200 元算", json.dumps(state["answers"], ensure_ascii=False))
 
     def test_choice_parser_accepts_key_label_and_free_text(self):
-        plan = {"options": [{"key": "merge_with_dissent", "label": "带着分歧整合"},
+        plan = {"options": [{"key": "return_question", "label": "返回问题给用户"},
+                            {"key": "merge_with_dissent", "label": "带着分歧整合"},
                             {"key": "continue_debate", "label": "放宽预算再吵一轮"},
                             {"key": "facilitator_rules", "label": "授权主持人裁决"}]}
         self.assertEqual(requirements._parse_choice("continue_debate", plan), ("continue_debate", ""))
@@ -226,7 +227,8 @@ class EscalationTest(unittest.TestCase):
                          ("facilitator_rules", "按人均算"))
         self.assertEqual(requirements._parse_choice("带着分歧整合 先这样", plan),
                          ("merge_with_dissent", "先这样"))
-        self.assertEqual(requirements._parse_choice("随便", plan), ("merge_with_dissent", "随便"))
+        self.assertEqual(requirements._parse_choice("返回问题给用户", plan), ("return_question", ""))
+        self.assertEqual(requirements._parse_choice("随便", plan), ("return_question", "随便"))
 
     def test_legacy_label_still_means_continue(self):
         """改名之后旧说法仍要认。
@@ -279,7 +281,7 @@ class EscalationTest(unittest.TestCase):
             max_rounds=requirements._max_rounds(state),
         )
         self.assertEqual([option["key"] for option in plan["options"]],
-                         ["merge_with_dissent", "facilitator_rules"])
+                         ["return_question", "merge_with_dissent", "facilitator_rules"])
 
 
 class ViewTest(unittest.TestCase):

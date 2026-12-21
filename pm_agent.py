@@ -131,7 +131,7 @@ class PMAgent:
 
         tasks = _assign_ids(tasks)
         _drop_unknown_deps(tasks)
-        normalize_task_status(tasks, spec)
+        normalize_task_status(tasks, spec, require_source_refs=self.cfg.require_source_refs)
         tasks = _apply_role_pool(tasks, self.cfg)
         if self.cfg.auto_review_task:
             tasks = self._append_review_tasks(tasks)

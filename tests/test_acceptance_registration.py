@@ -7,6 +7,7 @@
   不再只给一句没有上下文的错误；
 - 同置测试文件也进测试基线，返工期间改松会被判篡改。
 """
+import copy
 import json
 import tempfile
 import unittest
@@ -169,6 +170,61 @@ class WorkerChecksTest(unittest.TestCase):
         ok = {**bad, "expected": "smoke"}
         checks = delivery._worker_checks(self.state, self.task, Path("."), [ok], files)
         self.assertEqual(checks[0]["expected"], "smoke")
+
+    def test_uncheckable_syntax_target_is_skipped_not_rejecting_the_batch(self):
+        # 小程序页面是 .wxml/.wxss，没有语法命令。以前会 raise 把整批打回，
+        # 模型下一轮再交同一条，任务就卡在同一个报错上反复重试。
+        files = {"miniprogram/pages/menu/menu.js": "Page({data:{}})"}
+        submitted = [
+            {"id": "T-01-AC1", "path": "miniprogram/pages/menu/menu.js", "check": "contains",
+             "expected": "Page("},
+            {"id": "T-01-AC1", "path": "miniprogram/pages/menu/menu.wxml", "check": "syntax",
+             "expected": "syntax"},
+        ]
+        skipped = []
+        checks = delivery._worker_checks(self.state, self.task, Path("."), submitted, files, [], skipped)
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(len(skipped), 1)
+        self.assertIn(".wxml", skipped[0])
+        self.assertIn("unit_test", skipped[0])
+
+    def test_syntax_expected_written_as_language_name_is_normalized(self):
+        files = {"app.js": "const a = 1;"}
+        action = {"id": "T-01-AC1", "path": "app.js", "check": "syntax", "expected": "node"}
+        checks = delivery._worker_checks(self.state, self.task, Path("."), [action], files)
+        self.assertEqual(checks[0]["expected"], "syntax")
+
+    def test_criterion_id_variant_is_resolved_instead_of_rejected(self):
+        # AC1 / T-01-AC1 指的同一个条件；只因写法不同就打回整批等于白烧一轮。
+        state = self._design_bound_state()
+        files = {"app.js": "const a = 1;"}
+        for written in ("AC1", "t01ac1", "T-01-AC1"):
+            action = {"id": written, "path": "app.js", "check": "contains", "expected": "const"}
+            checks = delivery._worker_checks(state, self.task, Path("."), [action], files)
+            self.assertEqual(checks[0]["criterion"]["id"], "T-01-AC1", written)
+
+    def test_unresolvable_criterion_id_is_skipped_when_collecting(self):
+        state = self._design_bound_state()
+        files = {"app.js": "const a = 1;"}
+        action = {"id": "T-01-AC99", "path": "app.js", "check": "contains", "expected": "const"}
+        skipped = []
+        checks = delivery._worker_checks(state, self.task, Path("."), [action], files, [], skipped)
+        self.assertEqual(checks, [])
+        self.assertIn("T-01-AC99", skipped[0])
+        # 只读入口（没有收集列表）仍要严格报错，不能悄悄放过。
+        with self.assertRaises(delivery.InvalidAcceptanceCheck):
+            delivery._worker_checks(state, self.task, Path("."), [action], files)
+
+    def _design_bound_state(self):
+        """施工图已绑定验收映射的形态：此时 Worker 只能引用已批准条件。"""
+        state = copy.deepcopy(self.state)
+        state["design"] = {"ok": True}
+        state["criteria"] = [
+            {"id": "DESIGN-AC1", "task_id": "", "origin": "design", "text": "全局设计约束"},
+            {"id": "T-01-AC1", "task_id": "T-01", "origin": "design", "text": "上传成功返回 file_id"},
+            {"id": "T-01-AC2", "task_id": "T-01", "origin": "design", "text": "非法类型被拒绝"},
+        ]
+        return state
 
 
 class UnitTestDiscoveryTest(unittest.TestCase):

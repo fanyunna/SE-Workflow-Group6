@@ -1843,7 +1843,7 @@
 const $ = (s) => document.querySelector(s);
 const state = {
   spec: null, tasks: [], plan: null, coverage: null, meta: null,
-  events: [], planDiff: null, history: [],
+  events: [], planDiff: null, planDelta: null, history: [],
   selected: null, impactReqId: null, simIndex: -1, busy: false,
   projects: [], project: null, selectedContext: new Set(), chatBusy: false, runId: "",
   // 参会专家：roles 是任务显式选定的 key；rolesImplicit 表示这个任务根本没有 roles 字段
@@ -1916,7 +1916,13 @@ async function api(path, body) {
   }
   let data = null;
   try { data = await res.json(); } catch (e) { /* 非 JSON 响应，下面按状态码报错 */ }
-  if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+  if (!res.ok) {
+    const err = new Error((data && data.error) || ("HTTP " + res.status));
+    // 带上结构化字段：调用方需要 reason/recoverable 才能给出"下一步怎么办"，
+    // 只留一句 error 文案时，前端只能原样把红字挂在页面上。
+    if (data && typeof data === "object") err.payload = data;
+    throw err;
+  }
   return data || {};
 }
 
@@ -2180,6 +2186,14 @@ function workflowMarkup(session) {
   const suggestions = guide && Array.isArray(guide.suggestions) ? guide.suggestions.filter(Boolean) : [];
   // 返工硬上限：普通答复不重置上限，必须填新的授权路径并在答复里明确同意，才人工追加一轮。
   const repairCap = waiting && !!s.repair_cap_reached;
+  // 上次人工追加时填过的授权路径：预填进输入框，用户只要写一句「同意」就能提交，
+  // 不必每轮重新回忆该填哪些文件（现场反馈：每次到上限都要重敲一遍，最容易在这里放弃）。
+  const lastGrantPaths = (() => {
+    const log = s.human_repair_extension_log;
+    const last = Array.isArray(log) && log.length ? log[log.length - 1] : null;
+    const paths = last && Array.isArray(last.paths) ? last.paths : [];
+    return paths.join(", ");
+  })();
   const askPanel = waitPanel && !choiceBlock
     ? '<div class="wf-ask"><div class="wf-ask-head"><span class="wf-ask-badge' + (needsAnswer || needsConfirm ? '' : ' auto') + '">' +
       (needsAnswer ? '需要你补充' : needsConfirm ? '需要你确认' : '系统自动处理') + '</span><span class="wf-ask-title">' +
@@ -2195,14 +2209,14 @@ function workflowMarkup(session) {
           '<textarea data-workflow-answer rows="3" placeholder="' + esc(repairCap ? '写明同意追加一轮，并说明要继续修复哪些问题' : (suggestions.length ? '点上面任意一句建议，或直接写下你的处理意见' : '用自己的话写下处理意见，例如：只保留登录与下单两条验收，其余按现有实现为准')) + '"></textarea>' +
           (repairCap
             ? '<label class="wf-ask-grant"><span>授权写入路径（继续返工必填）</span>' +
-              '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
+              '<input data-contract-grant value="' + esc(lastGrantPaths) + '" placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></label>'
             : '')
         : needsConfirm
           ? '<label class="wf-ask-check"><input type="checkbox" data-workflow-tests> 信任本次代码并允许构建、启动和测试</label>'
           : '<details class="wf-ask-more"><summary>补充说明（可选，不填也能继续）</summary>' +
             '<textarea data-workflow-answer rows="2" placeholder="可选：给系统或模型的处理提示"></textarea></details>') +
       (repairCap ? '' : '<details class="wf-ask-more"><summary>高级选项：只授权写入指定路径</summary>' +
-        '<input data-contract-grant placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></details>') +
+        '<input data-contract-grant value="' + esc(lastGrantPaths) + '" placeholder="例如 tests/test_order_evidence.py，多个用逗号分隔"></details>') +
       '<div class="wf-ask-actions"><span class="wf-ask-hint">' +
       (repairCap ? '必须填写授权路径并在答复中明确同意；提交后仅追加一轮。'
         : needsAnswer ? (suggestions.length ? '先点一句建议，再点右侧按钮提交。' : '提交后系统会自动继续，不需要你手动改代码。')
@@ -2656,6 +2670,11 @@ function showWorkflowSession(container, session) {
   if (session.kind === "delivery" && $("#pane-quality").classList.contains("on")) renderQuality(session.state);
   container.hidden = false;
   container.innerHTML = workflowMarkup(session);
+  // 这一轮没跑完（工作区有文件没读出来）时给一句话，别让人以为进度丢了、反复点继续。
+  if (session.warning) {
+    const tip = container.querySelector("[data-workflow-error]");
+    if (tip) tip.textContent = session.warning;
+  }
   const download = container.querySelector("[data-workflow-download]");
   if (download) download.href = API_BASE + "/api/workflow-artifacts?id=" + encodeURIComponent(session.id);
   if (session.kind === "delivery" && (session.state.phase || session.state.status) === "delivered") {
@@ -3056,11 +3075,14 @@ function sandboxStatusMarkup(d) {
   const ready = services.filter(item => item.status === "running").length;
   const notReady = services.filter(item => item.status !== "running").map(item => item.id);
   const apps = d.apps || [];
+  // 打开的是"交付物清单"而不是真页面时必须说清，否则会以为是应用本身长这样。
+  const warn = (d.warnings || [])[0];
   return '沙盒预览运行中（' + esc(d.manifest_source || "启动清单") + '）· ' +
     apps.length + ' 个页面 · ' + ready + '/' + services.length + ' 个服务就绪' +
     (notReady.length ? ' · <span class="dl-sev bad">未就绪：' + esc(notReady.join("、")) + '</span>' : '') + ' · ' +
     '<a href="' + esc(d.url) + '" target="_blank" rel="noopener">在新标签打开</a> · ' +
-    '<button type="button" data-sandbox-stop>停止预览</button>';
+    '<button type="button" data-sandbox-stop>停止预览</button>' +
+    (warn ? '<div class="dl-note">' + esc(warn) + '</div>' : '');
 }
 
 async function openDeliverySandbox(session, container) {
@@ -3189,9 +3211,92 @@ async function driveWorkflow(kind, container, session = null, extra = null) {
       container.replaceChildren(message);
     }
     message.textContent = error.message;
+    // 会话彻底打不开（项目被删 / 记录被清理 / 编号作废）时，光说一句"不存在"等于让人反复点继续。
+    // 顺手清掉本地保存的会话编号，并给出唯一有效的动作：重开一次。
+    // 只认这三种成因：内部异常（这一轮没跑完）也是 recoverable，但会话还好好的，
+    // 清掉本地编号等于把人真的踢出这段对话——现场踩过，刷新后本地号码没了、只能重开。
+    const lostSession = error.payload && error.payload.recoverable &&
+      ["session_missing", "project_deleted", "invalid_id"].includes(error.payload.reason);
+    if (lostSession) {
+      try { localStorage.removeItem(key); } catch (e) { /* 隐私模式下不可写，忽略 */ }
+      session = null;
+      const restart = document.createElement("button");
+      restart.type = "button";
+      restart.textContent = "重新开始一次";
+      restart.style.marginLeft = "8px";
+      restart.onclick = () => location.reload();
+      message.append(" ", restart);
+    }
+    // 审批被「原话没落到需求上」拦下时，只给一句话等于让人自己去翻弹窗找按钮。
+    // 这里直接把入口摆出来，点一下就是核对视图。
+    if (/原话没有落到|原始需求核对/.test(error.message) && typeof openSpecPanel === "function") {
+      const go = document.createElement("button");
+      go.type = "button";
+      go.textContent = "去核对这几句";
+      go.style.marginLeft = "8px";
+      go.onclick = () => openSpecPanel(
+        session && session.kind === "requirements" ? session : null, container, null, "trace");
+      message.append(" ", go);
+    }
   } finally {
     workflowBusy[kind] = false;
   }
+}
+
+// 「查看已有执行 / 继续已有需求会话」原先只认浏览器里存的会话号：那个号一旦不在
+// （清了缓存、换了机器、上一轮 404 后被清理），界面就一口咬定"没有已保存的执行"，
+// 而会话其实完整躺在 projects/_workflow 里。现在没有本地号码时先问后端要一份列表，
+// 让人自己挑一个继续——找回来比重开一次代价小得多。
+async function resumeWorkflowFromServer(kind, container) {
+  const key = workflowKey(kind);
+  if (localStorage.getItem(key)) { driveWorkflow(kind, container); return; }
+  const projectId = state.project && state.project.id;
+  const tip = container.querySelector("[data-workflow-error]") || container.querySelector("[role=status]");
+  if (!projectId) {
+    if (tip) tip.textContent = "先在左侧选一个任务，再继续已有会话。";
+    return;
+  }
+  if (tip) tip.textContent = "正在找这个任务已有的会话…";
+  let data = null;
+  try {
+    data = await api("/api/workflow-sessions?project_id=" + encodeURIComponent(projectId)
+      + "&kind=" + encodeURIComponent(kind));
+  } catch (error) {
+    if (tip) tip.textContent = error.message;
+    return;
+  }
+  const rows = data.sessions || [];
+  if (!rows.length) {
+    if (tip) tip.textContent = kind === "delivery"
+      ? "这个任务还没有执行记录，点上方的按钮开始一次。"
+      : "这个任务还没有需求会话，写下想法后点开始。";
+    return;
+  }
+  if (tip) tip.textContent = "";
+  const old = container.querySelector("[data-resume-list]");
+  if (old) old.remove();
+  container.hidden = false;
+  const list = document.createElement("div");
+  list.dataset.resumeList = "";
+  list.style.cssText = "margin-top:10px;display:flex;flex-direction:column;gap:6px";
+  list.innerHTML = rows.map(row => {
+    const label = workflowLabels[row.status] || (row.delivered ? "已交付" : (row.status || "未知状态"));
+    const when = String(row.updated_at || "").replace("T", " ").slice(0, 16);
+    const round = row.cycle ? "第 " + row.cycle + " 轮" : "未开始";
+    return '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;'
+      + 'border:1px solid #e5e5e5;border-radius:8px;padding:6px 10px">'
+      + '<span>' + esc(label) + ' · ' + esc(round) + ' · ' + esc(when) + ' · '
+      + esc(String(row.id).slice(0, 8)) + '</span>'
+      + '<button type="button" data-resume-session="' + esc(row.id) + '">继续这个</button></div>';
+  }).join("");
+  list.onclick = event => {
+    const button = event.target.closest("[data-resume-session]");
+    if (!button) return;
+    localStorage.setItem(key, button.getAttribute("data-resume-session"));
+    list.remove();
+    driveWorkflow(kind, container);
+  };
+  container.appendChild(list);
 }
 
 // ── 想法细化：一句话 → 勾几组选项，把想法说具体 ──────────────────────
@@ -3400,11 +3505,8 @@ function showDeliveryStart() {
     '<button type="button" data-resume-delivery>查看已有执行</button></div><p data-workflow-error role="status"></p></div>';
   container.onclick = event => {
     if (event.target.closest("[data-resume-delivery]")) {
-      if (!localStorage.getItem(workflowKey("delivery"))) {
-        container.querySelector("[data-workflow-error]").textContent = "当前任务没有已保存的执行。";
-        return;
-      }
-      driveWorkflow("delivery", container);
+      // 没有本地会话号时不要直接答"没有已保存的执行"：先让后端把这个项目下的执行列出来。
+      resumeWorkflowFromServer("delivery", container);
     }
     if (event.target.closest("[data-start-delivery]")) {
       const specText = state.plannedSpecText || $("#specText").value.trim();
@@ -3680,6 +3782,7 @@ function applyResult(data, keepTab) {
   state.coverage = data.coverage; state.validation = data.validation || null; state.meta = data.meta || state.meta;
   if (data.meta && data.meta.llm) updateLlmBadge(data.meta.llm);
   state.planDiff = data.plan_diff || null;
+  state.planDelta = data.plan_delta || null;
   state.selected = null;
   state.simIndex = -1;
   renderSpec(); renderTasks(); renderPlan(); updateCounts();
@@ -4992,7 +5095,8 @@ async function rePlan() {
   if (state.busy || !state.tasks.length) return;
   setBusy(true);
   try {
-    const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate() };
+    const reoPayload = { spec: state.spec, tasks: state.tasks, orchestrate: readOrchestrate(),
+      decompose: state.meta?.decompose_config || {} };
     if (state.project) reoPayload.project_id = state.project.id;
     if (specManual.length) reoPayload.manual_req_ids = specManual.slice();
     if (approvedRequirements?.id && approvedRequirements.text?.trim() === $("#specText").value.trim()) {
@@ -5019,7 +5123,7 @@ async function rePlan() {
     }
     applyResult(data, true);
     switchTab("plan");
-    renderPlanDiff(data.plan_diff);
+    renderPlanDiff(data.plan_diff, data.plan_delta);
     saveWorkflow();
   } catch (e) {
     logEvent("error", "orchestrate", "重排失败", e.message);
@@ -5078,6 +5182,7 @@ function renderPlan() {
       </div>
     </section>
 
+    ${planDiagnosticsHtml(st)}
     <section id="deliverySession" aria-live="polite" hidden></section>
     <div class="plan-grid">
       <section class="card plan-card">
@@ -5906,17 +6011,35 @@ function closeTaskDetail() {
   if (mask) mask.classList.remove("on");
 }
 
-function renderPlanDiff(diff) {
+function planDiagnosticsHtml(st) {
+  const paths = st.critical_paths || [];
+  const missing = Object.entries(st.missing_dependencies || {});
+  if (!paths.length && !missing.length) return "";
+  const pathLine = paths.length
+    ? `<li>并列关键路径：${paths.map(p => esc((p || []).join(" → "))).join(" ／ ")}</li>`
+    : "";
+  const missingLine = missing.length
+    ? `<li class="warn">缺失依赖：${missing.map(([tid, deps]) =>
+        `${esc(tid)} ← ${esc((deps || []).join("、"))}`).join("；")}</li>`
+    : "";
+  return `<section class="card plan-diag"><h4>编排诊断<span class="sub">来自 plan.stats</span></h4><ul class="plain">${pathLine}${missingLine}</ul></section>`;
+}
+
+function renderPlanDiff(diff, delta = state.planDelta) {
   const box = $("#planDiffBox");
-  if (!box || !diff) return;
+  if (!box || (!diff && !delta)) return;
   const p = state.plan || {};
   const sup = p.supersedes || {};
   const verLine = (p.version || 1) > 1
     ? `<li class="ver-line">版本 v${sup.version || "?"} → <b>v${p.version}</b>：v${sup.version || "?"}（${esc(sup.plan_id || "旧计划")}）已冻结不可变，执行数据仍可回溯对比</li>`
     : "";
+  const d = delta || {};
+  const counts = d.changed ? `<div class="delta-counts">新增 ${(d.added || []).length} · 移出 ${(d.removed || []).length} · 调整 ${(d.moved || []).length} · 阻塞 ${((d.blocked || {}).added || []).length} · 批次 ${((d.batch_count || {}).from || 0)} → ${((d.batch_count || {}).to || 0)}</div>` : "";
+  const lines = diff && diff.length ? diff : (d.changed ? [] : ["计划内容与上一版一致"]);
   box.innerHTML = `<div class="card">
     <h4>计划版本差异<span class="sub">与上一版对比：人工审核或换策略后变了什么</span></h4>
-    <ul class="plain">${verLine}${diff.map(d => `<li>${esc(d)}</li>`).join("")}</ul></div>`;
+    ${counts}
+    <ul class="plain">${verLine}${lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul></div>`;
 }
 
 /* ---------------- 运行记录与复盘 ---------------- */
@@ -6822,6 +6945,7 @@ async function injectFailAndReplan(presetVictim) {
       spec: state.spec, tasks: state.tasks, plan: state.plan,
       failed_task_ids: [victim.task_id], done_task_ids: doneIds,
       orchestrate: readOrchestrate(), cause: "injected",
+      decompose: state.meta?.decompose_config || {},
     };
     if (state.runId) replanPayload.run_id = state.runId;
     const data = await api("/api/replan", replanPayload);
@@ -7423,7 +7547,7 @@ if ($("#ideaDraftSaveBtn")) $("#ideaDraftSaveBtn").onclick = saveIdeaDraftEdit;
 if ($("#ideaDraftCancelBtn")) $("#ideaDraftCancelBtn").onclick = closeIdeaDraftEditor;
 $("#ideaRefineBtn").onclick = loadIdeaChoices;
 if ($("#ideaSplitBtn")) $("#ideaSplitBtn").onclick = previewIdeaSplit;
-$("#resumeRequirements").onclick = () => driveWorkflow("requirements", $("#requirementsSession"));
+$("#resumeRequirements").onclick = () => resumeWorkflowFromServer("requirements", $("#requirementsSession"));
 $("#ideaText").addEventListener("input", () => {
   ideaDraftBase = ""; ideaDraftCurrent = ""; ideaDraftPreviewData = null;
   ideaDiscussionData = null; ideaSelectedProposal = "";
@@ -8106,7 +8230,7 @@ function paintSuiteBar(bar, target, source, active) {
     '<span style="color:' + (target ? "#7b879b" : "#8a6d3b") + '">' +
     (target
       ? '外部卷子：<b>' + esc(target) + '</b>' + (source ? '（' + esc(source) + '）' : '')
-      : "外部卷子：未挂（判分只看卷子，没有卷子就只能靠人看）") + '</span>' +
+      : "外部卷子：未挂（判分只剩自审，AI 说通过就是通过）") + '</span>' +
     '<button type="button" class="ghost" data-project-suite-mount>' +
     (target ? "换一份卷子" : "给这个项目挂一份卷子") + '</button></div>' + drift +
     '<div data-project-suite-slot></div>';
@@ -8142,14 +8266,19 @@ async function openProjectSuitePicker(bar) {
           Number(item.cases || 0) + ' 条用例（' + Number(item.files || item.cases || 0) + ' 个文件）</span>' +
         '<button type="button" data-project-suite-path="' + esc(item.path) + '">挂这个</button>' +
       '</div>').join("");
+    const cur = data.current || {};
     slot.innerHTML = '<div data-suite-picker style="margin-top:6px;max-height:220px;overflow:auto;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff">' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">' +
       '<div style="font-weight:600">选一份卷子挂到这个项目</div>' +
       '<button type="button" data-suite-close style="padding:2px 10px">收起</button></div>' +
       (rows || '<div style="color:#57606a">题库里没有可用卷子：按 benchmarks/suites/_template/README.md 复制一份再回来。</div>') +
-      (data.current && data.current.target
-        ? '<div style="color:#57606a;margin-top:6px">当前已挂：' + esc(data.current.target) +
-          (data.current.source ? '（' + esc(data.current.source) + '）' : '') + '</div>' : '') +
+      (cur.target
+        ? '<div style="color:#57606a;margin-top:6px">当前已挂：' + esc(cur.target) +
+          (cur.source ? '（' + esc(cur.source) + '）' : '') + '</div>' +
+          '<div style="margin-top:8px;padding-top:8px;border-top:1px solid #e3ebef">' +
+          '<button type="button" data-suite-detach>不挂卷子（卸下当前卷子）</button>' +
+          '<span style="color:#57606a;margin-left:8px">卸下后本次审查不再跑外部卷子，只剩自审</span></div>'
+        : '') +
       '</div>';
   } catch (err) {
     slot.textContent = "读取卷子清单失败：" + (err.message || err);
@@ -8189,10 +8318,37 @@ async function mountProjectSuite(path) {
   }
 }
 
+// 卸下卷子：不只是把界面清空，后端要同时撤掉指纹登记，
+// 否则下次一开编排又按指纹自动挂回来。
+async function detachProjectSuite() {
+  const bar = $("#projectSuiteBar");
+  const pid = (state.project && state.project.id) || "";
+  if (!bar || !pid) return;
+  if (!confirm("卸下后，这个项目审查时不再跑外部卷子，判分只剩自审（AI 说通过就是通过）。\n工作区里已经搬进去的卷子目录不会被删除。继续？")) return;
+  const slot = bar.querySelector("[data-project-suite-slot]");
+  if (slot) slot.textContent = "正在卸下…";
+  try {
+    const res = await api("/api/project/external-suite", {project_id: pid, suite_source: ""});
+    state.project = await api("/api/project?id=" + encodeURIComponent(pid));
+    paintSuiteBar(bar, "", "");
+    const fresh = bar.querySelector("[data-project-suite-slot]");
+    if (fresh) {
+      fresh.textContent = res.had_suite
+        ? "已卸下卷子（原为 " + res.had_suite + "）；下次编排不再跑外部卷子。"
+        : "本来就没有挂卷子。";
+    }
+  } catch (err) {
+    const box = bar.querySelector("[data-project-suite-slot]");
+    if (box) box.textContent = "卸下失败：" + (err.message || err);
+  }
+}
+
 // 事件委托挂在 document 上：这条在页签栏外层，重建项目时不会被替换掉。
 document.addEventListener("click", event => {
   const close = event.target.closest("[data-suite-close]");
   if (close) { const p = close.closest("[data-suite-picker]"); if (p) p.remove(); return; }
+  const detach = event.target.closest("[data-suite-detach]");
+  if (detach) { detachProjectSuite(); return; }
   const mount = event.target.closest("[data-project-suite-mount]");
   if (mount) { openProjectSuitePicker(mount.closest("#projectSuiteBar")); return; }
   const pick = event.target.closest("[data-project-suite-path]");

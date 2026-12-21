@@ -142,7 +142,7 @@ function recheckFeedback(before, after) {
 
 function riskFeedback(r) {
   const pending=r.coverage.pending?`<div><b>有 ${r.coverage.pending} 条原始需求还没落到任何需求上</b>　处理完才能审批，否则等于这些话没被采纳。
-    <button data-now>立即核对</button> <button data-help>什么是需求关联？</button></div>`:
+    <button data-now>立即核对</button> <button data-help>什么是原始需求核对？</button></div>`:
     r.coverage.available?"<div>✓ 原始需求已核对，无待处理事项。</div>":"";
   if (!r.comparison_available) return "变更风险检查未执行 · 暂无可比较的保存版本"+pending;
   const list=r.risks.map(risk=>{
@@ -157,11 +157,20 @@ function riskFeedback(r) {
 }
 
 const scratchCoverage=new Map();
+// 本次打开面板里是否真的写过核对结果。关窗时用它决定要不要清掉页面上那句旧拦截提示——
+// 提示是普通文本，不会因为"已经处理完"自己消失，留着会让人以为处理没生效。
+let coverageSaved=false;
 const coverageCSS=`
 .spec-review .trace-panel {margin-top:12px;line-height:1.65;overflow-wrap:anywhere}
 .spec-review .trace-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
-.spec-review .trace-bar input,.spec-review .trace-bar select,.spec-review .trace-reason {min-width:0;max-width:100%;padding:8px;border:1px solid #b7ccd3;border-radius:6px;background:white;color:#183547}
-.spec-review .trace-bar input {flex:1;min-width:min(190px,100%)}
+.spec-review .trace-bar input[type=search],.spec-review .trace-bar select,.spec-review .trace-reason {min-width:0;max-width:100%;padding:8px;border:1px solid #b7ccd3;border-radius:6px;background:white;color:#183547}
+.spec-review .trace-bar input[type=search] {flex:1;min-width:min(190px,100%)}
+.spec-review .trace-bulk {gap:6px 16px;padding:8px 12px;font-size:14px;color:#193347}
+.spec-review .trace-bulk > * {flex:none;white-space:nowrap}
+.spec-review .trace-bulk .trace-choice {align-items:center;padding:0}
+.spec-review .trace-bulk [data-all] {margin:0}
+.spec-review .trace-bulk [data-picked] {color:#526878}
+.spec-review .trace-bulk [data-bulk] {margin-left:auto;font-size:inherit}
 .spec-review .trace-card {background:#edf7f5;padding:14px;border-radius:10px;margin:10px 0}
 .spec-review .trace-card progress {width:100%;height:12px;accent-color:#126966}
 .spec-review .trace-line {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-bottom:1px solid #dae4ea;padding:12px 4px}
@@ -192,7 +201,7 @@ function traceModal(parent,title,html) {
 }
 
 function traceHelp(parent) {
-  traceModal(parent,"什么是需求关联？",`<p>需求关联用来核对最初提出的要求能否在规格说明书中找到对应内容，也叫需求追溯。</p>
+  traceModal(parent,"什么是原始需求核对？",`<p>需求关联用来核对最初提出的要求能否在规格说明书中找到对应内容，也叫需求追溯。</p>
     <div class="trace-card">例如，用户希望学生可以扫码签到，对应的规格是 R-008 学生扫描二维码完成签到。</div>
     <ol><li>阅读原始需求，核对时间、数量和权限。</li><li>查看推荐，或按编号、关键词搜索全部需求。</li>
     <li>勾选所有对应条目。缺少的要求请标记待补充，背景和标题可以选择无需关联。</li>
@@ -204,15 +213,15 @@ function traceList(root,c,filter,query,temporary) {
   const picked=root._picked instanceof Set?root._picked:(root._picked=new Set());
   const stats=Object.entries(c.counts).map(([k,v])=>esc(k)+" "+v+" 条").join("　");
   const progress=!c.available?"未执行 · 暂无原始需求":!c.total?"暂无可统计需求":"关联进度 "+c.progress+"%";
-  root.innerHTML=`<div class="trace-bar"><strong>原始需求核对</strong><button data-help>什么是需求关联？</button></div>
+  root.innerHTML=`<div class="trace-bar"><strong>原始需求核对</strong><button data-help>什么是原始需求核对？</button></div>
     <div>逐条检查原始要求，选择对应的规格编号或说明处理方式。${temporary?"未关联项目，确认记录仅保留在本页。":""}</div>
     <div class="trace-card"><b>${progress}</b>　有效需求 ${c.total}　已关联 ${c.linked}　待处理 ${c.pending}
       ${c.total?`<progress aria-label="关联进度" max="${c.total}" value="${c.linked}"></progress>`:""}
       <div>${stats}</div><small>进度只表示已建立的追溯关系，不代表功能完成率。待处理不为 0 时审批不放行。</small></div>
     <div class="trace-bar"><select aria-label="关联状态">${["全部","待处理","已关联","自动关联","人工关联","待确认","待补充","待复核","关联失效","本期不涉及","无需关联"].map(s=>`<option>${s}</option>`).join("")}</select>
     <input type="search" aria-label="搜索原始需求" placeholder="搜索原始需求或编号"></div>
-    <div class="trace-bar"><label class="trace-choice"><input type="checkbox" data-all>全选当前结果</label>
-      <button data-bulk>批量处理所选</button><span data-picked></span></div>
+    <div class="trace-bar trace-bulk"><label class="trace-choice"><input type="checkbox" data-all>全选当前结果</label>
+      <span data-picked aria-live="polite"></span><button data-bulk>批量处理所选</button></div>
     <div data-trace-list></div>`;
   const select=root.querySelector("select"), search=root.querySelector("input[type=search]");
   const box=root.querySelector("[data-all]"), bulk=root.querySelector("[data-bulk]"), counter=root.querySelector("[data-picked]");
@@ -226,7 +235,7 @@ function traceList(root,c,filter,query,temporary) {
   }
   function syncCount() {
     const rows=visible();
-    counter.textContent=picked.size?"已选 "+picked.size+" 条":"";
+    counter.textContent="已选择 "+picked.size+" 条";
     box.checked=rows.length>0 && rows.every(({r})=>picked.has(r.source_id));
   }
   function draw() {
@@ -265,7 +274,7 @@ async function openCurrentSpec(exportMarkdown) {
 }
 
 // 需求会话和规格页共享。正文只以纯文本展示，报告中的位置按原文行号计算。
-async function openSpecPanel(session = null, container = null, exportMarkdown = null) {
+async function openSpecPanel(session = null, container = null, exportMarkdown = null, view = null) {
   const input = $("#specText");
   const original = input.value;
   const source = session ? session.state.draft :
@@ -281,6 +290,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       .spec-review header {min-height:0;height:auto;box-shadow:none;padding-bottom:12px}
       .spec-review header button[aria-pressed] {transition:none;background:white;color:#244759}
       .spec-review header button[aria-pressed=true] {background:#155b60;color:white;border-color:#155b60}
+      .spec-review header button[data-alert=true][aria-pressed=false] {background:#fff3d6;color:#8a5200;border-color:#d9a521;font-weight:600}
       .spec-review .qr-tools {display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;position:sticky;top:0;background:white;z-index:2}
       .spec-review {width:min(1080px,96vw);padding:22px;border:1px solid #c6d4dd;border-radius:16px;color:#193347;background:white;margin:auto;max-height:92vh}
       .spec-review::backdrop {background:#0e223866}
@@ -308,7 +318,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       @media(max-width:650px){.spec-review .review-grid {grid-template-columns:1fr}.spec-review nav {display:grid;grid-template-columns:repeat(3,1fr)}}
     </style>
     <header><strong>需求规格质量检查</strong><button data-editor aria-pressed="true">章节编辑</button>
-    <button data-report aria-pressed="false">质量报告</button><button data-trace aria-pressed="false">需求关联</button><button data-check>重新检测</button><button data-close>关闭</button></header>
+    <button data-report aria-pressed="false">质量报告</button><button data-trace aria-pressed="false">原始需求核对</button><button data-check>重新检测</button><button data-close>关闭</button></header>
     <div data-feedback hidden aria-live="polite"></div>
     <div data-risks hidden></div>
     <section class="trace-panel" data-trace-view hidden></section>
@@ -549,6 +559,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
             requirement_ids:mode==="人工关联"?[target.value]:[],reason:note}))});
         if(!result.ok) throw new Error(result.error||"保存失败");
         if(result.scratch_store) scratchCoverage.set(scratchKey,result.scratch_store);
+        coverageSaved=true;
         modal.close(); checkedText=null;
         if(trace._picked instanceof Set) trace._picked.clear();
         if(await check()) drawTrace("待处理");
@@ -641,6 +652,7 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
           source_id:row.source_id,status:choice,requirement_ids:[...selected],reason});
         if(!result.ok) throw new Error(result.error||"保存失败");
         if(result.scratch_store) scratchCoverage.set(scratchKey,result.scratch_store);
+        coverageSaved=true;
         modal.close();
         checkedText=null;
         if(await check() && !reset && choice==="待补充") edit();
@@ -682,11 +694,22 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
       } else if (previous?.version!==report.version) feedback.hidden=true;
       el("[data-risks]").innerHTML=riskFeedback(report);
       el("[data-risks]").hidden=trace.hidden===false;
-      el("[data-trace]").textContent="需求关联"+(report.coverage.pending?" ("+report.coverage.pending+")":"");
+      const traceButton = el("[data-trace]");
+      // 有待处理原话时把按钮点亮：审批会被它拦住，入口就得自己会喊人。
+      // 用 setAttribute 而不是 dataset/title，前端交互测试的 DOM 替身只实现了 setAttribute。
+      const tracePending = Number(report.coverage.pending || 0);
+      traceButton.textContent = "原始需求核对" + (tracePending ? " (" + tracePending + ")" : "");
+      traceButton.setAttribute("data-alert", tracePending ? "true" : "false");
+      traceButton.setAttribute("title", tracePending
+        ? "还有 " + tracePending + " 句原话没落到任何需求上，处理完才能审批"
+        : "查看原话与需求的对应关系");
       if(trace.hidden===false) drawTrace(trace.querySelector("select")?.value,trace.querySelector("input")?.value);
       if (includeReport) el(".quality-sheet").innerHTML = qualitySheet(report);
       el("[data-summary]").textContent = (report.legacy ? "旧格式兼容模式 · " : "") +
-        "章节完整度 "+report.complete+"/9　需求 "+report.total+" 条　阻断 "+report.errors+" 项　建议 "+report.warnings+" 项";
+        "章节完整度 "+report.complete+"/9　需求 "+report.total+" 条　阻断 "+report.errors+" 项　建议 "+report.warnings+" 项" +
+        // 全部核完时给一句明确的收尾指令，否则用户不知道"关掉之后该干什么"。
+        (report.coverage.available && !report.coverage.pending
+          ? "　✓ 原始需求已全部核对完，关掉本窗口回到会话继续审批即可" : "");
       const labels = {ok:"✓ 正常", warning:"△ 建议", error:"✕ 错误", legacy:"— 旧版"};
       el("nav").innerHTML = report.chapters.map((c,i) => '<button data-level="'+c.status+'">'+
         (i+1)+'. '+esc(c.name)+'　'+labels[c.status]+'</button>').join("");
@@ -715,7 +738,18 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     catch(e) { status.textContent=e.message; }
   });
   el("[data-close]").onclick = () => { if (!saving && (!dirty() || confirm("放弃未保存的修改？"))) dialog.close(); };
-  dialog.onclose = () => {window.removeEventListener("beforeunload",leave);dialog.remove();};
+  dialog.onclose = () => {
+    window.removeEventListener("beforeunload",leave);
+    dialog.remove();
+    if (coverageSaved) {
+      coverageSaved = false;
+      // 页面上那句「还有 N 句没落到需求上」不会自己消失，处理完还留着
+      // 就等于告诉用户"没生效"。清掉，回会话里再点一次方案即可。
+      try {
+        document.querySelectorAll("[data-workflow-error]").forEach(node => { node.textContent = ""; });
+      } catch (_) {}
+    }
+  };
   footer.insertAdjacentHTML("beforeend", `
     <button data-history hidden>版本记录</button>
     <span class="hint">导出规格正文</span><button data-file="md">Markdown</button><button data-file="docx">Word</button>
@@ -795,6 +829,10 @@ async function openSpecPanel(session = null, container = null, exportMarkdown = 
     } catch(e) { status.textContent=e.message; }
   });
   await check();
+  // 从审批报错直接跳进来时，别让人再找一次按钮：直接切到核对视图。
+  if (view === "trace") {
+    try { setView(false, true); drawTrace("全部"); } catch (_) {}
+  }
 }
 
 // 报告预览与打印共用结构，动态内容只按文本插入。

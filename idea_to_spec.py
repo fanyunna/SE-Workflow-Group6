@@ -572,6 +572,9 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     proposals = fields["proposals"]
     evaluations = _evaluations(fields["raw"].get("evaluations"), {p["name"] for p in proposals}, role_names)
     open_questions = fields["open_questions"]
+    # 吵不出结果的点不能只停在决策面板里：默认返回到规格的「章节与质量检查」，
+    # 让用户拿着原问题自己改。用户仍可在面板里改选整合或裁决。
+    open_questions.extend(_escalation_questions(escalation, open_questions))
 
     notes = {"other": "本期不涉及：讨论未提出其他补充需求。"} if not fields["other"] else None
     markdown = _to_markdown(
@@ -623,6 +626,22 @@ def draft_from_idea_llm(idea: str, details: str = "", llm_cfg: Optional[LLMConfi
     }
 
 
+def _escalation_questions(escalation: Dict[str, Any], existing=()) -> List[str]:
+    """未了结的决策点转成待确认问题，供规格的「章节与质量检查」展示。"""
+    seen = {str(item) for item in (existing or [])}
+    out: List[str] = []
+    if not escalation.get("needed"):
+        return out
+    for point in escalation.get("points") or []:
+        title = str(point.get("title") or "").strip()
+        question = str(point.get("question") or "").strip()
+        text = f"决策点 {point.get('index', '')}：{title}" + (f"（{question}）" if question else "")
+        if text and text not in seen:
+            out.append(text)
+            seen.add(text)
+    return out
+
+
 def _ledger_notice(report: Dict[str, Any], error: str, calls: int, proposals: int) -> str:
     """把"讨论完没完"写成一句人话，而不是只报调用次数。
 
@@ -641,7 +660,10 @@ def _ledger_notice(report: Dict[str, Any], error: str, calls: int, proposals: in
     )
     if stats.get("open"):
         # 把"需要你做什么"写进同一句话里，否则这句提示会被读成"已结束"。
-        notice += "未了结的点请你三选一：带着分歧整合 / 追加一轮讨论 / 授权主持人裁决。"
+        notice += (
+            "未了结的点已返回到「章节与质量检查」的待确认问题里；"
+            "也可选：返回问题给用户 / 带着分歧整合 / 追加一轮讨论 / 授权主持人裁决。"
+        )
     return notice
 
 

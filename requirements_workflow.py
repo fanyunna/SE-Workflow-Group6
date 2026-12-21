@@ -212,7 +212,11 @@ def _coverage_gap(state):
     if not draft.strip():
         return None
     spec = parse_spec(draft)
+    # scope 必须和写入覆盖表时用的一致（session:<id>）。
+    # 写入端 source_id = digest(scope + 原文)，这里漏了 scope 就等于换了命名空间：
+    # 用户明明把所有原话都人工关联过，审批仍按"没处理"再拦一次。
     coverage = spec_coverage.build(spec, spec_risk.inventory(draft, spec), _upstream_words(state),
+                                   scope=str(state.get("coverage_scope") or ""),
                                    records=state.get("coverage_records") or {})
     if not coverage["pending"]:
         return None
@@ -220,7 +224,9 @@ def _coverage_gap(state):
     return (f"还有 {coverage['pending']} 句原话没有落到任何需求上："
             + "；".join(quotes)
             + ("……" if coverage["pending"] > 3 else "")
-            + "。请先在「原始需求追溯」里逐条处理（人工关联 / 本期不涉及），处理完再审批")
+            + "。请点规格下方的「章节与质量检查」，在「原始需求核对」里逐条处理"
+              "（人工关联 / 本期不涉及 / 无需关联）。处理完回到这里，"
+              "重新点一次你刚才选的那个方案就行，讨论和方案不会重跑")
 
 
 def choose_proposal(state, name):
@@ -819,16 +825,16 @@ def _rounds_used(state):
 
 
 def _parse_choice(answer, escalation):
-    """把用户答复解析成三选一 + 分歧记录。
+    """把用户答复解析成处理方式 + 分歧记录。
 
-    前端给的是文本框，两种写法都要认：`merge_with_dissent：理由`（按钮 + 补充说明）
-    和纯自由文本（旧界面或直接调用接口）。纯文本一律按默认的「带着分歧整合」处理——
-    它是默认选项，也是唯一一个「没明确选也能继续」的语义。
+    前端给的是文本框，两种写法都要认：`return_question：理由`（按钮 + 补充说明）
+    和纯自由文本（旧界面或直接调用接口）。纯文本一律按默认的「返回问题给用户」处理——
+    它是默认选项，把未了结的点转成待确认问题，用户可以在「章节与质量检查」里自己改。
     把它当裁决处理，等于把「用户没授权」记成「用户授权了」。
 
     认词的范围比当前选项更宽：某个选项可能因为「轮次到顶」不再提供，
     但用户照旧记录写下的那个词仍是明确意图。认不出来就会被当成自由文本、
-    悄悄落成默认的「整合」——把「我还想吵」记成「同意带分歧往下走」，
+    悄悄落成默认的「返回问题」——把「我还想吵」记成「交给用户改」，
     比明确拒绝他更糟。所以这里认全，到顶的拒绝交给 apply_escalation 说清楚。
     """
     text = answer.strip()

@@ -20,6 +20,7 @@ from pathlib import Path
 from executor import MAX_FILE_BYTES, _safe_relpath, _template_content, _design_block, detect_project_kind, plan_task_file
 from llm import IncompleteModelOutput, LLMError, LLMPaymentRequired, LLMTimeout
 from local_workspace import file_path
+from local_workspace import io_path, read_text as workspace_read, replace as workspace_replace, write_text as workspace_write
 from pipeline import _emit
 from contracts import augment_task_scope
 import acceptance_items
@@ -123,6 +124,8 @@ MAX_SPEC_INJECT = 12000
 STRICT_SCOPE = (os.environ.get("SE_WORKFLOW_STRICT_SCOPE") or "1").strip().lower() not in ("0", "false", "no")
 TOOL_ACTIONS = {"list", "read", "read_many", "read_spec", "write", "shell", "command", "criterion", "criteria", "finish", "blocked"}
 READ_ACTIONS = ("list", "read", "read_many", "read_spec")
+# 与 _shell("syntax", ...) 的三种分支严格对齐：只给这三种文件登记语法检查才可能有结果。
+SYNTAX_SUFFIXES = {".py", ".js", ".json"}
 
 # 模型单次输出超过长度上限（finish_reason=length）：属于"写得太长"，不是"任务做不出来"。
 # 系统自带两条自愈路径，不需要停下来问用户：
@@ -379,8 +382,10 @@ def _context(state, task=None):
         refs = {ref["req_id"] for ref in task.get("source_refs", [])}
         result.update(task=task, requirements=[r for r in spec["requirements"] if r["req_id"] in refs],
                       criteria=[c for c in state["criteria"] if not c["task_id"] or c["task_id"] == task["task_id"]],
+                      # 不是每条 issue 都指向具体任务（会话级提示就没有 task_ids），
+                      # 以前这里硬取 issue["task_ids"]，一条这样的提示进来整个执行线程就 KeyError。
                       issues=[issue for issue in state["issues"] if issue.get("reason") != "model_timeout"
-                              and (not issue["task_ids"] or task["task_id"] in issue["task_ids"])])
+                              and (not (issue.get("task_ids") or []) or task["task_id"] in (issue.get("task_ids") or []))])
         if isinstance(state.get("design"), dict) and state["design"]:
             # 与 execute() 共用同一个约束块生成器，保证两条写码链路的施工图口径一致。
             result["design_constraints"] = _design_block(state["design"], task)[:6000]
@@ -554,7 +559,41 @@ def _worker(state, task, root, client, number):
         raise failure from error
 
 
-def _worker_checks(state, task, root, actions, files=None, known_checks=None):
+def _normalize_criterion_id(value):
+    """把 T-11-AC1 / t11ac1 / AC-1 / T11_AC1 归成同一个形状，用于容错比对。"""
+    return re.sub(r"[^0-9A-Za-z]", "", str(value or "")).upper()
+
+
+def _resolve_criterion_id(raw, candidates):
+    """模型写的验收条件编号常是变体（AC1、T-11-AC1、T11AC1），唯一能对上就认。
+
+    对不上时返回 None，交给调用方决定是报错还是留空；这里绝不猜多解的情况。
+    """
+    if not candidates:
+        return None
+    target = _normalize_criterion_id(raw)
+    if not target:
+        # 没写编号就不替它补：验收条件必须由模型明确指认，否则可能把检查挂到不相干的
+        # 已批准条件上，等于偷换验收标准（契约要求见 _design_bound_worker 的告警）。
+        return None
+    for candidate in candidates:
+        if _normalize_criterion_id(candidate.get("id")) == target:
+            return candidate
+    suffix_hits = [c for c in candidates
+                   if _normalize_criterion_id(c.get("id")).endswith(target)
+                   or target.endswith(_normalize_criterion_id(c.get("id")))]
+    if len(suffix_hits) == 1:
+        return suffix_hits[0]
+    return None
+
+
+def _worker_checks(state, task, root, actions, files=None, known_checks=None, skipped=None):
+    """把模型提交的验收检查变成可执行的登记项。
+
+    `skipped` 传入一个 list 时，遇到"这个文件类型根本没有语法命令"这类**永远不可能
+    成立**的检查就不整批打回，而是收进 skipped 继续处理——否则模型每轮都会再写一条
+    一模一样的东西，把工具预算耗在一个执行不了的检查上（T-03 就这样连续撞了好几轮）。
+    """
     if not isinstance(actions, list) or len(actions) > MAX_WORKER_CHECKS:
         raise InvalidAcceptanceCheck(f"checks 必须是数组，每个任务最多登记 {MAX_WORKER_CHECKS} 项不同检查")
     checks = []
@@ -618,8 +657,18 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
                 raise InvalidAcceptanceCheck(f"{field}.path 须填写 {product_checks.MANIFEST}")
             if files is None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", expected):
                 raise InvalidAcceptanceCheck(f"{field}.expected 须填写清单中的命令 ID，例如 smoke")
-        if check == "syntax" and (expected != "syntax" or Path(rel).suffix.lower() not in {".py", ".js", ".json"}):
-            raise InvalidAcceptanceCheck(f"{field}.expected 须填写 syntax，且 path 必须是可检查的代码或 JSON 文件")
+        if check == "syntax":
+            syntax_suffix = Path(rel).suffix.lower()
+            if syntax_suffix not in SYNTAX_SUFFIXES:
+                message = (f"{field}（{rel}）：{syntax_suffix or '无扩展名'} 文件没有语法检查命令，"
+                           "语法检查只支持 " + "、".join(sorted(SYNTAX_SUFFIXES))
+                           + "；要证据请改用 contains（片段）、unit_test 或 project_command")
+                if skipped is not None:
+                    skipped.append(message)
+                    continue
+                raise InvalidAcceptanceCheck(message)
+            # 写成 python / node / js 意思都一样，归一即可，不必为一个词把整批打回
+            expected = "syntax"
         if files is not None:
             try:
                 _, _, source = _worker_file(state, root, files, rel)
@@ -674,13 +723,36 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None):
         if design_bound and known is None:
             # 施工图已绑定验收映射，Worker 必须引用其中一条（或 plan/spec 派生条件），
             # 不允许自建 T*-EXEC-* 条件来给自己发"通过"。
-            allowed = [cid for cid, c in known_by_id.items()
-                       if str(c.get("origin")) in {"design", "plan", "spec"}
-                       and c.get("task_id") in (tid, "")]
-            raise InvalidAcceptanceCheck(
-                f"{field}.id 必须引用已批准的验收条件，不能自定义标准。"
-                + ("可选：" + "、".join(allowed[:20]) if allowed else "当前任务没有可引用的验收条件")
-            )
+            allowed_criteria = [c for c in known_by_id.values()
+                                if str(c.get("origin")) in {"design", "plan", "spec"}
+                                and c.get("task_id") in (tid, "")]
+            # 编号写法不同（AC1 / T-11-AC1 / 干脆不写）不该让整批被打回：
+            # 唯一能对上就认，对不上才问。先只看本任务专属的条件，
+            # 否则 AC1 会同时命中 DESIGN-AC1 和 T-03-AC1，白白判成歧义。
+            resolved = (_resolve_criterion_id(
+                            criterion_id, [c for c in allowed_criteria if c.get("task_id") == tid])
+                        or _resolve_criterion_id(criterion_id, allowed_criteria))
+            if resolved is None:
+                allowed = [cid for cid, c in known_by_id.items()
+                           if str(c.get("origin")) in {"design", "plan", "spec"}
+                           and c.get("task_id") in (tid, "")]
+                if not _normalize_criterion_id(criterion_id):
+                    # 一个字都没写编号：必须让它明确指认，不能替它挑（挑错就等于偷换验收标准）。
+                    raise InvalidAcceptanceCheck(
+                        f"{field}.id 必须引用已批准的验收条件，不能自定义标准。"
+                        + ("可选：" + "、".join(allowed[:20]) if allowed else "当前任务没有可引用的验收条件")
+                    )
+                # 写了编号但对不上：多半是写法问题。只为这一条把整批退回，模型下一轮
+                # 往往原样再交，白烧一轮；收进 skipped 让任务继续跑其余检查。
+                if skipped is not None:
+                    skipped.append(f"{field}.id「{criterion_id}」对不上本任务的已批准条件"
+                                   "（可选：" + "、".join(allowed[:10]) + "），已忽略该条")
+                    continue
+                raise InvalidAcceptanceCheck(
+                    f"{field}.id 必须引用已批准的验收条件，不能自定义标准。"
+                    + ("可选：" + "、".join(allowed[:20]) if allowed else "当前任务没有可引用的验收条件")
+                )
+            known = resolved
         label = action.get("text")
         if known is None:
             # 能自己纠正的不要卡住问用户：引用不存在的条件 ID 或没给 text 时，
@@ -723,8 +795,8 @@ def _worker_history(transcript):
 def _worker_file(state, root, files, value):
     rel, path = _path(root, value)
     content = files.get(rel)
-    if content is None and rel in state["files"] and path.is_file():
-        content = path.read_text(encoding="utf-8")
+    if content is None and rel in state["files"] and os.path.isfile(io_path(path)):
+        content = workspace_read(path)
     return rel, path, content
 
 
@@ -846,6 +918,10 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     first_turn_spec = state["spec_text"][:MAX_SPEC_INJECT]
     scope_blocks = 0
     command_blocks = 0
+    read_rescued = False
+    # 只允许写文档的任务：事实来源是设计规格，没有源码可读。反复读通常就是模型在找不存在的实现。
+    doc_only = bool(allowed_scope) and all(
+        pattern.startswith("docs/") or pattern.endswith(".md") for pattern in allowed_scope)
 
     def _gate_command():
         """未授权跑命令的闸门（F-3）：连续被拒即熔断，避免把预算耗在同一个"未授权"上。"""
@@ -864,7 +940,11 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
         repeated_reads = _read_streak(transcript)
         guidance = (" " + opening_note) if opening_note else ""
         if repeated_reads:
-            guidance += " 已多次读取相同内容，请用现有上下文写入实现、登记检查或说明具体阻塞。"
+            guidance += (" 已多次读到完全相同的内容：下一次相同的读取会被直接跳过，"
+                         "请改用 write 写出实现，或 finish 提交。")
+        if doc_only and (repeated_reads or not files):
+            guidance += (" 本任务只产出文档，事实都在设计规格里，源码此时可能尚未实现："
+                         "不要再读源码目录或重复读同一段规格，直接按已读到的规格 write 文档。")
         if _write_streak(transcript) >= 2:
             guidance += " 同一文件已被多次覆盖写入，请勿反复重写该路径；内容已完整就直接 finish 提交，需要其他产物再 write 新路径。"
         if final_turn:
@@ -916,10 +996,17 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
         name = action.get("action")
         if (name == "finish" and files) or (name in ("criterion", "criteria") and not final_turn):
             submitted = [action] if name == "criterion" else action.get("checks", [] if name == "finish" else None)
+            skipped_checks = []
             try:
-                checks = _worker_checks(state, task, root, submitted, files, added)
+                checks = _worker_checks(state, task, root, submitted, files, added, skipped_checks)
                 if check_error and not checks:
                     raise InvalidAcceptanceCheck(check_error)
+                if skipped_checks and not checks and not added:
+                    # 一条都没登记成功时不能当成"任务已完成"，否则这个任务等于没有任何验收。
+                    raise InvalidAcceptanceCheck(
+                        "本轮提交的验收检查全部无法登记：" + "；".join(skipped_checks[:3])
+                        + "。请按上面的提示改写，或改用 contains / unit_test / project_command"
+                    )
                 new_checks = []
                 for check in checks:
                     if check not in added and check not in new_checks:
@@ -944,7 +1031,12 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             if name == "finish":
                 return files, added, transcript
             keys = [check["criterion"]["id"] for check in checks]
-            transcript.append({"action": {"action": name}, "result": keys[0] if name == "criterion" else keys,
+            payload = keys[0] if name == "criterion" else keys
+            if skipped_checks:
+                # 必须让模型看见「这条我没收」：否则它以为登记成功，下一轮继续原样提交。
+                payload = {"registered": payload, "ignored": skipped_checks,
+                           "hint": "被忽略的检查不会被执行，不要重复提交同一条；需要证据请换 contains / unit_test / project_command"}
+            transcript.append({"action": {"action": name}, "result": payload,
                                "check_error": ""})
             continue
         entry = {"action": {k: v for k, v in action.items() if k != "content"}}
@@ -1041,7 +1133,21 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
             answer = "未知操作，或还没有写入文件"
         entry["result"] = answer
         if not final_turn and name in READ_ACTIONS and _read_streak(transcript) >= MAX_REPEATED_READS:
-            raise ToolCallLimit("执行 Agent 连续重复读取相同内容，未继续实现或提交，已结束本次调用以节省额度。")
+            # 第一次撞上重复读不判死。模型卡住多半是"想再确认一遍再动手"，
+            # 这时候直接掐掉整个任务，代价是一个任务白跑一轮；而把这次读的结果换掉，
+            # 等于强制它换个动作（再读也读不到新东西），并把"该动手了"写进上下文。
+            # 纠正过一次还原地打转，才终止调用省额度。
+            if not read_rescued:
+                read_rescued = True
+                if doc_only:
+                    entry["result"] = ("本次读取已跳过：本任务只产出文档，事实都在设计规格里，"
+                                       "同一处再读也不会出现新内容。请立刻用 write 写出文档，"
+                                       "或直接 finish 提交。")
+                else:
+                    entry["result"] = ("本次读取已跳过：你已连续读到完全相同的内容，再读一次也还是这个结果。"
+                                       "请立刻用 write 写出本任务需要的文件，或直接 finish 提交。")
+            else:
+                raise ToolCallLimit("执行 Agent 连续重复读取相同内容，未继续实现或提交，已结束本次调用以节省额度。")
     if check_error and (continued or not files):
         raise InvalidAcceptanceCheck(check_error)
     if not files:
@@ -1251,10 +1357,20 @@ def stage_external_suite(root, source, target=None, replace=False):
     if dest.is_dir() and any(dest.iterdir()):
         if not replace:
             return name, "工作区里已有 %s，未覆盖（要换卷子请先删掉这个目录）" % name
-        shutil.rmtree(dest)
+        shutil.rmtree(io_path(dest))
         replaced = True
-    shutil.copytree(source, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*EXTERNAL_IGNORE))
-    count = sum(1 for path in dest.rglob("*") if path.is_file())
+    # 不 copytree：它内部一律走普通路径，卷子里只要有一条深目录叠到 260 字符就整份搬不进去。
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        if any(part in EXTERNAL_IGNORE for part in relative.parts):
+            continue
+        landing = dest / relative
+        if path.is_dir():
+            os.makedirs(io_path(landing), exist_ok=True)
+            continue
+        os.makedirs(io_path(landing.parent), exist_ok=True)
+        shutil.copyfile(io_path(path), io_path(landing))
+    count = sum(len(files) for _, _, files in os.walk(io_path(dest)))
     verb = "已替换" if replaced else "已把"
     return name, "%s卷子 %s 搬进工作区 %s/（%d 个文件）" % (verb, source, name, count)
 
@@ -1566,7 +1682,7 @@ def _merge(state, root, outputs, client):
             answer = ask(client, "汇总 Agent", '合并同一路径的变更，保留各任务的实现。'
                          '返回 {"content":"合并后的完整内容"} 或 {"conflict":"无法解决的原因"}。',
                          {**_context(state), "path": name, "variants": variants,
-                          "base": (root / name).read_text(encoding="utf-8") if name in state["files"] else ""})
+                          "base": _read_workspace_text(root / name) if name in state["files"] else ""})
             content = answer.get("content")
             if not isinstance(content, str) or not content or len(content.encode()) > MAX_FILE_BYTES:
                 conflicts.append(_issue(str(answer.get("conflict") or "汇总发生冲突"), variants, name))
@@ -1579,10 +1695,23 @@ def _merge(state, root, outputs, client):
         return conflicts
     for name, content in merged.items():
         _, path = _path(root, name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name("." + path.name + ".tmp")
-        tmp.write_text(content, encoding="utf-8")
-        tmp.replace(path)
+        os.makedirs(io_path(path.parent), exist_ok=True)
+        # 临时名比目标名短，并且所有 I/O 都走长路径前缀（见 local_workspace.io_path）：
+        # 深层 Java 包路径本身已经 261 字符，普通 open/replace 在 Windows 上会报
+        # "系统找不到指定的路径"，看上去像文件不存在，其实一步都没执行。
+        tmp = path.parent / (".wfc-%s.tmp" % os.urandom(4).hex())
+        try:
+            workspace_write(tmp, content)
+            workspace_replace(tmp, path)
+        except OSError:
+            # 目录已建好，临时文件写不进去就直接覆盖目标：宁可少一次原子替换，
+            # 也不能让整轮合并挂在一个临时名上。
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            workspace_write(path, content)
         state["files"][name] = sorted(set(state["files"].get(name, [])) | set(claims[name]))
     for tid, (_, checks, _) in outputs.items():
         for key, current in list(state["checks"].items()):
@@ -1717,9 +1846,9 @@ def _verify_check(root, check, tests, commands=()):
     expected, method = check["expected"], check["method"]
     case = unittest.TestCase()
     if method == HUMAN_CHECK_METHOD:
-        if not path.is_file():
+        if not os.path.isfile(io_path(path)):
             raise AssertionError(f"{check['path']} 不存在，人工接管登记的产物文件缺失")
-        if path.stat().st_size > MAX_FILE_BYTES:
+        if os.path.getsize(io_path(path)) > MAX_FILE_BYTES:
             raise AssertionError(f"{check['path']} 超过单文件上限")
         return ""
     if method == "unit_test":
@@ -1737,11 +1866,11 @@ def _verify_check(root, check, tests, commands=()):
         case.assertTrue(any(item.get("path") == check["path"] and item.get("ok")
                             for item in tests.get("syntax", [])))
     elif method == "contains":
-        case.assertIn(expected, path.read_text(encoding="utf-8"))
+        case.assertIn(expected, workspace_read(path))
     elif method == "json_key":
-        case.assertIn(expected, json.loads(path.read_text(encoding="utf-8")))
+        case.assertIn(expected, json.loads(workspace_read(path)))
     else:
-        case.assertIn(expected, _python_symbols(path.read_text(encoding="utf-8")))
+        case.assertIn(expected, _python_symbols(workspace_read(path)))
 
 
 def _local_review(state, root, recorder=None):
@@ -1770,7 +1899,7 @@ def _local_review(state, root, recorder=None):
         if not owners or path.suffix.lower() not in (".py", ".js", ".json"):
             continue
         try:
-            outcome = _shell("syntax", path.read_text(encoding="utf-8"), path.suffix.lower())
+            outcome = _shell("syntax", workspace_read(path), path.suffix.lower())
         except (OSError, subprocess.TimeoutExpired) as exc:
             outcome = {"ok": False, "detail": str(exc)}
         evidence.append({"path": name, "kind": "syntax", **outcome})
@@ -2011,7 +2140,7 @@ def _evidence_file_sources(state, root, keys):
         if remaining <= 0:
             break
         try:
-            content = file_path(root, name).read_text(encoding="utf-8")
+            content = workspace_read(file_path(root, name))
         except (OSError, UnicodeError, ValueError):
             continue
         if content:
@@ -2117,13 +2246,33 @@ def _repair_acceptance(state, client, root):
         state.update(status="acceptance", issues=[], question="")
 
 
+def _read_workspace_text(path):
+    """读工作区里的文本；文件不在或读不出来就返回空串。
+
+    登记表（state["files"]）和磁盘会短暂不一致：写入被拒、文件被清理、换机器没带过来。
+    这里一律按"读不到"处理，让上层记成缺件问题，而不是抛 FileNotFoundError 把整个
+    会话请求打崩（那种崩溃在接口层会被误报成"会话不存在"或"编号无效"）。
+    """
+    try:
+        return workspace_read(path)
+    except (OSError, UnicodeError):
+        return ""
+
+
 def _review_checkpoint(state, root, recorder=None):
     issues, evidence = _local_review(state, root, recorder)
     pending = []
     for name, owners in state["files"].items():
         if not owners:
             continue
-        source = (root / name).read_text(encoding="utf-8")
+        try:
+            source = workspace_read(root / name)
+        except (OSError, UnicodeError):
+            # 任务登记了这个产物、工作区里却没有：这是"交付缺件"，记成问题让它补上。
+            # 不能让它裸着冒泡——以前一个 FileNotFoundError 一路传到接口层，用户看到的是
+            # "会话不存在/编号无效"，明明会话好好的，只是少了个文件。
+            issues.append(_issue(f"登记过的产物在工作区里找不到：{name}", owners, name))
+            continue
         for start in range(0, max(1, len(source)), REVIEW_SOURCE_CHARS):
             pending.append({"path": name, "start": start, "end": min(start + REVIEW_SOURCE_CHARS, len(source))})
     if state.get("require_product_checks"):
@@ -2149,7 +2298,12 @@ def _review_context(state, checkpoint, item, root):
         "需引用规格或可见证据说明独立发现的实质缺陷；风格、加固、覆盖建议不计入问题。"
     )
     if name := item.get("path"):
-        source = (root / name).read_text(encoding="utf-8")
+        try:
+            source = workspace_read(root / name)
+        except (OSError, UnicodeError):
+            # 同一处缺件已经在 _review_checkpoint 记成问题了，这里只把上下文补齐，不再炸一次。
+            return {**context, "path": name, "source": "",
+                    "missing": f"工作区里没有 {name}，本轮无法逐字审查"}
         checks = [check for check in evidence if check.get("path") == name]
         context.update(path=name, source=source[start:end], source_start_line=source.count("\n", 0, start) + 1,
                        source_partial=start != 0 or end != len(source),
@@ -2316,13 +2470,13 @@ sys.exit(0 if passed and result.wasSuccessful() and not import_errors else 1)
                 return {"kind": "unit_tests", "ok": False, "passed": [], "detail": "工作区文件数量超过测试上限"}
             for name in sorted(files):
                 source = file_path(root, name)
-                if source.is_symlink() or not source.is_file():
+                if source.is_symlink() or not os.path.isfile(io_path(source)):
                     continue
-                if source.stat().st_size > MAX_FILE_BYTES:
+                if os.path.getsize(io_path(source)) > MAX_FILE_BYTES:
                     return {"kind": "unit_tests", "ok": False, "passed": [], "detail": f"测试文件超过大小上限：{name}"}
                 destination = test_root / name
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, destination)
+                os.makedirs(io_path(destination.parent), exist_ok=True)
+                shutil.copyfile(io_path(source), io_path(destination))
             proc = subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c", script], cwd=test_root,
                                   env=product_checks.command_environment(temp_dir), capture_output=True,
                                   encoding="utf-8", errors="replace", timeout=product_checks.PROJECT_CHECK_TIMEOUT)
@@ -2458,10 +2612,10 @@ def _repair(state, pipeline, cfg, client, recorder):
         return
     exhausted = {tid for issue in state["issues"]
                  if issue.get("reason") == "tool_limit" or issue["message"].startswith("执行 Agent 达到工具调用上限")
-                 for tid in issue["task_ids"]}
+                 for tid in (issue.get("task_ids") or [])}
     truncated = _truncated_task_ids(state)
     must_split = exhausted | truncated
-    issue_tasks = {tid for issue in state["issues"] for tid in issue["task_ids"]}
+    issue_tasks = {tid for issue in state["issues"] for tid in (issue.get("task_ids") or [])}
     only_tool_limits = bool(exhausted) and all(
         issue.get("reason") == "tool_limit" or issue["message"].startswith("执行 Agent 达到工具调用上限")
         for issue in state["issues"])
@@ -2946,9 +3100,9 @@ def takeover(state, root, task_id, files, note="", checks=None, actor="human", r
     rels = []
     for name in names:
         rel, path = _path(root, name)
-        if not path.is_file():
+        if not os.path.isfile(io_path(path)):
             raise ValueError(f"{rel} 不在工作区，请先把人工完成的文件放进去")
-        if path.stat().st_size > MAX_FILE_BYTES:
+        if os.path.getsize(io_path(path)) > MAX_FILE_BYTES:
             raise ValueError(f"{rel} 超过单文件上限")
         if rel not in rels:
             rels.append(rel)
@@ -3307,7 +3461,7 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
               data={"budget": MAX_CONTEXT_CHARS, **stats})
     if issues:
         for issue in issues:
-            for tid in issue["task_ids"]:
+            for tid in (issue.get("task_ids") or []):
                 _emit(recorder, "task.fail", stage="execute", actor="execution-agent", status="warn",
                       data={"task_id": tid, "cycle": state["cycle"], "reason": issue["message"]})
         if any(_payment_issue(issue) for issue in issues):

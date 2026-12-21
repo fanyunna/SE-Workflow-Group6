@@ -246,6 +246,25 @@ class DeployEndToEndTest(unittest.TestCase):
         self.addCleanup(sandbox_deploy.stop, self.sid)
         return info
 
+    def test_workspace_without_entry_serves_file_list(self):
+        # 纯后端交付（Java 服务 + 小程序页面）没有 index.html、也没有启动清单。
+        # 以前这里只报"既没有可启动的 HTTP 服务"，「打开交付应用」永远打不开；
+        # 现在退一步给一份交付物清单，至少能逐个点开看。
+        ws = self.tmp / "backend-only"
+        (ws / "server" / "merchant").mkdir(parents=True)
+        (ws / "server" / "merchant" / "MerchantMenuController.java").write_text(
+            "class MerchantMenuController {}\n", encoding="utf-8")
+        info = self.deploy(ws)
+        self.assertEqual(info["status"], "running")
+        self.assertEqual(info["manifest_source"], "交付物清单")
+        self.assertEqual([a["id"] for a in info["apps"]], ["files"])
+        self.assertTrue(any("没有可直接运行的入口" in w for w in info["warnings"]))
+        status, body, _ = http_request(info["url"] + "files/")
+        self.assertEqual(status, 200)
+        page = body.decode("utf-8")
+        self.assertIn("交付物清单", page)
+        self.assertIn("MerchantMenuController.java", page)
+
     def test_gateway_serves_static_pages_and_proxies_api(self):
         info = self.deploy()
         self.assertEqual(info["status"], "running")

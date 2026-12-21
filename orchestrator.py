@@ -112,6 +112,16 @@ def orchestrate(
     plan.valid = not errors
     plan.errors = errors
 
+    if not tasks:
+        # 没有任何任务时不能给出“合法空计划”：用户会以为编排成功，其实什么都没排。
+        errors.append("没有可编排的任务，请检查规格解析或任务分解结果")
+        plan.valid = False
+        plan.errors = errors
+        rationale.append("没有可编排的任务，未生成批次")
+        plan.rationale = rationale
+        plan.stats = _stats([], graph, blocked, tasks)
+        return plan
+
     if not remaining:
         rationale.append(
             f"没有待执行任务：{len(runnable)} 条中 {done_count} 条已完成"
@@ -137,19 +147,30 @@ def orchestrate(
         return plan
     levels = sub_graph.levels()
     crit_path, crit_days = sub_graph.critical_path()
+    crit_paths, _ = sub_graph.critical_paths()
     crit_set = set(crit_path)
     slack = sub_graph.slack()
     redundant = sub_graph.redundant_edges()
 
     # ---- 3. 按策略生成批次 ----
+    greedy_fallback: List[str] = []
     if cfg.strategy == "dependency_first":
         batches = _by_level(sub, levels, cfg, crit_set, rationale)
     elif cfg.strategy == "role_batch":
         batches = _by_role(sub, levels, cfg, crit_set, rationale)
     elif cfg.strategy == "critical_path":
-        batches = _by_greedy(sub, levels, cfg, crit_set, priority_critical=True, rationale=rationale)
+        batches, greedy_fallback = _by_greedy(sub, levels, cfg, crit_set, priority_critical=True, rationale=rationale)
     else:  # max_parallel
-        batches = _by_greedy(sub, levels, cfg, crit_set, priority_critical=False, rationale=rationale)
+        batches, greedy_fallback = _by_greedy(sub, levels, cfg, crit_set, priority_critical=False, rationale=rationale)
+
+    if greedy_fallback:
+        detail = "、".join(greedy_fallback)
+        errors.append(
+            f"贪心编排未能正常排完 {len(greedy_fallback)} 条任务，已作为兜底批次列出：{detail}；请检查依赖"
+        )
+        plan.valid = False
+        plan.errors = errors
+        rationale.append(f"兜底批次：{detail}（保护上限或依赖无法满足，未正常进入贪心排期）")
 
     plan.batches = batches
     plan.parallel_groups = [list(b.task_ids) for b in batches if len(b.task_ids) > 1]
@@ -194,7 +215,7 @@ def orchestrate(
         rationale.append("孤立任务（无依赖关系）：" + "、".join(sub_graph.isolated()) + "，建议确认是否漏拆依赖")
 
     plan.rationale = rationale
-    plan.stats = _stats(batches, sub_graph, blocked, tasks, crit_days, slack, redundant)
+    plan.stats = _stats(batches, sub_graph, blocked, tasks, crit_days, slack, redundant, crit_paths)
     return plan
 
 
@@ -263,11 +284,12 @@ def _by_greedy(
     crit_set: Set[str],
     priority_critical: bool,
     rationale: List[str],
-) -> List[Batch]:
+) -> Tuple[List[Batch], List[str]]:
     """贪心装箱：每批在依赖满足 + 并行上限 + 角色 WIP 上限内尽量装满。"""
     pending = {t.task_id: t for t in tasks}
     done: Set[str] = set()
     batches: List[Batch] = []
+    fallback: List[str] = []
     guard = 0
     while pending and guard < len(tasks) * 4 + 8:
         guard += 1
@@ -277,9 +299,10 @@ def _by_greedy(
             if all(d in done or d not in {x.task_id for x in tasks} for d in t.depends_on)
         ]
         if not ready:
-            # 理论上不会发生（已排除环），兜底防止死循环
+            # 理论上不会发生（已排除环），兜底防止死循环；必须显式报告，不能悄悄漏任务
             for t in pending.values():
                 batches.append(Batch(len(batches) + 1, cfg.max_parallel, [t.task_id], "兜底单独成批：依赖无法满足"))
+                fallback.append(t.task_id)
                 done.add(t.task_id)
             pending.clear()
             break
@@ -314,7 +337,13 @@ def _by_greedy(
         for t in chosen:
             done.add(t.task_id)
             pending.pop(t.task_id, None)
-    return batches
+    if pending:
+        # 保护上限触发时也不能静默丢任务：逐个兜底成批，并交给上层标为错误
+        for t in sorted(pending.values(), key=lambda item: item.task_id):
+            batches.append(Batch(len(batches) + 1, cfg.max_parallel, [t.task_id], "兜底单独成批：编排保护上限触发"))
+            fallback.append(t.task_id)
+        pending.clear()
+    return batches, fallback
 
 
 # ---------------------------------------------------------------- 工具
@@ -386,6 +415,7 @@ def _stats(
     crit_days: float = 0.0,
     slack: Optional[Dict[str, float]] = None,
     redundant: Optional[List[Tuple[str, str, str]]] = None,
+    crit_paths: Optional[List[List[str]]] = None,
 ) -> Dict[str, object]:
     slack = slack or {}
     redundant = redundant or []
@@ -399,15 +429,24 @@ def _stats(
     serial_days = sum(
         max((graph.tasks[tid].estimate_days for tid in b.task_ids), default=0.0) for b in batches
     )
+    # 子图会剔除被阻塞的任务，缺失依赖必须从完整任务集算，否则统计里看不到断链。
+    known_ids = {t.task_id for t in all_tasks}
+    missing_deps = {
+        t.task_id: sorted(d for d in t.depends_on if d not in known_ids)
+        for t in all_tasks
+    }
+    missing_deps = {tid: deps for tid, deps in missing_deps.items() if deps}
     return {
         "task_count": len(all_tasks),
         "batch_count": len(batches),
         "max_parallel_width": width,
         "total_effort_days": total_days,
         "critical_path_days": crit_days,
+        "critical_paths": [list(path) for path in (crit_paths or [])],
         "scheduled_wall_days": round(serial_days, 1),
         "parallel_saving_days": round(total_days - serial_days, 1) if batches else 0.0,
         "blocked_count": len(blocked),
+        "missing_dependencies": missing_deps,
         "slack_days": dict(slack),
         "max_slack_days": max(slack.values(), default=0.0),
         "redundant_edges": [list(e) for e in redundant],
