@@ -136,6 +136,15 @@
   .dagwrap{overflow:auto; border:1px solid var(--line); border-radius:var(--radius); background:#fff}
   svg.dag{display:block}
   .node{cursor:pointer}
+  /* 拖拽重排：坐标只是渲染派生量，拖动真正改的是 depends_on。 */
+  .node[data-task]{cursor:grab}
+  svg.dag.dragging .node[data-task]{cursor:grabbing}
+  svg.dag.move-mode .node[data-task]{cursor:move}
+  .node.drag-src>rect:first-child{stroke:#3e3e3e;stroke-width:2.6}
+  .node.drag-target>rect:first-child{stroke:#4a4a4a;stroke-width:2.8;stroke-dasharray:4 3}
+  svg.dag .drag-ghost{fill:none;stroke:#555;stroke-width:1.6;stroke-dasharray:5 3;pointer-events:none}
+  .dag-foot .drag-hint{color:#8a8a8a}
+  .dag-foot #dagUndoDrag:disabled{opacity:.45;cursor:not-allowed}
   .row{cursor:pointer}
   .row:hover text{fill:#606060}
   .node rect{transition:.15s}
@@ -1486,6 +1495,21 @@
   .quality-panel summary{cursor:pointer;font-weight:600}
   .quality-panel .bad{color:var(--danger)}
   .quality-panel .good{color:var(--ok)}
+  /* 节点契约门禁：把后端的契约/证据状态变成可读的台账，不启浏览器也能由守卫断言 */
+  .nc-card{max-width:1120px;margin:0 auto 14px}
+  .nc-card h3{margin:0 0 4px;font-size:15px}
+  .nc-card .nc-sub{font-size:11.5px;color:var(--muted);margin:0 0 10px}
+  .nc-stat{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+  .nc-stat span{font-size:11.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:#fafafa}
+  .nc-table{width:100%;border-collapse:collapse;font-size:11.5px}
+  .nc-table th,.nc-table td{text-align:left;padding:5px 8px;border-top:1px solid var(--line);vertical-align:top}
+  .nc-table th{color:var(--muted);font-weight:500;white-space:nowrap}
+  .nc-kind{font-size:10.5px;padding:1px 6px;border-radius:5px;border:1px solid var(--line);white-space:nowrap}
+  .nc-kind.deterministic{color:var(--ok);border-color:var(--ok)}
+  .nc-kind.exploratory{color:var(--accent);border-color:var(--accent)}
+  .nc-kind.high-risk{color:var(--danger);border-color:var(--danger)}
+  .nc-gate{color:var(--warn);font-weight:600}
+  .nc-empty{color:var(--muted);font-size:12px}
   /* 项目级「等你处理」清单：只读汇总，点一条直接跳到对应会话 */
   .attention-card{max-width:1120px;margin:0 auto 14px;overflow-wrap:anywhere}
   .attention-card h4{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
@@ -1719,6 +1743,11 @@
           <p class="banner warn" id="specRevisionQualityNotice" hidden>已有验收证据对应旧版计划，请按新版规格重新验收。</p>
           <details id="specRevisionTestCases" hidden><summary>项目验收用例修订</summary><pre style="white-space:pre-wrap"></pre></details>
           <section class="card" id="wordLinkage" aria-live="polite" hidden></section>
+          <section class="card nc-card" id="nodeContractPanel" aria-live="polite" hidden>
+            <h3>节点契约与证据门禁</h3>
+            <p class="nc-sub">只读快照：每个节点该交什么证据、契约版本、哪些动作必须人工裁决。没有证据的节点视为未完成。</p>
+            <div id="nodeContractBody"><span class="nc-empty">正在读取节点契约…</span></div>
+          </section>
           <div id="qualityReport" aria-live="polite"></div>
         </section>
       </div>
@@ -1830,6 +1859,10 @@ const state = {
   releaseProfiles: [],
   edgeMode: "all", viewMode: "kind", dagDir: "s", expandedGroups: {},
   failIds: [], doneIds: [], replanCount: 0,
+  lastDrag: null, dragSuppressUntil: 0,  // 一次拖动＝一次可撤销操作
+  // 拖拽模式：deps=拖到别的卡片改依赖并重排；move=只改本屏布局坐标，不动依赖、不重排。
+  // dagPositions 只是视图层的位置覆盖，后端没有坐标字段，绝不回写规格/计划。
+  dragMode: "deps", dagPositions: {},
 };
 let ideaDraftBase = "";
 let ideaDraftCurrent = "";
@@ -1845,9 +1878,17 @@ let ideaDrafting = false;
 let entrySaveTimer = null;
 let restoringEntry = false;
 
+// 任务类别配色：七类必须用不同色相区分。早先这里全是灰阶，
+// 导致图例/节点色条/泳道条看起来一样，读者分不清任务属于哪一类。
+// 改色时请同步 tests/test_visual_guard.py 的调色板断言（含"非灰、互不重复"）。
 const KIND_COLOR = {
-  contract:"#6f6f6f", backend:"#6a6a6a", frontend:"#7e7e7e",
-  data:"#808080", test:"#707070", ops:"#696969", doc:"#939393",
+  contract:"#7C3AED", // 契约 · 紫
+  backend:"#2563EB",  // 后端 · 蓝
+  frontend:"#0891B2", // 前端 · 青
+  data:"#16A34A",     // 数据 · 绿
+  test:"#D97706",     // 测试 · 琥珀
+  ops:"#B91C1C",      // 基础 · 红
+  doc:"#DB2777",      // 文档 · 品红
 };
 const KIND_ZH = {contract:"契约",backend:"后端",frontend:"前端",data:"数据",test:"测试",ops:"基础",doc:"文档"};
 const STATUS_ZH = {ready:"可执行",pending:"待确认",blocked:"被阻塞",done:"已完成"};
@@ -3731,6 +3772,8 @@ function readOrchestrate() {
 
 function applyResult(data, keepTab) {
   state.spec = data.spec; state.tasks = data.tasks; state.plan = data.plan;
+  // 新计划=新层级布局，旧的位置覆盖会指到别的任务上，必须清掉。
+  state.dagPositions = {};
   // 手工改过的需求编号只保留还在规格里的（重跑后编号就算对不上也不会误放行）。
   specManual = specManual.filter(id => ((data.spec && data.spec.requirements) || []).some(r => r.req_id === id));
   state.traceGate = data.trace_gate || null;
@@ -5160,6 +5203,10 @@ function renderPlan() {
               <button type="button" data-v="all" class="${state.edgeMode === "all" ? "on" : ""}">全部连线</button>
               <button type="button" data-v="crit" class="${state.edgeMode === "crit" ? "on" : ""}">仅关键</button>
             </div>
+            <div class="seg" id="segDragMode" title="拖动任务卡片的含义">
+              <button type="button" data-v="deps" class="${state.dragMode === "deps" ? "on" : ""}">调整依赖</button>
+              <button type="button" data-v="move" class="${state.dragMode === "move" ? "on" : ""}">移动位置</button>
+            </div>
             <select id="heatMode" class="heat-select" title="热力着色">
               <option value="off"${state.heatMode === "off" ? " selected" : ""}>热力关闭</option>
               <option value="effort"${state.heatMode === "effort" ? " selected" : ""}>工作量热力</option>
@@ -5176,6 +5223,9 @@ function renderPlan() {
             <span><i style="background:#555555"></i>关键路径</span>
           </span>
           <span id="heatLegendBox">${heatLegend(dagHeatData(state.tasks))}</span>
+          <span class="drag-hint" id="dagDragHint">拖动到任务卡片＝建立依赖；拖到空白处＝清空依赖</span>
+          <button type="button" class="mini-btn" id="dagUndoDrag" title="恢复本次拖动前的依赖" disabled>撤销拖动</button>
+          <button type="button" class="mini-btn" id="dagResetLayout" title="清除手动位置，恢复自动布局" disabled>重置布局</button>
         </div>
       </section>
 
@@ -5246,6 +5296,17 @@ function renderPlan() {
   $("#planBody").querySelectorAll("[data-task]").forEach(el => {
     el.onclick = () => showTaskDetail(el.dataset.task);
   });
+  // 拖拽重排：事件绑定在交互区，语义在 dragGate（Python 侧 dag_drag.py 有对账测试）
+  bindDagDrag($("#planBody"));
+  const undoDrag = $("#dagUndoDrag");
+  if (undoDrag) undoDrag.onclick = undoLastDrag;
+  const resetLayout = $("#dagResetLayout");
+  if (resetLayout) resetLayout.onclick = () => {
+    if (!Object.keys(state.dagPositions || {}).length) return;
+    state.dagPositions = {};
+    logEvent("info", "orchestrate", "重置布局", "已恢复自动布局；依赖与计划未变");
+    renderPlan();
+  };
   // 分组卡片：点头部展开/收起任务明细
   $("#planBody").querySelectorAll("[data-group]").forEach(el => {
     el.onclick = () => {
@@ -5283,6 +5344,7 @@ function renderPlan() {
   segBind("#segView", "viewMode");
   segBind("#segDir", "dagDir");
   segBind("#segEdge", "edgeMode");
+  segBind("#segDragMode", "dragMode");
   const mask = $("#drawerMask");
   if (mask) mask.onclick = closeTaskDetail;
   if (state.planDiff) renderPlanDiff(state.planDiff);
@@ -5806,14 +5868,17 @@ function renderDag(tasks, plan, byId, critSet) {
 
   const NW = 190, NH = 62, GX = 96, GY = 22, PAD = 30;
   const maxRows = Math.max(...Object.values(cols).map(c => c.length), 1);
-  const width = PAD * 2 + Object.keys(cols).length * (NW + GX) - GX;
-  const height = PAD * 2 + maxRows * (NH + GY) - GY;
-  const pos = {};
+  const autoPos = {};
   Object.keys(cols).sort((a, b) => a - b).forEach((lv, ci) => {
     cols[lv].forEach((id, ri) => {
-      pos[id] = {x: PAD + ci * (NW + GX), y: PAD + ri * (NH + GY)};
+      autoPos[id] = {x: PAD + ci * (NW + GX), y: PAD + ri * (NH + GY)};
     });
   });
+  // 手动挪过的位置只作用于视图层；任务数据与重排请求仍然只有 depends_on。
+  const pos = applyDagPosition(autoPos, state.dagPositions);
+  const ext = Object.values(pos).reduce((m, p) => ({x: Math.max(m.x, p.x + NW), y: Math.max(m.y, p.y + NH)}), {x: 0, y: 0});
+  const width = Math.max(PAD * 2 + Object.keys(cols).length * (NW + GX) - GX, ext.x + PAD);
+  const height = Math.max(PAD * 2 + maxRows * (NH + GY) - GY, ext.y + PAD);
 
   // 传递约简：若存在 d⇒…⇒t 的间接路径，则丢弃直接边 d→t（线少一半，图才清楚）
   const reaches = (from, to) => {
@@ -5850,7 +5915,8 @@ function renderDag(tasks, plan, byId, critSet) {
     const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2 + spread;
     const crit = critSet.has(target) && critSet.has(d);
     const mx = (x1 + x2) / 2;
-    return `<path class="edge" data-from="${d}" data-to="${target}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}"
+    return `<path class="edge" data-from="${d}" data-to="${target}" data-x1="${x1}" data-y1="${y1}" data-x2="${x2}" data-y2="${y2}"
+      d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2 - 6},${y2}"
       fill="none" stroke="${crit ? "#646464" : "#e8e8e8"}" stroke-width="${crit ? 2 : 1.1}"
       marker-end="url(#${crit ? "arrR" : "arr"})" opacity="${crit ? .95 : .42}"/>`;
   });
@@ -5886,14 +5952,14 @@ function renderDag(tasks, plan, byId, critSet) {
     return `<g class="node" data-task="${t.task_id}" opacity="${done && !heat && !failed ? .5 : 1}">
       <rect x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="8" fill="${hf.fill}" stroke="${stroke}" ${dash} stroke-width="${strokeWidth}"/>
       <rect x="${p.x}" y="${p.y}" width="4" height="${NH}" rx="2" fill="${color}"/>
-      <text x="${p.x + 14}" y="${p.y + 19}" font-size="12" fill="${hf.text === "#fff" ? "rgba(255,255,255,.85)" : "#939393"}" font-family="monospace">${esc(t.task_id)} · ${KIND_ZH[t.kind] || t.kind}</text>
+      <text x="${p.x + 14}" y="${p.y + 19}" font-size="12" fill="${hf.text === "#fff" ? "rgba(255,255,255,.88)" : color}" font-family="monospace">${esc(t.task_id)} · ${KIND_ZH[t.kind] || t.kind}</text>
       <text x="${p.x + 14}" y="${p.y + 40}" font-size="14" fill="${hf.text}">${esc(title)}</text>
       <text x="${p.x + 14}" y="${p.y + NH - 9}" font-size="11.5" text-anchor="start" fill="${hf.text === "#fff" ? "rgba(255,255,255,.85)" : "#939393"}">${esc(t.estimate_days)}d · ${esc(t.suggested_role)}${downstream ? " · 被依赖" : ""}</text>
       ${badge}${runTag}
     </g>`;
   }).join("");
 
-  return `<svg class="dag" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  return `<svg class="dag${state.dragMode === "move" ? " move-mode" : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     <defs>
       <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
         <path d="M0,0 L6,3 L0,6" fill="none" stroke="#c9c9c9" stroke-width="1.2"/></marker>
@@ -6425,6 +6491,170 @@ async function setHeatMode(mode) {
   renderDagOnly();
 }
 
+/* 拖拽事件绑定：只负责指针交互与视觉反馈，语义全部交给 dragGate（与 Python 对账）。
+   注意：这是交互绑定区函数，和江艳菲共管；改动前请先对齐绑定位置。 */
+function bindDagDrag(scope) {
+  const svg = scope && scope.querySelector("svg.dag");
+  if (!svg) return;
+  const hint = $("#dagDragHint");
+  const grouped = !!svg.querySelector(".node[data-batch]");
+  const moving = state.dragMode === "move";
+  if (hint) hint.textContent = grouped
+    ? "分组视图不支持拖拽：切到「单任务」视图后可拖动卡片"
+    : moving
+      ? "移动位置＝只改本屏布局，依赖和计划不变；切回「调整依赖」可改依赖"
+      : "拖到任务卡片＝建立依赖；拖到空白处＝清空依赖（随后自动重排）";
+  const undo = $("#dagUndoDrag");
+  if (undo) undo.disabled = moving || !state.lastDrag;
+  const reset = $("#dagResetLayout");
+  if (reset) reset.disabled = !Object.keys(state.dagPositions || {}).length;
+  if (grouped) return;  // 分组卡片是聚合体，没有单任务节点
+
+  const ns = "http://www.w3.org/2000/svg";
+  let drag = null;
+  const nodes = Array.prototype.slice.call(svg.querySelectorAll(".node[data-task]"));
+  const clearTarget = () => {
+    if (!drag || !drag.target) return;
+    const old = svg.querySelector('.node.drag-target[data-task="' + drag.target + '"]');
+    if (old) old.classList.remove("drag-target");
+    drag.target = null;
+  };
+  const localPoint = e => {
+    try {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      return pt.matrixTransform(svg.getScreenCTM().inverse());
+    } catch (_) { return {x: 0, y: 0}; }
+  };
+
+  nodes.forEach(el => {
+    // 点击详情与拖拽共存：拖动后的那一下 click 要吞掉，避免误开抽屉。
+    el.onclick = () => {
+      if (Date.now() < (state.dragSuppressUntil || 0)) return;
+      showTaskDetail(el.dataset.task);
+    };
+    el.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || state.busy) return;
+      const id = el.dataset.task;
+      if (moving) {
+        // 位置模式：不建 ghost、不算命中目标，只记录起点与相关连线的原始端点。
+        const rect = el.querySelector("rect");
+        const base = rect
+          ? {x: Number(rect.getAttribute("x")), y: Number(rect.getAttribute("y"))}
+          : {x: 0, y: 0};
+        const edges = Array.prototype.slice.call(svg.querySelectorAll(".edge"))
+          .filter(x => x.dataset.from === id || x.dataset.to === id)
+          .map(x => ({el: x, from: x.dataset.from, to: x.dataset.to,
+                      x1: Number(x.dataset.x1), y1: Number(x.dataset.y1),
+                      x2: Number(x.dataset.x2), y2: Number(x.dataset.y2)}));
+        drag = {id, mode: "move", start: localPoint(e), base, dx: 0, dy: 0,
+                moved: false, node: el, edges, pid: null, ghost: null};
+      } else {
+        const ghost = document.createElementNS(ns, "path");
+        ghost.setAttribute("class", "drag-ghost");
+        svg.appendChild(ghost);
+        drag = { id, mode: "deps", x0: e.clientX, y0: e.clientY,
+                 moved: false, target: null, ghost, node: el, pid: null };
+      }
+      el.classList.add("drag-src");
+      svg.classList.add("dragging");
+      try { svg.setPointerCapture(e.pointerId); drag.pid = e.pointerId; } catch (_) {}
+      e.preventDefault();
+    });
+  });
+
+  svg.addEventListener("pointermove", e => {
+    if (!drag) return;
+    if (drag.mode === "deps" && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) {
+      if (!drag.moved) svg.classList.remove("focusing");  // 悬停压暗会盖掉拖拽吸附高亮
+      drag.moved = true;
+    }
+    if (drag.mode === "move") {
+      const p = localPoint(e);
+      if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 3) {
+        if (!drag.moved) svg.classList.remove("focusing");
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+      drag.dx = p.x - drag.start.x;
+      drag.dy = p.y - drag.start.y;
+      drag.node.setAttribute("transform", "translate(" + drag.dx + "," + drag.dy + ")");
+      // 连线实时跟随：只有本节点那一端位移，另一端保持原位。
+      drag.edges.forEach(g => {
+        const nx1 = g.x1 + (g.from === drag.id ? drag.dx : 0);
+        const ny1 = g.y1 + (g.from === drag.id ? drag.dy : 0);
+        const nx2 = g.x2 + (g.to === drag.id ? drag.dx : 0);
+        const ny2 = g.y2 + (g.to === drag.id ? drag.dy : 0);
+        const mx = (nx1 + nx2) / 2;
+        g.el.setAttribute("d", "M" + nx1 + "," + ny1 + " C" + mx + "," + ny1 + " " + mx + "," + ny2 + " " + (nx2 - 6) + "," + ny2);
+      });
+      return;
+    }
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const node = hit && hit.closest ? hit.closest(".node[data-task]") : null;
+    const id = node && node.dataset.task !== drag.id ? node.dataset.task : null;
+    if (drag.target !== id) {
+      clearTarget();
+      if (id) {
+        const target = svg.querySelector('.node[data-task="' + id + '"]');
+        if (target) { target.classList.add("drag-target"); drag.target = id; }
+      }
+    }
+    const p = localPoint(e);
+    const r = drag.node.querySelector("rect");
+    const x1 = r ? Number(r.getAttribute("x")) + Number(r.getAttribute("width")) : p.x;
+    const y1 = r ? Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2 : p.y;
+    drag.ghost.setAttribute("d", "M" + x1 + "," + y1 + " L" + p.x + "," + p.y);
+  });
+
+  const finish = (_e, cancelled) => {
+    if (!drag) return;
+    const cur = drag;
+    const target = cur.target;
+    clearTarget();
+    drag = null;
+    cur.node.classList.remove("drag-src");
+    svg.classList.remove("dragging");
+    if (cur.ghost && cur.ghost.parentNode) cur.ghost.parentNode.removeChild(cur.ghost);
+    try { if (cur.pid != null) svg.releasePointerCapture(cur.pid); } catch (_) {}
+    if (cancelled || !cur.moved) {
+      // 位置模式的取消要撤销临时 transform 与连线偏移，否则卡片停在半路。
+      if (cancelled && cur.mode === "move" && cur.moved) renderDagOnly();
+      return;  // 纯点击仍交给 onclick 看详情
+    }
+    state.dragSuppressUntil = Date.now() + 350;
+    if (cur.mode === "move") {
+      state.dagPositions = moveDagPosition(state.dagPositions, cur.id, cur.dx, cur.dy, cur.base);
+      logEvent("info", "orchestrate", "移动任务卡片", cur.id + " 的位置已调整；依赖与计划未变");
+      if (reset) reset.disabled = false;
+      renderDagOnly();  // 只重绘本屏，绝不 rePlan
+      return;
+    }
+    const mode = target ? "add" : "clear";
+    const r = dragGate(state.tasks, cur.id, target, mode);
+    if (!r.ok) { logEvent("error", "orchestrate", "拖拽被拒", r.message); return; }
+    if (!r.changed) { logEvent("info", "orchestrate", "拖拽无变化", r.message); return; }
+    state.lastDrag = { before: dragSnapshot(state.tasks), source: cur.id, target: target, mode: mode };
+    state.tasks = r.tasks;
+    logEvent("info", "orchestrate", "拖拽调整依赖", r.message);
+    renderDagOnly();
+    rePlan();  // 复用既有重排闭环：环检测 + 追溯门禁 + plan_diff
+  };
+  svg.addEventListener("pointerup", e => finish(e, false));
+  svg.addEventListener("pointercancel", e => finish(e, true));
+}
+
+function undoLastDrag() {
+  const last = state.lastDrag;
+  if (!last) return;
+  state.tasks = last.before;
+  state.lastDrag = null;
+  state.dragSuppressUntil = Date.now() + 350;
+  logEvent("info", "review", "撤销拖动", "已恢复 " + last.source + " 拖拽前的依赖");
+  renderDagOnly();
+  rePlan();
+}
+
 function renderDagOnly() {
   const box = $("#dagBox");
   if (!box || !state.plan) return;
@@ -6462,6 +6692,7 @@ function renderDagOnly() {
       });
     });
   }
+  bindDagDrag(box);
 }
 
 function renderRunQuality(quality) {
@@ -6775,6 +7006,147 @@ function playEvents(events) {
   }
 }
 
+/* ---------------- 节点契约门禁（展示渲染，归可视化） ---------------- */
+// 后端 /api/node-contracts 是只读快照；这里只做渲染，不发请求、不绑事件。
+// 单一来源：契约内容来自 node_contract.py 的 CONTRACT 定义，前端不重写一套口径。
+const NC_KIND_ZH = {deterministic:"确定型", exploratory:"探索型", "high-risk":"高风险"};
+function renderNodeContracts(report, verify) {
+  const body = $("#nodeContractBody");
+  if (!body) return;
+  const contracts = (report && report.contracts) || [];
+  if (!contracts.length) { body.innerHTML = '<p class="nc-empty">后端未提供节点契约。</p>'; return; }
+  const invalid = contracts.filter(c => !c.valid).length;
+  const verifyLine = verify
+    ? '证据门禁 ' + verify.passed + ' / ' + verify.total + ' 通过' +
+      (verify.human_only && verify.human_only.length ? ' · 需人工裁决 ' + verify.human_only.length + ' 处' : '')
+    : '证据门禁尚未读取';
+  const rows = contracts.map(c => {
+    const kind = c.kind || "";
+    const cls = kind === "high-risk" ? "high-risk" : kind === "exploratory" ? "exploratory" : "deterministic";
+    const gate = (c.policy && c.policy.approval) || c.approval || "";
+    return '<tr><td><b>' + esc(c.node_id) + '</b></td>' +
+      '<td><span class="nc-kind ' + cls + '">' + esc(NC_KIND_ZH[kind] || kind || "未分类") + '</span></td>' +
+      '<td>' + esc((c.required_evidence || c.policy?.required || []).join("、")) + '</td>' +
+      '<td>v' + esc(String(c.contract_version || 1)) + '</td>' +
+      '<td>' + (c.valid ? '<b class="good">合法</b>' : '<b class="bad">不合法</b>') + '</td>' +
+      '<td>' + (gate === "human" || gate === "human_gate" ? '<span class="nc-gate">人工裁决</span>' : esc(gate || "—")) + '</td></tr>';
+  }).join("");
+  body.innerHTML = '<div class="nc-stat"><span>模式 ' + esc(report.mode || "static") + '</span>' +
+    '<span>基线 ' + esc(report.wf_baseline ? "WF 原序" : "自定义") + '</span>' +
+    '<span>' + esc(verifyLine) + '</span>' +
+    (invalid ? '<span class="bad">契约不合法 ' + invalid + ' 份</span>' : '') + '</div>' +
+    '<div class="table-scroll"><table class="nc-table"><thead><tr><th>节点</th><th>类型</th>' +
+    '<th>必须证据</th><th>契约版本</th><th>校验</th><th>审批</th></tr></thead><tbody>' +
+    rows + '</tbody></table></div>';
+}
+
+/* ---------------- DAG 拖拽语义（与 dag_drag.py 对账，勿在此块内引用 DOM） ---------------- */
+/* DAG_LAYOUT_SEMANTICS_BEGIN */
+/* 位置覆盖是纯视图语义：只影响本屏渲染，不进任务数据、不进重排请求。
+   与 dragGate 分开放，避免把「挪位置」误当成「改依赖」。 */
+function applyDagPosition(pos, overrides) {
+  const out = {};
+  Object.keys(pos || {}).forEach(id => {
+    const p = pos[id];
+    const o = (overrides || {})[id];
+    out[id] = o && Number.isFinite(o.x) && Number.isFinite(o.y)
+      ? {x: o.x, y: o.y} : {x: p.x, y: p.y};
+  });
+  return out;
+}
+function moveDagPosition(overrides, id, dx, dy, base) {
+  const cur = (overrides || {})[id] || base || {x: 0, y: 0};
+  const next = Object.assign({}, overrides || {});
+  next[id] = {x: Math.max(8, Math.round(cur.x + dx)), y: Math.max(8, Math.round(cur.y + dy))};
+  return next;
+}
+/* DAG_LAYOUT_SEMANTICS_END */
+
+/* DAG_DRAG_SEMANTICS_BEGIN */
+function dragIndex(tasks) {
+  const m = {};
+  (tasks || []).forEach(t => { if (t && typeof t.task_id === "string") m[t.task_id] = t; });
+  return m;
+}
+function dragDeps(t) {
+  const raw = (t && t.depends_on) || [];
+  const arr = Array.isArray(raw) ? raw : [raw];
+  return arr.filter(x => typeof x === "string");
+}
+function dragPath(tasks, start, goal) {
+  const byId = dragIndex(tasks);
+  if (!byId[start] || !byId[goal]) return null;
+  const queue = [[start]];
+  const seen = { [start]: true };
+  while (queue.length) {
+    const path = queue.shift();
+    const node = path[path.length - 1];
+    if (node === goal) return path;
+    for (const dep of dragDeps(byId[node] || {})) {
+      if (!byId[dep]) continue;
+      if (dep === goal) return path.concat([dep]);
+      if (!seen[dep]) { seen[dep] = true; queue.push(path.concat([dep])); }
+    }
+  }
+  return null;
+}
+function dragResult(ok, reason, message, source, target, before, after, cycle, tasks) {
+  const changed = before.join("\u0000") !== after.join("\u0000");
+  return { ok, changed, reason, source, target, before: before.slice(), after: after.slice(),
+    cycle: cycle || [], message, tasks: tasks || null };
+}
+/* 与 Python apply_drag 同签名同输出：拖动 = 依赖增删，绝不产生坐标字段。 */
+function dragGate(tasks, source, target, mode) {
+  mode = mode || "add";
+  if (["add", "remove", "clear"].indexOf(mode) < 0)
+    return dragResult(false, "invalid_mode", "未知拖拽模式：" + mode, source, target, [], [], []);
+  const byId = dragIndex(tasks);
+  if (!byId[source])
+    return dragResult(false, "unknown_task", "找不到被拖动的任务：" + source, source, target, [], [], []);
+  const before = dragDeps(byId[source]);
+  if (mode !== "clear") {
+    if (!target)
+      return dragResult(false, "missing_target", "拖拽落点为空，无法建立或删除依赖", source, target, before, before, []);
+    if (!byId[target])
+      return dragResult(false, "unknown_task", "找不到落点任务：" + target, source, target, before, before, []);
+    if (source === target)
+      return dragResult(false, "self", "任务不能依赖自己", source, target, before, before, []);
+  }
+  if (mode === "add") {
+    if (before.indexOf(target) >= 0)
+      return dragResult(true, "duplicate", source + " 已经依赖 " + target + "，无需重复拖动",
+        source, target, before, before, []);
+    const path = dragPath(tasks, target, source);
+    if (path) {
+      const cycle = [source].concat(path);
+      return dragResult(false, "cycle", "会形成循环依赖：" + cycle.join(" → "),
+        source, target, before, before, cycle);
+    }
+    const after = before.concat([target]);
+    const next = (tasks || []).map(t => t.task_id === source
+      ? Object.assign({}, t, { depends_on: after.slice(), origin: "human" }) : t);
+    return dragResult(true, "added", "已建立依赖 " + target + " → " + source + "，可重排",
+      source, target, before, after, [], next);
+  }
+  if (mode === "remove") {
+    if (before.indexOf(target) < 0)
+      return dragResult(true, "no_dep", source + " 并不依赖 " + target, source, target, before, before, []);
+    const after = before.filter(d => d !== target);
+    const next = (tasks || []).map(t => t.task_id === source
+      ? Object.assign({}, t, { depends_on: after.slice(), origin: "human" }) : t);
+    return dragResult(true, "removed", "已删除依赖 " + target + " → " + source + "，可重排",
+      source, target, before, after, [], next);
+  }
+  if (!before.length)
+    return dragResult(true, "no_dep", source + " 没有依赖可清空", source, null, before, before, []);
+  const next = (tasks || []).map(t => t.task_id === source
+    ? Object.assign({}, t, { depends_on: [], origin: "human" }) : t);
+  return dragResult(true, "cleared", "已清空 " + source + " 的依赖，它将成为起点任务，可重排",
+    source, null, before, [], [], next);
+}
+function dragSnapshot(tasks) { return JSON.parse(JSON.stringify(tasks || [])); }
+/* DAG_DRAG_SEMANTICS_END */
+
 /* ---------------- 其它 ---------------- */
 function updateCounts() {
   $("#nSpec").textContent = state.spec ? state.spec.requirements.length + " 条需求" : "";
@@ -6820,6 +7192,24 @@ async function loadQuality() {
   if (workflowKey("delivery") !== key) return;
   renderQuality(session.value?.state, manifest.value?.checks || []);
   if (session.status === 'rejected') $("#qualityReport").textContent = session.reason.message;
+  loadNodeContractSnapshot();
+}
+
+// 节点契约面板挂在「刷新证据」同一条链路上：不新增 tab、不新增按钮，
+// 避免动交互绑定区里别人的函数；失败只显示提示，不影响验收记录加载。
+async function loadNodeContractSnapshot() {
+  const panel = $("#nodeContractPanel");
+  if (!panel) return;
+  panel.hidden = false;
+  try {
+    const [report, verify] = await Promise.all([
+      api("/api/node-contracts"), api("/api/router/verify", {evidence:{}})
+    ]);
+    renderNodeContracts(report, verify);
+  } catch (error) {
+    const body = $("#nodeContractBody");
+    if (body) body.innerHTML = '<p class="nc-empty">节点契约暂不可用：' + esc(error.message) + '</p>';
+  }
 }
 
 $('#qualityRefresh').onclick = loadQuality;
@@ -7422,7 +7812,7 @@ function renderRosterBar() {
   if (!keys.length) {
     box.innerHTML = '<span class="roster-warn">还没定参会专家</span>' +
       '<span class="roster-hint">不选人就没法开会——谁来看这件事，决定了会讨论出什么</span>' +
-      '<button type="button" class="roster-act primary" id="rosterPick">选专家</button>';
+      '<button type="button" class="roster-act primary" data-roster-pick>选专家</button>';
   } else {
     const chips = keys.map(k => {
       const role = findRole(k);
@@ -7430,9 +7820,11 @@ function renderRosterBar() {
         modelBadge(role ? role.model : "") + "</span>";
     }).join("");
     box.innerHTML = '<span class="roster-label">本次会议' + (explicit ? "" : "（默认）") + "</span>" + chips +
-      '<button type="button" class="roster-act" id="rosterPick">调整</button>';
+      '<button type="button" class="roster-act" data-roster-pick>调整</button>';
   }
-  const btn = $("#rosterPick");
+  // 用 data 属性而不是 id：两个渲染分支各给一个按钮，同一时刻只显示一个，
+  // 但重复 id 会让静态守卫和浏览器查询都分不清是谁，改成属性选择器更稳。
+  const btn = box.querySelector("[data-roster-pick]");
   if (btn) btn.onclick = () => openRolePicker("select");
 }
 let roleDraft = [];

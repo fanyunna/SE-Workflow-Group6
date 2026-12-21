@@ -43,3 +43,23 @@ jobs:
             Get-Content test.log | Select-String -Pattern "^(FAIL|ERROR):"
           }
           exit $code
+
+      # 验证体系门禁：节点契约与 Router 壳必须绿，才允许继续放开动态编排。
+      # 这里按模块名跑而不是 --layer 中文层名，避免 PowerShell 参数编码差异。
+      - name: Validation gate (node contract + router shell)
+        env:
+          SE_WORKFLOW_OFFLINE: "1"
+        run: python -X utf8 -m unittest tests.test_node_contract tests.test_router -v
+
+      # 可视化结构门禁：不装浏览器，直接断言六份可视化交付物的锚点还在、无人覆盖函数。
+      # 交互行为仍由 scripts/check_preview.cjs（Playwright）负责，两者互补。
+      - name: Visual structure gate
+        env:
+          SE_WORKFLOW_OFFLINE: "1"
+        run: python -X utf8 visual_guard.py && python -X utf8 -m unittest tests.test_visual_guard -v
+
+      # 拖拽语义门禁：拖动必须翻译成依赖增删；有 node 时还会用同一批向量对账前端 JS。
+      - name: DAG drag semantics gate
+        env:
+          SE_WORKFLOW_OFFLINE: "1"
+        run: python -X utf8 -m unittest tests.test_dag_drag -v

@@ -3,6 +3,33 @@
 按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-20 · DAG 任务卡片可自由移动：布局覆盖与依赖重排分离
+
+- **现象**：只能"拖到卡片上改依赖"，想纯粹把节点摆开、让图看得清时没有入口；而直接把坐标当真相又会和"坐标是派生量"的设计冲突。
+- **改法**：工具条新增「调整依赖 / 移动位置」分段开关。位置模式下拖动卡片只更新 `state.dagPositions`，`applyDagPosition()` 把覆盖套到渲染时的派生坐标上，`moveDagPosition()` 做增量与边界钳制；连线在拖动中实时跟随，松手只重绘本屏、绝不 `rePlan()`。`applyResult()` 在新计划到达时清空覆盖，页脚「重置布局」可随时恢复自动布局。分组视图两种模式都不启用。
+- **三个判断**：①**两种语义必须分开**：依赖改动进编排闭环、位置改动只在本屏，互不串味。②**位置不进任务数据**：后端没有坐标字段，任务对象与 `/api/reorchestrate` 请求里都没有 x/y，零后端改动。③**覆盖不能跨计划存活**：层级变了旧坐标会指错任务，所以新计划一到就清空。
+- **验收**：`tests/test_dag_drag.py` 15 条全过（依赖与位置两组 Node 前后端对账）；守卫扩到 6 类契约，删模式开关/重置按钮/位置纯函数都会红灯；抽取 `<script>` 后 `node --check` 通过。
+
+## 2026-12-20 · 任务类别改为彩色区分
+
+- **现象**：编排页图例里契约/后端/前端/数据/测试/基础/文档七个色块全是灰阶（`KIND_COLOR` 写死 `#6f6f6f` 等），DAG 节点色条、任务列表圆点、泳道条也跟着全灰，看不出任务属于哪一类。
+- **改法**：七类各用不同色相——契约紫、后端蓝、前端青、数据绿、测试琥珀、基础红、文档品红；DAG 节点上的「T01 · 契约」标签同步用类别色（热力深底仍保留白字）。`tests/test_visual_guard.py` 增加调色板断言：七类齐全、非灰阶、两两色差足够大，防止日后改回单色。
+- **验收**：守卫层 19 条全过；`visual_guard.py` 全绿；抽取 `<script>` 后 `node --check` 通过。
+
+## 2026-12 · DAG 拖拽重排：拖动只改依赖，不改坐标
+
+- **现象**：编排后的流程图不可拖动。若直接把 x/y 做成可拖，松手后节点必然弹回——`renderDag()` 的坐标是渲染时按依赖层级现算的派生量，`contracts.Task` 和 `orchestrator.py` 根本没有坐标字段，只认 `depends_on` + 策略。用户拖的是"位置"，系统能理解的却是"依赖"。
+- **改法**：①新增 `dag_drag.py` 纯函数语义层，把拖动翻译成 `depends_on` 增删（拖到卡片=建边、拖走=删边、拖到空白=清空），成环返回环路、重复幂等、自依赖拦截、不改入参。②`web/index.html` 内加 `dragGate()`（标记块内、不引用 DOM）与 Python 同签名同输出，`tests/test_dag_drag.py` 用同一批向量在 Node 里对账，防双实现漂移。③渲染区加拖拽吸附/虚线反馈与页脚撤销按钮，交互区 `bindDagDrag()` 只管指针事件，成功后复用现有 `rePlan()` 闭环做环检测、追溯门禁、`plan_diff`。④`visual_guard.py` 把「拖拽重排」纳入第五类契约，守卫测试用变异样本证明删 `dragGate`、删撤销按钮都会红灯。
+- **三个判断**：①**拖动必须翻译成语义变更**：传坐标等于没传，只有依赖是编排器的原生输入。②**语义单一来源靠对账**：前端不能 import Python，就同向量逐字段比对，而不是两份实现各写各的。③**不碰他人独占文件**：`graph.py`/`orchestrator.py`/`contracts.py`/`app.py` 一行未改，后端零新增接口；撤销快照放在独立语义层，可直接测试。
+- **验收**：`tests/test_dag_drag.py` 13 条全过（含 Node 对账 8 个向量 × 6 字段）；守卫 5 类契约全绿（227 函数、241 DOM id、9 tab）；抽取 `<script>` 后 `node --check` 通过；登记数 1026 → **1041 条**。默认分组视图禁用拖拽并给出切换提示，确保聚合卡片不会被误当成任务节点。
+
+## 2026-12 · 可视化结构守卫：把四份交付物从"文档说法"变成 CI 能断言的契约
+
+- **现象**：分工表「可视化」一行的难点是"单文件两人共管、浏览器实测难自动化、改动易互相覆盖"。`web/index.html` 已 8000 行，展示渲染与交互绑定两套函数在同一文件；真正的浏览器检查要 Playwright + Edge，CI 里不稳定。于是"三屏/DAG/泳道/台账表/等你处理卡片"到底还在不在，只能靠人眼看。
+- **改法**：①新增 `visual_guard.py`，把四类交付物的关键 id / 函数 / 样式 / 标记写成单一来源的 `CONTRACT`，纯静态检查 HTML：缺锚点、函数重复定义、DOM id 冲突、tab 与 pane 不对应都会红灯；文本标记漂移只警告不红灯（文案调整不该卡 CI）。②新增 `tests/test_visual_guard.py` 14 条，除真实页面外还用变异样本证明守卫能抓到删 DAG、覆盖函数、重复 id、悬空 tab、抹掉台账标记。③注册「可视化守卫层」与 CI `Visual structure gate`（`visual_guard.py` + 测试）。④修掉守卫抓到的真实问题：`rosterPick` 在两个渲染分支各写一次 id，改成 `data-roster-pick` 属性选择器，并删除为它开的例外。⑤「自动化验证」屏新增只读的「节点契约与证据门禁」卡片，复用 `/api/node-contracts` 与 `/api/router/verify`，挂在"刷新证据"链路上，不新增 tab/按钮、不改交互绑定区函数。
+- **三个判断**：①**守卫查结构，Playwright 查行为**：前者不装浏览器、每次提交都能跑；后者只验交互，两者互补而非替代。②**守卫不该为坏习惯让步**：与其给重复 id 开例外，不如把源头改成属性选择器。③**可视化接验证体系而不是另起炉灶**：契约内容来自后端 `node_contract.py`，前端只渲染，避免两套口径漂移。
+- **验收**：`py -3 -X utf8 visual_guard.py` 全绿（4 类契约、219 函数、239 DOM id、9 tab）；`run_tests.py --layer 可视化守卫层` 14 条全过；抽取 `<script>` 后 `node --check` 语法通过；接口实测 `/api/node-contracts` 返回 8 份合法契约、`/api/router/verify` 空证据 0/7 且标出 1 处人工 Gate；全量 `run_tests.py` 1026 条全部通过。
+
 ## 2026-12-20 · 交付产物点开就能跑：小程序在沙盒里真跑起来，不再是"交付物清单 0/0 服务"
 
 - 现象：交付会话已经 `delivered`，点「打开交付应用」出来一张「沙盒预览运行中（交付物清单）· 0/0 个服务就绪」，看到的是一堆源文件，没有任何界面能点。用户的原话是"怎么改让产物可以直接运行，每次生成都可以直接运行"。
@@ -564,6 +591,19 @@
 - **三个判断**：①`documented` 不并进 `sourced`，汇总分开计数（`source_ratio` 仍只算亲口原话）——「这份文档里写着，第 N 行」和「用户亲口说过」不是一回事；②同一句既在文档又说过，按更强的 `sourced` 记，不降级；③只有文档没有亲口原话时给一条提示（不阻断），说明只验到了「文档里写着」。不传 `document_source` 的调用方行为完全不变。
 - **验收**：真实项目回放（`37a4db7c…` 的 28 条需求）：改前 `ok=False, blocked=True, invented=28`；改后 `ok=True, blocked=False, documented=28`，前三条分别命中文档第 9/10/11 行；文档里也没有的句子仍判 `invented` 并说明「在你说过的话和你提供的文档里都找不到」。`tests/test_traceability.py` 新增 `DocumentSourceTest`（9 条）+ `SpecDocumentOriginTest`（7 条）；全量 691 条通过。
 > 维护约定：任何功能、缺陷修复、契约调整、验收变化或用户可见行为变化，都必须在顶部新增一条，写清现象、改法、判断和验收；只改代码不记账视为未完成。跨批次的完整基线、提交索引和最终提交清单见 `docs/最终提交记录.md`。
+
+## 2026-12-18 · 验证体系打底 + Router 壳：节点契约成为两条线的连接件
+
+- **现象**：现有 WF MVP 的产出是代码/文档/计划，"这一步算不算做完"的判定散落在 `product_checks`、`delivery_workflow`、`metrics` 各处；Router 若直接做动态编排，没有统一输入可依据。同时本机全量测试实际跑不起来：`site-packages` 里有同名 `tests` 包，命名空间包规则让它遮蔽项目 `tests` 目录，`python -m unittest tests.test_x` 与 `unittest discover -s tests` 里的 `from tests.test_x import ...` 都导到错误位置。
+- **根因**：不是节点少，而是节点没有强制验收证据、也没有节点级契约声明；测试入口则依赖 PEP 420 命名空间包，遇到环境里的同名常规包就失效。
+- **改法**：
+  - 新增 `node_contract.py`：节点类型（确定/探索/高风险）、六类验收证据、`NodeContract`（输入、输出、验收证据、权限边界、可回滚性、契约条款、绑定测试、契约版本）与分级 `ValidationPolicy`；`check_evidence()` 把缺证据、证据失败、未绑定契约、证据过期、Gate 未通过分开报，**没有证据的节点视为未完成**；`change_contract()` 让契约变更走变更单并抬高版本，旧证据自动过期；`from_product_checks()` 复用已有五类检查，不另起证据体系。
+  - 新增 `router.py`：`Router` 默认 `static`，按现有 WF 顺序路由（**保留可比较基线**）；`conditional` 才按节点类型与失败证据做重试、有限并行与重排；`dynamic` 显式拒绝并指向阶段 4。人类 Gate 保留在契约变更、核心写操作、灰度扩大、回滚决策、探索转正五处；`WorkerBudget` 强制继承上层契约、有深度/预算上限、向上汇报证据与残余风险。
+  - `app.py` 增加只读接口 `GET /api/node-contracts`、`GET /api/router/plan?mode=`、`POST /api/router/verify`；`SE_WORKFLOW_ROUTER_SHELL=1` 时 `/api/run` 才附加 `node_contract` 证据报告，**默认响应与旧版逐字一致**。
+  - `tests/__init__.py` 把 tests 声明为常规包；修两条暴露出来的脆弱夹具：`test_local_requirements_start_keeps_workspace_empty` 打桩 `DeepSeekClient` 避免假 key 触发 401，`test_bulk_finish_registers_more_than_24_checks` 让写入内容真的包含 39 条 `contains` 期望片段并给动作序列加重试兜底。
+  - `run_tests.py` 新增「节点契约层」（`test_node_contract` 32 条 + `test_router` 30 条）；`.github/workflows/tests.yml` 增加 `Validation gate` 步骤。
+- **判断**：验证体系是动态编排的基础，不是附加测试——节点契约同时是验证体系的证据口径和 Router 的路由输入。因此先做节点契约与静态 Router 壳，不并行大改两条线，也不过早放开多 Agent 自由探索；探索节点只在沙盒自由，转正必须补契约、回归与验收证据。
+- **验收**：`py -3 -X utf8 run_tests.py` 本机（Python 3.14）**794 条全绿、0 失败**，其中新增 62 条；`--list` 登记 794 条（原 732 + 62）。`GET /api/node-contracts` 返回 8 份契约且全部合法，`/api/router/plan` 静态输出 7 个决策且顺序等于 WF 基线，`mode=dynamic` 返回 400，`/api/router/verify` 空证据报 0/7 通过并列出 `deliver.writeback` 为唯一人工 Gate 节点。CI 门禁步骤尚未在 GitHub Actions 实跑，不能把本机全绿等同于 CI 全绿。
 
 ## 2026-12-16 · 生成产品的 `start.bat` 双击无法启动：批处理换行规范化
 
