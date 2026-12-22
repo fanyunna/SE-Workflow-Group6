@@ -227,6 +227,79 @@ class WorkerChecksTest(unittest.TestCase):
         return state
 
 
+class CriterionProvenanceTest(unittest.TestCase):
+    """判据来源决定是否有权参与交付判定：派生条件锁定，执行期草图不判自己。"""
+
+    def setUp(self):
+        self.state = delivery.start(SPEC, delivery_result())
+        self.task = self.state["tasks"][0]
+
+    def test_derived_criteria_are_binding_and_lock_expected(self):
+        for criterion in self.state["criteria"]:
+            self.assertTrue(delivery._is_derived_criterion(criterion), criterion["id"])
+            self.assertFalse(criterion.get("provisional"))
+        spec = next(c for c in self.state["criteria"] if c["origin"] == "spec")
+        self.assertEqual(spec["expected"], spec["text"])
+
+    def test_executor_criterion_is_marked_provisional(self):
+        # 模型自拟的补充标准只能是草稿，不能冒充已批准判据。
+        checks = delivery._worker_checks(
+            self.state, self.task, Path("."),
+            [{"id": "T-01-AC9", "text": "我自己定的标准", "path": "tests/test_counter.py",
+              "check": "contains", "expected": "import unittest"}],
+            {"tests/test_counter.py": "import unittest\n"})
+        criterion = checks[0]["criterion"]
+        self.assertEqual(criterion["origin"], "executor")
+        self.assertTrue(criterion["provisional"])
+        self.assertFalse(delivery._is_derived_criterion(criterion))
+
+    def test_draft_check_never_covers_requirement_or_blocks(self):
+        # 把草稿判据挂上一条通过的检查，也不能覆盖需求、不能标 verified。
+        state = copy.deepcopy(self.state)
+        req_id = state["spec"]["requirements"][0]["req_id"]
+        draft = delivery._criterion("T-01-EXEC-draft", "T-01", "模型自拟",
+                                    "executor", [{"req_id": req_id}])
+        state["criteria"].append(draft)
+        state["checks"]["T-01-EXEC-draft"] = [{"criterion": draft, "task_id": "T-01",
+                                               "path": "app.py", "method": "contains",
+                                               "expected": "x = 1"}]
+        state["done"] = ["T-01"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+            issues, evidence = delivery._local_review(state, root)
+        self.assertFalse(draft["verified"])
+        self.assertTrue(draft.get("provisional"))
+        draft_evidence = [item for item in evidence if item.get("criterion") == "T-01-EXEC-draft"]
+        self.assertTrue(draft_evidence)
+        self.assertTrue(all(item.get("provisional") for item in draft_evidence))
+        # 草稿既不产生缺证据/失败阻断，也不让需求"被覆盖"。
+        self.assertFalse([issue for issue in issues
+                          if issue.get("reason") == "acceptance_registration"
+                          and issue.get("criterion") == "T-01-EXEC-draft"])
+        self.assertFalse([issue for issue in issues
+                          if issue.get("req_id") == req_id])
+
+    def test_derived_criterion_still_covers_requirement(self):
+        # 反向钉住：执行前冻结的判据带上通过证据，仍然能覆盖需求——判定没被整体关掉。
+        state = copy.deepcopy(self.state)
+        req_id = state["spec"]["requirements"][0]["req_id"]
+        binding = next(c for c in state["criteria"] if c["origin"] == "spec")
+        binding["source_refs"] = [{"req_id": req_id}]
+        spec_id = binding["id"]
+        state["checks"][spec_id] = [{"criterion": binding, "task_id": "T-01",
+                                     "path": "app.py", "method": "contains",
+                                     "expected": "x = 1"}]
+        state["done"] = ["T-01"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+            state["require_product_checks"] = True
+            _, _ = delivery._local_review(state, root)
+        self.assertTrue(binding["verified"])
+        self.assertFalse(binding.get("provisional"))
+
+
 class UnitTestDiscoveryTest(unittest.TestCase):
     def test_run_unit_tests_discovers_colocated_test_modules(self):
         with tempfile.TemporaryDirectory() as tmp:

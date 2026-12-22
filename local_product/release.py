@@ -298,8 +298,12 @@ def gate_issues(state: Dict[str, Any]) -> List[str]:
     if failed:
         reasons.append("存在未通过的项目检查：" + "、".join(
             str(item.get("command_id") or "?") for item in failed[:6]))
+    # 执行期模型自拟的草稿判据（T*-EXEC-*）不是已批准验收条件，既不算通过也不构成放行阻塞；
+    # 只有执行前从规格/施工图/计划派生的条件才必须逐条有证据。
     unverified = [item.get("id") for item in (state.get("criteria") or [])
-                  if not item.get("verified")]
+                  if not item.get("verified")
+                  and not item.get("provisional")
+                  and item.get("origin") not in ("executor",)]
     if unverified:
         reasons.append("仍有验收条件没有证据：" + "、".join(str(x) for x in unverified[:8]))
     return reasons

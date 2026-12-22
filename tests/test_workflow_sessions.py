@@ -1228,7 +1228,12 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(state["status"], "delivered")
             self.assertEqual(state["plan"]["version"], 2)
             self.assertTrue(seen["repair"])
-            self.assertTrue(all(c["verified"] for c in state["criteria"]))
+            # 只有执行前派生的判据必须逐条通过；Worker 自己补的 T*-EXEC-* 是草稿，
+            # 不作为交付判据，不能靠"自己也给一条判据"来宣布通过。
+            self.assertTrue(all(c["verified"] for c in state["criteria"]
+                                if delivery._is_derived_criterion(c)))
+            self.assertTrue(all(not c["verified"] for c in state["criteria"]
+                                if not delivery._is_derived_criterion(c)))
             self.assertFalse(next(e for e in state["history"][0]["evidence"] if e["kind"] == "unit_tests")["ok"])
             with zipfile.ZipFile(io.BytesIO(app._delivery_zip(Path(tmp), state))) as zipped:
                 self.assertIn("return 1", zipped.read("counter.py").decode())

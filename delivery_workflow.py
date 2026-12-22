@@ -356,9 +356,18 @@ def start(spec_text, result, allow_tests=False, require_product_checks=False, we
             "takeovers": {}, "interactions": []}
 
 
+# 判据来源分级：只有执行前从规格/施工图/计划派生的条件才有权决定"算不算做到"。
+# 执行期模型自拟的 T*-EXEC-* 只能作为附加证据（草稿），不得顶替派生判据去覆盖需求。
+DERIVED_CRITERION_ORIGINS = {"spec", "design", "plan"}
+
+
+def _is_derived_criterion(criterion):
+    return isinstance(criterion, dict) and str(criterion.get("origin")) in DERIVED_CRITERION_ORIGINS
+
+
 def _criterion(identifier, tid, text, source, refs):
     return {"id": identifier, "task_id": tid, "text": text, "origin": source, "source_refs": refs,
-            "method": "审查证据", "expected": text}
+            "method": "审查证据", "expected": text, "provisional": source not in DERIVED_CRITERION_ORIGINS}
 
 
 def _requirement_checklist(state):
@@ -509,6 +518,9 @@ def diff_view(state, limit=12, warnings=None):
         # 一条审查都没跑过时若把所有条件都列成"未验证"，就会把"需要你决策 121 条"
         # 这种噪音糊到人眼前——实际只有 1 条问题 + 1 条待答复。
         if state.get("history") or state.get("status") in {"review", "acceptance"}:
+            # 执行期草稿判据本来就不参与交付判定，不能列成"未验证"去制造待办噪音。
+            if not criterion.get("verified") and not _is_derived_criterion(criterion):
+                continue
             if not criterion.get("verified"):
                 rows.append({"kind": "unverified", "task": criterion.get("task_id") or "",
                              "text": str(criterion.get("text") or "")[:120]})
@@ -759,11 +771,15 @@ def _worker_checks(state, task, root, actions, files=None, known_checks=None, sk
         known = known_by_id.get(criterion_id) if criterion_id not in (None, "") else None
         if known is not None and known.get("task_id") not in (tid, ""):
             known = None
+        if design_bound and known is not None and not _is_derived_criterion(known):
+            # 草稿不能顶替已批准判据：否则 Worker 先自造一条，再用它绕过施工图绑定的约束。
+            known = None
         if design_bound and known is None:
             # 施工图已绑定验收映射，Worker 必须引用其中一条（或 plan/spec 派生条件），
             # 不允许自建 T*-EXEC-* 条件来给自己发"通过"。
+            # 草稿（T*-EXEC-*）即使前几轮已登记也不是已批准判据，不能拿来绕过这道约束。
             allowed_criteria = [c for c in known_by_id.values()
-                                if str(c.get("origin")) in {"design", "plan", "spec"}
+                                if _is_derived_criterion(c)
                                 and c.get("task_id") in (tid, "")]
             # 编号写法不同（AC1 / T-11-AC1 / 干脆不写）不该让整批被打回：
             # 唯一能对上就认，对不上才问。先只看本任务专属的条件，
@@ -2040,6 +2056,25 @@ def _local_review(state, root, recorder=None):
         checks = state["checks"].get(key, [])
         criterion["method"] = "、".join(sorted({check["method"] for check in checks})) or "缺少验证"
         criterion["mapped_task_ids"] = sorted({check["task_id"] for check in checks})
+        # 执行期模型自拟的 T*-EXEC-* 是草稿证据，不是已批准判据（见 _is_derived_criterion）。
+        # 它真跑的检查照记证据，但绝不参与交付判定：不当"已验证"、不覆盖需求、不产生阻断意见。
+        # 否则模型自己写一条判据+自己填 expected+自己判通过，就是教师说的"靠模型抽奖"。
+        provisional = not _is_derived_criterion(criterion)
+        criterion["provisional"] = provisional
+        if provisional:
+            criterion["verified"] = False
+            for check in checks:
+                entry = {"kind": "acceptance", "criterion": key, "path": check["path"],
+                         "method": check["method"], "expected": check["expected"]}
+                try:
+                    test_id = _verify_check(root, check, verification_tests, commands)
+                    if test_id:
+                        entry["matched_test_id"] = test_id
+                    evidence.append({**entry, "ok": True, "detail": "草稿检查通过（不计入交付判定）",
+                                     "provisional": True})
+                except (AssertionError, OSError, ValueError, SyntaxError, TypeError) as exc:
+                    evidence.append({**entry, "ok": False, "detail": str(exc)[:1500], "provisional": True})
+            continue
         criterion["verified"] = bool(checks)
         tampered_checks = [check for check in checks if str(check.get("path") or "") in tampered]
         if tampered_checks:
