@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -78,8 +79,18 @@ def _safe_relpath(p: str) -> Optional[str]:
 
 # ---------------------------------------------------------------- 文件规划
 
-def plan_task_file(task: Dict[str, Any], order: int, kind: str) -> str:
-    """给任务分配它专属的产出文件路径（每任务一文件，互不冲突）。"""
+def _task_ordinal(task: Dict[str, Any], fallback: int) -> int:
+    """任务序号：优先取 task_id 末尾数字（T-07 → 7），取不到用计划内位置。
+
+    序号要跟任务绑定，不能跟批次绑定：重新编排会改变批次号，用批次号会让
+    同一任务在重排后换一个文件，旧产物变成孤儿。
+    """
+    m = re.search(r"(\d+)\s*$", str(task.get("task_id") or ""))
+    return int(m.group(1)) if m else max(1, int(fallback))
+
+
+def _fallback_file(task: Dict[str, Any], order: int, kind: str) -> str:
+    """任务没有可用交付物路径时，按标题生成任务专属路径（每任务一文件）。"""
     slug = _slug(task.get("title") or task.get("task_id") or f"t{order}")
     tkind = (task.get("kind") or "").lower()
     role = (task.get("suggested_role") or "").lower()
@@ -95,6 +106,60 @@ def plan_task_file(task: Dict[str, Any], order: int, kind: str) -> str:
     if tkind in ("backend", "data", "api"):
         return f"scripts/{order:02d}-{slug}.js"
     return f"docs/{order:02d}-{slug}.md"
+
+
+def _deliverable_file(path: str, kind: str) -> bool:
+    """交付物是否是可直接落盘的单文件路径（不是目录、通配或形态不符）。"""
+    if not path or path.endswith("/") or any(ch in path for ch in "*?[]"):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    if "." not in name:
+        return False
+    ext = name.rsplit(".", 1)[-1].lower()
+    if kind == "python":
+        return ext == "py"
+    return ext in ("js", "ts", "jsx", "tsx", "vue", "html", "css", "json",
+                   "md", "txt", "yml", "yaml", "sql")
+
+
+_DELIVERABLE_SPLIT = re.compile(r"[：:、，,;；\s（(【\[「『]")
+
+
+def _deliverable_path(raw: Any) -> Optional[str]:
+    """从交付物描述里取出路径。
+
+    模型常把交付物写成「js/storage.js：loadTodos()/saveTodos() 实现」或
+    「index.html、css/style.css」，直接当路径用会被判非法而回退到通用路径。
+    这里只取第一段：冒号/顿号/空格之后是说明，不是文件名。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    return _safe_relpath(_DELIVERABLE_SPLIT.split(text, 1)[0].strip())
+
+
+def plan_task_file(task: Dict[str, Any], order: int, kind: str) -> str:
+    """任务产出路径：优先用任务声明的交付物，缺失或不可用才按标题兜底。
+
+    交付物是任务契约的一部分——编排计划、追溯矩阵、交付检查都按它核对；
+    执行端另拼一个路径会让这些下游全部对不上。
+    """
+    deliverable = _deliverable_path(task.get("deliverable"))
+    if deliverable and _deliverable_file(deliverable, kind):
+        return deliverable
+    return _fallback_file(task, order, kind)
+
+
+def _scope_reason(rel: str, allowed: List[str], forbidden: List[str]) -> str:
+    """写入范围判定：forbidden 优先；allowed 为空视为未声明（与交付链路同一口径）。"""
+    def hit(patterns: List[str]) -> bool:
+        return any(fnmatch.fnmatchcase(rel, p) for p in patterns)
+
+    if hit(forbidden):
+        return "命中禁止写入范围"
+    if allowed and not hit(allowed):
+        return "不在允许写入范围"
+    return ""
 
 
 # ---------------------------------------------------------------- 提示词
@@ -469,6 +534,11 @@ def execute(
         product = m.group(1).strip()
     done = {tid for tid in (done_ids or []) if tid}
     by_id = {t["task_id"]: t for t in tasks}
+    ordinals = {str(t.get("task_id")): _task_ordinal(t, i) for i, t in enumerate(tasks, start=1)}
+    used_paths: Dict[str, str] = {}
+    declared_parallel = max(
+        [int(b.get("parallel_limit") or 1) for b in (plan.get("batches") or [])] or [1]
+    )
     events: List[Dict[str, Any]] = []
     seq = 0
     task_results: List[Dict[str, Any]] = []
@@ -484,6 +554,10 @@ def execute(
         nonlocal seq
         seq += 1
         events.append({"seq": seq, "phase": "run", "event_type": etype, "task_id": tid, "message": message, "ts": ""})
+
+    if declared_parallel > 1:
+        ev("info", "", f"计划声明并行度 {declared_parallel}；执行端按批次串行落盘，"
+                       "避免同一工作区并发写冲突（复盘时不要把这段差异算作任务执行慢）")
 
     for b in plan.get("batches") or []:
         for tid in b.get("task_ids") or []:
@@ -512,7 +586,16 @@ def execute(
             ev("start", tid, f"{tid} {t['title']} 开始真实执行（第 {b['batch_index']} 批）")
             _emit(recorder, "task.start", stage="execute", actor="executor", data=meta)
 
-            main_file = plan_task_file(t, b.get("batch_index") or len(task_results) + 1, kind)
+            declared_path = _deliverable_path(t.get("deliverable"))
+            main_file = plan_task_file(t, ordinals.get(tid, len(task_results) + 1), kind)
+            owner = used_paths.get(main_file)
+            if owner and owner != tid:
+                ev("info", tid, f"{tid} 交付物路径 {main_file} 已被 {owner} 占用，改用任务专属路径")
+                main_file = _fallback_file(t, ordinals.get(tid, len(task_results) + 1), kind)
+            # 只有"用的就是任务自己声明的交付物"时，范围冲突才值得提示；
+            # 兜底路径本来就不在声明范围内，提示只会变成噪音。
+            from_deliverable = bool(declared_path and main_file == declared_path)
+            used_paths[main_file] = tid
             style_classes = defined_style_classes(out_dir) if client is not None else []
             files: List[Tuple[str, str]] = []
             error = ""
@@ -558,21 +641,43 @@ def execute(
                         retry_mode = "，改为直接生成主文件" if single_file else ""
                         ev("info", tid, f"{tid} 生成失败（{error}），自动重试第 {attempt + 1} 次{retry_mode}")
                         time.sleep(0.3)
+            allowed = [str(p).strip() for p in (t.get("files_allowed") or []) if str(p).strip()]
+            forbidden = [str(p).strip() for p in (t.get("files_forbidden") or []) if str(p).strip()]
             written: List[str] = []
+            rejected: List[str] = []
             if files:
                 for rel, content in files:
+                    if rel == main_file:
+                        # 主文件就是任务契约里的交付物：越界只提示不拦截；与禁止范围冲突时也按交付物优先。
+                        if from_deliverable and allowed and _scope_reason(rel, allowed, []):
+                            ev("info", tid, f"{tid} 交付物 {rel} 不在声明写入范围内，按交付物优先写入")
+                        if from_deliverable and _scope_reason(rel, [], forbidden):
+                            ev("info", tid, f"{tid} 交付物 {rel} 命中禁止写入范围，契约自相矛盾，仍按交付物写入")
+                    else:
+                        reason = _scope_reason(rel, allowed, forbidden)
+                        if reason:
+                            rejected.append(f"{rel}（{reason}）")
+                            continue
                     fp = os.path.join(out_dir, *rel.split("/"))
                     os.makedirs(os.path.dirname(fp), exist_ok=True)
                     with open(fp, "w", encoding="utf-8") as f:
                         f.write(content)
                     written.append(rel)
                     existing_files.append(rel)
+                if rejected:
+                    ev("info", tid, f"{tid} 拒绝越界写入：{', '.join(rejected[:4])}"
+                                   + (" 等" if len(rejected) > 4 else ""))
                 ev("done", tid, f"{tid} 完成，生成文件：{', '.join(written)}")
                 _emit(recorder, "task.done", stage="execute", actor="executor", data={**meta, "files": written})
-                task_results.append({"task_id": tid, "status": "done", "files": written, "error": ""})
+                row = {"task_id": tid, "status": "done", "files": written, "error": ""}
+                if rejected:
+                    row["rejected_files"] = rejected
+                task_results.append(row)
                 ok_ids.append(tid)
             else:
                 failed.append(tid)
+                if not error and rejected:
+                    error = "产出全部越界，未落盘：" + "；".join(rejected[:3])
                 ev("fail", tid, f"{tid} 执行失败：生成代码未成功（{error}），下游任务将被阻塞")
                 _emit(recorder, "task.fail", stage="execute", actor="executor", status="error", data={**meta, "reason": error})
                 task_results.append({"task_id": tid, "status": "failed", "files": [], "error": error})
@@ -637,6 +742,9 @@ def execute(
         "rework_feedback": feedback if isinstance(feedback, list) else None,
         "style_gaps": style_gaps,
         "style_repaired": style_repaired,
+        # 执行端是串行的：把计划声明的并行度如实带到产物里，复盘才能区分
+        # "并行没实现"和"单个任务真的慢"。
+        "execution": {"mode": "serial", "declared_parallel": declared_parallel},
     }
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -659,4 +767,6 @@ def execute(
         "rework_feedback": feedback if isinstance(feedback, list) else None,
         "style_gaps": style_gaps,
         "style_repaired": style_repaired,
+        "execution_mode": "serial",
+        "declared_parallel": declared_parallel,
     }

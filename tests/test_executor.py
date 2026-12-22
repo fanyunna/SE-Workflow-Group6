@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -107,6 +108,81 @@ class TestPlanTaskFile(unittest.TestCase):
     def test_python_kind(self):
         self.assertTrue(plan_task_file(_task("T1", kind="backend"), 1, "python").startswith("src/"))
         self.assertTrue(plan_task_file(_task("T2", kind="test"), 2, "python").startswith("tests/test_"))
+
+    def test_deliverable_takes_priority(self):
+        # 交付物是任务契约的一部分：执行端必须按它落盘，不能另拼一个路径。
+        task = _task("T1", kind="backend", role="backend")
+        task["deliverable"] = "app/api/auth.py"
+        self.assertEqual(plan_task_file(task, 3, "python"), "app/api/auth.py")
+
+    def test_unusable_deliverable_falls_back(self):
+        # 目录、通配、形态不符都不算可落盘的交付物，回退到任务专属路径。
+        task = _task("T1", kind="backend", role="backend")
+        for bad in ("app/", "app/*.py", "app/api/auth.md", "app/api"):
+            task["deliverable"] = bad
+            self.assertTrue(plan_task_file(task, 3, "python").startswith("src/"), bad)
+
+    def test_deliverable_with_description_is_salvaged(self):
+        # 模型常把交付物写成「路径：说明」或「a、b」，要取第一段路径而不是整段。
+        task = _task("T1", kind="frontend", role="frontend")
+        task["deliverable"] = "js/storage.js：loadTodos()/saveTodos() 实现"
+        self.assertEqual(plan_task_file(task, 2, "web"), "js/storage.js")
+        task["deliverable"] = "index.html、css/style.css"
+        self.assertEqual(plan_task_file(task, 5, "web"), "index.html")
+        task["deliverable"] = "docs/todo-data-contract.md：字段定义、键名、序列化格式"
+        self.assertEqual(plan_task_file(task, 1, "web"), "docs/todo-data-contract.md")
+
+
+class _ScopeClient:
+    """固定返回主文件 + 一个额外文件，用于验证写入范围是否真的拦在落盘前。"""
+
+    def __init__(self, extra: str):
+        self.extra = extra
+
+    def chat_json(self, system, user):
+        return {"files": [
+            {"path": "app/api/auth.py", "content": "def login():\n    return True\n"},
+            {"path": self.extra, "content": "x = 1\n"},
+        ]}
+
+    def chat(self, messages):
+        return "def login():\n    return True\n"
+
+
+class TestExecuteScope(unittest.TestCase):
+    """编排 -> 执行：交付物路径与 files_allowed/files_forbidden 必须被执行端消费。"""
+
+    def _run(self, extra, allowed, forbidden=None, parallel=1):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = os.path.join(tmp.name, "build")
+        task = {
+            "task_id": "T-01", "title": "登录接口", "description": "", "kind": "backend",
+            "suggested_role": "backend", "deliverable": "app/api/auth.py",
+            "acceptance_criteria": ["可登录"], "depends_on": [],
+            "files_allowed": allowed, "files_forbidden": forbidden or [],
+        }
+        plan = {"batches": [{"batch_index": 1, "parallel_limit": parallel, "task_ids": ["T-01"]}]}
+        res = execute([task], plan, "# 演示\npython 脚本", out, client=_ScopeClient(extra), verify=False)
+        return res, out
+
+    def test_deliverable_path_is_used_and_scope_enforced(self):
+        res, out = self._run("app/api/other.py", ["app/api/auth.py"])
+        self.assertIn("app/api/auth.py", res["files"])
+        self.assertFalse(os.path.isfile(os.path.join(out, "app/api/other.py")))
+        self.assertEqual(res["task_results"][0]["status"], "done")
+        self.assertTrue(res["task_results"][0]["rejected_files"])
+
+    def test_forbidden_path_rejected_even_if_allowed(self):
+        res, out = self._run("app/api/legacy.py", ["app/**"], forbidden=["app/api/legacy.py"])
+        self.assertFalse(os.path.isfile(os.path.join(out, "app/api/legacy.py")))
+        self.assertIn("app/api/auth.py", res["files"])
+
+    def test_serial_execution_is_labeled_with_declared_parallelism(self):
+        res, _ = self._run("app/api/other.py", ["app/api/auth.py"], parallel=3)
+        self.assertEqual(res["execution_mode"], "serial")
+        self.assertEqual(res["declared_parallel"], 3)
+        self.assertTrue(any("并行度 3" in e["message"] for e in res["events"]))
 
 
 class TestExecuteOffline(unittest.TestCase):
@@ -405,6 +481,73 @@ class TestStyleContractAndRepair(unittest.TestCase):
             check = next(c for c in res["checks"] if c["name"] == "样式类一致性")
             self.assertIs(check["ok"], False)
             self.assertIn(".ghost", check["detail"])
+
+
+class PlanInputGuardTest(unittest.TestCase):
+    """执行入口的两道核对：输入自洽 + 计划来源可信。"""
+
+    @staticmethod
+    def _t(tid, status="ready", deps=None):
+        return {"task_id": tid, "title": tid, "role": "backend",
+                "deliverable": f"src/{tid}.py", "module": "后端",
+                "depends_on": deps or [], "status": status}
+
+    def test_consistent_plan_passes(self):
+        import app
+        tasks = [self._t("T-01"), self._t("T-02", deps=["T-01"]),
+                 self._t("T-03"), self._t("T-04", status="done")]
+        plan = {"batches": [{"batch_index": 1, "task_ids": ["T-01"]},
+                            {"batch_index": 2, "task_ids": ["T-02"]}],
+                "blocked": [{"task_id": "T-03", "reason": "待确认"}]}
+        self.assertEqual(app._plan_input_errors(tasks, plan), [])
+
+    def test_unknown_and_duplicate_task_ids_are_rejected(self):
+        import app
+        tasks = [self._t("T-01"), self._t("T-01")]
+        plan = {"batches": [{"batch_index": 1, "task_ids": ["T-01", "T-99"]}]}
+        errors = "；".join(app._plan_input_errors(tasks, plan))
+        self.assertIn("重复", errors)
+        self.assertIn("不存在", errors)
+
+    def test_task_dropped_from_plan_is_rejected(self):
+        import app
+        tasks = [self._t("T-01"), self._t("T-02")]
+        plan = {"batches": [{"batch_index": 1, "task_ids": ["T-01"]}]}
+        errors = "；".join(app._plan_input_errors(tasks, plan))
+        self.assertIn("T-02", errors)
+
+    def test_signature_ignores_order_and_runtime_fields(self):
+        import app
+        first = [self._t("T-01"), self._t("T-02", deps=["T-01"])]
+        second = [dict(self._t("T-02", deps=["T-01"]), status="done", error="x"),
+                  self._t("T-01")]
+        self.assertEqual(app._task_signature(first), app._task_signature(second))
+        changed = [self._t("T-01"), dict(self._t("T-02"), deliverable="app/x.py")]
+        self.assertNotEqual(app._task_signature(first), app._task_signature(changed))
+
+    def test_provenance_matches_recorded_run(self):
+        import app
+        from observability import RunRecorder
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(app, "ROOT", root):
+                tasks = [self._t("T-01"), self._t("T-02")]
+                rec = RunRecorder.start(root, template="run", config={}, label="probe")
+                rec.save_artifact("tasks.json", tasks)
+                rec.save_artifact("plan_v1.json", {"batches": []})
+                rec.finish(status="ok")
+                self.assertEqual(app._plan_provenance(rec.run_id, tasks)[0], "verified")
+                other = [self._t("T-01"), dict(self._t("T-02"), deliverable="app/x.py")]
+                self.assertEqual(app._plan_provenance(rec.run_id, other)[0], "mismatch")
+
+    def test_provenance_degrades_without_run(self):
+        import app
+        self.assertEqual(app._plan_provenance("", [self._t("T-01")])[0], "no_run")
+        from observability import RunRecorder
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(app, "ROOT", root):
+                rec = RunRecorder.start(root, template="run", config={}, label="probe")
+                rec.finish(status="ok")
+                self.assertEqual(app._plan_provenance(rec.run_id, [self._t("T-01")])[0], "no_record")
 
 
 if __name__ == "__main__":

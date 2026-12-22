@@ -256,6 +256,87 @@ def _run_artifacts(run_id: str) -> dict:
     return out
 
 
+# 任务签名只取稳定字段：执行后前端会给任务补 status/结果，那不算「计划被改过」。
+_PROVENANCE_TASK_FIELDS = ("task_id", "title", "role", "deliverable", "module", "depends_on")
+
+
+def _task_signature(tasks) -> list:
+    """任务集的稳定指纹：与顺序、运行时状态无关，只比「有哪些任务、各自要交什么」。"""
+    rows = []
+    for task in tasks if isinstance(tasks, list) else []:
+        if not isinstance(task, dict):
+            continue
+        row = {}
+        for key in _PROVENANCE_TASK_FIELDS:
+            value = task.get(key)
+            if key == "depends_on" and isinstance(value, list):
+                value = sorted(str(v) for v in value)
+            row[key] = value
+        rows.append(json.dumps(row, ensure_ascii=False, sort_keys=True))
+    return sorted(rows)
+
+
+def _plan_input_errors(tasks, plan) -> list:
+    """执行输入自洽检查：批次只能引用真实任务，任务不能被悄悄丢掉。
+
+    执行器只按批次跑；任务既不在批次、也没标阻塞或已完成，就等于凭空消失。
+    """
+    errors = []
+    task_ids = [str(t.get("task_id") or "") for t in tasks if isinstance(t, dict)]
+    known = {tid for tid in task_ids if tid}
+    if len(known) != len(task_ids):
+        errors.append("任务清单里有空编号，无法执行")
+    if len(set(task_ids)) != len(task_ids):
+        dup = sorted({tid for tid in task_ids if task_ids.count(tid) > 1})
+        errors.append("任务编号重复：" + "、".join(dup))
+    covered, seen = set(), set()
+    for batch in plan.get("batches") or []:
+        if not isinstance(batch, dict):
+            errors.append("批次格式不对，无法执行")
+            continue
+        for tid in batch.get("task_ids") or []:
+            tid = str(tid or "")
+            if tid not in known:
+                errors.append(f"批次引用了不存在的任务：{tid or '（空）'}")
+            if tid in seen:
+                errors.append(f"任务在计划里重复出现：{tid}")
+            seen.add(tid)
+            covered.add(tid)
+    blocked = {
+        str(item.get("task_id"))
+        for item in plan.get("blocked") or []
+        if isinstance(item, dict) and item.get("task_id")
+    }
+    done = {
+        str(t.get("task_id"))
+        for t in tasks
+        if isinstance(t, dict) and t.get("status") == "done" and t.get("task_id")
+    }
+    missing = sorted(known - covered - blocked - done)
+    if missing:
+        errors.append("任务既没进批次也没标阻塞：" + "、".join(missing))
+    return errors
+
+
+def _plan_provenance(run_id, tasks):
+    """核对执行输入是否来自这次运行的编排结果。
+
+    返回 (status, detail)：
+    verified / no_run / no_record / mismatch。
+    只比任务集不比批次划分——人工重排会改批次，但任务集应当稳定；
+    任务集对不上，说明拿的是别的（或更早的）计划，必须先重新编排再执行。
+    """
+    rid = str(run_id or "").strip()
+    if not rid:
+        return "no_run", "未提供运行编号，无法核对计划来源"
+    recorded = (_run_artifacts(rid) or {}).get("tasks_detail")
+    if not recorded:
+        return "no_record", "本次运行没有保存任务清单，跳过来源核对"
+    if _task_signature(recorded) == _task_signature(tasks):
+        return "verified", "任务清单与本次运行记录一致"
+    return "mismatch", "任务清单与本次运行记录不一致：计划已被修改或来自旧编排，请重新编排后再执行"
+
+
 def _read_json_file(path: str, attempts: int = 4):
     """读 JSON；Windows 上目标正被 os.replace 顶掉时会短暂读不到，重试几次再认输。
 
@@ -1702,6 +1783,19 @@ class Handler(BaseHTTPRequestHandler):
                 plan = body.get("plan") or {}
                 if not tasks or not plan:
                     return self._json({"ok": False, "error": "缺少任务或计划，请先生成编排计划"}, 400)
+                # 执行前两道核对：输入自洽（批次不能引用不存在/重复/被丢掉的任务），
+                # 来源可信（任务集必须与本次运行记录的编排结果一致）。
+                input_errors = _plan_input_errors(tasks, plan)
+                if input_errors:
+                    return self._json({
+                        "ok": False,
+                        "error": "执行计划自洽检查未通过：" + "；".join(input_errors),
+                    }, 400)
+                prov_state, prov_note = _plan_provenance(body.get("run_id"), tasks)
+                if prov_state == "mismatch":
+                    return self._json({
+                        "ok": False, "error": prov_note, "plan_provenance": prov_state,
+                    }, 409)
                 spec_text = _spec_text_of(body)
                 rec, run_id = _attach_run(body.get("run_id"))
                 client = None
@@ -1755,6 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
                 trace["llm_calls"] = [{"name": f"真实执行·{result['mode']}", "model": _LLM_CFG.model if client else "离线模板", "duration_ms": trace["duration_ms"], "ok": result["ok"]}]
                 result["trace"] = trace
                 result["project_id"] = pid
+                result["plan_provenance"] = {"status": prov_state, "detail": prov_note}
                 if not pid:
                     result["build_id"] = os.path.basename(out_dir)
                 if rec is not None:
