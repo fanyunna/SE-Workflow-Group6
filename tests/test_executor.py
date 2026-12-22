@@ -208,6 +208,16 @@ class TestExecuteReworkFeedback(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertIsNone(res.get("rework_feedback"))
 
+    def test_check_summary_exposes_failing_checks_without_changing_ok(self):
+        res = execute([self.task], self.plan, "# 社区平台", self.out, client=FakeClient())
+        self.assertTrue(res["ok"])
+        summary = res["check_summary"]
+        self.assertIn("业务验收", summary["failed"])
+        self.assertIn("应用启动", summary["unverified"])
+        self.assertNotIn("业务验收", summary["passed"])
+        m = json.load(open(os.path.join(self.out, "manifest.json"), encoding="utf-8"))
+        self.assertEqual(m["check_summary"], summary)
+
 
 class TestExecuteRetryAndFailure(unittest.TestCase):
     def setUp(self):

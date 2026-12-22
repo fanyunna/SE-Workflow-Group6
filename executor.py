@@ -615,8 +615,16 @@ def execute(
             ev("info", "", "样式契约补齐后复检：" + ("通过" if not style_gaps else "仍有 " + "、".join("." + n for n in style_gaps[:6])))
 
     checks = report(tasks, plan, task_results, out_dir, kind, spec_text or "", browser, evidence, style_gaps=style_gaps) if verify else []
+    # 不动 ok 的既有语义（ok 只表示"任务都跑完且样式无缺口"）；
+    # 单独汇总检查表里的未通过/未验证项，避免只看 ok 就把红项当成全绿。
+    check_summary = {
+        "passed": [c["name"] for c in checks if c.get("ok") is True],
+        "failed": [c["name"] for c in checks if c.get("ok") is False],
+        "unverified": [c["name"] for c in checks if c.get("ok") is None],
+    }
     manifest = {
         "checks": checks,
+        "check_summary": check_summary,
         "kind": kind,
         "product": product,
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -636,6 +644,7 @@ def execute(
     return {
         "ok": not failed and not style_gaps,
         "checks": checks,
+        "check_summary": check_summary,
         "kind": kind,
         "out_dir": out_dir,
         "files": sorted(set(existing_files)),

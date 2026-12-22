@@ -150,10 +150,18 @@ def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None,
     record("需求输入", bool(spec.strip()), "已提供规格" if spec.strip() else "缺少规格")
     missing = [t["task_id"] for t in tasks if not t.get("acceptance_criteria")]
     record("任务验收条件", bool(tasks) and not missing, "缺少条件：" + "、".join(missing) if missing else "已核对任务验收条件")
+    # 只有"待确认"（如无规格出处）的门禁阻塞才不算依赖顺序错误；
+    # 循环依赖、依赖自身、依赖不存在仍是真错误，必须继续计入 invalid。
+    blocked = {str(b.get("task_id")): str(b.get("reason") or "未说明原因")
+               for b in (plan.get("blocked") or []) if isinstance(b, dict) and b.get("task_id")}
+    gate_pending = {tid for tid, reason in blocked.items() if reason.startswith("待确认")}
     order = {tid: i for i, batch in enumerate(plan.get("batches", [])) for tid in batch["task_ids"]}
-    invalid = [t["task_id"] for t in tasks if t["task_id"] not in order or any(
+    invalid = [t["task_id"] for t in tasks if t["task_id"] not in order and t["task_id"] not in gate_pending]
+    invalid += [t["task_id"] for t in tasks if t["task_id"] in order and any(
         dep not in order or order[dep] >= order[t["task_id"]] for dep in t.get("depends_on") or [])]
     record("依赖顺序", bool(order) and not invalid, "需核对：" + "、".join(invalid) if invalid else "已核对批次顺序")
+    if blocked:
+        record("阻塞任务", None, "；".join(f"{tid}：{reason}" for tid, reason in blocked.items()))
     remaining = [r["task_id"] for r in results if r["status"] != "done"]
     record("任务完成", bool(results) and not remaining, "未完成：" + "、".join(remaining) if remaining else "已核对执行状态")
     entry = Path(root, "main.py" if kind == "python" else "index.html")

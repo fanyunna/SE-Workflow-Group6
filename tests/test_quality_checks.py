@@ -145,3 +145,28 @@ class QualityChecksTest(unittest.TestCase):
             item = next(c for c in report([], {}, [], root, "web", "# 规格")
                         if c["name"] == "样式类一致性")
             self.assertIs(item["ok"], True)
+
+    def test_gate_pending_block_is_not_dependency_error(self):
+        tasks = [{"task_id": "T1", "acceptance_criteria": ["ok"]},
+                 {"task_id": "T2", "acceptance_criteria": ["ok"], "depends_on": []}]
+        plan = {"batches": [{"batch_index": 1, "task_ids": ["T1"]}],
+                "blocked": [{"task_id": "T2", "reason": "待确认：无规格出处（未引用任何需求编号）"}]}
+        with TemporaryDirectory() as root:
+            checks = report(tasks, plan, [], root, "web", "# 规格")
+            dep = next(c for c in checks if c["name"] == "依赖顺序")
+            self.assertIs(dep["ok"], True)
+            self.assertNotIn("T2", dep["detail"])
+            blocked = next(c for c in checks if c["name"] == "阻塞任务")
+            self.assertIsNone(blocked["ok"])
+            self.assertIn("无规格出处", blocked["detail"])
+
+    def test_real_dependency_block_still_fails(self):
+        tasks = [{"task_id": "T1", "acceptance_criteria": ["ok"]},
+                 {"task_id": "T2", "acceptance_criteria": ["ok"], "depends_on": ["NOPE"]}]
+        plan = {"batches": [{"batch_index": 1, "task_ids": ["T1"]}],
+                "blocked": [{"task_id": "T2", "reason": "依赖了不存在的任务：NOPE"}]}
+        with TemporaryDirectory() as root:
+            dep = next(c for c in report(tasks, plan, [], root, "web", "# 规格")
+                       if c["name"] == "依赖顺序")
+            self.assertIs(dep["ok"], False)
+            self.assertIn("T2", dep["detail"])
