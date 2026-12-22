@@ -170,3 +170,15 @@ class QualityChecksTest(unittest.TestCase):
                        if c["name"] == "依赖顺序")
             self.assertIs(dep["ok"], False)
             self.assertIn("T2", dep["detail"])
+
+    def test_requirement_fulfillment_is_hint_level(self):
+        """需求落实是提示级：列出未被任务承接的需求，但不直接判整包失败。"""
+        spec = "# 账目工具\n\n## 功能模块\n\n### 账目\n\n- R-001 保存账目到 JSON 文件\n- R-002 支持按月份汇总\n"
+        tasks = [{"task_id": "T1", "acceptance_criteria": ["ok"],
+                  "source_refs": [{"req_id": "R-001"}]}]
+        with TemporaryDirectory() as root:
+            item = next(c for c in report(tasks, {}, [], root, "web", spec)
+                        if c["name"] == "需求落实")
+            self.assertIsNone(item["ok"])
+            self.assertIn("R-002", item["detail"])
+            self.assertNotIn("R-001", item["detail"])

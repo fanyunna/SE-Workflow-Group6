@@ -148,6 +148,30 @@ def report(tasks, plan, results, root, kind, spec, browser=False, evidence=None,
         checks.append(dict(name=name, ok=ok, detail=detail))
 
     record("需求输入", bool(spec.strip()), "已提供规格" if spec.strip() else "缺少规格")
+    # 需求落实（提示级）：规格里的每条需求是否被至少一个已完成任务承接。
+    # 只回答"写了有没有做"，不冒充功能正确；没解析出结构化需求时记未验证，不误报失败。
+    try:
+        from spec_parser import parse_spec
+        req_ids = [r.req_id for r in parse_spec(spec).requirements] if spec.strip() else []
+    except Exception:
+        req_ids = []
+    if req_ids:
+        covered = {str(ref.get("req_id") or "")
+                   for t in tasks for ref in (t.get("source_refs") or [])
+                   if isinstance(ref, dict)}
+        done_ids = {r["task_id"] for r in results if r.get("status") == "done"}
+        done_covered = {str(ref.get("req_id") or "")
+                        for t in tasks if t.get("task_id") in done_ids
+                        for ref in (t.get("source_refs") or []) if isinstance(ref, dict)}
+        uncovered = [rid for rid in req_ids if rid not in covered]
+        undone = [rid for rid in req_ids if rid not in done_covered]
+        detail = ("已核对需求落实" if not uncovered else "未被任务承接：" + "、".join(uncovered))
+        if undone and not uncovered:
+            detail += "；任务尚未完成：" + "、".join(undone)
+        # 提示级：执行侧可能只做本批次任务，不能因还没排到就判整包失败。
+        record("需求落实", None, detail)
+    else:
+        record("需求落实", None, "规格未给出可解析的结构化需求，无法逐条核对")
     missing = [t["task_id"] for t in tasks if not t.get("acceptance_criteria")]
     record("任务验收条件", bool(tasks) and not missing, "缺少条件：" + "、".join(missing) if missing else "已核对任务验收条件")
     # 只有"待确认"（如无规格出处）的门禁阻塞才不算依赖顺序错误；

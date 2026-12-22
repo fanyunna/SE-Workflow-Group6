@@ -361,15 +361,42 @@ def _criterion(identifier, tid, text, source, refs):
             "method": "审查证据", "expected": text}
 
 
+def _requirement_checklist(state):
+    """做与判共用的唯一需求清单（判定依据，禁止静默裁剪）。
+
+    执行侧（_context）和审查侧（_review_context）都注入这同一份清单：每条需求的
+    req_id + 完整原文 + 关联验收条件。此前执行侧只看本任务挂了号的需求、再叠加
+    spec_text[:MAX_SPEC_INJECT] 的节选，审查侧却拿全量 spec["requirements"] 来判，
+    于是"做的时候看不到后半段需求、判的时候却按它扣分"，反复返工也过不了。
+    清单不在此处截断：需求是判定依据，宁可多占上下文，也不能让执行漏做后又被同一份规格判死。
+    """
+    spec = state.get("spec") or {}
+    reqs = spec.get("requirements") or []
+    criteria_by_req = {}
+    for criterion in state.get("criteria") or []:
+        for ref in criterion.get("source_refs") or []:
+            rid = ref.get("req_id") if isinstance(ref, dict) else None
+            if rid:
+                criteria_by_req.setdefault(rid, []).append(str(criterion.get("text") or ""))
+    checklist = []
+    for req in reqs:
+        rid = str(req.get("req_id") or "")
+        checklist.append({"req_id": rid, "text": str(req.get("text") or ""),
+                          "criteria": criteria_by_req.get(rid, [])})
+    return checklist
+
+
 def _context(state, task=None):
     """按层级组织注入上下文（ADR-007 S2）：产品层 → 需求层 → 任务层 → 证据层。
 
     不再注入整份 `specification`（最大字符来源）；规格原文走 read_spec 分页按需读取，
-    首轮另由 _run_worker 注入不超过 MAX_SPEC_INJECT 的节选。
+    首轮另由 _run_worker 注入规格节选。判定依据统一走 _requirement_checklist：
+    做与判拿到同一份完整需求清单，不因任务切片或预算裁剪而口径漂移。
     """
     spec = state["spec"]
     result = {"spec_version": state["spec_version"], "product": spec["product"], "goal": spec["goal"],
               "constraints": spec["constraints"], "acceptance": (spec.get("acceptance") or [])[:20],
+              "requirement_checklist": _requirement_checklist(state),
               "issues": (state.get("issues") or [])[:10],
               "user_answer": state["answer"], "workspace_files": sorted(state["files"])[:200]}
     if isinstance(state.get("release_profile"), dict) and state["release_profile"].get("key") == "local-web":
@@ -401,8 +428,11 @@ def _context_chars(context):
 def _fit_context(state, context):
     """上下文预算（ADR-007 S2）：超过 MAX_CONTEXT_CHARS 就按层级丢弃，并留痕。
 
-    丢弃顺序固定为 工作区文件清单 → 问题明细 → 需求正文截断，
-    保证"产品/目标/约束/版本"这类判定依据永远最后被牺牲。
+    丢弃顺序固定为 工作区文件清单 → 问题明细 → 任务级需求正文截断，
+    保证"产品/目标/约束/版本"+ _requirement_checklist 这类判定依据不被牺牲。
+    注意：requirement_checklist 是做与判共用的唯一需求清单，属于判定依据，
+    绝不能像任务级 requirements 那样被压成 200 字或砍到 20 条，否则又回到
+    "执行看不到、审查却按全量扣"的老毛病；超预算时只裁辅助信息。
     统计写进 state["context_stats"]，由批次结束时统一发 context.budget 事件。
     """
     before = _context_chars(context)
@@ -415,8 +445,10 @@ def _fit_context(state, context):
         steps.append("workspace_files:0")
     if _context_chars(context) > MAX_CONTEXT_CHARS and context.get("issues"):
         context["issues"] = [{key: value for key, value in issue.items() if key != "actions"}
-                             for issue in context["issues"][-5:]]
-        steps.append("issues:5")
+                             for issue in context["issues"][-10:]]
+        steps.append("issues:10")
+    # 任务级 requirements 只是给本任务聚焦看的展示字段；真正的判定依据是
+    # requirement_checklist（不裁剪）。两者不要混淆。
     if _context_chars(context) > MAX_CONTEXT_CHARS and context.get("requirements"):
         context["requirements"] = [{**req, "text": str(req.get("text") or "")[:200]}
                                    for req in context["requirements"]]
@@ -432,6 +464,13 @@ def _fit_context(state, context):
     stats["calls"] += 1
     stats["max_before"] = max(stats["max_before"], before)
     stats["max_after"] = max(stats["max_after"], after)
+    # 判定依据清单若本身超过预算，只留痕不裁剪：宁可多占上下文，也不能让执行漏做后又被同一份规格判死。
+    checklist = context.get("requirement_checklist")
+    if isinstance(checklist, list):
+        chars = len(json.dumps(checklist, ensure_ascii=False))
+        stats["checklist_chars"] = max(stats.get("checklist_chars", 0), chars)
+        if after > MAX_CONTEXT_CHARS:
+            stats["checklist_over_budget"] = True
     if steps:
         stats["truncated"] += 1
         for step in steps:
@@ -977,11 +1016,17 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
                      '不能复用任务写入的文字充当行为证据。至少写入一个文件，项目入口采用规格适用的技术栈。'
                      'command 只使用 allowed_project_commands 中的程序。HTTP 检查可使用 Python urllib.request。'
                      '首轮提供设计规格节选（超长部分用 read_spec 分页读取），后续保留本任务的要求，其他规格条目可随时用 read_spec 查询。'
+                     'requirement_checklist 是执行与审查共用的完整需求清单（每条含编号、完整原文与关联验收条件）：'
+                     '写代码必须逐条满足它，而不是只看本任务挂了号的那几条；审查也会按同一份清单逐条核对，'
+                     '因此不要漏实现清单里明确要求的功能。若某条需求与你的任务无关，以本任务 source_refs 为准聚焦实现，'
+                     '但不得与任一条需求冲突。'
                      '已知需要多个文件时使用 read_many。workspace_files 已列出工作区文件；除非缺少所需路径，否则跳过 list。'
                      '写入工具已确认暂存，无需重读确认。'
                      '若 previous_check_error 非空，暂存文件和已登记检查仍有效，请纠正并重新提交整组被拒绝的检查；'
                      'previous_rejected_checks 是上轮被拒的原始提交（反例），'
                      'valid_check_targets 列出了暂存文件里真实存在的测试 ID 与清单命令 ID，请直接从中选。'
+                     'issues 里带 req_id 的条目是上一轮审查判定"该需求未落实"的问题：必须逐条修好对应 req_id 的实现，'
+                     '不要只改文案或只处理本任务范围外的条目。'
                      '必须覆盖你负责的计划验收条件，并为实际支持的规格验收条件注册检查。'
                      + scope_rule + behavior_rule + verification + design_rule + guidance,
                      {**_fit_context(state, {**context, **({"specification": first_turn_spec} if not transcript else {})}),
@@ -1160,8 +1205,35 @@ def _run_worker(state, task, root, client, number, transcript, files, added, bud
     raise ToolCallLimit(f"执行 Agent 达到工具调用上限（{len(transcript)} 次）")
 
 
-def _issue(message, task_ids=(), path="", criterion=""):
-    return {"message": message, "task_ids": sorted(set(task_ids)), "path": path, "criterion": criterion}
+def _issue(message, task_ids=(), path="", criterion="", req_id=""):
+    return {"message": message, "task_ids": sorted(set(task_ids)), "path": path,
+            "criterion": criterion, "req_id": req_id}
+
+
+def _attach_req_ids(state, issues):
+    """给返工问题回填 req_id：让"哪条需求没落实"能定位到具体需求编号。
+
+    来源按优先级：issue 自带 → 关联 criterion 的 source_refs → 关联任务的 source_refs。
+    只补元数据，不改 _issue_fingerprint（去重与缺陷台账口径保持不变）。
+    """
+    if not issues:
+        return issues
+    crit_refs = {c.get("id"): [str(r.get("req_id") or "") for r in (c.get("source_refs") or [])
+                               if isinstance(r, dict) and r.get("req_id")]
+                 for c in (state.get("criteria") or []) if isinstance(c, dict)}
+    task_refs = {t.get("task_id"): [str(r.get("req_id") or "") for r in (t.get("source_refs") or [])
+                                    if isinstance(r, dict) and r.get("req_id")]
+                 for t in (state.get("tasks") or []) if isinstance(t, dict)}
+    for issue in issues:
+        if issue.get("req_id"):
+            continue
+        refs = list(crit_refs.get(issue.get("criterion") or "", []))
+        if not refs:
+            for tid in issue.get("task_ids") or []:
+                refs.extend(task_refs.get(tid, []))
+        if refs:
+            issue["req_id"] = sorted(set(refs))[0]
+    return issues
 
 
 def _normalize_message(text):
@@ -1893,7 +1965,7 @@ def _local_review(state, root, recorder=None):
                for ref in task.get("source_refs", [])}
     for req in state["spec"]["requirements"]:
         if req["req_id"] not in covered:
-            issues.append(_issue(f"需求 {req['req_id']} 无已执行的任务：{req['text']}"))
+            issues.append(_issue(f"需求 {req['req_id']} 无已执行的任务：{req['text']}", req_id=req["req_id"]))
     for name, owners in state["files"].items():
         path = root / name
         if not owners or path.suffix.lower() not in (".py", ".js", ".json"):
@@ -2032,7 +2104,8 @@ def _local_review(state, root, recorder=None):
             if req["req_id"] not in linked:
                 related = [task["task_id"] for task in state["tasks"] if any(
                     ref["req_id"] == req["req_id"] for ref in task.get("source_refs", []))]
-                issues.append(_issue(f'需求 {req["req_id"]} 缺少通过的行为测试：{req["text"]}', related))
+                issues.append(_issue(f'需求 {req["req_id"]} 缺少通过的行为测试：{req["text"]}',
+                                     related, req_id=req["req_id"]))
     return issues, evidence
 
 
@@ -2287,6 +2360,9 @@ def _review_context(state, checkpoint, item, root):
     context = {key: spec[key] for key in ("product", "goal", "constraints")}
     context["spec_version"] = state["spec_version"]
     context["requirements"] = spec["requirements"]
+    # 与执行侧 _context 注入同一份需求清单：审查按它判，执行也按它做，
+    # 杜绝"做的时候看不到、判的时候按全量扣"的口径错位。
+    context["requirement_checklist"] = _requirement_checklist(state)
     start, end = item["start"], item["end"]
     evidence = checkpoint["evidence"]
     criteria = {c["id"]: c["text"] for c in state["criteria"]}
@@ -3474,7 +3550,9 @@ def _advance(state, root, pipeline, cfg, client, recorder, answer, allow_tests, 
 
 
 def _failed(state, issues):
-    state.update(issues=issues)
+    # 回填 req_id 再入 state：返工时执行侧能按需求编号定位"哪条需求没落实"，
+    # 而不是只拿到一句笼统的"不通过"。只补元数据，去重指纹口径不变。
+    state.update(issues=_attach_req_ids(state, issues))
     if any(issue.get("reason") == "authorization_dead_end" for issue in issues):
         # F-3：不是代码问题，是缺授权。直接问人，而不是继续返工烧额度。
         state.update(status="waiting", waiting_for_tests=True,

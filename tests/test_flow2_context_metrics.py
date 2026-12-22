@@ -67,11 +67,16 @@ class ContextBudgetTest(unittest.TestCase):
         context = dw._context(self.state)
         self.assertGreater(dw._context_chars(context), dw.MAX_CONTEXT_CHARS)
         fitted = dw._fit_context(self.state, context)
-        self.assertLessEqual(dw._context_chars(fitted), dw.MAX_CONTEXT_CHARS)
         stats = self.state["context_stats"]
         self.assertEqual(stats["truncated"], 1)
         self.assertIn("requirements:200", stats["steps"])
         self.assertEqual(stats["budget"], dw.MAX_CONTEXT_CHARS)
+        # 判定依据清单不能被裁剪：辅助字段照裁，但完整需求清单原样保留并留痕，
+        # 否则执行侧看不到后半段需求、审查侧却按全量判，反复返工也过不了。
+        self.assertEqual(len(fitted["requirement_checklist"]), 90)
+        self.assertTrue(all(len(r["text"]) == 400 for r in fitted["requirement_checklist"]))
+        self.assertGreater(stats["checklist_chars"], dw.MAX_CONTEXT_CHARS)
+        self.assertTrue(stats.get("checklist_over_budget"))
 
     def test_requirements_and_files_are_capped_before_truncation(self):
         self.state["spec"]["requirements"] = many_requirements(40, 10)
@@ -82,6 +87,39 @@ class ContextBudgetTest(unittest.TestCase):
     def test_issues_are_capped_at_ten(self):
         self.state["issues"] = [{"message": f"问题{i}", "task_ids": ["T1"]} for i in range(15)]
         self.assertEqual(len(dw._context(self.state)["issues"]), 10)
+
+    def test_execution_and_review_share_the_same_requirement_checklist(self):
+        """做与判用同一份需求清单：长规格后半段需求不因任务切片或预算而丢失。"""
+        long_reqs = many_requirements(60, 300)
+        self.state["spec"]["requirements"] = long_reqs
+        task = self.state["tasks"][0]
+        task["source_refs"] = [{"req_id": "R001", "section": "功能", "line": 1, "quote": "需" * 300}]
+        exec_checklist = dw._context(self.state, task)["requirement_checklist"]
+        # 审查侧 _review_context 也注入同一份清单（req_id + 完整原文）
+        checkpoint = {"evidence": []}
+        review_ctx, _ = dw._review_context(self.state, checkpoint, {"start": 0, "end": 1}, Path("."))
+        self.assertEqual(exec_checklist, review_ctx["requirement_checklist"])
+        self.assertEqual(len(exec_checklist), 60)
+        self.assertEqual(exec_checklist[-1]["req_id"], "R060")
+        self.assertEqual(len(exec_checklist[-1]["text"]), 300)
+
+    def test_checklist_survives_budget_fit(self):
+        """超预算时辅助字段被裁，但完整需求清单原样保留。"""
+        self.state["spec"]["requirements"] = many_requirements(90, 400)
+        fitted = dw._fit_context(self.state, dw._context(self.state, self.state["tasks"][0]))
+        self.assertEqual(len(fitted["requirement_checklist"]), 90)
+        self.assertTrue(all(len(r["text"]) == 400 for r in fitted["requirement_checklist"]))
+
+    def test_failed_issues_carry_req_id_for_rework(self):
+        """返工问题回填 req_id：从关联 criterion 的 source_refs 定位到具体需求。"""
+        self.state["criteria"][0]["source_refs"] = [{"req_id": "R1"}]
+        issues = [dw._issue("首页没实现保存账目", ["T1"], criterion=self.state["criteria"][0]["id"])]
+        dw._failed(self.state, issues)
+        self.assertEqual(self.state["issues"][0]["req_id"], "R1")
+        # 指纹口径不变：加 req_id 不破坏跨轮去重与缺陷台账
+        self.assertEqual(dw._issue_fingerprint(self.state["issues"][0]),
+                         (("T1",), "", self.state["criteria"][0]["id"],
+                          dw._normalize_message("首页没实现保存账目")))
 
 
 class FlowMetricsTest(unittest.TestCase):

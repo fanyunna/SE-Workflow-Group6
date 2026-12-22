@@ -270,14 +270,40 @@ def _style_contract_block(style_classes: Optional[List[str]]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def _requirement_digest(spec_text: str) -> str:
+    """把规格里的每条需求按编号完整列出（不截断），作为写码与审查共用的判定依据。
+
+    以前 _task_prompt 只用 spec_text[:4000] 的规格摘要，项目一大后半段需求就静默丢失，
+    写码模型看不到、审查却按全量规格判，导致反复返工。这里按需求编号逐条列全，
+    并与施工图约束、反馈块一起注入，保证"做"和"判"用同一份需求清单。
+    """
+    if not (spec_text or "").strip():
+        return ""
+    try:
+        from spec_parser import parse_spec
+        reqs = parse_spec(spec_text).requirements
+    except Exception:
+        return ""
+    if not reqs:
+        return ""
+    lines = ["【需求清单（写代码必须逐条满足，审查按同一份清单核对）】"]
+    for r in reqs:
+        rid = str(getattr(r, "req_id", "") or "")
+        text = str(getattr(r, "text", "") or "")
+        lines.append(f"- {rid}：{text}")
+    return "\n".join(lines) + "\n\n"
+
+
 def _task_prompt(spec_text: str, task: Dict[str, Any], file_path: str, kind: str, existing: List[str], single_file: bool = False, design: Optional[Dict[str, Any]] = None, feedback: Optional[List[Dict[str, Any]]] = None, style_classes: Optional[List[str]] = None) -> str:
     acs = "\n".join(f"- {a}" for a in (task.get("acceptance_criteria") or [])) or "-（无）"
     peers = "\n".join(existing) or "（暂无，你是最先实现的）"
     design_block = _design_block(design, task)
     feedback_block = _feedback_block(feedback)
     style_block = _style_contract_block(style_classes)
+    requirement_digest = _requirement_digest(spec_text)
     return (
-        f"项目形态：{kind}。\n\n【项目规格摘要】\n{spec_text[:4000]}\n\n"
+        f"项目形态：{kind}。\n\n【项目规格摘要】\n{spec_text}\n\n"
+        f"{requirement_digest}"
         f"{design_block}"
         f"{feedback_block}"
         f"【你负责的任务】\n"

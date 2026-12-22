@@ -437,6 +437,15 @@ class TestStyleContractAndRepair(unittest.TestCase):
         self.assertIn(".hero", prompt)
         self.assertIn("必须在当前文件 <style>", prompt)
 
+    def test_prompt_does_not_silently_truncate_spec(self):
+        """长规格完整进 prompt，并逐条列出需求清单，不再只取前 4000 字。"""
+        tail = "尾巴上的关键需求标记 NEVER_TRUNCATE_THIS_REQUIREMENT"
+        spec = "# 社区平台\n\n## 功能模块\n\n### 尾模块\n\n- R-001 " + ("说明" * 2500) + "\n- R-002 " + tail
+        prompt = _task_prompt(spec, _task("T1", "首页模块"), "index.html", "web", [])
+        self.assertIn(tail, prompt)
+        self.assertIn("【需求清单", prompt)
+        self.assertIn("R-002", prompt)
+
     def test_style_gap_triggers_repair_and_recheck(self):
         class StyleClient(FakeClient):
             def __init__(self):
