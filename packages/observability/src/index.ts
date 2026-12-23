@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Logger } from 'tslog'
 import { redactSecrets, redactValue } from '@se-workflow/contracts'
@@ -57,35 +57,39 @@ export function createAppLogger(options: LoggerOptions = {}): AppLogger {
       mkdirSync(options.logsDir, { recursive: true })
       tslog = new Logger({
         name: 'se-workflow',
-        type: 'json',
+        // 文件日志由下方 transport 独占写入，避免 v5 默认 stdout 缓冲输出造成重复/丢失
+        type: 'hidden',
         minLevel: LEVEL_ID[level] ?? 3,
         stack: { capture: 'off' },
       })
-      tslog.attachTransport((logObj: Record<string, unknown>) => {
-        const meta = logObj._logMeta as { date?: string; logLevelName?: string; name?: string; parentNames?: string[] } | undefined
-        const date = meta?.date ? new Date(meta.date) : now()
-        const day = dayStamp(date)
-        if (day !== currentDay) {
-          currentDay = day
-          file = join(options.logsDir!, `se-workflow-${day}.log`)
-          cleanupOldLogs(options.logsDir!, retentionDays, now)
-        }
-        const args = (logObj.args as unknown[] | undefined) ?? []
-        const [message, data] = args
-        const ctx = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
-        const safeCtx = redactValue(ctx) as Record<string, unknown>
-        const detail = safeCtx.message
-        delete safeCtx.message
-        const record = {
-          timestamp: date.toISOString(),
-          level: meta?.logLevelName ?? 'INFO',
-          component: (safeCtx.component as string) ?? meta?.parentNames?.[0] ?? meta?.name ?? 'app',
-          ...safeCtx,
-          ...(detail !== undefined ? { detail } : {}),
-          message: redactSecrets(String(message ?? '')),
-        }
+      tslog.attachTransport((record: Record<string, unknown>) => {
         try {
-          appendFileSync(file!, `${JSON.stringify(record)}\n`, 'utf8')
+          const meta = record._logMeta as { date?: string; logLevelName?: string; name?: string; parentNames?: string[] } | undefined
+          const date = meta?.date ? new Date(meta.date) : now()
+          const day = dayStamp(date)
+          if (day !== currentDay) {
+            currentDay = day
+            file = join(options.logsDir!, `se-workflow-${day}.log`)
+            cleanupOldLogs(options.logsDir!, retentionDays, now)
+          }
+          // tslog v5 记录形如 { 0: message, 1: data, _logMeta }；兼容 v4 的 args 数组
+          const rawArgs: unknown[] = Array.isArray(record.args)
+            ? (record.args as unknown[])
+            : [record['0'], record['1']].filter((v) => v !== undefined)
+          const [message, data] = rawArgs
+          const ctx = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
+          const safeCtx = redactValue(ctx) as Record<string, unknown>
+          const detail = safeCtx.message
+          delete safeCtx.message
+          const logRecord = {
+            timestamp: date.toISOString(),
+            level: meta?.logLevelName ?? 'INFO',
+            component: (safeCtx.component as string) ?? meta?.parentNames?.[0] ?? meta?.name ?? 'app',
+            ...safeCtx,
+            ...(detail !== undefined ? { detail } : {}),
+            message: redactSecrets(String(message ?? '')),
+          }
+          appendFileSync(file!, `${JSON.stringify(logRecord)}\n`, 'utf8')
         } catch {
           degraded = true
         }
@@ -99,7 +103,7 @@ export function createAppLogger(options: LoggerOptions = {}): AppLogger {
   const emit = (lvl: 'debug' | 'info' | 'warn' | 'error', message: string, data: Record<string, unknown> | undefined, ctx: LogContext | undefined): void => {
     if (silent) return
     const merged = { ...(data ?? {}), ...(ctx ?? {}) }
-    if (tslog && file) {
+    if (tslog) {
       const safe = redactValue(merged) as Record<string, unknown>
       if (lvl === 'debug') tslog.debug(message, safe)
       else if (lvl === 'info') tslog.info(message, safe)
@@ -161,7 +165,6 @@ export function readLatestLog(logsDir: string): string {
       .filter((f) => f.endsWith('.log'))
       .sort()
     if (files.length === 0) return ''
-    const { readFileSync } = require('node:fs') as typeof import('node:fs')
     return readFileSync(join(logsDir, files[files.length - 1]!), 'utf8')
   } catch {
     return ''
