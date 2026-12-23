@@ -1,0 +1,65 @@
+---
+title: "供应商、模型与协议兼容"
+kind: reference
+status: decided
+summary: "统一模型请求和事件，协议差异限制在适配器内。默认 DeepSeek、deepseek-flash、high、流式 Chat Completions。"
+---
+
+[文档首页](../../README.md)　/　[完整目录](../../docs/README.md)　/　reference
+
+# 供应商、模型与协议兼容
+
+统一模型请求和事件，协议差异限制在适配器内。默认 DeepSeek、deepseek-flash、high、流式 Chat Completions。
+
+## 配置归属
+
+供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。角色覆盖优于本次运行默认，运行默认优于全局默认。运行开始冻结路由及能力快照。凭据通过后端系统凭据库或环境变量引用取得，UI 只显示已配置状态。新增供应商提供连接检查和一次无副作用的工具回合测试，明确可能产生费用。
+
+```json
+{
+  "providerId": "deepseek",
+  "baseUrl": "https://api.deepseek.com",
+  "protocol": "chat_completions",
+  "credentialRef": "env:DEEPSEEK_API_KEY",
+  "modelId": "deepseek-flash",
+  "thinking": true,
+  "effort": "high",
+  "stream": true
+}
+```
+
+用户填写的基础 URL 保留已有路径前缀，避免重复追加版本段。请求按协议拼接 /chat/completions 或 /responses。仅显式配置的供应商接收该路由允许的上下文，禁用跨源转发授权头。默认 HTTPS，本机自托管地址另行标注。模型不支持工具时禁用依赖工具的角色并展示原因，禁止私自换模型或改走其他供应商。
+
+## 双协议映射
+
+| 语义 | Chat Completions | Responses |
+|---|---|---|
+| 上下文 | messages 与 system 消息 | instructions 和 input 项 |
+| DeepSeek 思考参数 | thinking.type = enabled 与 reasoning_effort = high | reasoning.effort = high |
+| 工具定义 | tools[].function 内的 name、parameters | tools[] 直接含 type、name、parameters |
+| 正文增量 | choices[].delta.content | response.output_text.delta |
+| 调用拼接 | 依 choice、index、id 组装 tool_calls | 按 output_index、item_id 累积参数并保存 call_id |
+| 工具回传 | role=tool 与 tool_call_id | function_call_output 与 call_id |
+| 成功结束 | 解析 finish_reason、最终用量和结束标记 | response.completed，读取 response.usage |
+| 中断 | length、异常断开、缺失结束原因 | response.incomplete、response.failed 或断流 |
+
+DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_content，原样随保留的调用组回传。Responses 路由保留必要输出项、顺序与 call_id，本地重建 input，不依赖 previous_response_id 或 conversation。协议要求的私有字段仅限同一会话、同一适配器使用，隔离保存。前端展示可公开的过程摘要、工具和正文。禁止将原始推理或供应商请求体写到通用日志或共享群聊。
+
+## 输出和异常
+
+正常交流、发言、分析结论、规格、总结均为自然语言或 Markdown。禁止在所有请求上设置 JSON 正文模式。仅原生函数调用参数使用 JSON Schema。例：主持人连续写出两段方案正文，随后提交 present_proposals 的参数 `{"items":[{"id":"A","blockId":"b1"},{"id":"B","blockId":"b2"}]}`。若需要跨模型回合引用，正文块先登记为草稿并给出服务端分配的块引用。
+
+正文分块与工具分块独立缓存，未接收完整结束事件的调用不执行。参数不符合 Schema 返回带字段路径的工具错误。模型返回多个调用也要经过本地调度器。供应商未提供的用量显示“未提供”，缓存命中率仅在分母已知时计算。鉴权错误提示设置，限流按提示退避，超时只重试无副作用步骤。重试失败进入可恢复暂停，不能虚构回答。
+
+## 兼容测试
+
+用相同的“读取一个文件后输出一段说明”场景回放两套协议，覆盖拆分 UTF-8、交错工具参数、工具拒绝、无用量、重复结束、断流、超长上下文及多轮恢复。断言正文无 JSON 包装，工具标识匹配且没有重复文件操作。第三方兼容服务按能力测试，禁止假设其支持所有 OpenAI 字段。
+
+## 官方依据
+
+- [DeepSeek 首次调用与模型名](https://api-docs.deepseek.com/zh-cn/)
+- [DeepSeek 思考模式与回传](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+- [DeepSeek Responses 兼容范围](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)
+- [OpenAI Function Calling 双协议示例](https://developers.openai.com/api/docs/guides/function-calling/)
+
+接口能力和模型别名会随供应商更新，以集成时能力测试为准。设计阶段未使用真实 API Key 发起计费请求。

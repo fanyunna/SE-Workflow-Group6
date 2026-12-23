@@ -1,7 +1,48 @@
 # 变更日志（CHANGELOG）
 
-按交付批次记录每次增量（对应 `docs/CHECKLIST.md` 的可演示闭环）。
+按交付批次记录每次增量。`1.0.0` 之前为旧 Python 原型的交付批次记录（原对应 `docs/CHECKLIST.md`，该文件已归档到 [`docs/archive/legacy/`](docs/archive/legacy/README.md)）；`1.0.0` 起为 TypeScript 重构版。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
+
+## 1.0.0 - 2026-12-23
+
+重构为 TypeScript 模块化单体 + React 前端，展示名“序流 · SE Workflow”。旧 Python 原型（基线 `2450af5`）整体移入 `legacy/` 只读归档。本版验收场景与证据位置见 [docs/development/acceptance.md](docs/development/acceptance.md)。
+
+### 新增
+
+- 本机单用户工作流：绑定 Git 工作区（允许已有改动、未跟踪文件与空仓库；非仓库走初始化审批），从模糊想法经主持人提问、1～3 个方案批次、逐题群聊与用户裁决，生成需求与设计全文，再自动规划 `task.md` 并执行。全应用同一时刻仅一个活动运行。
+- 方案与讨论：方案反馈生成新批次并保留原文；内置/用户模板/临时角色；主持人点名逐题讨论，默认每题 3 轮；仅主持人请求时出现裁决表单，旁听期间无聊天输入。
+- 需求审查与原会话复议：独立审查者按版本提出问题，用户勾选、补充或显式全部忽略；退回后复用同一会议 thread 开新 cycle 并保留原编号。设计规格由已放行需求自动生成，只读、无设计审查。
+- 任务调度与共享执行：编排器生成任务图（DAG、依赖、写入范围、负责人、交接），自动派工；父子 Agent 双向消息、任务版本确认与改派；无依赖且写入范围不冲突的任务并行，直接读写同一真实工作目录；写租约、路径锁与外部修改检测。
+- 代码审查与原位交付：按运行前基线审查新增/修改/删除/重命名，问题可退回编排器追加增量修复任务并重审累计差异；交付展示差异、文档、审查轮次、命令与验证记录；不自动提交、合并、发布或覆盖整目录。
+- Shell 与工具权限：逐角色授权；Shell 默认逐条审批，显示完整原文、目录、发起者、理由与超时，拒绝不启动；支持当前运行的“全部批准”并随时关闭；重启/取消/结束后复位；命令结果未知进入 unknown，不自动重跑。
+- 双协议模型与上下文压缩：Chat Completions 与 Responses 流式正文、工具调用与结果回填；默认 DeepSeek / deepseek-flash / high；可管理自定义供应商与模型；每 Agent 独立会话、工具输出裁剪与摘要压缩，保留用户裁决与完整工具对。
+- 运行历史：创建成功即入历史，覆盖运行中、等待、暂停、交付、失败与取消；支持跨工作区搜索、状态与日期筛选、分页；只读时间线与节点详情按事件序号回放，不触发模型、工具、审批或真实目录读取，不显示未来版本。
+- 文档系统：根 `README`、`CONTRIBUTING`、`SECURITY`，以及 `docs/` 下的需求、设计、前端、用户指南、子系统、接口、开发、模板、决策与归档；`apps/`、`packages/` 说明与索引；`docs/reference/generated/` 从源码声明生成；`pnpm docs:generate` / `docs:check` 进入 CI。
+- 工程：pnpm workspace、`apps/web`（Vite + React 19 + React Flow）与 `apps/server`（Fastify + SQLite/`better-sqlite3` + Drizzle），14 个能力包与契约优先的分层；`examples/` 提供脱敏样例；`workflow-ui.html` 作为可脱机打开的单文件交互设计稿。
+
+### 不兼容变更
+
+- 默认入口改为 Node/pnpm：`pnpm dev` 或 `pnpm build && pnpm start`（默认 `http://127.0.0.1:3088`）。旧 Python 原型入口 `python3 app.py`、`start.bat`、旧 `web/` 页面不再位于仓库根目录，统一移入 `legacy/`，仅作只读归档。
+- 旧 `tests/`（Python 单元测试）、`scripts/`、`benchmarks/`、`examples/` 旧规格样本、`templates/` 与旧 `local_product/` 移入 `legacy/`；新根 `tests/` 只放新系统集成/端到端/恢复用例，`examples/` 为新脱敏样例。
+- 旧根 `README.md` 内容归档为 `docs/archive/legacy/README-legacy.md`；`docs/SPEC.md`、`DESIGN-ALIGNMENT.md`、`CHECKLIST.md`、ADR-006/007/008、旧可观测框架设计、课程文档、评测证据与旧截图归档到 `docs/archive/legacy/`，保留原编号与正文，不再作为当前操作指南或验收证据。
+- 以下旧行为不再属于新主流程：执行副本与签收后写回、设计审查与人工签收、强制验收批次、外部卷子/自动判分、固定技术栈脚手架、离线模拟模型作为正式结果或成功路径；旧版审查缺陷的整轮核销台账不再作为新系统机制。
+- 旧运行（`projects/`、`data/`、`runs/`）不导入；旧事件不会转换为新系统中可继续执行的命令、审批或任务；旧审批与暂停状态不恢复。
+
+### 数据与迁移
+
+- 旧工作区数据保留原位置，不随仓库移动、不自动清理，也不写入新系统数据目录。新系统运行历史只从新系统实际创建的运行开始。
+- 新数据目录默认在系统应用数据目录下的 `se-workflow`（Linux `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS `~/Library/Application Support/se-workflow`，Windows `%APPDATA%\se-workflow`），可用 `SE_WORKFLOW_DATA_DIR` 覆盖；包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/` 与实例锁。
+- 目标项目目录只写入三份公开文档与任务实际产生的文件，不存放平台数据库、日志、凭据或执行副本。执行者直接写共享目录，取消不回滚已写文件；交付不自动提交或发布。
+- 回退：停止新服务（`pnpm start` 或开发进程）；如需回退到旧原型，在 `legacy/` 下按 [legacy/README.md](legacy/README.md) 启动（`cd legacy && python3 app.py`）并恢复旧数据备份。新系统对目标目录已产生的修改不会自动撤销，需逐项核对；旧运行数据保留原位置，不会被新系统改写。升级或回退新系统前，请备份数据目录中的 SQLite 与对象/`backups/`。
+- 旧 Python 归档测试可用于回归参照：`cd legacy && python3 -X utf8 run_tests.py --quick`（离线，`SE_WORKFLOW_OFFLINE=1`）；依赖 Python 3.10+，不随新系统发布。
+
+### 文档与验证
+
+- 新增 [文档目录](docs/README.md)、[需求规格](docs/requirements.md)、[设计规格](docs/design.md)、[前端规范](docs/frontend.md)、[用户指南](docs/user/guide.md)、[贯穿示例](docs/user/example.md)、[运行历史](docs/user/history.md)、[子系统分册](docs/subsystems/README.md)、[接口参考](docs/reference/README.md)、[开发规范](docs/development/README.md)、[决策记录](docs/decisions/README.md)、[模板](docs/templates/README.md) 与 [旧版归档索引](docs/archive/legacy/README.md)。
+- 验收场景 A01～A30 的测试证据与已知缺口见 [验收矩阵与故障演练](docs/development/acceptance.md)；新 CI 运行 `typecheck`、`build`、`test`、`docs:check`、`check:boundaries`，并单独运行旧归档快速测试。
+- 旧 CHANGELOG 条目原样保留在下方。
+
+---
 
 ## 2026-12-20 · 交付产物点开就能跑：小程序在沙盒里真跑起来，不再是"交付物清单 0/0 服务"
 

@@ -1,5 +1,12 @@
 name: tests
 
+# 旧 Python 原型（基线 2450af5）的 CI 归档。
+# 该文件位于 legacy/.github/workflows/ 下，GitHub 不会直接运行；它保留旧版全量测试方式供参考。
+# 新系统的 CI 见根 .github/workflows/ci.yml；其中的 legacy-tests job 在 Linux 上运行
+# `python -X utf8 run_tests.py --quick`（732 条，离线全绿）。
+# 旧版全量 discover 的流程层包含依赖 Windows 路径假设的用例（test_suite_mount_wiring 等），
+# 在 Linux 上有 4 条既有失败，因此全量运行仍以 windows-latest 为准。
+
 on:
   push:
     branches: ["**"]
@@ -10,6 +17,9 @@ on:
 jobs:
   unittest:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: legacy
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,81 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 新系统的检查在 verify；旧 Python 原型只保留 --quick 快速测试作为回归参照。
+# 旧版全量（含流程层）在 Windows 上运行过，原 workflow 归档于 legacy/.github/workflows/tests.yml。
+jobs:
+  verify:
+    name: verify (node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["24", "26"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Check docs
+        run: pnpm run docs:check
+
+      - name: Check boundaries
+        run: pnpm run check:boundaries
+
+    env:
+      CI: "true"
+
+  legacy-tests:
+    name: legacy quick tests (python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+
+    defaults:
+      run:
+        working-directory: legacy
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # 旧测试在离线模式下运行，不需要 API Key、Selenium/Pytest/Behave；
+      # 全量 discover 的流程层包含依赖 Windows 路径假设的用例，见 legacy/README.md。
+      - name: Run legacy quick tests (offline)
+        env:
+          SE_WORKFLOW_OFFLINE: "1"
+          PYTHONIOENCODING: "utf-8"
+        run: python -X utf8 run_tests.py --quick

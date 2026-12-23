@@ -1,0 +1,123 @@
+---
+title: "本机 API 与 SSE 事件目录"
+kind: reference
+status: decided
+summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态。JSON 是 HTTP 数据格式，与 Agent 正文输出约定分开。"
+---
+
+[文档首页](../../README.md)　/　[完整目录](../../docs/README.md)　/　reference
+
+# 本机 API 与 SSE 事件目录
+
+接口前缀 /api/v1。客户端提交意图，服务端计算状态。JSON 是 HTTP 数据格式，与 Agent 正文输出约定分开。
+
+## 通用规则
+
+资源 ID 由服务端生成。变更请求带 Idempotency-Key 与本机防伪令牌。针对既有资源使用 expectedVersion，按实际目标的版本校验。身份来自同源会话，不信任浏览器传入的 Agent 身份。成功返回 requestId、对象 ID、version、lastSeq。首次创建 201，已入队 202，幂等重放返回原处理结果。列表使用 cursor 与 limit。
+
+| 方法与路径 | 用途 | 关键输入或结果 |
+|---|---|---|
+| GET /workspaces，GET /directories | 工作区列表与本机目录浏览 | parentId 或授权根下的路径令牌、目录项 |
+| POST /workspaces | 绑定与检查 | path、真实根、gitReady、dirty、head |
+| POST /workspaces/:id/init-requests | 请求初始化 | 创建一次 Git 命令审批，未批不执行 |
+| GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |
+| POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef |
+| GET /runs/:r | 快照 | phase、status、nodes、pending、lastSeq、versions |
+| POST /runs/:r/pause，/resume，/cancel | 生命周期命令 | expectedVersion、reason |
+| GET /runs/:r/nodes/:n | 节点详情 | attempt、轮次、消息分页、工具与关联文档 |
+| GET /runs/:r/events | 实时或回放 | SSE，支持 after 及 Last-Event-ID |
+| GET /runs/:r/interactions | 有效和历史表单 | 类型、对象版本、可执行动作 |
+| POST /runs/:r/interactions/:i/answers | 表单回答 | 按下表区分 kind |
+| GET /runs/:r/tasks，GET /runs/:r/tasks/:t/messages | 任务图与双向通信历史 | revision、依赖、交接、inboxSeq |
+| GET /runs/:r/artifacts，GET /runs/:r/artifacts/:a/versions/:v | 列表、只读正文 | 可指定下载，返回内容摘要与来源 |
+| GET /runs/:r/changes，GET /runs/:r/changes/:c | 文件清单与单文件差异 | 变更集版本、归属、是否截断 |
+| GET /approvals，POST /approvals/:a/decisions | 审批、初始化及拒绝 | once、deny、all_for_run，初始化只允许前两项 |
+| PUT /runs/:r/shell-policy | 设置运行级策略 | ask 或 allow_all，返回受影响的待批请求 |
+| POST /runs/:r/commands/:c/stop | 请求停止命令 | 返回 stopping，结束靠事件通知 |
+| GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新修订不影响进行中运行 |
+| GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | 配置及密钥引用状态 |
+| POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 能力清单、协议、强度、窗口 |
+
+不提供任意写文件、执行任意工具、注入旁听消息或 PATCH 规格的浏览器接口。父子通信在运行时内部路由，前端仅查询。敏感凭据写入使用独立本地凭据通道，普通配置 API 不返回明文。
+
+## 表单联合类型
+
+| kind | payload | 拒绝条件 |
+|---|---|---|
+| clarification | answers 按 questionId 组织 | 缺必答项、题目不属于该请求 |
+| proposal | select + proposalId 或 feedback + text + 可选 targetId | 两者并存、过期批次、空意见 |
+| topic_decision | optionId 或 customText | 非当前议题、无有效内容 |
+| requirement_review / code_review | resolve + selectedIssueIds + additions，或 ignore_all | 选项跨版本、空提交、忽略时混入选项 |
+
+```json
+{
+  "kind": "requirement_review",
+  "expectedVersion": 3,
+  "payload": {
+    "action": "resolve",
+    "selectedIssueIds": ["Q-12"],
+    "additions": ["补充节假日的审批时限"]
+  }
+}
+```
+
+## 事件流
+
+```text
+id: 218
+event: task.message
+data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2026-12-23T12:00:00Z","payload":{"messageId":"M-18","taskId":"T-03","revision":2,"kind":"question"}}
+
+```
+
+| 事件族 | 例子 | 客户端行为 |
+|---|---|---|
+| run / node | run.status、node.started、node.finished、node.failed | 更新图与运行控制 |
+| message / tool | message.delta、message.completed、tool.requested、tool.finished | 依据 messageId 和 offset 追加，详情按需查 |
+| meeting / interaction | topic.opened、round.closed、interaction.opened、interaction.resolved | 新待办、撤销旧表单 |
+| task / approval | task.changed、task.message、approval.requested、approval.resolved | 刷新任务与审批队列 |
+| artifact / review | artifact.published、review.submitted、changes.updated | 刷新版本或变更集 |
+| context / usage | context.compacted、usage.updated | 更新摘要和用量 |
+| command | command.output、command.exited、command.unknown | 限长显示，结果未知时停止自动恢复 |
+
+同一运行事件序号严格递增，事务提交后发送。初次使用快照 lastSeq，重连优先采用合法的 Last-Event-ID。服务端先补历史再无缝切换实时流，保持缓冲至高水位后去重。客户端忽略重复序号，检测缺口时回补。心跳用 SSE 注释，历史不足返回重建快照指令。正文与工具输出按权限投影，不通过事件散发凭据。
+
+## 失败响应
+
+统一 envelope 为 code、message、requestId、retryable、details。400 为无效格式，403 为角色或本机身份不符，404 为未知对象，409 为 RUN_BUSY、STALE_INTERACTION、STALE_TASK、GIT_NOT_READY 等冲突，422 为非法计划或无效选项，503 为暂不可写。RUN_BUSY 返回当前运行定位信息，切换页面不取消现有工作。输入冲突后重新读取对象，禁止自动把旧回答重发给新问题。
+
+## 历史查询
+
+全部路径沿用 /api/v1 前缀和同源身份检查。以下请求不产生执行操作。活动控制继续使用原有命令接口，历史页面不提供提交入口。
+
+| 查询 | 输入 | 返回 |
+|---|---|---|
+| GET /runs | workspaceId、q、status、startedFrom、startedBefore、cursor、limit | items、nextCursor。省略工作区返回全部 |
+| GET /runs/:r/history | 可选 atSeq | 运行摘要、状态、节点、各次尝试、当时待办的只读说明、asOfSeq、lastSeq、完整性 |
+| GET /runs/:r/history/timeline | throughSeq、afterSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore |
+| GET /runs/:r/nodes/:n | attemptId、atSeq | 当前运行内指定实例截至该序号的消息与工具 |
+| GET /runs/:r/artifacts/:a/versions/:v | atSeq、下载选项 | 当时已发布且归属当前运行的版本 |
+| GET /runs/:r/changes/:c | atSeq、fileId | 目标变更集内已记录的差异或缺失原因 |
+
+q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字符。状态使用生命周期枚举。前端将本地日期转换为 UTC 左闭右开区间。列表默认 20 条，时间线默认 50 条，均最多 100 条。列表游标编码上一页最后一条的 startedAt 和 runId 并绑定筛选条件。筛选变化重置游标。翻页期间有新运行时不会挤掉已读取的记录，状态变化在刷新后反映。
+
+省略 atSeq 时选择已提交最大序号。所有从属资源都校验运行和时间边界，不得仅按文件 ID 读取。越界序号返回 422，资源不属于该运行或当时尚未生成返回 404，无法完整回放时返回 integrity=partial 和已知缺口。断线续读的 SSE 接口与这里的分页 JSON 读取分开。
+
+```json
+{
+  "runId": "W-17",
+  "title": "实验室预约系统",
+  "workspaceId": "lab-1",
+  "status": "completed",
+  "phase": "deliver",
+  "startedAt": "2026-12-21T06:10:00Z",
+  "endedAt": "2026-12-21T06:56:00Z",
+  "elapsedMs": 2760000,
+  "lastSeq": 370,
+  "asOfSeq": 370,
+  "integrity": "complete",
+  "readOnly": true
+}
+```
+
+上例为详情摘要的字段节选。历史只返回可公开投影，不重发授权令牌、运行时私有推理字段或未脱敏请求。
