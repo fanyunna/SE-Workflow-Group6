@@ -1,0 +1,336 @@
+import { describe, expect, it } from 'vitest'
+import {
+  runConfigSchema,
+  type EventEnvelope,
+  type EventKind,
+  type HistorySource,
+  type RunRecord,
+  type RunSnapshot,
+} from '@se-workflow/contracts'
+import { HistoryError, HistoryReader, projectRun, summarizeEvent } from '../src/index.js'
+
+const MODEL = { providerId: 'deepseek', modelId: 'deepseek-flash', effort: 'high' as const }
+const CONFIG = runConfigSchema.parse({
+  maxRounds: 3,
+  modelRef: MODEL,
+  shellPolicy: 'ask',
+  workspaceMode: 'shared',
+  scheduler: { maxWorkers: 3, replyReminderSec: 90 },
+  shell: { timeoutSec: 120 },
+  context: { window: 128000, maxOutput: 8192, triggerRatio: 0.8, retainRatio: 0.16 },
+})
+
+class MemorySource implements HistorySource {
+  runs = new Map<string, RunRecord>()
+  events = new Map<string, EventEnvelope[]>()
+  objects = new Map<string, string>()
+  addRun(run: Partial<RunRecord> & { runId: string }): RunRecord {
+    const full: RunRecord = {
+      title: '实验室预约',
+      workspaceId: 'ws-1',
+      workspaceLabel: 'lab',
+      idea: '做个预约系统',
+      status: 'active',
+      phase: 'preflight',
+      version: 1,
+      startedAt: '2026-12-21T06:10:00.000Z',
+      endedAt: null,
+      stopReason: null,
+      lastSeq: 0,
+      finalSeq: null,
+      lastChangeSetId: null,
+      maxRounds: 3,
+      modelRef: MODEL,
+      config: CONFIG,
+      activeMs: 0,
+      ...run,
+    }
+    this.runs.set(full.runId, full)
+    this.events.set(full.runId, [])
+    return full
+  }
+  getRun(runId: string): RunRecord | null {
+    return this.runs.get(runId) ?? null
+  }
+  listRuns(): RunRecord[] {
+    return [...this.runs.values()]
+  }
+  listEvents(runId: string): EventEnvelope[] {
+    return [...(this.events.get(runId) ?? [])]
+  }
+  getObjectText(ref: string): string | null {
+    return this.objects.get(ref) ?? null
+  }
+}
+
+interface Builder {
+  src: MemorySource
+  runId: string
+  seq: number
+  at: (iso: string) => void
+  time: string
+  emit: <K extends EventKind>(kind: K, payload: Record<string, unknown>, meta?: { nodeId?: string; attemptId?: string; agentId?: string }) => number
+  obj: (text: string) => string
+  finalize: (patch?: Partial<RunRecord>) => void
+}
+
+function builder(runId = 'W-17', startedAt = '2026-12-21T06:10:00.000Z'): Builder {
+  const src = new MemorySource()
+  src.addRun({ runId, startedAt })
+  const b: Builder = {
+    src,
+    runId,
+    seq: 0,
+    time: startedAt,
+    at(iso: string) {
+      b.time = iso
+    },
+    emit(kind, payload, meta = {}) {
+      b.seq += 1
+      const env: EventEnvelope = {
+        schema: 1,
+        runId,
+        seq: b.seq,
+        kind,
+        at: b.time,
+        payload,
+        ...(meta.nodeId ? { nodeId: meta.nodeId } : {}),
+        ...(meta.attemptId ? { attemptId: meta.attemptId } : {}),
+        ...(meta.agentId ? { agentId: meta.agentId } : {}),
+      }
+      src.events.get(runId)!.push(env)
+      return b.seq
+    },
+    obj(text: string) {
+      const ref = `obj-${src.objects.size + 1}`
+      src.objects.set(ref, text)
+      return ref
+    },
+    finalize(patch = {}) {
+      const run = src.runs.get(runId)!
+      src.runs.set(runId, { ...run, lastSeq: b.seq, ...patch })
+    },
+  }
+  return b
+}
+
+describe('投影：截至序号的状态与版本', () => {
+  function scenario() {
+    const b = builder()
+    b.emit('run.created', {
+      title: '实验室预约',
+      workspaceId: 'ws-1',
+      workspaceLabel: 'lab',
+      idea: '做个预约系统',
+      maxRounds: 3,
+      modelRef: MODEL,
+      config: CONFIG,
+    })
+    b.emit('baseline.captured', { fileCount: 2, head: null, dirty: false, worktreeHash: 'h' })
+    b.emit('run.phase', { from: 'preflight', to: 'clarify' })
+    // 需求 v1 在序号 83 发布
+    const reqV1 = b.obj('# 需求 v1\nREQ-01')
+    while (b.seq < 82) b.emit('tool.requested', { toolCallId: `x${b.seq}`, callId: `x${b.seq}`, agentId: 'host', sessionId: 's-host', name: 'read', summary: '读取文件', argumentsPreview: '{}' })
+    const sArt1 = b.emit('artifact.published', {
+      artifactId: 'A-req',
+      kind: 'requirements',
+      versionNo: 1,
+      versionId: 'req-v1',
+      versionLabel: 'requirements-v1',
+      hash: 'h1',
+      path: 'docs/requirements.md',
+      publishState: 'published',
+      bodyRef: reqV1,
+      title: '需求规格',
+    })
+    b.emit('run.phase', { from: 'requirements', to: 'review_req' })
+    b.emit('review.submitted', { reviewId: 'REV-R-1', scope: 'requirements', subjectVersion: 'requirements-v1', artifactVersionId: 'req-v1', artifactVersionLabel: 'requirements-v1', issues: [{ issueId: 'Q-12', location: 'REQ-04', title: '超时未定义', impact: 'x', evidence: 'y', suggestion: 'z', severity: 'medium', origin: 'reviewer' }] })
+    b.emit('interaction.opened', { interactionId: 'I-1', kind: 'requirement_review', subjectId: 'REV-R-1', subjectVersion: 1, payload: { reviewId: 'REV-R-1', issues: [] } })
+    const sDecision = b.emit('interaction.resolved', { interactionId: 'I-1', kind: 'requirement_review', state: 'resolved', resolvedBy: 'user', answer: { action: 'resolve', selectedIssueIds: ['Q-12'], additions: ['同时通知申请人'] } })
+    b.emit('review.resolved', { reviewId: 'REV-R-1', scope: 'requirements', action: 'revise', selectedIssueIds: ['Q-12'], additions: ['同时通知申请人'] })
+    b.emit('run.phase', { from: 'resolve_req', to: 'roster' })
+    const reqV2 = b.obj('# 需求 v2\nREQ-01\nREQ-04')
+    while (b.seq < 127) b.emit('tool.requested', { toolCallId: `y${b.seq}`, callId: `y${b.seq}`, agentId: 'host', sessionId: 's-host', name: 'read', summary: '读取文件', argumentsPreview: '{}' })
+    const sArt2 = b.emit('artifact.published', {
+      artifactId: 'A-req',
+      kind: 'requirements',
+      versionNo: 2,
+      versionId: 'req-v2',
+      versionLabel: 'requirements-v2',
+      hash: 'h2',
+      path: 'docs/requirements.md',
+      publishState: 'published',
+      sourceVersion: 'requirements-v1',
+      parentVersionId: 'req-v1',
+      bodyRef: reqV2,
+      title: '需求规格',
+    })
+    b.emit('run.phase', { from: 'requirements', to: 'review_req' })
+    b.at('2026-12-21T07:00:00.000Z')
+    const sCancel = b.emit('run.status', { from: 'active', to: 'cancelled', reason: '用户取消' })
+    b.emit('run.cancelled', { reason: '用户取消' })
+    b.finalize({ status: 'cancelled', phase: 'review_req', endedAt: '2026-12-21T07:00:00.000Z', stopReason: '用户取消', finalSeq: sCancel + 1 })
+    return { b, sArt1, sDecision, sArt2, sCancel }
+  }
+
+  it('A27：在 v1 与 v2 之间的裁决点回放，只显示 v1 与原会议，不提前显示 v2 或终态', () => {
+    const { b, sArt1, sDecision } = scenario()
+    const reader = new HistoryReader(b.src, { now: () => new Date('2026-12-21T08:00:00.000Z') })
+    const atDecision = reader.getHistorySnapshot(b.runId, sDecision)
+    expect(atDecision.readOnly).toBe(true)
+    expect(atDecision.asOfSeq).toBe(sDecision)
+    expect(atDecision.integrity).toBe('complete')
+    expect(atDecision.artifacts.requirements.map((v) => v.versionLabel)).toEqual(['requirements-v1'])
+    expect(atDecision.status).toBe('active')
+    expect(atDecision.endedAt).toBeNull()
+    expect(atDecision.reviews[0]?.state).toBe('pending')
+    expect(reader.getHistorySnapshot(b.runId, sDecision + 1).reviews[0]?.state).toBe('revise')
+    const full = reader.getHistorySnapshot(b.runId)
+    expect(full.artifacts.requirements.map((v) => v.versionLabel)).toEqual(['requirements-v1', 'requirements-v2'])
+    expect(full.status).toBe('cancelled')
+    expect(full.stopReason).toBe('用户取消')
+    expect(full.endedAt).toBe('2026-12-21T07:00:00.000Z')
+    const atV1 = reader.getHistorySnapshot(b.runId, sArt1)
+    expect(atV1.artifacts.requirements.map((v) => v.versionLabel)).toEqual(['requirements-v1'])
+    expect(atV1.reviews).toHaveLength(0)
+    expect(reader.getHistorySnapshot(b.runId, 1).phase).toBe('preflight')
+    expect(() => reader.getHistorySnapshot(b.runId, 9999)).toThrowError(HistoryError)
+  })
+
+  it('产物正文按版本读取，不读取当前磁盘内容', () => {
+    const { b } = scenario()
+    const reader = new HistoryReader(b.src)
+    expect(reader.getArtifact(b.runId, 'req-v1').content).toContain('需求 v1')
+    expect(reader.getArtifact(b.runId, 'req-v2').content).toContain('需求 v2')
+    expect(() => reader.getArtifact(b.runId, 'req-v2', 50)).toThrowError(/尚未发布|不存在/)
+  })
+
+  it('投影为纯函数：同一事件序列重复回放结果一致，且不依赖外部读取', () => {
+    const { b, sDecision } = scenario()
+    const events = b.src.listEvents(b.runId).filter((e) => e.seq <= sDecision)
+    const run = b.src.getRun(b.runId)!
+    const a = projectRun({ run, events, getObjectText: (r) => b.src.getObjectText(r), now: new Date('2026-12-21T08:00:00Z'), readOnly: true })
+    const c = projectRun({ run, events, getObjectText: (r) => b.src.getObjectText(r), now: new Date('2026-12-21T08:00:00Z'), readOnly: true })
+    expect(a.snapshot).toEqual(c.snapshot)
+    expect(a.snapshot.interactions.every((i) => i.canAnswer === false)).toBe(true)
+  })
+
+  it('事件缺号时停在最后可信位置并给出缺失范围', () => {
+    const { b } = scenario()
+    const events = b.src.listEvents(b.runId).filter((e) => e.seq !== 5)
+    const run = b.src.getRun(b.runId)!
+    const p = projectRun({ run, events, getObjectText: (r) => b.src.getObjectText(r), readOnly: true })
+    expect(p.snapshot.integrity).toBe('partial')
+    expect(p.snapshot.asOfSeq).toBe(4)
+    expect(p.snapshot.missingRanges).toEqual([{ from: 5, to: 5 }])
+  })
+})
+
+describe('时间线、节点详情与列表查询', () => {
+  function withDiscussion() {
+    const b = builder('W-18')
+    b.emit('run.created', { title: '预约', workspaceId: 'ws-1', workspaceLabel: 'lab', idea: 'x', maxRounds: 3, modelRef: MODEL, config: CONFIG })
+    b.emit('run.phase', { from: 'preflight', to: 'clarify' })
+    const order = [{ agentId: 'role-architect', name: '架构师', role: 'discussant' }, { agentId: 'role-backend', name: '后端', role: 'discussant' }]
+    b.emit('thread.created', { threadId: 'H-1' })
+    b.emit('cycle.started', { threadId: 'H-1', cycleNo: 1 })
+    b.emit('agenda.set', { threadId: 'H-1', cycleNo: 1, topics: [{ topicId: 'TP-1-1', title: '数据模型' }] })
+    b.at('2026-12-21T06:12:00.000Z')
+    b.emit('topic.opened', { threadId: 'H-1', cycleNo: 1, topicId: 'TP-1-1', title: '数据模型', question: '如何建模？', agendaIndex: 0, order })
+    b.emit('round.opened', { topicId: 'TP-1-1', threadId: 'H-1', cycleNo: 1, roundNo: 1, order }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1' })
+    b.emit('node.started', { nodeId: 'N-discussion-TP-1-1-r1', kind: 'discussion', title: '议题 数据模型 · 第 1 轮', attemptId: 'N-discussion-TP-1-1-r1-a1', attemptNo: 1, topicId: 'TP-1-1', threadId: 'H-1', cycleNo: 1, roundNo: 1 }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1' })
+    const msgA = b.obj('架构师：建议单表建模，理由充分。')
+    b.at('2026-12-21T06:13:00.000Z')
+    b.emit('message.completed', { messageId: 'M-A', sessionId: 's-a', agentId: 'role-architect', role: 'discussant', kind: 'speech', visibility: 'public', complete: true, ordinal: 0, contentRef: msgA, preview: '架构师：建议单表建模', speakerName: '架构师', threadId: 'H-1', topicId: 'TP-1-1', roundNo: 1, seatPosition: 0 }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1', agentId: 'role-architect' })
+    b.emit('tool.requested', { toolCallId: 'call-1', callId: 'call-1', agentId: 'role-architect', sessionId: 's-a', name: 'read', summary: '读取文件 · path=src/a.ts', argumentsPreview: '{"path":"src/a.ts"}' }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1', agentId: 'role-architect' })
+    b.emit('tool.finished', { toolCallId: 'call-1', callId: 'call-1', agentId: 'role-architect', sessionId: 's-a', name: 'read', status: 'ok', resultPreview: 'ok' }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1', agentId: 'role-architect' })
+    const msgB = b.obj('后端：同意，但需索引。')
+    b.at('2026-12-21T06:14:00.000Z')
+    b.emit('message.completed', { messageId: 'M-B', sessionId: 's-b', agentId: 'role-backend', role: 'discussant', kind: 'speech', visibility: 'public', complete: true, ordinal: 0, contentRef: msgB, preview: '后端：同意', speakerName: '后端', threadId: 'H-1', topicId: 'TP-1-1', roundNo: 1, seatPosition: 1 }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1', agentId: 'role-backend' })
+    b.at('2026-12-21T06:15:00.000Z')
+    b.emit('round.closed', { topicId: 'TP-1-1', roundNo: 1, consensus: ['单表'], openIssues: [], outcome: 'converged', summaryPreview: '已收敛' })
+    b.emit('node.finished', { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1', status: 'done' }, { nodeId: 'N-discussion-TP-1-1-r1', attemptId: 'N-discussion-TP-1-1-r1-a1' })
+    b.finalize({ status: 'waiting', phase: 'summarize_round', title: '预约 W-18' })
+    return b
+  }
+
+  it('讨论轮次：席位完成顺序、消息与工具在节点详情中可见，但只读', () => {
+    const b = withDiscussion()
+    const reader = new HistoryReader(b.src)
+    const snap = reader.getHistorySnapshot(b.runId)
+    const topic = snap.thread?.cycles[0]?.topics[0]
+    expect(topic?.rounds[0]?.seats.map((s) => s.status)).toEqual(['done', 'done'])
+    expect(reader.getHistorySnapshot(b.runId, 8).thread?.cycles[0]?.topics[0]?.rounds[0]?.seats[0]?.status).toBe('pending')
+    const detail = reader.getNodeDetail(b.runId, 'N-discussion-TP-1-1-r1')
+    expect(detail.messages.map((m) => m.speakerName)).toEqual(['架构师', '后端'])
+    expect(detail.messages[0]?.content).toContain('单表建模')
+    expect(detail.tools).toHaveLength(1)
+    expect(detail.tools[0]?.status).toBe('ok')
+    expect(detail.readOnly).toBe(true)
+    expect(detail.attempts.map((a) => a.attemptId)).toEqual(['N-discussion-TP-1-1-r1-a1'])
+  })
+
+  it('时间线：分页、按节点/Agent/事件族过滤，摘要已脱敏', () => {
+    const b = withDiscussion()
+    const reader = new HistoryReader(b.src)
+    const first = reader.getTimeline(b.runId, { limit: 5 })
+    expect(first.items).toHaveLength(5)
+    expect(first.hasMore).toBe(true)
+    expect(first.nextAfterSeq).toBe(5)
+    const rest = reader.getTimeline(b.runId, { afterSeq: 5, limit: 100 })
+    expect(rest.hasMore).toBe(false)
+    expect([...first.items, ...rest.items].map((i) => i.seq)).toEqual(b.src.listEvents(b.runId).map((e) => e.seq))
+    expect(reader.getTimeline(b.runId, { kind: 'message' }).items.every((i) => i.family === 'message')).toBe(true)
+    expect(reader.getTimeline(b.runId, { agentId: 'role-architect' }).items.length).toBeGreaterThan(0)
+    expect(reader.getTimeline(b.runId, { nodeId: 'N-discussion-TP-1-1-r1' }).items.length).toBeGreaterThan(0)
+    expect(() => reader.getTimeline(b.runId, { throughSeq: 9999 })).toThrowError(HistoryError)
+    const summary = summarizeEvent({ schema: 1, runId: 'W', seq: 1, kind: 'approval.requested', at: '', payload: { approvalId: 'AP-1', kind: 'shell', command: 'DEEPSEEK_API_KEY=sk-abcdefgh12345 curl x', cwd: '/', purpose: 'x', timeoutSec: 30 } })
+    expect(summary).not.toContain('sk-abcdefgh12345')
+  })
+
+  it('A26：列表按工作区/标题/状态/日期过滤并按 20 条游标翻页无重复', () => {
+    const src = new MemorySource()
+    const sameTime = '2026-12-21T06:10:00.000Z'
+    for (let i = 1; i <= 41; i++) {
+      src.addRun({
+        runId: `R-${String(i).padStart(2, '0')}`,
+        title: i % 2 === 0 ? '实验室预约' : '课程表',
+        workspaceId: i % 3 === 0 ? 'ws-2' : 'ws-1',
+        workspaceLabel: i % 3 === 0 ? 'lab2' : 'lab1',
+        status: i % 4 === 0 ? 'cancelled' : i % 5 === 0 ? 'failed' : 'completed',
+        startedAt: i <= 10 ? sameTime : `2026-12-${String(10 + i).padStart(2, '0')}T00:00:00.000Z`,
+        endedAt: `2026-12-${String(10 + i).padStart(2, '0')}T01:00:00.000Z`,
+      })
+    }
+    const reader = new HistoryReader(src, { now: () => new Date('2026-12-23T00:00:00Z') })
+    const all = reader.listRuns({ limit: 100 })
+    expect(all.items).toHaveLength(41)
+    expect(new Set(all.items.map((r) => r.runId)).size).toBe(41)
+    const p1 = reader.listRuns({ limit: 20 })
+    expect(p1.items).toHaveLength(20)
+    expect(p1.nextCursor).not.toBeNull()
+    const p2 = reader.listRuns({ limit: 20, cursor: p1.nextCursor! })
+    const p3 = reader.listRuns({ limit: 20, cursor: p2.nextCursor! })
+    expect(p2.items).toHaveLength(20)
+    expect(p3.items).toHaveLength(1)
+    expect(p3.nextCursor).toBeNull()
+    const ids = [...p1.items, ...p2.items, ...p3.items].map((r) => r.runId)
+    expect(new Set(ids).size).toBe(41)
+    // 相同时间戳按 runId 倒序稳定
+    const same = reader.listRuns({ limit: 100, startedBefore: '2026-12-30T00:00:00Z' }).items.filter((r) => r.startedAt === sameTime)
+    expect(same.map((r) => r.runId)).toEqual(same.map((r) => r.runId).sort().reverse())
+
+    expect(reader.listRuns({ workspaceId: 'ws-2', limit: 100 }).items.every((r) => r.workspaceId === 'ws-2')).toBe(true)
+    expect(reader.listRuns({ q: '实验室', limit: 100 }).items.every((r) => r.title.includes('实验室'))).toBe(true)
+    expect(reader.listRuns({ q: 'r-1', limit: 100 }).items.length).toBeGreaterThan(0)
+    expect(reader.listRuns({ status: 'failed', limit: 100 }).items.every((r) => r.status === 'failed')).toBe(true)
+    expect(reader.listRuns({ startedFrom: '2026-12-20T00:00:00Z', startedBefore: '2026-12-22T00:00:00Z', limit: 100 }).items.length).toBeLessThan(41)
+    // 游标绑定筛选：换筛选后沿用旧游标报错
+    const filtered = reader.listRuns({ workspaceId: 'ws-1', limit: 5 })
+    expect(() => reader.listRuns({ workspaceId: 'ws-2', limit: 5, cursor: filtered.nextCursor! })).toThrowError(/筛选/)
+    // 清空筛选重新查到全部
+    expect(reader.listRuns({ limit: 100 }).items).toHaveLength(41)
+    // 无结果
+    expect(reader.listRuns({ q: '不存在的关键词', limit: 100 }).items).toEqual([])
+  })
+})

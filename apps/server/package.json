@@ -1,0 +1,22 @@
+{
+  "name": "@se-workflow/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@se-workflow/agents": "workspace:*",
+    "@se-workflow/context": "workspace:*",
+    "@se-workflow/contracts": "workspace:*",
+    "@se-workflow/core": "workspace:*",
+    "@se-workflow/history": "workspace:*",
+    "@se-workflow/interaction": "workspace:*",
+    "@se-workflow/llm": "workspace:*",
+    "@se-workflow/observability": "workspace:*",
+    "@se-workflow/storage": "workspace:*",
+    "@se-workflow/team": "workspace:*",
+    "@se-workflow/tools": "workspace:*",
+    "@se-workflow/workflow": "workspace:*",
+    "@se-workflow/workspace": "workspace:*"
+  }
+}
