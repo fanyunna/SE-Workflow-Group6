@@ -2859,7 +2859,7 @@ export class Store {
       where.push('task_id = ?')
       params.push(opts.taskId)
     }
-    return this.all<Record<string, unknown>>(`SELECT * FROM inbox WHERE ${where.join(' AND ')} ORDER BY inbox_seq ASC`, ...params).map((r) =>
+    return this.all<Record<string, unknown>>(`SELECT * FROM inbox WHERE ${where.join(' AND ')} ORDER BY id ASC`, ...params).map((r) =>
       this.inboxRowToRecord(r),
     )
   }

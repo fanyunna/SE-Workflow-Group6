@@ -218,7 +218,7 @@ function answerTopicDecision(runtime: Runtime, run: RunRecord, interaction: Inte
   let decisionId = ''
   store.tx(() => {
     const tool = store.getToolCallByInteraction(runId, interaction.interactionId)
-    decisionId = `DEC-${store.nextDecisionNo(runId)}`
+    decisionId = `DEC-${String(store.nextDecisionNo(runId)).padStart(2, '0')}`
     store.resolveInteraction(runId, interaction.interactionId, { state: 'resolved', answer, decisionId })
     const decision = store.insertDecision({ runId, decisionId, interactionId: interaction.interactionId, topicId, kind: 'topic', ...(optionId ? { optionId } : {}), text, ...(supersedes ? { supersedes } : {}), atSeq: store.getLastSeq(runId) + 1 })
     runtime.appendEvent(runId, 'decision.made', { decisionId, interactionId: interaction.interactionId, topicId, ...(optionId ? { optionId } : {}), text, ...(supersedes ? { supersedes } : {}) })

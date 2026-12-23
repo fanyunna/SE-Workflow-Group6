@@ -130,11 +130,20 @@ class RunLocks {
     const s = this.state(runId)
     while (s.waiters.length > 0) {
       const next = s.waiters[0]!
-      if (!this.canAcquire(s, next.exclusive)) break
-      s.waiters.shift()
-      if (next.exclusive) s.exclusive = true
-      else s.shared += 1
-      next.resolve()
+      if (s.exclusive) break
+      if (next.exclusive) {
+        // 独占等待者只要求当前无共享持有者（排在它后面的等待者不算冲突）
+        if (s.shared > 0) break
+        s.waiters.shift()
+        s.exclusive = true
+        next.resolve()
+      } else {
+        // 写优先：队首独占等待者之后不再放行新的共享持有者
+        if (s.waiters.some((w) => w.exclusive)) break
+        s.waiters.shift()
+        s.shared += 1
+        next.resolve()
+      }
     }
   }
 
@@ -320,6 +329,11 @@ export class Runtime {
             })
         }
       }
+    } catch (err) {
+      // 数据库不可写/临时故障：停止本轮调度，保留 pending 记录；下一轮轮询重试，不把失败包装成完成
+      const e = toApiError(err)
+      // 已存在的轮询定时器会在下一 tick 重试；pending 记录保留
+      this.logger.error('调度循环异常（可能数据库不可写或存储故障），暂停本轮调度', { errorCode: e.code, errorMessage: e.message }, { runId: undefined })
     } finally {
       this.ticking = false
     }
@@ -1080,7 +1094,8 @@ export class Runtime {
   private sessionModelMessages(runId: string, sessionId: string): { messages: import('@se-workflow/contracts').ModelMessage[]; checkpoint: { summary: string; fromOrdinal: number; toOrdinal: number } | null } {
     const cp = this.store.getLatestCheckpoint(sessionId)
     const rows = this.store.listMessages(sessionId)
-    const minOrdinal = cp ? cp.toOrdinal : 0
+    // 检查点覆盖到 toOrdinal（含），历史只投影其后新增消息
+    const minOrdinal = cp ? cp.toOrdinal + 1 : 0
     const messages: import('@se-workflow/contracts').ModelMessage[] = []
     for (const row of rows) {
       if (row.ordinal < minOrdinal) continue
@@ -1291,10 +1306,9 @@ export class Runtime {
 
     // 1. 装配上下文
     const ctx = buildTurnContext({ store: this.store, run, agent, phase, turn })
-    const { messages: history, checkpoint } = this.sessionModelMessages(runId, agent.sessionId)
     const injectionMessage: import('@se-workflow/contracts').ModelMessage = { role: 'user', content: ctx.injection }
     // 记录本轮注入到会话历史（context 消息），供后续回合与回放
-    this.store.appendMessage({
+    const injectionRow = this.store.appendMessage({
       id: `ctx-${randomUUID().slice(0, 12)}`,
       runId,
       sessionId: agent.sessionId,
@@ -1334,28 +1348,75 @@ export class Runtime {
     this.turnControllers.set(turnKey, controller)
     const turnPromise = (async () => {
       try {
-        // 上下文预算与压缩（首轮请求前）
-        const base = run!
-        const compactRes = await this.compactSession(
-          runId,
-          agent,
-          agent.sessionId,
-          { systemPrompt: ctx.systemPrompt, injection: ctx.injection, history, checkpoint },
-          route,
-          llm,
-          false as boolean,
-          controller.signal,
-        )
-        void compactRes
-        const afterCp = this.store.getLatestCheckpoint(agent.sessionId)
-        const { messages: history2 } = this.sessionModelMessages(runId, agent.sessionId)
-        const contextMessages = buildContextMessages({
-          systemPrompt: ctx.systemPrompt,
-          checkpoint: afterCp ? { summary: afterCp.summary, fromOrdinal: afterCp.fromOrdinal, toOrdinal: afterCp.toOrdinal } : null,
-          history: history2,
-          injections: [injectionMessage],
-        })
-
+        // 上下文装配：本轮注入已写入会话（context 行），这里只按检查点拼装 system + 摘要 + 历史。
+        // 预算控制在每次模型请求前执行（wrapper）：先裁剪超长工具输出，再按需摘要压缩为检查点；
+        // 关键裁决每轮重新写入注入，因此摘要不会替代用户决定。
+        const buildFromSession = (): import('@se-workflow/contracts').ModelMessage[] => {
+          const cp = this.store.getLatestCheckpoint(agent.sessionId)
+          const hist2 = this.sessionModelMessages(runId, agent.sessionId)
+          // 若检查点已覆盖本轮注入（context 行），必须把当前注入重新放在末尾，确保本轮指令与裁决不被摘要替代
+          const covered = cp ? injectionRow.ordinal <= cp.toOrdinal : false
+          return buildContextMessages({
+            systemPrompt: ctx.systemPrompt,
+            checkpoint: cp ? { summary: cp.summary, fromOrdinal: cp.fromOrdinal, toOrdinal: cp.toOrdinal } : null,
+            history: hist2.messages,
+            injections: covered ? [injectionMessage] : [],
+          })
+        }
+        const contextMessages = buildFromSession()
+        const rawLlm = llm
+        const self = this
+        const budgetedLlm: import('@se-workflow/contracts').LlmAdapter = {
+          protocol: rawLlm.protocol,
+          stream: async function* (request, signal) {
+            // 一旦存在检查点，本会话后续请求都从「检查点 + 近期原文 + 本轮注入」重建，避免继续携带已被压缩的早期历史
+            const hasCheckpoint = self.store.getLatestCheckpoint(agent.sessionId) != null
+            let messages = hasCheckpoint ? buildFromSession() : request.messages
+            const cfg = run!.config.context
+            const budget = computeBudget({
+              window: cfg.window,
+              maxOutput: cfg.maxOutput,
+              triggerRatio: cfg.triggerRatio,
+              retainRatio: cfg.retainRatio,
+              prefixTokens: estimateMessagesTokens([
+                { role: 'system', content: ctx.systemPrompt },
+                { role: 'user', content: ctx.injection },
+              ]),
+            })
+            if (budget.fits) {
+              let estimated = estimateMessagesTokens(messages)
+              if (estimated > budget.triggerAt) {
+                // 1) 优先裁剪超长工具输出（保留完整调用对）
+                const trimmed = trimLongToolOutputs(messages, { maxChars: 6000 })
+                if (trimmed.trimmedCount > 0) {
+                  messages = trimmed.messages
+                  estimated = estimateMessagesTokens(messages)
+                }
+                // 2) 仍超阈值：把早期历史压缩为检查点（保留近期原文与未完成调用）
+                if (estimated > budget.triggerAt) {
+                  const res = await self.compactSession(
+                    runId,
+                    agent,
+                    agent.sessionId,
+                    { systemPrompt: ctx.systemPrompt, injection: ctx.injection, history: self.sessionModelMessages(runId, agent.sessionId).messages, checkpoint: self.store.getLatestCheckpoint(agent.sessionId) },
+                    route,
+                    rawLlm,
+                    false,
+                    signal,
+                  )
+                  if (res.compacted) {
+                    const rebuilt = trimLongToolOutputs(buildFromSession(), { maxChars: 6000 })
+                    messages = rebuilt.messages
+                  }
+                }
+              }
+            } else {
+              self.logger.warn('上下文预算不足（B ≤ 0），按原样请求并提示调整模型或按章节拆分', { window: cfg.window }, { runId, agentId: agent.agentId })
+            }
+            const nextRequest: import('@se-workflow/contracts').ModelRequest = { ...request, messages }
+            for await (const ev of rawLlm.stream(nextRequest, signal)) yield ev
+          },
+        }
         // 事件元信息
         const messageMeta = { nodeId, attemptId, agentId: agent.agentId, sessionId: agent.sessionId, role, phase, ...(turn.taskId ? { taskId: turn.taskId } : {}) }
         let assistantSeq = 0
@@ -1529,7 +1590,7 @@ export class Runtime {
             requestId: '',
           },
           route,
-          llm,
+          llm: budgetedLlm,
           tools,
           messages: contextMessages,
           toolExecutor,
@@ -1564,7 +1625,7 @@ export class Runtime {
             result = await runAgentTurn({
               meta: { runId, agentId: agent.agentId, sessionId: agent.sessionId, role, phase, nodeId, attemptId, requestId: '' },
               route,
-              llm,
+              llm: budgetedLlm,
               tools,
               messages: msgs,
               toolExecutor,
@@ -2151,6 +2212,11 @@ export class Runtime {
       })
     }
     if (run.status !== 'active') return
+    // 有开放业务表单时没有自动步骤：等待用户处理，恢复/刷新不会重新发起模型回合
+    if (this.openBusinessInteraction(runId)) {
+      this.maybeSetWaiting(runId, opts.excludeOutboxId)
+      return
+    }
     const phase = run.phase
     const exclude = opts.excludeOutboxId
 
@@ -2857,6 +2923,7 @@ export class Runtime {
       state: row.state,
       ...(row.decision ? { decision: row.decision } : {}),
       ...(row.auto ? { auto: true } : {}),
+      ...(row.commandId ? { commandId: row.commandId } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
       createdAt: row.createdAt,
       ...(row.resolvedAt ? { resolvedAt: row.resolvedAt } : {}),
@@ -2933,7 +3000,7 @@ export class Runtime {
       const ids: string[] = []
       for (const ap of pending) {
         const decision = ap.approvalId === approval.approvalId ? 'all_for_run' : 'auto'
-        this.store.updateApproval(ap.approvalId, { state: 'granted', decision, resolvedAt: now })
+        this.store.updateApproval(ap.approvalId, { state: 'granted', decision, auto: true, resolvedAt: now })
         this.appendEvent(run.runId, {
           kind: 'approval.resolved',
           payload: { approvalId: ap.approvalId, state: 'granted', decision, actor: ap.approvalId === approval.approvalId ? 'user' : 'system' },

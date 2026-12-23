@@ -176,6 +176,7 @@ export const approvalViewSchema = z.object({
   state: z.enum(APPROVAL_STATES),
   decision: z.enum(['once', 'deny', 'all_for_run', 'auto']).optional(),
   auto: z.boolean().optional(),
+  commandId: z.string().optional(),
   createdAt: z.string(),
   resolvedAt: z.string().optional(),
   reason: z.string().optional(),

@@ -724,7 +724,7 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         if (view) {
           view.state = p.state as ApprovalView['state']
           if (p.decision) view.decision = p.decision as ApprovalView['decision']
-          if (p.decision === 'auto' || p.actor === 'system') view.auto = true
+          if (p.decision === 'auto' || p.decision === 'all_for_run' || p.actor === 'system') view.auto = true
           if (p.reason) view.reason = redactSecrets(p.reason as string)
           view.resolvedAt = ev.at
         }

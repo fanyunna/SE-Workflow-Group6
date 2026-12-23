@@ -121,7 +121,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
     if (fe.statusCode === 413) {
       return reply.code(413).send(errorBody(new ApiError('PAYLOAD_TOO_LARGE', '请求体过大（上限 2 MiB）'), requestId))
     }
-    if (process.env.SE_WORKFLOW_DEBUG_ERRORS === '1') console.error('[se-workflow debug] 未处理异常：', err)
     logger.error('未处理的服务异常', { path: req.url, errorMessage: fe.message ?? String(err), stack: err instanceof Error ? err.stack?.split('\n').slice(0, 8).join(' | ') : undefined }, { requestId })
     return reply.code(500).send(errorBody(new ApiError('INTERNAL', '服务内部错误；请携带 requestId 查看诊断日志'), requestId))
   })

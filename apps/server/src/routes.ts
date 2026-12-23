@@ -515,7 +515,20 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     const run = store.getRun(r)
     if (!run) throw new ApiError('NOT_FOUND', `运行不存在：${r}`)
     if (!store.getTask(r, t)) throw new ApiError('NOT_FOUND', `任务不存在：${t}`)
-    const items: TaskMessageView[] = store.listInboxAll(r, { taskId: t }).map((m) => ({
+    const q = (req.query as { atSeq?: string }) ?? {}
+    let allowedMessageIds: Set<string> | null = null
+    if (q.atSeq != null && q.atSeq !== '') {
+      const atSeq = Number(q.atSeq)
+      if (!Number.isInteger(atSeq) || atSeq < 0 || atSeq > run.lastSeq) throw new ApiError('INVALID_OPTION', `目标序号越界：${q.atSeq}（有效范围 0～${run.lastSeq}）`, undefined, 422)
+      allowedMessageIds = new Set<string>()
+      for (const ev of store.listEvents(r, { throughSeq: atSeq })) {
+        if (ev.kind === 'task.message' && typeof ev.payload.messageId === 'string') allowedMessageIds.add(ev.payload.messageId)
+      }
+    }
+    const items: TaskMessageView[] = store
+      .listInboxAll(r, { taskId: t })
+      .filter((m) => (allowedMessageIds ? allowedMessageIds.has(m.messageId) : true))
+      .map((m) => ({
       messageId: m.messageId,
       runId: r,
       ...(m.taskId ? { taskId: m.taskId } : {}),
@@ -541,17 +554,26 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     const { r } = params<{ r: string }>(req)
     const run = store.getRun(r)
     if (!run) throw new ApiError('NOT_FOUND', `运行不存在：${r}`)
-    const batches = store.getBatches(r).map((b) => ({
-      batchNo: b.batchNo,
-      state: b.state,
-      items: b.proposals.map((p) => ({
-        proposalId: p.proposalId,
-        title: p.title,
-        content: store.getObjectText(p.contentRef) ?? `（内容对象缺失：${p.contentRef}）`,
-        recommended: p.recommended,
-      })),
-    }))
-    return { batches }
+    const query = parseOrThrow(atSeqQuerySchema, req.query ?? {})
+    try {
+      // 支持 atSeq：按该序号投影方案批次状态与正文（历史只读）
+      const { projected } = reader.project(r, query.atSeq, { readOnly: query.atSeq != null })
+      const batches = projected.snapshot.proposals.batches.map((b) => ({
+        batchNo: b.batchNo,
+        state: b.state,
+        items: b.items.map((p) => ({
+          proposalId: p.proposalId,
+          title: p.title,
+          content: store.getObjectText(p.contentRef) ?? `（内容对象缺失：${p.contentRef}）`,
+          recommended: Boolean(p.recommended),
+        })),
+      }))
+      return { batches }
+    } catch (e) {
+      const mapped = mapHistoryError(e)
+      if (mapped) throw mapped
+      throw e
+    }
   })
 
   // 产物
