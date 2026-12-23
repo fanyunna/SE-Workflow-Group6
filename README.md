@@ -58,7 +58,7 @@ pnpm start
 |---|---|
 | `SE_WORKFLOW_PORT` | 本机服务监听端口，默认 `3088`；始终只绑定 `127.0.0.1` |
 | `SE_WORKFLOW_DATA_DIR` | 覆盖数据目录 |
-| `DEEPSEEK_API_KEY` | 默认 DeepSeek 供应商的凭据引用 `env:DEEPSEEK_API_KEY`；也可在设置中使用其他引用或系统凭据库 |
+| `DEEPSEEK_API_KEY` | 默认 DeepSeek 供应商的凭据引用 `env:DEEPSEEK_API_KEY`；也可在设置中改用其他 `env:VAR` 引用（当前仅解析环境变量引用，不读取系统凭据库） |
 
 数据目录默认位置：Linux 为 `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS 为 `~/Library/Application Support/se-workflow`，Windows 为 `%APPDATA%\se-workflow`。其中包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/` 与实例锁。运行历史与日志也在这里；升级、回退或重装前请先备份，详见 [SECURITY.md](SECURITY.md)。
 
@@ -68,18 +68,21 @@ pnpm start
 |---|---|
 | `pnpm dev` | 同时启动本机服务与 Vite 开发服务器 |
 | `pnpm dev:server` / `pnpm dev:web` | 只启动本机服务（3088）或 Vite（5173） |
-| `pnpm build` | 先执行边界检查，再构建 Web 产物与服务端入口 |
+| `pnpm build` | 先执行边界检查（`check:boundaries`），再 `build:web`（Vite）与 `build:server`（tsup） |
+| `pnpm build:web` / `pnpm build:server` | 只构建 Web 产物（`apps/web/dist`）或服务端入口（`apps/server/dist`） |
 | `pnpm start` | 运行构建后的本机服务（`apps/server/dist/index.js`，默认 `http://127.0.0.1:3088`） |
-| `pnpm typecheck` | 对服务端与浏览器两套 tsconfig 做 `tsc --noEmit` |
-| `pnpm lint` / `pnpm check:boundaries` | 检查包边界、循环依赖与浏览器构建中的 Node 引用 |
-| `pnpm test` | 运行全部 Vitest 测试；`test:unit` 只跑各包，`test:integration` 跑 `tests/integration`、`tests/e2e`、`tests/recovery` |
-| `pnpm docs:generate` | 从可信源码声明生成工具、事件、配置与数据库参考目录 |
-| `pnpm docs:check` | 检查文档 front matter、相对链接与锚点、索引覆盖、生成目录差异、验收编号与包说明 |
-| `pnpm docs:links` | 只检查活动文档的相对链接 |
-| `pnpm check:legacy` | 在 `legacy/` 下运行旧 Python 原型的快速测试 |
-| `pnpm verify` | 依次执行 `typecheck`、`build`、`test`、`docs:check` |
+| `pnpm typecheck` | 对服务端（host）与浏览器（client）两套 tsconfig 做 `tsc --noEmit` |
+| `pnpm lint` / `pnpm check:boundaries` | 静态检查包边界、公开出口/深路径导入与循环依赖；支持 `--root <dir>` 夹具 |
+| `pnpm test` | 运行全部 Vitest 测试（`packages/*/tests`、`apps/*/tests`、`tests/**`）；`test:unit` 只跑各包，`test:integration` 跑 `tests/integration`、`tests/e2e`、`tests/recovery`；`test:watch` 为监听模式 |
+| `pnpm docs:generate` | 从可信源码声明生成 `docs/reference/generated/` 的 `tools.md`、`events.md`、`config.md`、`persistence.md`（`--check` 只比较不写） |
+| `pnpm docs:check` | 依次检查 front matter、相对链接与锚点、索引覆盖、R/A/T 编号与追踪、生成目录漂移、持久化表覆盖、JSON 与 README 测试路径、包/应用 README 最低要求 |
+| `pnpm docs:links` | 只检查活动文档的相对链接与锚点 |
+| `pnpm check:legacy` | 运行旧 Python 原型归档的快速测试（`python3 legacy/run_tests.py --quick`，离线） |
+| `pnpm verify` | 依次执行 `typecheck`、`build`（含边界检查）、`test`、`docs:check` |
 
-验收场景 A01～A30 与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)。本仓库不把旧 Python 原型的测试结论当作新系统的验收证据。
+验收场景 A01～A30、R/T/A 追踪与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)。本仓库不把旧 Python 原型的测试结论当作新系统的验收证据。
+
+当前本机已运行并记录的结果（2026-12-23）：`pnpm run typecheck`（host + client）0 错误、`pnpm run check:boundaries`（145 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 48 文件 / 454 用例全部通过（`packages` 397、`apps/web` 25、`tests/integration` 29、`tests/recovery` 2、`tests/e2e` 1；含新增 `security`、`logger`、`smoke` 与 `docs-ci` 9 例）、`pnpm start` 以构建产物与临时数据目录在 3199 端口验证（`/api/v1/health` 200、`/` 返回构建后 HTML 200、`/api/v1/session` 设置 `sew_session` Cookie、SIGTERM 干净退出）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与少量真实缺口见验收页；真实模型付费请求与真实浏览器目测/窄屏键盘 E2E 不在自动化范围。
 
 ## 目录结构
 
@@ -100,7 +103,7 @@ scripts/             开发、边界检查、文档生成与检查等仓库脚�
 tests/               integration / e2e / recovery 跨包场景
 legacy/              旧 Python 原型的只读归档（含旧测试、基准、脚本与启动文件）
 workflow-ui.html     单文件交互设计稿（静态离线演示，不连接模型或改写文件）
-task.md              平台重构实施任务（设计阶段的路线图，非运行时产物）
+task.md              平台重构实施任务（T01～T18 状态与证据；非运行时产物）
 ```
 
 ## 文档入口
@@ -114,6 +117,7 @@ task.md              平台重构实施任务（设计阶段的路线图，非�
 | 贯穿示例 · 实验室设备预约 | [user/example.md](docs/user/example.md) |
 | 查看过去的工作流与只读回放 | [user/history.md](docs/user/history.md) |
 | 接口、工具、持久化、配置、模型兼容 | [docs/reference/README.md](docs/reference/README.md) |
+| 工具/事件/配置/表目录（由源码生成） | [docs/reference/generated/](docs/reference/README.md#生成目录) |
 | 状态机、讨论、执行、运行历史 | [docs/subsystems/README.md](docs/subsystems/README.md) |
 | 验收矩阵、故障演练与证据 | [验收矩阵与故障演练](docs/development/acceptance.md) |
 | 旧原型迁移对照与数据分界 | [旧项目与文档迁移对照](docs/development/migration.md) |
@@ -140,5 +144,5 @@ task.md              平台重构实施任务（设计阶段的路线图，非�
 - **共享目录直接写入**：执行者的文件修改立即生效，取消运行或拒绝后续命令**不会回滚已写文件**；平台不提供执行副本、自动提交、合并、发布或整目录覆盖。重要工作请提前自行保存版本。
 - **Shell 不是沙箱**：命令以当前系统用户权限运行，可访问宿主允许的其他路径与网络；应用层路径校验和审批不能替代操作系统隔离。“全部批准”只影响当前运行，重启、取消或结束即复位。
 - **初版不覆盖**：多用户远程协同、同时多个运行、在线任意编辑规格、拖动节点改业务顺序、固定技术栈脚手架、强制验收批次，以及把模拟模型当作正式执行结果。
-- **浏览器 E2E 视环境**：端到端检查依赖本机可用的浏览器运行环境；不具备时以单元/集成测试与验收页记录为准。
+- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、历史、复议返工、任务、安全与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404。真实浏览器目测/窄屏键盘 E2E 尚未自动化，未纳入默认 CI；A03/A06/A09/A10/A12/A14/A23 另有少量未自动化细节（见验收页“缺口”）。
 - **旧原型仅归档**：`legacy/` 依赖 Python 3.10+ 与 Selenium/Pytest/Behave 等旧测试依赖，只保证归档可查阅与旧测试可尝试运行，不再随新系统演进；其旧测试结论不代表新系统状态。

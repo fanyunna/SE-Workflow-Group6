@@ -38,17 +38,25 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      # 边界检查独立成步（build 也会再次执行），便于在构建失败前先看到分层问题。
+      - name: Check boundaries
+        run: pnpm run check:boundaries
+
       - name: Build
         run: pnpm run build
 
       - name: Test
         run: pnpm run test
 
+      # 生成目录漂移门禁：重新生成后工作区必须无变化（含未跟踪的生成文件/多余文件）。
+      - name: Regenerate docs and verify no drift
+        run: |
+          pnpm run docs:generate
+          git diff --exit-code -- docs/reference/generated
+          test -z "$(git status --porcelain -- docs/reference/generated)"
+
       - name: Check docs
         run: pnpm run docs:check
-
-      - name: Check boundaries
-        run: pnpm run check:boundaries
 
     env:
       CI: "true"

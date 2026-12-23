@@ -27,7 +27,7 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | events / outbox | run_id、seq、kind、payload、operation_id、state | 事件按运行和序号唯一，指令按操作 ID 去重 |
 | idempotency | scope、key、body_hash、result_ref | 同键异体冲突 |
 | templates / agents / sessions | template_rev、role_snapshot、parent_id、model_ref、cursor | 模板修订不可变，会话独立 |
-| messages / parts | session_id、ordinal、visibility、type、content_ref、call_id、complete | 公开发言需完成，协议私有字段不进公开投影 |
+| messages | session_id、ordinal、visibility、type、content_ref、call_id、complete | 公开发言需完成，协议私有字段不进公开投影 |
 | checkpoints / usage | session_id、from_seq、to_seq、summary_ref、budget、request_id | 用量按实际模型请求计数，摘要也计费 |
 | batches / proposals | run_id、batch_no、proposal_id、block_refs、feedback | 仅开放批次接受确认 |
 | threads / cycles / topics / rounds / seats | thread_id、cycle_no、topic_id、round_no、position、agent_id | 复议共享 thread，席位唯一且不能重复推进 |
@@ -40,9 +40,27 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | baselines / changes / leases | relative_path、old_hash、new_hash、source、task_rev、epoch | 记录已有修改、冲突和写入身份 |
 | providers / models / settings | protocol、url、credential_ref、capabilities、defaults | 只存密钥引用及能力，不保存可读密钥 |
 
+消息分块（旧称 parts）首版并入 `messages` 行（`content_ref`、`content_preview` 等字段），不单独建表。表结构、列约束与索引的实际定义由迁移 SQL 生成到 [数据库表结构与迁移目录（生成）](generated/persistence.md)；下表目录中的用途说明同时用于生成该页的“用途”列。
+
+### 迁移表补充说明
+
+逻辑表目录按业务域归纳；以下表同样在 `MIGRATIONS` 中创建，补充用途说明，确保生成目录中的每张表都能在本页找到归属：
+
+| 表 | 用途 |
+|---|---|
+| run_status_intervals | 运行状态区间（`run_id`、`start_seq`、`end_seq`、`status`、起止时间）；同一运行最多一条开放区间，用于计算各状态耗时 |
+| baseline_meta | 每次运行基线的元数据（`head`、`dirty`、`worktree_hash`、`preexisting_json`、文件数与采集时间），与 `baselines` 文件行配合 |
+| change_files | 变更集内每个文件的差异记录（变更类型、前后路径/摘要/大小、`binary`、`truncated`、来源、`diff_ref`）；`changes` 保存变更集头 |
+| read_credentials | Agent 读取凭据（相对路径、真实路径、整文件摘要与 `epoch`）；写入前校验凭据是否仍匹配当前文件 |
+| workspace_epochs | 每个运行的写入纪元（`epoch`）；外部修改、命令执行或重新绑定后递增，使旧凭据与租约失效 |
+| write_log | 写入来源流水（`agent` / `command` / `external` / `unconfirmed`），用于变更归因与冲突说明 |
+| history_checkpoints | 历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；只存不可变 ID 与进度，禁止引用未来修订 |
+| objects | 内容对象元数据（`hash`、`length`、`content_type`、`reason`）；对象文件存于 `objects/`，业务表只持有引用 |
+| schema_migrations | 迁移记录（`version`、`name`、`checksum`、`applied_at`）；由 `applyMigrations` 创建并维护，不在 `MIGRATIONS` 的建表 SQL 内 |
+
 ## 全局唯一运行
 
-在 runs 中使用固定值为 1 的 slot，活动状态建立部分唯一索引，插入和状态变更通过短写事务进行。以下是未来迁移中的约束示意。
+在 runs 中使用固定值为 1 的 slot，活动状态建立部分唯一索引，插入和状态变更通过短写事务进行。以下为迁移约束的示意（实际索引名与定义见 [生成目录](generated/persistence.md) 与 `packages/storage/src/migrations.ts`）。
 
 ```sql
 CREATE UNIQUE INDEX runs_active_slot ON runs(slot)
@@ -94,6 +112,6 @@ CREATE INDEX timeline_node ON events(run_id, node_id, seq);
 CREATE UNIQUE INDEX history_point ON history_checkpoints(run_id, through_seq);
 ```
 
-上述 SQL 是目标迁移设计。执行前须先新增对应字段。事件与领域修改同事务完成。大对象先在受限目录写完并检查摘要，再让事务登记引用。事务失败可回收孤立对象。重建历史视图不重建工具执行队列。旧记录缺少时间、状态或内容时标为未知，不从当前目录反推。
+上述 SQL 为设计示意；实际哈希/唯一约束与索引名称以 [生成目录](generated/persistence.md) 与 `packages/storage/src/migrations.ts` 为准（例如 `events` 以主键 `(run_id, seq)` 保证唯一，`history_checkpoints` 以 `UNIQUE (run_id, through_seq)` 保证检查点唯一）。事件与领域修改同事务完成。大对象先在受限目录写完并检查摘要，再让事务登记引用。事务失败可回收孤立对象。重建历史视图不重建工具执行队列。旧记录缺少时间、状态或内容时标为未知，不从当前目录反推。
 
 每个可审查文本文件每个版本最多保存 2 MiB 的差异材料，超限或二进制内容保留元数据和原因。文档全文、裁决、公开消息和任务交接不按差异大小裁剪。大工具输出超过 1 MiB 展示头尾和受限原文引用。受保护内容先过滤后入库。每次备份需要同一高水位的 SQLite 一致性副本与对应对象清单。恢复检查对象摘要与事件连续性，损坏部分显示不完整，其他运行仍可读取。

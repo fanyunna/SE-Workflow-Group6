@@ -10,8 +10,11 @@
 pnpm install
 pnpm dev                 # 本机服务 127.0.0.1:3088 + Vite 127.0.0.1:5173
 pnpm typecheck
-pnpm test
-pnpm run verify          # typecheck → build → test → docs:check
+pnpm check:boundaries    # 包边界、深路径导入与循环依赖
+pnpm test                # 全部 Vitest；test:unit 只跑各包，test:integration 跑 tests/{integration,e2e,recovery}
+pnpm docs:generate       # 变更工具/事件/配置/迁移声明后重新生成 docs/reference/generated/
+pnpm docs:check          # 文档门禁（见下文“文档联动规则”）
+pnpm run verify          # typecheck → build（含边界检查）→ test → docs:check
 ```
 
 - 开发时不要提交 `.env`、`.data/`、`*.sqlite`、`*.log`、`node_modules/`、`.pnpm-store/`、`.tmp-*` 或任何真实用户目录内容；这些已在 `.gitignore` 中排除。
@@ -23,22 +26,24 @@ pnpm run verify          # typecheck → build → test → docs:check
 
 | 位置 | 可依赖 | 不应依赖 |
 |---|---|---|
-| `packages/contracts` | 纯类型、Schema 和浏览器可用的校验库 | Node 文件、HTTP 框架、数据库实体 |
-| `packages/core`、`packages/context`、`packages/llm` | 契约、模型接口和抽象储存端口 | 具体路由、页面与供应商实现 |
-| `packages/workflow`、`packages/team`、`packages/interaction` | 领域契约、Agent 端口、受控调度服务 | React、SQL 表、Shell 进程 API |
-| `packages/tools`、`storage`、`workspace`、`llm` 实现 | 已定义端口及对应基础设施 | 前端应用与工作流顶层装配 |
-| `packages/history` | 只读查询、对象读取、契约与纯投影 | 任务投递、模型、命令执行、实时目录 |
-| `apps/server` | 各服务实现和装配函数 | 前端组件与渲染细节 |
-| `apps/web` | 公开协议、UI 模块（`@se-workflow/contracts`） | 服务器内部包、宿主文件与凭据 |
+| `packages/contracts` | 纯类型、Schema 和浏览器可用的校验库（`zod`） | Node 内置、HTTP 框架、数据库实体、其他 `@se-workflow/*` |
+| `packages/core`、`packages/context`、`packages/llm`、`packages/agents` | `@se-workflow/contracts` | 其他能力包（含 `core`/`context` 互导）、具体路由、页面与供应商实现 |
+| `packages/workflow`、`packages/team`、`packages/interaction` | 领域契约、Agent 端口、受控调度服务 | React、SQL 表、Shell 进程 API、fastify、better-sqlite3、drizzle-orm |
+| `packages/tools`、`packages/workspace` | 已定义端口及对应基础设施 | fastify、react/react-dom、better-sqlite3、drizzle-orm |
+| `packages/storage` | 契约、`better-sqlite3`、`drizzle-orm` 与 Node 内置 | fastify、react/react-dom、workflow、team |
+| `packages/observability` | `@se-workflow/contracts`、`tslog` 与 Node 内置 | 其他能力包 |
+| `packages/history` | 只读查询、对象读取、契约与纯投影 | 任务投递、模型、工具、team、core、workspace 写/执行实现 |
+| `apps/server` | 全部 `@se-workflow/*` 公开出口与 fastify 等 | 前端组件（react/react-dom）与渲染细节 |
+| `apps/web` | 公开协议（`@se-workflow/contracts`）、react/react-dom、`@xyflow/react`、`@tanstack/react-query`、`zustand`、`react-markdown`、`remark-gfm` 与自身 `src` 相对路径 | Node 内置、其他 `@se-workflow/*`、`packages/*/src` 相对路径、宿主文件与凭据 |
 
 约定：
 
-- 包间只从公开出口 `src/index.ts` 导入，禁止跨包引用其他包的 `src/` 内部文件或测试资源；`apps/server` 是唯一具体装配点。
+- 包间只从公开出口 `src/index.ts` 导入，禁止 `@se-workflow/<pkg>/src/...` 深路径、跨包相对路径进入其他包 `src/`，也禁止导入其他包的 `tests/`；能力包不得引用 `@se-workflow/server`；`apps/server` 是唯一具体装配点。
 - TypeScript strict、ESM；源码相对导入带 `.js` 后缀；`tsconfig` 使用 Bundler 解析。
 - 前端构建不得带入 Node 内置模块或后端实现；`history` 不触发模型、工具、审批或真实目录读取。
 - 工作流动作由服务端在单个 SQLite 事务中写业务行、事件与 outbox；长时操作不占事务。业务校验放在领域包纯函数中，HTTP 层只做身份、结构校验与映射。
 - 契约字段只能追加可选字段或新增事件，不修改已有字段名与语义；扩契约时同步更新 API/事件文档、生成目录、夹具与测试。
-- 边界由 `pnpm run check:boundaries`（`pnpm lint` 同义）检查，CI 与 `pnpm build` 都会执行；不要在源码里用忽略注释绕过。
+- 边界由 `pnpm run check:boundaries`（`pnpm lint` 同义）检查，CI 与 `pnpm build` 都会执行；静态读取 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），type-only 依赖同样计入边界与循环检测；不要在源码里用忽略注释绕过。规则与有意放行项（如 `interaction` 的 `node:crypto`）以 `scripts/check-boundaries.ts` 文件头为准，支持 `--root <dir>` 夹具。
 
 ## 提交规范
 
@@ -71,26 +76,35 @@ type(scope) : subject
 
 文档与生成目录：
 
-- 规范分册页首使用 front matter：`title`、`kind`、`status`、`summary`；导航型 README 可省略。`decided` 表示已定设计；`implemented` 必须有对应验收证据；历史材料使用 `archived`，放在 `docs/archive/` 下且不参与活动文档检查。
-- 需求编号只在 `docs/requirements.md` 定义，决策编号在 `docs/decisions/README.md`，验收场景 A01～A30 在 `docs/development/acceptance.md`；其他页面用相对链接解释，不复制维护大段枚举。
-- 从源码声明派生的工具、事件、配置与表目录用 `pnpm docs:generate` 生成到 `docs/reference/generated/`；不要手改生成文件，也不要在源码声明缺失时伪造生成结果。
-- `pnpm docs:check` 校验 front matter、相对链接与锚点、索引覆盖、重复编号、生成目录差异、示例与验收编号；CI 必须通过。
+- 规范分册页首使用 front matter：`title`、`kind`、`status`、`summary` 且非空；导航型 README 可省略。`decided` 表示已定设计；`implemented` 必须有对应验收证据；历史材料使用 `archived`，放在 `docs/archive/` 下且不参与活动文档检查。`apps/<app>/README.md`、`packages/<pkg>/README.md` 与带 front matter 的生成文件同样校验。
+- 需求编号只在 `docs/requirements.md` 定义（R01～R28 各一次），决策编号在 `docs/decisions/README.md`，验收场景 A01～A30 与追踪在 `docs/development/acceptance.md`，实施任务 T01～T18 在 `task.md`；其他页面用相对链接解释，不复制维护大段枚举。
+- 从源码声明派生的工具、事件、配置与表目录用 `pnpm docs:generate` 生成到 `docs/reference/generated/`（`tools.md`、`events.md`、`config.md`、`persistence.md`）；不要手改生成文件，也不要在源码声明缺失时伪造生成结果。`--check` 只比较不写。
+- `pnpm docs:check` 依次校验：front matter；活动文档相对链接与锚点（排除 `docs/archive/**` 与 `legacy/**` 旧文）；索引覆盖（docs 页、apps/packages README）；R/A/T 编号与追踪；生成目录漂移；持久化表覆盖（迁移 ↔ 生成目录 ↔ `docs/reference/persistence.md`）；JSON 合法性与 README 声明的测试路径；包/应用 README 最低要求。CI 必须通过。
+- 验收证据维护规则：`docs/development/acceptance.md` 的矩阵固定 5 列「用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据」；每个 A 行必须引用 ≥1 个 R 与 ≥1 个 T，R01～R28 与 T01～T18 全部被覆盖；证据列只写**现有**测试文件/用例主题或“缺口：…”，不写不存在的测试文件，不写未实际运行的结果数字（已运行的可写入验收页“当前已运行记录”）。补齐用例后同步更新 `task.md` 的“状态与完成证据”和验收页证据列，再运行 `pnpm docs:check`。
+- 新增页面/README 后同步更新所在目录的 README 或 `docs/README.md` / `apps/README.md` / `packages/README.md` 索引；相对链接与锚点必须可达（锚点 slug 规则见 `scripts/check-links.ts` 文件头）。
 - 中文是初版权威正文。`docs/archive/legacy/` 只读，不修改旧编号、标题与正文；归档说明与新增历史入口写到 [归档索引](docs/archive/legacy/README.md)。
 
 ## 测试与验收
 
 | 范围 | 命令 | 说明 |
 |---|---|---|
-| 全部单元与集成 | `pnpm test` | Vitest；默认 CI 门禁 |
+| 全部单元与集成 | `pnpm test` | Vitest；默认 CI 门禁（含 `packages/*/tests`、`apps/*/tests`、`tests/**`） |
 | 各包单元 | `pnpm test:unit` | `packages/*/tests/*.spec.ts` |
-| 跨包集成 | `pnpm test:integration` | `tests/integration`、`tests/e2e`、`tests/recovery` |
-| 类型与构建 | `pnpm typecheck`、`pnpm build` | 构建前先跑边界检查 |
-| 文档 | `pnpm docs:check`、`pnpm docs:generate` | 生成目录漂移或链接失效即失败 |
+| 跨包集成/恢复 | `pnpm test:integration` | `tests/integration`、`tests/e2e`、`tests/recovery` |
+| 类型与构建 | `pnpm typecheck`、`pnpm build` | `build` 先跑边界检查，再构建 Web 与服务端 |
+| 文档 | `pnpm docs:check`、`pnpm docs:generate`、`pnpm docs:links` | 生成目录漂移、断链、缺索引/编号/README 即失败 |
+| 边界 | `pnpm check:boundaries`（`pnpm lint`） | 静态检查 import 与包级循环依赖；`build` 与 CI 都执行 |
 | 旧版归档 | `pnpm check:legacy` 或 `cd legacy && python3 -X utf8 run_tests.py --quick` | 旧 Python 测试，`SE_WORKFLOW_OFFLINE=1`，不联网 |
 
-- 测试用确定性假模型、真实 SQLite、受控临时 Git 仓库和可记录调用的命令执行器；不指向用户正在工作的真实目录。
-- 验收用例在文件名或用例名中标注 `A01`～`A30`，并按 [验收矩阵与故障演练](docs/development/acceptance.md) 记录证据：运行 ID、输入夹具、事件序列与脱敏结果。没有证据就不要在文档里把对应能力写成已验收或 `implemented`。
-- 浏览器端到端用例依赖本机浏览器环境；环境不具备时以单元、集成与验收页记录为准，不要用假通过代替。
+目录约定：
+
+- `packages/<pkg>/tests/*.spec.ts`：包级单元测试，通过 `@se-workflow/<pkg>` 公开出口导入；测试辅助文件放同目录（如 `helpers.ts`）。当前 27 个文件 / 397 用例；`packages/observability/tests/logger.spec.ts` 覆盖日志/脱敏/轮转，`contracts` 无独立测试由下游覆盖。
+- `apps/web/tests/*.spec.ts(x)`：React 组件与交互、SSE/查询纯函数；测试环境为 jsdom（见 `vitest.config.ts`）。当前 11 个 spec / 25 用例。`apps/server/tests/` 目前为空，HTTP/安全场景写在 `tests/integration`、`tests/e2e`。
+- `tests/integration/*.spec.ts`：跨包 HTTP/SSE 集成场景（复用 `tests/integration/helpers.ts` 的 `startTestApp`），含 golden-path、approvals、history、rework、meeting-context、tasks、security、docs-ci；`tests/recovery/*.spec.ts`：崩溃恢复、重启与 SSE 续读（restart）；`tests/e2e/smoke.spec.ts`：真实监听端口冒烟（静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头），不依赖浏览器。当前 48 个文件 / 454 用例（2026-12-23 全量通过）。
+- 测试用确定性假模型、真实 SQLite、受控临时 Git 仓库和可记录调用的命令执行器；e2e 冒烟使用真实监听端口；不访问外网、不使用真实用户目录、不指向用户正在工作的真实目录；临时目录建在 `os.tmpdir()` 或仓库内 `.tmp-*`，用例结束清理。
+- 验收用例在文件名或用例名中标注 `A01`～`A30`，并按 [验收矩阵与故障演练](docs/development/acceptance.md) 记录证据位置与已运行结果；没有证据就不要在文档里把对应能力写成已验收或 `implemented`。
+- 当前 `tests/integration`、`tests/recovery`、`tests/e2e` 与 `apps/web/tests`、`packages/observability/tests` 已覆盖 A01～A30 的自动化场景；新增/调整用例后同步 `docs/development/acceptance.md` 的“自动化证据”列与缺口说明、`task.md` 完成证据，并运行 `pnpm docs:check`。验收缺口只保留真实未自动化项（真实浏览器目测/窄屏键盘 E2E、真实模型请求，以及验收页逐条列出的少量细节）。
+- 真实浏览器目测/窄屏键盘 E2E 依赖本机浏览器环境，尚未自动化；`tests/e2e/smoke.spec.ts` 不依赖浏览器，覆盖真实监听端口的静态页/会话/幂等/404。环境不具备时以自动化用例与验收页记录为准，不要用假通过代替。
 - 改行为时同时补测试与验收记录；修缺陷时补回归用例，并把旧版评测结论仅作为历史参考，不直接当作新系统证据。
 
 ## 旧版归档（legacy/）
@@ -102,8 +116,9 @@ type(scope) : subject
 
 ## 提交前检查
 
-- [ ] `pnpm typecheck`、`pnpm build`、`pnpm test`、`pnpm docs:check`、`pnpm run check:boundaries` 通过（或说明未执行的环境原因）。
-- [ ] 行为变化有对应测试与验收场景记录；文档与生成目录已同步。
+- [ ] `pnpm typecheck`、`pnpm run check:boundaries`、`pnpm build`、`pnpm test`、`pnpm docs:check` 通过（或说明未执行的环境原因）。
+- [ ] 改了工具/事件/配置默认值/迁移后已运行 `pnpm docs:generate`，生成目录与源码声明一致；README 声明的测试文件真实存在。
+- [ ] 行为变化有对应测试与验收场景记录；`docs/development/acceptance.md` 证据列与 `task.md` 完成证据已同步，未把缺口写成通过。
 - [ ] 没有真实密钥、用户目录、运行数据、日志或构建产物进入变更。
 - [ ] 没有改动 `docs/archive/legacy/` 中的旧正文，也没有改动 `legacy/` 的旧业务逻辑。
 - [ ] 提交信息符合 `type(scope) : subject`，一个提交聚焦一件事。

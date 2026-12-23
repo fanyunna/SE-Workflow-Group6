@@ -2,7 +2,7 @@
 
 [返回首页](../README.md)　·　[打开单文件 UI 设计稿](../workflow-ui.html)
 
-阅读业务方案时从需求规格和贯穿示例开始。准备开发时先看仓库结构、总体设计和状态表，然后根据模块查阅接口。分册的 decided 表示设计已定，实施和验收进展分别由任务表与测试记录说明。
+阅读业务方案时从需求规格和贯穿示例开始。准备开发时先看仓库结构、总体设计和状态表，然后根据模块查阅接口。分册的 status 表示文档状态：decided 为设计已定、implemented 为已实现并有对应证据、archived 为归档；实施与验收进展见 `task.md` 与本页所列验收矩阵。
 
 分区导航　[用户](user/README.md) · [子系统](subsystems/README.md) · [接口](reference/README.md) · [开发](development/README.md) · [操作](cookbook/README.md) · [模板](templates/README.md) · [应用](../apps/README.md) · [能力包](../packages/README.md)
 
@@ -11,9 +11,9 @@
 - [查看过去的工作流](user/history.md)　查找某次运行、停止原因和对应版本。
 
 - [需求规格说明书](requirements.md)　描述本地单用户 AI 开发工作流的初版范围。编号用于把业务要求映射到界面、接口和验收场景。
-- [从需求输入到代码交付](user/guide.md)　这是目标产品的操作说明。尚未开发的步骤以交互稿和状态约定为准。
-- [贯穿示例 · 实验室设备预约](user/example.md)　展示同一次运行经过两类返工后的数据关系。示例编号用于验收设计，不代表实测记录。
-- [重构决策记录](decisions/README.md)　D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择。决定生效与代码实现进度分开记录。
+- [从需求输入到代码交付](user/guide.md)　面向使用者的操作说明：如何选择方案、裁决、审批、处理审查与查阅运行历史。
+- [贯穿示例 · 实验室设备预约](user/example.md)　展示同一次运行经过两类返工后的数据关系。示例编号用于对照验收设计，不代表实测记录。
+- [重构决策记录](decisions/README.md)　D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择。设计决定与实现/验收进展分开记录。
 - [前端交互与视觉规范](frontend.md)　正式产品采用 Vite、React、TypeScript 和 React Flow。单文件交互稿用内联图形和本地数据示范页面布局，便于脱机评审。
 
 ## 二　架构与运行机制
@@ -29,23 +29,26 @@
 
 ## 三　接口与数据参考
 
-- [工作流工具参数与事件示例](reference/actions.md)　普通对话与长篇文档保留在文本块中。工具参数承载有类型的动作与引用。下列为约束和样例，正式实现应从同一份 Schema 导出两种模型协议的函数定义。
+- [工作流工具参数与事件示例](reference/actions.md)　普通对话与长篇文档保留在文本块中。工具参数承载有类型的动作与引用。下列为约束和样例；工具注册表与参数 Schema 是模型工具定义的唯一来源，完整目录见[生成工具目录](reference/generated/tools.md)。
 - [工具目录、授权与审批约定](reference/tools.md)　工具注册和实际执行都使用服务端身份。角色提示词、模型参数和收件内容不能修改当前权限。
 - [供应商、模型与协议兼容](reference/providers.md)　统一模型请求和事件，协议差异限制在适配器内。默认 DeepSeek、deepseek-flash、high、流式 Chat Completions。
 - [本机 API 与 SSE 事件目录](reference/api.md)　接口前缀 /api/v1。客户端提交意图，服务端计算状态。JSON 是 HTTP 数据格式，与 Agent 正文输出约定分开。
-- [SQLite、诊断日志和断点恢复](reference/persistence.md)　SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放平台数据库、日志、凭据或执行副本。
+- [SQLite、诊断日志和断点恢复](reference/persistence.md)　SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放平台数据库、日志、凭据或执行副本。实际表结构见[生成的持久化目录](reference/generated/persistence.md)。
 - [设置与默认行为](reference/configuration.md)　设置项区分用户已经确认的约束和初版默认值。运行开始后固定模型、议题上限和角色快照，Shell 授权可实时撤销。
+
+- [参考目录生成说明](reference/README.md#生成目录)　`docs/reference/generated/` 下的工具、事件、配置与表结构由 `pnpm docs:generate` 从源码声明生成；`pnpm docs:check` 拦截漂移。
 
 ## 四　仓库迁移与开发
 
-- [目标仓库目录与包边界](development/repository.md)　参考 DeepSeek Harness 的 apps、packages 能力分组、包内契约和独立脚本。这里描述未来仓库布局，交付物本身只有文档与界面设计稿。
-- [旧项目与文档迁移对照](development/migration.md)　依据 SE-Workflow-Group6 的 2450af5 版本梳理。迁移应先固定历史入口，再按业务能力逐段切换。本文没有移动、删除或覆盖任何仓库文件。
-- [文档系统与维护规则](development/documentation.md)　按读者与信息归属组织文档。中文是初版权威正文。未来新增语言时维护术语表与对应页，当前不创建空翻译文件。
-- [能力包索引](../packages/README.md)　本索引定义首版能力分组。组名对应目标目录，公开操作用于划定职责，具体命名以落地时的 TypeScript 契约为准。
+- [仓库目录与包边界](development/repository.md)　参考 DeepSeek Harness 的 apps、packages 能力分组、包内契约和独立脚本。这里描述当前仓库布局，并提供开发入口与 `scripts/check-boundaries.ts` 的边界规则。
+- [旧项目与文档迁移对照](development/migration.md)　依据 SE-Workflow-Group6 的 2450af5 版本梳理的迁移对照、迁移结果与回退步骤：旧代码在 `legacy/`，旧文档在 `docs/archive/legacy/`。
+- [文档系统与维护规则](development/documentation.md)　按读者与信息归属组织文档。中文是初版权威正文。新增语言时维护术语表与对应页，当前不创建空翻译文件。生成目录、检查命令与 CI 步骤见该页。
+- [能力包索引](../packages/README.md)　本索引列出 14 个能力包的职责与公开出口；公开出口为各包 `src/index.ts`，具体命名以 TypeScript 契约为准。
 - [team · 任务调度与信箱](../packages/team/README.md)　本包管理单次运行的任务图、收件箱与改派。编排器与执行者通过它分配工作和确认范围。
-- [扩展角色、工具和供应商](cookbook/extend.md)　三个开发示例说明从修改位置到验证结果的最短路径。目录指向目标架构。
-- [平台重构实施任务](../task.md)　供决定实施后使用。以下任务均为计划项，依赖体现可并行工作范围。与产品运行时为目标项目生成的 task.md 分开。
-- [验收矩阵与故障演练](development/acceptance.md)　以下是正式实现后的验收计划，尚未对项目代码执行。每条需保存运行 ID、输入夹具、实际事件序列与脱敏结果。
+- [扩展角色、工具和供应商](cookbook/extend.md)　三个开发示例说明从修改位置到验证结果的最短路径；目录与命令按当前仓库实际结构给出。
+- [平台重构实施任务](../task.md)　T01～T18 的完成状态与实际证据；与产品运行时为目标项目生成的 `task.md` 分开。
+- [验收矩阵与故障演练](development/acceptance.md)　A01～A30 验收场景、R/T/A 追踪、自动化证据与真实缺口索引；2026-12-23 最终验证 48 文件 / 454 用例通过。
+- [旧版资料归档索引](archive/legacy/README.md)　旧 Python 原型的旧文档、课程交接、评测证据与旧截图；只读归档，不作为当前操作指南或验收证据。
 
 ## 五　模板
 

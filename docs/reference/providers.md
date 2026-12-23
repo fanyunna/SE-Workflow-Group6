@@ -13,7 +13,7 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 
 ## 配置归属
 
-供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。角色覆盖优于本次运行默认，运行默认优于全局默认。运行开始冻结路由及能力快照。凭据通过后端系统凭据库或环境变量引用取得，UI 只显示已配置状态。新增供应商提供连接检查和一次无副作用的工具回合测试，明确可能产生费用。
+供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。角色覆盖优于本次运行默认，运行默认优于全局默认。运行开始冻结路由及能力快照。凭据以引用保存，当前实现只解析环境变量引用 `env:VAR`（从服务端进程环境读取；系统凭据库条目尚未实现）；UI 只显示引用与“已配置”状态，不显示明文。新增供应商提供连接检查和一次无副作用的工具回合测试，明确可能产生费用。
 
 ```json
 {
@@ -62,4 +62,4 @@ DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_cont
 - [DeepSeek Responses 兼容范围](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)
 - [OpenAI Function Calling 双协议示例](https://developers.openai.com/api/docs/guides/function-calling/)
 
-接口能力和模型别名会随供应商更新，以集成时能力测试为准。设计阶段未使用真实 API Key 发起计费请求。
+接口能力和模型别名会随供应商更新，以集成时能力测试为准。当前实现与测试未使用真实 API Key 发起计费请求：两套协议由本地 `node:http` SSE/JSON 夹具与假适配器覆盖。

@@ -11,13 +11,25 @@ summary: "内置主持、审查、设计、编排和执行策略，按模板修�
 
 内置主持、审查、设计、编排和执行策略，按模板修订实例化讨论成员。
 
+## 实现位置与公开出口
+
+- 实现：`packages/agents/src/roles.ts`（`BUILTIN_ROLES`、`ROLE_CATEGORY_TITLES`、`SPECIAL_ROLE_PROFILES`、`PHASE_GUIDANCE`、`buildSystemPrompt`、`listBuiltinRoleTemplates`、`getBuiltinRoleTemplate`、`roleDisplayName`、`discussionAgentId`/`tempRoleAgentId`）与 `index.ts`。
+- 公开出口：`@se-workflow/agents`（`src/index.ts` 重导出 `roles.ts`）。
+- 依赖：仅 `@se-workflow/contracts`；提示词与角色只描述职责，不携带工具权限或审批模式。
+- 调用方：`apps/server/src/routes.ts`（角色列表/模板）、`apps/server/src/tools`/`runtime.ts`（提示词与讨论 agentId）、`apps/server/src/turn-context.ts`。
+
 ## 依赖与可见范围
 
-模型覆盖通过配置端口解析。临时角色只在当前运行可见，模板文本无授权能力。
+模型覆盖通过配置端口解析。临时角色只在当前运行可见，模板文本无授权能力。实现中临时角色由 `create_discussion_role` 工具创建并写入运行状态，新运行不继承；模板修订与用户模板由 `packages/storage` 的 `templates` 表维护。
 
 ## 失败与限制
 
-重复角色引用合并。模板更新不追溯改变已开会的成员或历史身份。
+重复角色引用合并。模板更新不追溯改变已开会的成员或历史身份。`buildSystemPrompt` 不含任何工具授权声明；实际权限始终由 `packages/tools` 的注册表与阶段/岗位矩阵决定（角色提示词不能升级权限）。
+
+## 测试入口
+
+- `packages/agents/tests/agents.spec.ts`（内置角色库完整性/唯一性、模板不含工具权限、固定岗位档案与阶段指引覆盖、主持人/执行者提示词要点、讨论角色 agentId 稳定）。
+- 运行：`./node_modules/.bin/vitest run packages/agents`；验收映射：A04、A14。
 
 ## 验证
 
