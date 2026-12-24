@@ -2848,7 +2848,7 @@ fieldset {
   color: var(--t);
   min-width: 0;
 }
-.dir-item:hover {
+button.dir-item:hover {
   background: #eef2fd;
 }
 .dir-item .ico {

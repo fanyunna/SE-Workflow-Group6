@@ -83,14 +83,13 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
               <Icon name="lock" /> 该目录受限，仅显示允许访问的条目。
             </p>
           ) : null}
-          {query.data.entries.filter((entry) => entry.kind === 'directory').length === 0 ? (
-            <p className="hint">没有可进入的子目录；可选择当前目录或返回上一级。</p>
+          {query.data.entries.length === 0 ? (
+            <p className="hint">此目录没有可显示的条目。可以选择当前目录或返回上一级。</p>
           ) : (
-            <ul className="dir-list" aria-label="子目录">
-              {query.data.entries
-                .filter((entry) => entry.kind === 'directory')
-                .map((entry) => (
-                  <li key={entry.path}>
+            <ul className="dir-list" aria-label="目录内容">
+              {query.data.entries.map((entry) => (
+                <li key={entry.path}>
+                  {entry.kind === 'directory' ? (
                     <button type="button" className="dir-item" onClick={() => go(entry.path)} title={entry.path}>
                       <Icon name="folder" />
                       <span className="cut">{entry.name}</span>
@@ -100,8 +99,14 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
                         </span>
                       ) : null}
                     </button>
-                  </li>
-                ))}
+                  ) : (
+                    <span className="dir-item" title={entry.name}>
+                      <Icon name="file" />
+                      <span className="cut">{entry.name}</span>
+                    </span>
+                  )}
+                </li>
+              ))}
             </ul>
           )}
           <div className="row wrap dir-actions">

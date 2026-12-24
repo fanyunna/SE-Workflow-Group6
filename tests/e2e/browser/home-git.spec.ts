@@ -1,10 +1,38 @@
 import { existsSync } from 'node:fs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { makeTempDir } from '@se-workflow/test-support'
 import { startBrowserApp, trackPageIssues } from './harness.js'
+
+test('目录浏览打开带末尾分隔符的路径，展示文件名并回填所选目录', async ({ page }) => {
+  const app = await startBrowserApp({
+    repoFiles: { 'README.md': '# repo\n', 'docs/guide.md': '# guide\n' },
+  })
+  try {
+    await page.goto(app.url)
+    await page.getByRole('button', { name: '浏览本机目录' }).click()
+    await page.getByRole('textbox', { name: '目录绝对路径' }).fill(app.repo + sep)
+    await page.getByRole('button', { name: '打开目录' }).click()
+
+    const listing = page.getByRole('list', { name: '目录内容' })
+    await expect(listing.getByText('README.md', { exact: true })).toBeVisible()
+    await listing.getByRole('button', { name: 'docs' }).click()
+    await expect(listing.getByRole('listitem')).toHaveCount(1)
+    await expect(listing.getByText('guide.md', { exact: true })).toBeVisible()
+    await expect(listing.getByRole('button')).toHaveCount(0)
+    await page.getByRole('button', { name: '上一级' }).click()
+    await expect(listing.getByRole('button', { name: 'docs' })).toBeVisible()
+
+    await page.getByRole('button', { name: '选择当前目录' }).click()
+    await expect(page.getByRole('textbox', { name: '工作区路径' })).toHaveValue(app.repo)
+    await expect(page.getByRole('button', { name: '浏览本机目录' })).toBeVisible()
+    expect((await app.api('GET', '/api/v1/workspaces')).items).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
 
 /**
  * A01/R01/R02/R20 工作台与 Git 初始化：

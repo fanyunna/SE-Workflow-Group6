@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
   API_PREFIX,
@@ -53,7 +53,7 @@ import { BUILTIN_ROLES, ROLE_CATEGORY_TITLES } from '@se-workflow/agents'
 import { HistoryError } from '@se-workflow/history'
 import { createLlmAdapter, resolveCredential } from '@se-workflow/llm'
 import { sliceSection } from '@se-workflow/workflow'
-import { availableTerminals, defaultTerminal, WorkspaceError, inspectGit, readTextFile } from '@se-workflow/workspace'
+import { availableTerminals, defaultTerminal, WorkspaceError, inspectGit, isSensitivePath, readTextFile } from '@se-workflow/workspace'
 import type { EventHub } from './sse.js'
 import type { SecurityManager } from './security.js'
 import { ApiError } from './errors.js'
@@ -269,7 +269,11 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     }
     return [...roots]
   }
-  const insideAny = (target: string, roots: string[]): boolean => roots.some((r) => target === r || target.startsWith(r.endsWith('/') ? r : `${r}/`))
+  const insideAny = (target: string, roots: string[]): boolean =>
+    roots.some((root) => {
+      const fromRoot = relative(root, target)
+      return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)
+    })
 
   app.get(`${API_PREFIX}/directories`, async (req) => {
     requireRead(req)
@@ -282,7 +286,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     } catch {
       throw new ApiError('NOT_FOUND', `目录不存在：${requested}`)
     }
-    if (!insideAny(real, roots)) throw new ApiError('PATH_FORBIDDEN', '目录浏览仅限本机用户主目录、临时目录与已绑定工作区')
+    if (!insideAny(real, roots)) throw new ApiError('PATH_FORBIDDEN', '目录浏览仅限本机用户主目录、临时目录、当前工作目录与已绑定工作区')
     let st
     try {
       st = statSync(real)
@@ -290,29 +294,41 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       throw new ApiError('NOT_FOUND', `目录不可访问：${requested}`)
     }
     if (!st.isDirectory()) throw new ApiError('VALIDATION_ERROR', `不是目录：${real}`)
-    const entries: DirectoryListing['entries'] = []
-    let names: string[] = []
+    const directories: DirectoryListing['entries'] = []
+    const files: DirectoryListing['entries'] = []
+    let children
     try {
-      names = readdirSync(real)
+      children = readdirSync(real, { withFileTypes: true })
     } catch {
       throw new ApiError('PATH_FORBIDDEN', `目录不可读取：${real}`)
     }
-    names.sort((a, b) => a.localeCompare(b))
-    for (const name of names) {
+    const maxEntries = 300
+    children.sort((a, b) => a.name.localeCompare(b.name))
+    for (const child of children) {
+      const { name } = child
       if (name.startsWith('.')) continue
       const full = join(real, name)
-      let child: ReturnType<typeof statSync>
-      try {
-        child = statSync(full)
-      } catch {
+      let directory = full
+      if (child.isSymbolicLink()) {
+        try {
+          directory = realpathSync(full)
+          if (!insideAny(directory, roots) || !statSync(directory).isDirectory()) continue
+        } catch {
+          continue
+        }
+      } else if (!child.isDirectory()) {
+        if (child.isFile() && files.length < maxEntries && !isSensitivePath(full) &&
+          !roots.some((root) => isSensitivePath(relative(root, full)))) {
+          files.push({ name, path: full, kind: 'file' })
+        }
         continue
       }
-      if (!child.isDirectory()) continue
-      entries.push({ name, path: full, kind: 'directory', isGitRepo: existsSync(join(full, '.git')) })
-      if (entries.length >= 300) break
+      directories.push({ name, path: full, kind: 'directory', isGitRepo: existsSync(join(directory, '.git')) })
+      if (directories.length >= maxEntries) break
     }
     const parentReal = dirname(real)
     const parent = real === parentReal || !insideAny(parentReal, roots) ? null : parentReal
+    const entries = directories.concat(files.slice(0, maxEntries - directories.length))
     return { path: real, parent, entries } satisfies DirectoryListing
   })
 

@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CSRF_HEADER, IDEMPOTENCY_HEADER, SESSION_COOKIE } from '@se-workflow/contracts'
 import type { FakeStep } from '@se-workflow/test-support'
@@ -75,6 +75,39 @@ const CLARIFY_STEPS: FakeStep[] = [
 ]
 
 describe('A21：本机会话边界、幂等重放与数据库写失败', () => {
+  it('目录浏览显示白名单内的目录与普通文件，并拒绝越界路径和链接', async () => {
+    const { test } = await startSecApp()
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sew-browse-')))
+    cleanups.push(() => removeTempDir(dir))
+    const child = join(dir, 'child')
+    mkdirSync(child)
+    writeFileSync(join(dir, 'README.md'), '# directory listing\n')
+    writeFileSync(join(dir, '.hidden'), '')
+    writeFileSync(join(dir, 'credentials.json'), '{}')
+    const outside = parse(dir).root
+    const linkOut = join(dir, 'link-out')
+    symlinkSync(outside, linkOut, 'junction')
+    symlinkSync(child, join(dir, 'link-in'), 'junction')
+
+    const browse = (path: string) =>
+      raw(test, 'GET', `/api/v1/directories?path=${encodeURIComponent(path)}`, { cookie: test.cookie })
+
+    const listing = await browse(dir)
+    expect(listing.status).toBe(200)
+    expect(listing.json?.entries).toEqual([
+      { name: 'child', path: child, kind: 'directory', isGitRepo: false },
+      { name: 'link-in', path: join(dir, 'link-in'), kind: 'directory', isGitRepo: false },
+      { name: 'README.md', path: join(dir, 'README.md'), kind: 'file' },
+    ])
+    expect((await browse(child)).json).toEqual({ path: child, parent: dir, entries: [] })
+    expect((await browse(join(dir, 'link-in'))).json).toEqual({ path: child, parent: dir, entries: [] })
+    for (const target of [outside, linkOut]) {
+      const rejected = await browse(target)
+      expect(rejected.status).toBe(403)
+      expect(rejected.json?.code).toBe('PATH_FORBIDDEN')
+    }
+  })
+
   it('会话/CSRF/Host/Origin：缺会话 401、缺或错 CSRF 403、非法 Host/Origin 403、缺幂等键 400、非法 JSON 400', async () => {
     const { test, handle } = await startSecApp([])
     const repo = await makeRepo()
