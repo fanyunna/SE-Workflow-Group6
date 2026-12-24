@@ -163,6 +163,7 @@ export const interactionViewSchema = z.object({
 export type InteractionView = z.infer<typeof interactionViewSchema>
 
 export const approvalViewSchema = z.object({
+  terminal: z.string().optional(),
   approvalId: z.string(),
   kind: z.enum(APPROVAL_KINDS),
   runId: z.string().optional(),
@@ -396,6 +397,7 @@ export const messageViewSchema = z.object({
   seatPosition: z.number().int().optional(),
   taskId: z.string().optional(),
   nodeId: z.string().optional(),
+  attemptId: z.string().optional(),
 })
 export type MessageView = z.infer<typeof messageViewSchema>
 
@@ -407,6 +409,9 @@ export const toolCallViewSchema = z.object({
   name: z.string(),
   status: z.string(),
   argumentsSummary: z.string(),
+  turnSeq: z.number().int().optional(),
+  approvalId: z.string().optional(),
+  target: z.string().optional(),
   resultPreview: z.string().optional(),
   errorCode: z.string().optional(),
   errorMessage: z.string().optional(),
@@ -570,7 +575,9 @@ export const modelViewSchema = z.object({
 })
 export type ModelView = z.infer<typeof modelViewSchema>
 
+export const terminalUpdateRequestSchema = z.object({ terminal: z.string().min(1) }).strict()
 export const settingsViewSchema = z.object({
+  terminals: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
   values: z.record(z.string(), z.unknown()),
 })
 export type SettingsView = z.infer<typeof settingsViewSchema>

@@ -131,6 +131,9 @@ test('主流程：UI 绑定 → 澄清 → 方案 → 群聊 → 需求/设计 �
     await proposalNode.waitFor()
     await proposalNode.click()
     await expect(page.locator('.phead-title h2')).toContainText('备选方案')
+    const log = page.locator('.process-log').first()
+    await expect(log).toBeVisible()
+    if (!(await log.evaluate((el) => el.hasAttribute('open')))) await log.locator(':scope > summary').click()
     const toolRow = page.locator('details.tool-row').first()
     await toolRow.waitFor({ timeout: 15_000 })
     await expect(toolRow).not.toHaveAttribute('open', '')
@@ -151,6 +154,23 @@ test('主流程：UI 绑定 → 澄清 → 方案 → 群聊 → 需求/设计 �
     await page.getByRole('link', { name: /查看历史回放/ }).click()
     await expect(page).toHaveURL(new RegExp(`/history/${runId}`))
     await expect(page.getByText('只读回放').first()).toBeVisible()
+
+    // 回放复用实际审批、工具和命令记录，不提供执行入口。
+    const listToggle = page.getByRole('button', { name: '切换为节点列表视图' })
+    if (await listToggle.isVisible()) await listToggle.click()
+    await page.locator('.node-list-item').filter({ hasText: 'T-01' }).first().click()
+    await page.getByRole('tab', { name: /对话/ }).click()
+    const agents = page.getByRole('group', { name: '切换执行 Agent' })
+    await agents.getByRole('button', { name: '编排器' }).first().click()
+    await agents.getByRole('button', { name: 'T-01' }).click()
+    const shellGroup = page.locator('.process-log').filter({ hasText: '执行命令' }).first()
+    await expect(shellGroup).toBeVisible()
+    if (!(await shellGroup.evaluate((el) => el.hasAttribute('open')))) await shellGroup.locator(':scope > summary').click()
+    const shell = shellGroup.locator('.tool-row').filter({ hasText: '执行命令' }).first()
+    await shell.locator('summary').click()
+    await expect(shell.locator('.tool-body')).toContainText('退出码 0')
+    await expect(shell.locator('.tool-body')).toContainText('src/run.log')
+    await expect(page.locator('.stop-command-btn')).toHaveCount(0)
 
     // 页面异常/控制台错误/失败请求为空
     expect(issues.pageErrors, '未捕获页面异常').toEqual([])

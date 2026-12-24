@@ -23,7 +23,7 @@ import { GENERATED_DIR, checkGeneratedDocs, writeGeneratedDocs } from '../../scr
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const TSX_BIN = join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'tsx.cmd' : 'tsx')
+const TSX_BIN = join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const tempDirs: string[] = []
 
 afterAll(() => {
@@ -298,17 +298,17 @@ describe('A30：活动文档夹具与 docs:check', () => {
   it('CLI --root：docs-check 对夹具报错并非零退出；docs-generate --check 对一致夹具返回 0；Agent Notes 门禁拒绝坏笔记并校验归档封印', () => {
     const root = makeDocsFixture()
     // 先验证一致的夹具：docs-check 通过、docs-generate --check 通过
-    const okRun = spawnSync(TSX_BIN, ['scripts/docs-check.ts', '--root', root], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
+    const okRun = spawnSync(process.execPath, [TSX_BIN, 'scripts/docs-check.ts', '--root', root], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
     expect(okRun.status, `${okRun.stdout}\n${okRun.stderr}`).toBe(0)
     expect(okRun.stdout).toContain('✓ 文档检查通过')
-    const genCheck = spawnSync(TSX_BIN, ['scripts/docs-generate.ts', '--check', '--root', root], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
+    const genCheck = spawnSync(process.execPath, [TSX_BIN, 'scripts/docs-generate.ts', '--check', '--root', root], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
     expect(genCheck.status, `${genCheck.stdout}\n${genCheck.stderr}`).toBe(0)
     expect(genCheck.stdout).toContain('生成目录一致')
 
     // 制造断链后 CLI 非零退出并逐项报告
     const brokenRoot = makeDocsFixture()
     writeFileSync(join(brokenRoot, 'docs/README.md'), `${readFileSync(join(brokenRoot, 'docs/README.md'), 'utf8')}\n\n[CLI 断链](cli-missing.md)\n`, 'utf8')
-    const badRun = spawnSync(TSX_BIN, ['scripts/docs-check.ts', '--root', brokenRoot], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
+    const badRun = spawnSync(process.execPath, [TSX_BIN, 'scripts/docs-check.ts', '--root', brokenRoot], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
     expect(badRun.status).not.toBe(0)
     expect(badRun.stdout).toContain('FAIL')
     expect(badRun.stdout).toContain('cli-missing.md')
@@ -324,12 +324,12 @@ describe('A30：活动文档夹具与 docs:check', () => {
     )
     const noteEnv = { ...process.env, AGENT_NOTE_ROOT: badNotesRoot }
     const formatScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts')
-    const badFormat = spawnSync(TSX_BIN, [formatScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
+    const badFormat = spawnSync(process.execPath, [TSX_BIN, formatScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
     expect(badFormat.status, `${badFormat.stdout}\n${badFormat.stderr}`).not.toBe(0)
     expect(`${badFormat.stdout}\n${badFormat.stderr}`).toMatch(/missing one of|banned in implemented/)
     writeFileSync(join(badNotesRoot, 'INDEX.md'), '# 集中索引\n', 'utf8')
     const treeScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts')
-    const badTree = spawnSync(TSX_BIN, [treeScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
+    const badTree = spawnSync(process.execPath, [TSX_BIN, treeScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
     expect(badTree.status, `${badTree.stdout}\n${badTree.stderr}`).not.toBe(0)
     expect(`${badTree.stdout}\n${badTree.stderr}`).toContain('INDEX.md')
 
@@ -344,16 +344,16 @@ describe('A30：活动文档夹具与 docs:check', () => {
     )
     const archiveEnv = { ...process.env, AGENT_NOTE_ROOT: archiveRoot }
     const archiveScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts')
-    const archived = spawnSync(TSX_BIN, [archiveScript, join(archiveRoot, archiveNoteRel)], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    const archived = spawnSync(process.execPath, [TSX_BIN, archiveScript, join(archiveRoot, archiveNoteRel)], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
     expect(archived.status, `${archived.stdout}\n${archived.stderr}`).toBe(0)
     const archivedPath = join(archiveRoot, 'archived/process/2026-12-24-archive-me.md')
     expect(existsSync(archivedPath)).toBe(true)
     expect(readFileSync(archivedPath, 'utf8')).toContain('Archived: ')
     const verifyArchivedScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts')
-    const archivedOk = spawnSync(TSX_BIN, [verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    const archivedOk = spawnSync(process.execPath, [TSX_BIN, verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
     expect(archivedOk.status, `${archivedOk.stdout}\n${archivedOk.stderr}`).toBe(0)
     writeFileSync(archivedPath, `${readFileSync(archivedPath, 'utf8')}\n被篡改的归档正文\n`, 'utf8')
-    const tampered = spawnSync(TSX_BIN, [verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    const tampered = spawnSync(process.execPath, [TSX_BIN, verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
     expect(tampered.status, `${tampered.stdout}\n${tampered.stderr}`).not.toBe(0)
     expect(`${tampered.stdout}\n${tampered.stderr}`).toContain('seal mismatch')
   }, 120_000)

@@ -83,11 +83,11 @@ export async function findGitRoot(targetPath: string): Promise<string | null> {
   try {
     const root = await git.findRoot({ fs, filepath: probe })
     if (!root) return null
-    try {
-      return fs.realpathSync(root)
-    } catch {
-      return root
-    }
+    // Windows 在盘符根继续上溯时可能返回当前进程目录。只接受实际包含探测路径的工作树。
+    const realRoot = fs.realpathSync(root)
+    const relative = path.relative(realRoot, probe)
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) return null
+    return realRoot
   } catch {
     // isomorphic-git 在非仓库时抛 NotFoundError
     return null

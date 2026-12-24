@@ -34,6 +34,11 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D17 已定 | 中文为权威正文，首版按目录登记文档与负责人 | 源码声明生成可枚举目录，设计与接口说明手工维护，本地门禁阻止缺少文档的结构变更。文档范围见 [docs/README.md](../README.md)；Agent Notes 的目录/格式/归档由 `verify-notes` 校验 |
 | D18 已定 | 展示名为 SE-Workflow | 左侧工作区和历史，中间流程图，右侧节点详情。窄屏用切换方式显示图与详情。界面降噪、控件分组与窄屏修复见[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)；旧展示名与旧兼容链接的移除见[移除冗余根入口与旧产品展示名](../../.agents/notes/implemented/simplification/2026-12-24-remove-redundant-root-entry-and-legacy-brand.md) |
 | D19 已定 | 旧运行资料只读归档 | 旧系统代码、文档与交互稿已移除（[清理记录](../../.agents/notes/implemented/simplification/2026-12-24-remove-pre-refactor-legacy-and-local-agent.md)）；旧运行数据保留原位置，不自动导入，也不将旧审批和命令重新排队。新版历史从首次实际创建运行起记录 |
+| D20 已定 | 群聊生成时保留 Markdown，分批更新并在完成时补齐正文 | 让长发言期间的切换和滚动保持响应。若生成时排版仍阻塞交互或延迟影响阅读，重新评估刷新策略。见[群聊长发言](../../.agents/notes/implemented/bug-fix/2026-12-24-discussion-stream-rendering.md) |
+| D21 已定 | 联合开发入口直接使用当前 Node 启动服务端和 Vite，二者共用后端端口配置 | 避免 Windows 启动批处理文件失败。若 CLI 入口或最低 Node 版本变化，重新验证启动和退出。见[开发服务启动](../../.agents/notes/implemented/bug-fix/2026-12-24-dev-windows-spawn.md) |
+| D22 已定 | 运行页与回放共用按任务切换的 Agent 对话，工具过程按会话和回合折叠 | 同一执行者可负责多个任务，按节点与尝试隔离输出。若支持同任务多人同时执行，重新评估选择粒度。见[并行输出](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
+| D23 已定 | Windows 后台命令不创建独立控制台，取消时先终止整棵进程树 | 保留命令审批和输出捕获。若引入交互终端或更换进程宿主，重新验证可见性及子进程清理。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
+| D24 已定 | 默认终端只对新运行生效，审批与执行使用同一解释器 | 若支持自定义路径或运行中切换，需重新评估程序来源与旧授权失效条件。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 
 ## 重新评估条件
 

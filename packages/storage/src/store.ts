@@ -3674,6 +3674,7 @@ export class Store {
         'scheduler.maxWorkers': 3,
         'scheduler.replyReminderSec': 90,
         'shell.policy': 'ask',
+        'shell.terminal': 'auto',
         'shell.timeoutSec': 120,
         'model.provider': 'deepseek',
         'model.protocol': 'chat_completions',

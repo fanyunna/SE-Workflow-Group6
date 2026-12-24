@@ -71,9 +71,11 @@ export interface LiveDelta {
   agentId?: string
   role?: string
   nodeId?: string
+  attemptId?: string
   taskId?: string
   /** 按 offset 分片保存；相同 offset 只保留首个片段，重复投递不会重复显示。 */
   parts: Record<number, string>
+  lastOffset?: number
   content: string
   completed: boolean
   startedAt: number
@@ -99,50 +101,58 @@ export function applyDelta(
   state: DeltaMap,
   runId: string,
   payload: DeltaPayload,
-  meta?: { nodeId?: string; taskId?: string },
+  meta?: { nodeId?: string; attemptId?: string; taskId?: string },
   now: number = Date.now(),
 ): DeltaMap {
-  if (!payload || typeof payload.messageId !== 'string' || !payload.messageId) return state
-  const key = deltaKey(runId, payload.messageId)
-  const prev = state[key]
-  const parts: Record<number, string> = prev ? { ...prev.parts } : {}
-  const delta = typeof payload.delta === 'string' ? payload.delta : ''
-  if (delta.length > 0) {
-    if (typeof payload.offset === 'number' && Number.isFinite(payload.offset) && payload.offset >= 0) {
-      const offset = Math.floor(payload.offset)
-      if (parts[offset] === undefined) parts[offset] = delta
-    } else {
-      // 没有 offset 时按当前内容长度追加。
-      const appendAt = prev ? prev.content.length : 0
-      parts[appendAt] = (parts[appendAt] ?? '') + delta
+  return applyDeltaBatch(state, runId, [{ payload, meta }], now)
+}
+
+export interface DeltaUpdate {
+  payload: DeltaPayload
+  meta?: { nodeId?: string; attemptId?: string; taskId?: string }
+}
+
+/** 每批只复制一次分片表。顺序到达直接追加，乱序时在批末统一重排。 */
+export function applyDeltaBatch(state: DeltaMap, runId: string, updates: DeltaUpdate[], now = Date.now()): DeltaMap {
+  const pending = new Map<string, LiveDelta>()
+  const unordered = new Set<string>()
+  for (const { payload, meta } of updates) {
+    if (!payload || typeof payload.messageId !== 'string' || !payload.messageId) continue
+    const key = deltaKey(runId, payload.messageId)
+    let draft = pending.get(key)
+    if (!draft) {
+      const prev = state[key]
+      draft = prev
+        ? { ...prev, parts: { ...prev.parts }, updatedAt: now }
+        : { runId, messageId: payload.messageId, parts: {}, content: '', completed: false, startedAt: now, updatedAt: now }
+      pending.set(key, draft)
     }
+    draft.agentId = payload.agentId ?? draft.agentId
+    draft.role = payload.role ?? draft.role
+    draft.attemptId = meta?.attemptId ?? draft.attemptId
+    draft.nodeId = meta?.nodeId ?? draft.nodeId
+    draft.taskId = meta?.taskId ?? draft.taskId
+    const text = payload.delta
+    if (typeof text !== 'string' || !text) continue
+    const explicit = typeof payload.offset === 'number' && Number.isFinite(payload.offset) && payload.offset >= 0
+    const offset = explicit ? Math.floor(payload.offset!) : draft.content.length
+    if (explicit && draft.parts[offset] !== undefined) continue
+    draft.parts[offset] = (draft.parts[offset] ?? '') + text
+    if (offset < (draft.lastOffset ?? -1)) unordered.add(key)
+    draft.lastOffset = Math.max(draft.lastOffset ?? -1, offset)
+    // 即使乱序也维护总长度，供同一批中没有 offset 的片段使用。
+    draft.content += text
   }
-  const content = joinParts(parts)
-  const next: LiveDelta = {
-    runId,
-    messageId: payload.messageId,
-    agentId: payload.agentId ?? prev?.agentId,
-    role: payload.role ?? prev?.role,
-    nodeId: meta?.nodeId ?? prev?.nodeId,
-    taskId: meta?.taskId ?? prev?.taskId,
-    parts,
-    content,
-    completed: prev?.completed ?? false,
-    startedAt: prev?.startedAt ?? now,
-    updatedAt: now,
+  let result = state
+  for (const [key, draft] of pending) {
+    if (unordered.has(key)) draft.content = joinParts(draft.parts)
+    const prev = state[key]
+    if (prev && prev.content === draft.content && prev.agentId === draft.agentId && prev.role === draft.role &&
+        prev.nodeId === draft.nodeId && prev.attemptId === draft.attemptId && prev.taskId === draft.taskId) continue
+    if (result === state) result = { ...state }
+    result[key] = draft
   }
-  if (
-    prev &&
-    prev.content === next.content &&
-    prev.completed === next.completed &&
-    prev.agentId === next.agentId &&
-    prev.role === next.role &&
-    prev.nodeId === next.nodeId &&
-    prev.taskId === next.taskId
-  ) {
-    return state
-  }
-  return { ...state, [key]: next }
+  return result
 }
 
 export function markDeltaCompleted(state: DeltaMap, runId: string, messageId: string, now: number = Date.now()): DeltaMap {

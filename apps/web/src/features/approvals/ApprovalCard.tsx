@@ -93,6 +93,7 @@ export function ApprovalCard({
       </div>
 
       <dl className="approval-meta">
+        {approval.terminal && <div><dt>终端</dt><dd><code>{approval.terminal}</code></dd></div>}
         <div>
           <dt>工作目录</dt>
           <dd>

@@ -414,6 +414,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             emptyText="截至该事件时刻尚无已记录的节点"
           />
           <NodeDetailPanel
+            onSelectNode={onSelectNode}
             runId={runId}
             snapshot={snapshot}
             node={node}

@@ -96,7 +96,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
             const tool = item.tool
             const hint = approvalHintForTool(tool, approvals)
             return (
-              <li key={`tool-${tool.toolCallId}`} className="trace-item trace-tool" data-tool-call-id={tool.toolCallId}>
+              <li key={`tool-${tool.sessionId}-${tool.toolCallId}`} className="trace-item trace-tool" data-tool-call-id={tool.toolCallId}>
                 <div className="trace-head">
                   <span className="trace-seq">#{tool.requestedSeq || '—'}</span>
                   <span className="tag tone-muted">

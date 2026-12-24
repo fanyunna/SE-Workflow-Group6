@@ -299,6 +299,7 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   'scheduler.maxWorkers': '执行阶段默认并发槽上限；实际并发还受依赖、负责人与写入范围冲突约束',
   'scheduler.replyReminderSec': '等待回复的提醒秒数；超时只提示协调者，不自动授权',
   'shell.policy': 'Shell 命令审批策略；默认 `ask` 逐条审批，`allow_all` 仅当前运行有效，重启/取消/结束复位',
+  'shell.terminal': '默认命令解释器，auto 按平台选择 cmd 或 sh，新运行创建时固定',
   'shell.timeoutSec': '普通命令默认超时秒数；审批前显示实际值',
   'model.provider': '默认模型供应商 ID',
   'model.protocol': '默认模型协议（`chat_completions` 或 `responses`）',

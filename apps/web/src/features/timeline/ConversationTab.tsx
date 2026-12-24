@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageView, NodeDetailView, NodeView, RunSnapshot, ToolCallView } from '@se-workflow/contracts'
 import { EmptyState } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
@@ -8,7 +9,7 @@ import { TaskThread } from '../execution/TaskThread.js'
 import { useTasks } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 import { agentRoleTitle, formatTime } from '../../app/format.js'
-import { ToolRow } from './ToolRow.js'
+import { AttemptStatus, ProcessLog } from './ProcessLog.js'
 import { messageKindTitle } from './toolTrace.js'
 import {
   bottomScrollTop,
@@ -60,20 +61,116 @@ type ConversationItem =
   | { type: 'message'; seq: number; order: number; message: MessageView }
   | { type: 'tool'; seq: number; order: number; tool: ToolCallView }
 
+function groupTools(items: ConversationItem[]) {
+  const groups: Array<Extract<ConversationItem, { type: 'message' }> | { type: 'tools'; seq: number; tools: ToolCallView[] }> = []
+  for (const item of items) {
+    const last = groups.at(-1)
+    if (item.type === 'message') groups.push(item)
+    else if (last?.type === 'tools' && last.tools[0]?.sessionId === item.tool.sessionId && last.tools[0]?.turnSeq === item.tool.turnSeq) last.tools.push(item.tool)
+    else groups.push({ type: 'tools', seq: item.seq, tools: [item.tool] })
+  }
+  return groups
+}
+
+function CopyMessage({ content }: { content: string }) {
+  const [result, setResult] = useState('')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(content)
+      setResult('已复制')
+    } catch {
+      setResult('复制失败，请手动复制')
+    }
+  }
+  return <button type="button" className="copy-message" aria-label="复制消息" onClick={copy}>
+    <Icon name="copy" /><span role="status">{result}</span>
+  </button>
+}
+
+const PublishedMessage = memo(function PublishedMessage({ message, name }: { message: MessageView; name: string }) {
+  const isUser = message.role === 'user' || message.agentId === 'user'
+  if (isUser) {
+    return (
+      <article className="speaker user-message" data-message-id={message.messageId}>
+        <div className="bubble-wrap">
+          <div className="bubble-meta">
+            <b>{name}</b>
+            <time dateTime={message.at}>{formatTime(message.at)}</time>
+            <CopyMessage content={message.content} />
+          </div>
+          <div className="bubble">
+            <Markdown content={message.content} />
+          </div>
+        </div>
+      </article>
+    )
+  }
+  const roleLabel = agentRoleTitle(message.role)
+  const tone = avatarTone(message.role)
+  return (
+    <article className="speaker" data-message-id={message.messageId}>
+      <div className={`avatar ${tone}`} aria-hidden="true">
+        {name.slice(0, 1)}
+      </div>
+      <div className="speaker-main">
+        <div className="row wrap speaker-meta">
+          <b>{name}</b>
+          {roleLabel && message.role !== 'user' ? <span className="tag tone-muted inline-tag">{roleLabel}</span> : null}
+          {message.kind !== 'speech' ? (
+            <span className="tag tone-muted inline-tag">{messageKindTitle(message.kind)}</span>
+          ) : null}
+          {message.roundNo != null ? (
+            <span className="tag tone-muted inline-tag">第 {message.roundNo} 轮</span>
+          ) : null}
+          {!message.complete ? <span className="tag tone-wait inline-tag">未完整</span> : null}
+          <time className="push" dateTime={message.at}>
+            {formatTime(message.at)}
+          </time>
+          <span className="sr-only">事件序号 {message.seq}</span>
+        </div>
+        <Markdown content={message.content} />
+      </div>
+    </article>
+  )
+})
+
+const CachedMarkdown = memo(Markdown)
+
+// 固定窗口采样，持续输出时也能看见进展。完成时直接渲染最后一版。
+function LiveMarkdown({ content, completed, onRender }: { content: string; completed: boolean; onRender: () => void }) {
+  const latest = useRef(content)
+  const [sample, setSample] = useState(content)
+  const delay = content.length > 5000 ? 400 : 200
+  const dirty = content !== sample && !completed
+  useEffect(() => {
+    latest.current = content
+  }, [content])
+  useEffect(() => {
+    if (!dirty) return
+    const timer = setTimeout(() => setSample(latest.current), delay)
+    return () => clearTimeout(timer)
+  }, [dirty, delay, sample])
+  const deferred = useDeferredValue(sample)
+  const visible = completed ? content : deferred
+  useEffect(onRender, [visible, onRender])
+  return <CachedMarkdown content={visible} />
+}
+
 /**
  * 对话标签：
  * - 用户消息靠右、Agent 公开发言按角色与时间靠左，Markdown 渲染；只展示 visibility !== 'private' 的消息；
  * - 工具调用折叠为一行（操作/目标/状态）；
- * - 正在流式输出的 message.delta 即时追加显示（按 messageId 拼接，收到节点详情后自动替换）；
+ * - 正在流式输出的 message.delta 分批追加显示（按 messageId 拼接，收到节点详情后自动替换）；
  * - 自动跟随：仅当用户接近底部时随新内容/流式增量滚动；用户上滚后停止并出现“返回最新”；
  * - 讨论阶段展示当前议题/轮次/席位与主持人总结，流式发言者高亮并标注当前席位；
  * - 不提供通用聊天输入框；已解决表单只读展示。
  */
 export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq }: ConversationTabProps) {
-  const isTaskNode = node.kind === 'task' || Boolean(node.taskId)
+  const isTaskNode = Boolean(node.taskId) || (node.kind === 'task' && node.role !== 'orchestrator')
+  const attempt = detail.attempts?.find((a) => a.attemptId === detail.attemptId) ?? node
   // 历史回放：任务图优先使用快照中截至 asOfSeq 的 tasks（避免读取未来修订）；实时页查询 /tasks。
   const tasksQuery = useTasks(runId, atSeq, isTaskNode && atSeq == null)
-  const tasks = atSeq != null ? (snapshot.tasks ?? []) : (tasksQuery.data ?? [])
+  const tasks = atSeq != null ? (snapshot.tasks ?? []) : (tasksQuery.data ?? snapshot.tasks ?? [])
   const task = useMemo(() => {
     if (!isTaskNode) return undefined
     if (node.taskId) {
@@ -82,7 +179,6 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     return tasks.find((t) => t.nodeId === node.nodeId)
   }, [isTaskNode, node.taskId, node.nodeId, tasks])
 
-  const deltas = useAppStore((s) => s.deltas)
   const agentNames = useMemo(() => {
     const map = new Map<string, string>()
     for (const agent of snapshot.agents ?? []) map.set(agent.agentId, agent.name)
@@ -109,16 +205,21 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     [detail.messages, hideProposalDraft],
   )
   const messageIds = useMemo(() => new Set(publicMessages.map((m) => m.messageId)), [publicMessages])
-  const liveDeltas = useMemo(
-    () =>
-      Object.values(deltas).filter((d) => {
+  const liveDeltas = useAppStore(
+    useShallow((state) =>
+      Object.values(state.deltas).filter((d) => {
+        if (atSeq != null || readOnly) return false
         if (d.runId !== runId) return false
         if (messageIds.has(d.messageId)) return false
+        if (attempt.status !== 'running') return false
+        if (d.attemptId && d.attemptId !== attempt.attemptId) return false
+        if (!d.attemptId && attempt.attemptId !== node.attemptId) return false
         if (d.nodeId) return d.nodeId === node.nodeId
-        if (d.agentId && node.agentId) return d.agentId === node.agentId
-        return node.status === 'running'
+        if (d.taskId) return d.taskId === node.taskId
+        const candidates = snapshot.nodes.filter((n) => n.status === 'running' && (!d.agentId || n.agentId === d.agentId))
+        return candidates.length === 1 && candidates[0]?.nodeId === node.nodeId
       }),
-    [deltas, runId, messageIds, node.nodeId, node.agentId, node.status],
+    ),
   )
 
   const items = useMemo<ConversationItem[]>(() => {
@@ -152,7 +253,7 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
   const anchorRef = useRef<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLElement | null>(null)
   const [following, setFollowing] = useState(true)
-  const liveSignature = liveDeltas.map((d) => `${d.messageId}:${d.content.length}:${d.completed ? 1 : 0}`).join('|')
+  const frame = useRef<number | null>(null)
 
   useEffect(() => {
     const el = anchorRef.current?.closest('.scroll') as HTMLElement | null
@@ -171,13 +272,30 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     return () => el.removeEventListener('scroll', onScroll)
   }, [])
 
+  const followLatest = useCallback(() => {
+    if (!following || frame.current != null) return
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      const el = scrollRef.current
+      if (el) el.scrollTop = bottomScrollTop({ scrollHeight: el.scrollHeight })
+    })
+  }, [following])
+
   useEffect(() => {
-    if (!following) return
-    const el = scrollRef.current ?? (anchorRef.current?.closest('.scroll') as HTMLElement | null)
-    if (!el) return
-    scrollRef.current = el
-    el.scrollTop = bottomScrollTop({ scrollHeight: el.scrollHeight })
-  }, [following, items.length, liveSignature, resolvedInteractions.length, isTaskNode])
+    const el = scrollRef.current
+    if (!el || !following || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(followLatest)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [followLatest, following])
+
+  useEffect(() => {
+    followLatest()
+    return () => {
+      if (frame.current != null) cancelAnimationFrame(frame.current)
+      frame.current = null
+    }
+  }, [followLatest, items, liveDeltas.length, resolvedInteractions.length, isTaskNode])
 
   const stickToBottom = () => {
     const el = scrollRef.current ?? (anchorRef.current?.closest('.scroll') as HTMLElement | null)
@@ -187,7 +305,9 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
 
   const hasConversation = items.length > 0 || liveDeltas.length > 0 || resolvedInteractions.length > 0
   const tools = detail.tools ?? []
-  const approvalsForTools = detail.approvals ?? []
+  const groups = useMemo(() => groupTools(items), [items])
+  const firstReply = groups.findIndex((g) => g.type === 'tools' || !isUserMessage(g.message))
+  const status = <AttemptStatus attempt={attempt} snapshot={snapshot} live={!readOnly && atSeq == null} />
 
   return (
     <div className="conversation-tab" ref={anchorRef}>
@@ -288,83 +408,44 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
               <div className="hint">
                 <Icon name="chat" /> 主持人总结（第 {discussion.round?.roundNo ?? discussion.roundNo ?? '—'} 轮）
               </div>
-              <Markdown content={discussion.summaryPreview} />
+              <CachedMarkdown content={discussion.summaryPreview} />
             </div>
           ) : null}
         </section>
       ) : null}
 
       {isTaskNode ? (
-        <TaskThread runId={runId} node={node} task={task} agents={snapshot.agents ?? []} atSeq={atSeq} readOnly={readOnly} />
+        <details className="task-context" open={!hasConversation}>
+          <summary>任务分工与父子消息{task ? ' · ' + task.title : ''}</summary>
+          <TaskThread runId={runId} node={node} task={task} agents={snapshot.agents ?? []} atSeq={atSeq} readOnly={readOnly} />
+        </details>
       ) : null}
 
       {hasConversation ? (
         <>
           {items.length > 0 ? (
             <div className="conversation" aria-label="公开对话">
-              {items.map((item) => {
-                if (item.type === 'tool') {
-                  return (
-                    <div key={`tool-${item.tool.toolCallId}`} className="conv-tool-row">
-                      <ToolRow tool={item.tool} approvals={approvalsForTools} />
-                    </div>
-                  )
-                }
-                const message = item.message
-                const isUser = message.role === 'user' || message.agentId === 'user'
-                const name = speakerName(message, agentNames)
-                if (isUser) {
-                  return (
-                    <article key={`msg-${message.messageId}`} className="speaker user-message" data-message-id={message.messageId}>
-                      <div className="bubble-wrap">
-                        <div className="bubble-meta">
-                          <b>{name}</b>
-                          <time dateTime={message.at}>{formatTime(message.at)}</time>
-                        </div>
-                        <div className="bubble">
-                          <Markdown content={message.content} />
-                        </div>
-                      </div>
-                    </article>
-                  )
-                }
-                const roleLabel = agentRoleTitle(message.role)
-                const tone = avatarTone(message.role)
-                return (
-                  <article key={`msg-${message.messageId}`} className="speaker" data-message-id={message.messageId}>
-                    <div className={`avatar ${tone}`} aria-hidden="true">
-                      {name.slice(0, 1)}
-                    </div>
-                    <div className="speaker-main">
-                      <div className="row wrap speaker-meta">
-                        <b>{name}</b>
-                        {roleLabel && message.role !== 'user' ? <span className="tag tone-muted inline-tag">{roleLabel}</span> : null}
-                        {message.kind !== 'speech' ? (
-                          <span className="tag tone-muted inline-tag">{messageKindTitle(message.kind)}</span>
-                        ) : null}
-                        {message.roundNo != null ? (
-                          <span className="tag tone-muted inline-tag">第 {message.roundNo} 轮</span>
-                        ) : null}
-                        {!message.complete ? <span className="tag tone-wait inline-tag">未完整</span> : null}
-                        <time className="push" dateTime={message.at}>
-                          {formatTime(message.at)}
-                        </time>
-                        <span className="sr-only">事件序号 {message.seq}</span>
-                      </div>
-                      <Markdown content={message.content} />
-                    </div>
-                  </article>
-                )
-              })}
+              {groups.map((item, index) => (
+                <Fragment key={item.type === 'tools' ? 'tools-' + item.seq : item.message.messageId}>
+                  {index === firstReply && status}
+                  {item.type === 'tools' ? (
+                    <ProcessLog tools={item.tools} detail={detail} snapshot={snapshot}
+                      active={attempt.status === 'running' && index === groups.length - 1} />
+                  ) : (
+                    <PublishedMessage message={item.message} name={speakerName(item.message, agentNames)} />
+                  )}
+                </Fragment>
+              ))}
             </div>
           ) : null}
 
+          {firstReply === -1 && status}
           {liveDeltas.length > 0 ? (
             <div className="conversation live-stream" aria-label="正在生成的回复">
               {liveDeltas.map((delta) => {
                 const seat = currentSeatForAgent(discussion, delta.agentId)
                 const role = delta.role ?? seat?.role ?? ''
-                const name = seat?.name ?? (delta.agentId ? agentNames.get(delta.agentId) : undefined) ?? agentRoleTitle(role) ?? 'Agent'
+                const name = seat?.name ?? (delta.agentId ? agentNames.get(delta.agentId) : undefined) ?? (agentRoleTitle(role) || delta.agentId || 'Agent')
                 const activeSpeaker = Boolean(seat) || node.kind === 'discussion'
                 return (
                   <article
@@ -391,7 +472,7 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
                         </span>
                       </div>
                       {delta.content ? (
-                        <Markdown content={delta.content} />
+                        <LiveMarkdown content={delta.content} completed={delta.completed} onRender={followLatest} />
                       ) : (
                         <p className="hint">正在接收正文…</p>
                       )}

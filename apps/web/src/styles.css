@@ -4355,3 +4355,115 @@ fieldset {
     padding: 6px 6px;
   }
 }
+
+/* 并行任务使用同一详情面板，切换栏留在对话滚动区外。 */
+.agent-switcher {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+  scrollbar-width: thin;
+  padding-top: 4px;
+}
+.agent-switcher button {
+  display: grid;
+  flex: 0 0 auto;
+  text-align: left;
+  gap: 2px;
+  padding: 6px 10px;
+  color: #536174;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  font-size: 13px;
+}
+.agent-switcher strong {
+  font-weight: 500;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-switcher small { font-size: 12px; }
+.agent-switcher button:hover { background: #f5f7fc; }
+.agent-switcher button[aria-pressed="true"] { color: #315ac7; border-color: currentColor; }
+.agent-switcher button:disabled { color: var(--m); cursor: default; }
+
+.task-context > summary {
+  font-size: 13px;
+  color: var(--m);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.task-context[open] > summary { margin-bottom: 10px; }
+.tab-chat .conversation-tab { max-width: 830px; margin-inline: auto; }
+.bubble-wrap .bubble { border-radius: 17px; background: #edf3ff; padding: 10px 16px; }
+.bubble-meta { order: 1; margin-top: 6px; gap: 12px; }
+.copy-message {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px;
+}
+.copy-message:hover, .file-target:hover { color: #315ac7; }
+.conversation .speaker.streaming { border: 0; background: transparent; padding: 0; }
+.conversation .speaker .markdown { font-size: 15px; }
+.conversation .avatar { border-radius: 50%; width: 26px; height: 26px; }
+.attempt-status {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 0 10px;
+  color: #657183;
+  border-bottom: 1px solid var(--line);
+}
+.process-log { min-width: 0; color: #616d80; }
+.process-log > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 3px;
+  font-size: 14px;
+}
+.process-log > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+.process-log[open] > summary::before { transform: rotate(225deg); }
+.process-log > summary span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.process-log > summary small { margin-left: auto; flex: none; }
+.process-log:not([open]) > .process-rows { display: none; }
+.process-rows { margin-top: 6px; max-height: min(40vh, 380px); overflow-y: auto; scrollbar-width: thin; }
+.process-rows .tool-row { background: transparent; border: 0; border-radius: 0; color: inherit; }
+.process-rows .tool-row > summary { padding: 7px 3px; flex-wrap: nowrap; min-height: 34px; }
+.process-rows .tool-row > summary::before { display: none; }
+.process-rows .tool-row > summary:hover { background: #f6f8fb; }
+.process-rows .tool-op { flex: none; gap: 8px; }
+.process-rows .tool-op b { font-weight: 400; }
+.process-rows .tool-target { color: inherit; max-width: none; font: inherit; }
+.process-rows .tool-body { background: #f8fafc; overflow-wrap: anywhere; }
+.process-rows .tool-body pre { white-space: pre-wrap; }
+.file-target {
+  background: none;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+@media (max-width: 520px) {
+  .process-rows .tool-row > summary { gap: 4px; flex-wrap: wrap; }
+  .process-rows .tool-target { flex: 1 1 60px; }
+}

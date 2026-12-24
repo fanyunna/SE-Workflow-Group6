@@ -1,4 +1,8 @@
+import { isUtf8 } from 'node:buffer'
+import type { Readable } from 'node:stream'
 import { spawn, spawnSync } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { join } from 'node:path'
 import crypto from 'node:crypto'
 import { WorkspaceError } from './errors.js'
 import { requireWorkspacePath } from './path.js'
@@ -8,7 +12,7 @@ import { requireWorkspacePath } from './path.js'
  *
  * - POSIX：`/bin/sh -c <command>`，`detached:true` 创建进程组；超时/取消先 `kill(-pid, SIGTERM)`，
  *   短暂等待后 `kill(-pid, SIGKILL)`，并在结束时再次清理进程组，确保子进程树不残留。
- * - win32：`cmd.exe /d /s /c <command>`；超时/取消用 `taskkill /pid <pid> /T /F`。
+ * - win32：默认 `cmd.exe /d /s /c <command>`，可选非交互 PowerShell；超时/取消用 `taskkill /pid <pid> /T /F`。
  * - 环境：只注入基础白名单 + 显式传入 `env`（过滤密钥类变量）+ `extraEnv`（不过滤，测试用）。
  * - 状态：exit 0 → exited；非零退出 / 被非超时信号终止 / 启动失败 → failed；
  *   超时 → timed_out；取消 → cancelled。
@@ -115,7 +119,89 @@ export function shellEnvDigest(env: Record<string, string | undefined>): string 
 
 export type ShellRunState = 'exited' | 'failed' | 'timed_out' | 'cancelled'
 
+export const defaultTerminal = process.platform === 'win32' ? 'cmd' : 'sh'
+
+/** 只从系统安装位置选择，工作区及请求中的路径均不参与搜索。 */
+export function availableTerminals() {
+  const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+  const candidates = process.platform === 'win32'
+    ? [
+        { id: 'cmd', label: '命令提示符 (CMD)', file: join(system, 'cmd.exe') },
+        { id: 'powershell', label: 'Windows PowerShell', file: join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe') },
+        { id: 'pwsh', label: 'PowerShell 7', file: join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe') },
+      ]
+    : ['sh', 'bash', 'zsh'].map(id => ({ id, label: id, file: '/bin/' + id }))
+  return candidates.filter(({ file }) => {
+    try {
+      accessSync(file, constants.X_OK)
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+let fallbackDecoder: TextDecoder | undefined
+function consoleDecoder() {
+  if (!fallbackDecoder) {
+    const file = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'chcp.com')
+    const probe = spawnSync(file, [], { windowsHide: true, timeout: 1000, encoding: 'latin1' })
+    const page = probe.stdout?.match(/(\d+)\s*$/)?.[1] ?? ''
+    const encodings: Record<string, string> = { 936: 'gbk', 950: 'big5', 932: 'shift_jis', 949: 'euc-kr', 65001: 'utf-8' }
+    try {
+      fallbackDecoder = new TextDecoder(encodings[page] ?? 'windows-' + page)
+    } catch {
+      fallbackDecoder = new TextDecoder()
+    }
+  }
+  return fallbackDecoder
+}
+
+// CMD 内建命令使用控制台代码页，Node 等程序仍可能输出 UTF-8。按行识别，避免多字节字符跨管道分片时误判。
+function readOutput(pipe: Readable, cmd: boolean, emit: (text: string) => void) {
+  if (!cmd) {
+    pipe.setEncoding('utf8').on('data', emit)
+    return
+  }
+  let pending = Buffer.alloc(0)
+  const decode = (bytes: Buffer) => isUtf8(bytes) ? bytes.toString('utf8') : consoleDecoder().decode(bytes)
+  pipe.on('data', (chunk: Buffer) => {
+    const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk
+    const end = bytes.lastIndexOf(10) + 1
+    let text = ''
+    for (let start = 0; start < end;) {
+      const next = bytes.indexOf(10, start) + 1
+      text += decode(bytes.subarray(start, next))
+      start = next
+    }
+    const rest = bytes.subarray(end)
+    if (rest.length >= 65536 || isUtf8(rest)) {
+      text += decode(rest)
+      pending = Buffer.alloc(0)
+    } else {
+      pending = Buffer.from(rest)
+    }
+    if (text) emit(text)
+  })
+  pipe.on('end', () => { if (pending.length) emit(decode(pending)) })
+}
+
+function terminalArgs(id: string, command: string) {
+  if (id === 'cmd') return ['/d', '/s', '/c', `"${command}"`]
+  if (id === 'powershell' || id === 'pwsh') {
+    const script = [
+      '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+      '$ProgressPreference = "SilentlyContinue"',
+      command,
+      'if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }',
+    ].join('\n')
+    return ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]
+  }
+  return ['-c', command]
+}
+
 export interface RunShellCommandInput {
+  terminal?: string
   command: string
   /** 相对工作区根的工作目录（默认 `.`）；必须是 root 内真实目录。 */
   cwd?: string
@@ -226,15 +312,19 @@ export function runShellCommand(input: RunShellCommandInput): Promise<ShellResul
       return
     }
 
-    const shellFile = isWin ? process.env.ComSpec ?? 'cmd.exe' : '/bin/sh'
-    const shellArgs = isWin ? ['/d', '/s', '/c', input.command] : ['-c', input.command]
+    const terminal = input.terminal ?? defaultTerminal
 
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(shellFile, shellArgs, {
+      const selected = availableTerminals().find(item => item.id === terminal)
+      if (!selected) throw new Error(`终端不可用：${terminal}`)
+      child = spawn(selected.file, terminalArgs(terminal, input.command), {
         cwd: cwdReal,
         env,
-        detached: true,
+        // Windows 的独立控制台可能闪现，进程树由 taskkill /T 清理。
+        detached: !isWin,
+        // /s /c 只剥掉外层引号，避免 Node 再用反斜线转义命令中的双引号。
+        windowsVerbatimArguments: terminal === 'cmd',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
@@ -292,12 +382,12 @@ export function runShellCommand(input: RunShellCommandInput): Promise<ShellResul
     const killTree = (sig: NodeJS.Signals): void => {
       if (pid <= 0) return
       if (isWin) {
-        if (sig === 'SIGKILL') {
-          try {
-            spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-          } catch {
-            /* ignore */
-          }
+        // Windows 的 child.kill 会立即结束 cmd，必须先让 taskkill 沿存活的父进程查找后代。
+        try {
+          const result = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+          if (result.status === 0) return
+        } catch {
+          // 系统工具不可用时仍尝试停止直接子进程。
         }
         try {
           child.kill(sig)
@@ -359,10 +449,8 @@ export function runShellCommand(input: RunShellCommandInput): Promise<ShellResul
       }
     }
 
-    child.stdout?.setEncoding('utf8')
-    child.stderr?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => append('stdout', chunk))
-    child.stderr?.on('data', (chunk: string) => append('stderr', chunk))
+    if (child.stdout) readOutput(child.stdout, terminal === 'cmd', text => append('stdout', text))
+    if (child.stderr) readOutput(child.stderr, terminal === 'cmd', text => append('stderr', text))
 
     const cleanup = (): void => {
       if (timeoutTimer) clearTimeout(timeoutTimer)
@@ -376,22 +464,12 @@ export function runShellCommand(input: RunShellCommandInput): Promise<ShellResul
       if (settled) return
       settled = true
       cleanup()
-      if (killStarted) {
-        // 清理可能残留的子孙进程（子进程已退出时组可能仍存在）
-        if (isWin) {
-          if (pid > 0) {
-            try {
-              spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-            } catch {
-              /* ignore */
-            }
-          }
-        } else {
-          try {
-            if (pid > 0) process.kill(-pid, 'SIGKILL')
-          } catch {
-            /* ignore */
-          }
+      // POSIX 的进程组可能仍存在。Windows 已在结束父进程前清理，避免再次按过期 PID 终止。
+      if (killStarted && !isWin && pid > 0) {
+        try {
+          process.kill(-pid, 'SIGKILL')
+        } catch {
+          /* 进程组已退出 */
         }
       }
       const result: ShellResult = {

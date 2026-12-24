@@ -500,3 +500,32 @@ describe('审批事件投影：同一审批重复 requested（暂停中全部批
     expect(snap.approvals[0]?.decision).toBeUndefined()
   })
 })
+
+it('并行会话可复用调用编号，重试同毫秒也只返回选定尝试的消息', () => {
+  const b = builder()
+  for (const id of ['A', 'B']) {
+    const meta = { agentId: id, nodeId: id, attemptId: id + '-1' }
+    b.emit('node.started', { ...meta, kind: 'task', title: id, taskId: id, attemptNo: 1 }, meta)
+    const call = { agentId: id, sessionId: id, callId: '1', toolCallId: '1', name: id === 'A' ? 'read' : 'shell' }
+    b.emit('tool.requested', { ...call, summary: id, argumentsPreview: '{"path":"app.ts"}' }, meta)
+    if (id === 'B') b.emit('approval.requested', { ...call, approvalId: 'ap', kind: 'shell', command: 'echo ok', cwd: '.', purpose: '测试', timeoutSec: 10 }, meta)
+    b.emit('tool.finished', { ...call, toolCallId: 'db-' + id, status: 'ok', resultPreview: id }, meta)
+    b.emit('message.completed', { messageId: id, agentId: id, sessionId: id, contentRef: b.obj(id), visibility: 'public', role: 'executor', complete: true, ordinal: 0, kind: 'analysis' }, meta)
+  }
+  b.emit('command.started', { commandId: 'c', approvalId: 'ap', command: 'echo ok', cwd: '.' })
+  b.emit('command.output', { commandId: 'c', stream: 'stdout', chunk: 'ok' })
+  const before = b.seq
+  b.emit('command.output', { commandId: 'c', stream: 'stderr', chunk: 'x'.repeat(610) })
+  b.emit('node.finished', { nodeId: 'A', attemptId: 'A-1', status: 'done' })
+  b.emit('node.started', { nodeId: 'A', attemptId: 'A-2', kind: 'task', title: 'A', attemptNo: 2, agentId: 'A', taskId: 'A' })
+  b.finalize()
+  const reader = new HistoryReader(b.src)
+  expect(reader.getHistorySnapshot(b.runId, before).commands[0]?.outputPreview).toBe('ok')
+  expect(reader.getHistorySnapshot(b.runId).commands[0]?.outputPreview).toHaveLength(600)
+  expect(reader.getHistorySnapshot(b.runId).commands[0]?.outputTruncated).toBe(true)
+  const a = reader.getNodeDetail(b.runId, 'A', { atSeq: before })
+  expect(a.tools).toMatchObject([{ target: 'app.ts', resultPreview: 'A' }])
+  expect(a.messages).toMatchObject([{ attemptId: 'A-1', content: 'A' }])
+  expect(reader.getNodeDetail(b.runId, 'A').messages).toEqual([])
+  expect(reader.getNodeDetail(b.runId, 'B').tools).toMatchObject([{ approvalId: 'ap', resultPreview: 'B' }])
+})

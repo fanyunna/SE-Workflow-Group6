@@ -433,12 +433,17 @@ export class HistoryReader {
     const asOfSeq = snapshot.asOfSeq
     const allMessages = projected.messages
       .filter((m) => m.nodeId === nodeId && m.visibility === 'public')
-      .filter((m) => inAttempt(m.at))
+      .filter((m) => m.attemptId ? m.attemptId === attemptId : inAttempt(m.at))
       .sort((a, b) => a.seq - b.seq || a.ordinal - b.ordinal)
     // 消息分页：messageLimit 取最近 N 条（默认返回全部，保持既有调用兼容）
     const messages = opts.messageLimit != null && opts.messageLimit > 0 ? allMessages.slice(-opts.messageLimit) : allMessages
     const tools = projected.tools
-      .filter((t) => t.nodeId === nodeId || (node.taskId != null && t.taskId === node.taskId) || (node.agentId != null && t.agentId === node.agentId))
+      .filter((t) => {
+        if (t.nodeId) return t.nodeId === nodeId
+        if (t.taskId) return t.taskId === node.taskId
+        if (!node.agentId || t.agentId !== node.agentId) return false
+        return !!t.attemptId || snapshot.nodes.filter((n) => n.agentId === node.agentId).length === 1
+      })
       .filter((t) => (t.attemptId && attemptId ? t.attemptId === attemptId : inAttempt(t.createdAt)))
       .sort((a, b) => a.requestedSeq - b.requestedSeq)
     // 仅保留与节点类型匹配的交互/审批/产物/审查，避免跨节点泄漏；历史只读

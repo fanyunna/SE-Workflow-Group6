@@ -117,6 +117,7 @@ export function RunPage({ runId }: RunPageProps) {
     setTab('approvals')
     window.setTimeout(() => {
       const panel = document.getElementById(`node-detail-${runId}-panel-approvals`)
+      if (panel?.contains(document.activeElement)) return
       panel?.scrollIntoView?.({ block: 'start' })
       panel?.focus?.({ preventScroll: true })
     }, 60)
@@ -223,6 +224,7 @@ export function RunPage({ runId }: RunPageProps) {
           />
         ) : null}
         <NodeDetailPanel
+          onSelectNode={onSelectNode}
           runId={runId}
           snapshot={snapshot}
           node={node}

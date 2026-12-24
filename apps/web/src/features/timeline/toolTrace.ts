@@ -11,6 +11,7 @@ export interface ApprovalHint {
 export function approvalHintForTool(tool: ToolCallView, approvals: ApprovalView[]): ApprovalHint | null {
   if (!approvals || approvals.length === 0) return null
   const matched = approvals.filter((approval) => {
+    if (tool.approvalId) return approval.approvalId === tool.approvalId
     if (tool.taskId && approval.taskId) return approval.taskId === tool.taskId
     if (approval.taskId && !tool.taskId) return false
     if (approval.agentId && tool.agentId) return approval.agentId === tool.agentId

@@ -428,6 +428,8 @@ export const EVENT_DEFS = [
   def('approval.requested', 'approval', '请求 Shell 或初始化审批', z.object({
     approvalId: id,
     kind: z.enum(APPROVAL_KINDS),
+    sessionId: id.optional(),
+    callId: id.optional(),
     workspaceId: z.string().optional(),
     agentId: z.string().optional(),
     taskId: z.string().optional(),

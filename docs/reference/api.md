@@ -45,7 +45,8 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新增可选 `modelRef` 覆盖；`PATCH /roles/:id` 的 `modelRef` 传 `null` 表示清除覆盖，缺省表示保持不变；新修订不影响进行中运行；角色 `modelRef` 在讨论者实例化时解析 |
 | GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | `credentialRef` 仅接受 `env:[A-Za-z_][A-Za-z0-9_]*`（创建/更新均校验，其他形式 422）；历史遗留的非 `env:` 引用在 provider 视图显示“（已隐藏：仅支持 env: 引用）”；配置及密钥引用状态；运行中修改不影响既有运行 |
 | POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 连接检查：文本 ping；模型 `tools=true` 时追加一次无副作用工具回合（只提供 `noop_ping` 定义，服务端不执行），返回 `toolRound`；未返回工具调用则 `ok=false`/`MODEL_UNAVAILABLE`。会发起真实模型请求、可能计费 |
-| GET /settings，GET /openapi | 设置与接口描述 | 只读（设置变更由专门的供应商/模型/角色接口完成） |
+| GET /settings，GET /openapi | 设置与接口描述 | 设置返回 values 和可选 terminals（id、label）。审批视图可选 terminal 表示固定的解释器 |
+| PATCH /settings/terminal | 保存默认终端，正文为 `{"terminal":"auto"}` 或可用终端 ID | 需要会话、CSRF 和幂等键，返回更新后的设置，非法选择返回 400 |
 
 不提供任意写文件、执行任意工具、注入旁听消息、直接修改规格或按运行导出事件的浏览器接口。父子通信在运行时内部路由，前端仅查询。凭据只以引用（`env:VAR`）保存；普通配置 API 不返回明文，也不提供写入密钥明文的接口。
 
@@ -53,6 +54,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 
 ## 审批、命令与原文可见性
 
+- 节点详情的公开消息可带 `attemptId`，工具可带 `turnSeq`（本会话最近的回合边界序号）、`target`（脱敏路径或搜索模式）、`approvalId`（关联同一快照内的命令结果）。`approval.requested` 可追加 `sessionId`、`callId`，精确关联 Shell 调用。旧记录缺失时不猜测命令输出。运行中按序展示最多 600 字符的脱敏输出预览，结束后使用最终摘要。工具调用以会话和调用编号联合识别。
 - **待批原文仅当次可见**：`GET /approvals?state=pending` 返回原始 `command` 供审批弹窗核对；运行快照、运行历史、时间线、SSE 事件中的审批与命令一律脱敏；已处理/历史审批（非 `pending`）返回脱敏 `command`。`approval.requested`、`command.started`、`command.output` 写入的是脱敏后的命令/输出；目标项目中命令实际产生的文件内容不经平台改写。
 - **审批与任务版本绑定**：审批发起时固化 `taskId`、`taskRevision`、`agentId`、命令、目录与指纹；决定时与命令真正启动前（含等锁后）都复核任务版本与负责人。`revise_task`/改派会使该任务 `pending`/`granted` 的旧审批变为 `stale`、取消未启动的命令与 outbox，并向原调用回传 `TASK_REVISION_CHANGED`；旧负责人无法继续写入或执行命令。对已失效/已处理审批再次决定返回 409 `CONFLICT`。
 - **关闭全部批准**：`PUT /runs/:r/shell-policy {policy:'ask'}` 时，`auto`/`all_for_run` 且尚未启动的审批退回 `pending`（取消对应 pending 命令/outbox 并重新发出 `approval.requested`）；已启动的自动批准命令请求停止；用户逐条 `once` 的授权不受影响。等锁中的命令在启动前再次复核授权，避免撤销后仍启动。

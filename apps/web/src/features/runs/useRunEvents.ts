@@ -4,7 +4,7 @@ import { isTerminalRunStatus } from '@se-workflow/contracts'
 import type { RunSnapshot } from '@se-workflow/contracts'
 import { apiGet } from '../../transport/api.js'
 import { createRunEventStream, StreamCursor } from '../../transport/sse.js'
-import type { DeltaPayload, RunEventStream, StreamEvent } from '../../transport/sse.js'
+import type { DeltaPayload, DeltaUpdate, RunEventStream, StreamEvent } from '../../transport/sse.js'
 import { qk } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 
@@ -14,14 +14,14 @@ const DELTA_CLEANUP_MS = 2000
 /**
  * 运行页实时事件编排（SSE）：
  * - 只监听当前 runId；快照提供初始 lastSeq 作为 after；本地游标忽略重复 seq。
- * - 收到事件后递增本地游标并防抖（约 120ms）重新拉取快照与当前节点详情（以及活动中的其他运行查询）。
- * - message.delta 立即按 messageId + offset 拼接到实时草稿；message.completed 后用节点详情校正并清理草稿。
+ * - 逐条递增本地游标，收到非增量事件后防抖（约 120ms）重新拉取快照与当前节点详情（以及活动中的其他运行查询）。
+ * - message.delta 每 100ms 按 messageId + offset 拼接到实时草稿；message.completed 后用节点详情校正并清理草稿。
  * - 缺号（seq > seen+1）时以当前 after 重连回补并重拉快照；收到 snapshot.required 时停止旧流、拉新快照后以新 lastSeq 重连。
  * - 断线重连、指数退避由 createRunEventStream 负责；运行终态或只读快照时关闭事件流。
  */
 export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void {
   const queryClient = useQueryClient()
-  const pushDelta = useAppStore((s) => s.pushDelta)
+  const pushDeltas = useAppStore((s) => s.pushDeltas)
   const completeDelta = useAppStore((s) => s.completeDelta)
   const dropDelta = useAppStore((s) => s.dropDelta)
   const clearRunDeltas = useAppStore((s) => s.clearRunDeltas)
@@ -46,9 +46,9 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
     }
   }, [runId])
 
-  // 快照追平：只增不减；服务端 lastSeq 已包含的事件不会重复应用。
+  // 仅初次接入时从快照开始。刷新快照不含未完成正文，不能跳过仍在路上的其他节点增量。
   useEffect(() => {
-    if (snapshot) cursorRef.current.catchUp(snapshot.lastSeq)
+    if (snapshot && !streamRef.current) cursorRef.current.catchUp(snapshot.lastSeq)
   }, [snapshot, snapshot?.lastSeq])
 
   // 终态清理实时草稿（避免“生成中”残留）。
@@ -67,9 +67,19 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
     const state = { disposed: false }
     const qc = queryClient
 
+    let pending: DeltaUpdate[] = []
+    let batchTimer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      clearTimeout(batchTimer)
+      batchTimer = undefined
+      if (pending.length) pushDeltas(runId, pending)
+      pending = []
+    }
+
     const scheduleRefresh = () => {
       if (state.disposed) return
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
+      // 持续有并行工具事件时也要按期刷新，避免反复重置计时器。
+      if (refreshTimerRef.current) return
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null
         if (state.disposed) return
@@ -92,6 +102,7 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
 
     // 服务端要求重建快照（历史不足、缺号、版本不兼容等）：旧流不可信，拉新快照后从新 lastSeq 重连。
     const handleSnapshotRequired = () => {
+      flush()
       streamRef.current?.stop()
       void fetchFreshSnapshot().then((fresh) => {
         if (state.disposed) return
@@ -140,12 +151,20 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
             offset: typeof payload.offset === 'number' ? payload.offset : undefined,
             delta: typeof payload.delta === 'string' ? payload.delta : undefined,
           }
-          pushDelta(runId, delta, {
-            nodeId: event.nodeId,
-            taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
+          pending.push({
+            payload: delta,
+            meta: {
+              nodeId: event.nodeId,
+              attemptId: event.attemptId,
+              taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
+            },
           })
+          batchTimer ??= setTimeout(flush, 100)
         }
-      } else if (event.kind === 'message.completed') {
+        return
+      }
+      if (event.kind === 'message.completed') {
+        flush()
         const messageId = typeof event.payload.messageId === 'string' ? event.payload.messageId : ''
         if (messageId) {
           completeDelta(runId, messageId)
@@ -158,7 +177,7 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
           cleanupTimersRef.current.set(messageId, timer)
         }
       }
-      // 任意已应用事件：防抖刷新快照与当前节点详情。
+      // 非增量事件：防抖刷新快照与当前节点详情。
       scheduleRefresh()
     }
 
@@ -187,6 +206,8 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
 
     return () => {
       state.disposed = true
+      clearTimeout(batchTimer)
+      pending = []
       stream.stop()
       if (streamRef.current === stream) streamRef.current = null
       if (refreshTimerRef.current) {
@@ -196,5 +217,5 @@ export function useRunEvents(runId: string, snapshot: RunSnapshot | null): void 
       for (const timer of cleanupTimersRef.current.values()) clearTimeout(timer)
       cleanupTimersRef.current.clear()
     }
-  }, [runId, enabled, queryClient, pushDelta, completeDelta, dropDelta])
+  }, [runId, enabled, queryClient, pushDeltas, completeDelta, dropDelta])
 }

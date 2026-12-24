@@ -18,7 +18,7 @@ generated: true
 
 ## 设置默认值
 
-共 22 项，按设置键排序。
+共 23 项，按设置键排序。
 
 | 设置项 | 默认值 | 说明 |
 |---|---|---|
@@ -40,6 +40,7 @@ generated: true
 | `scheduler.maxWorkers` | `3` | 执行阶段默认并发槽上限；实际并发还受依赖、负责人与写入范围冲突约束 |
 | `scheduler.replyReminderSec` | `90` | 等待回复的提醒秒数；超时只提示协调者，不自动授权 |
 | `shell.policy` | `"ask"` | Shell 命令审批策略；默认 `ask` 逐条审批，`allow_all` 仅当前运行有效，重启/取消/结束复位 |
+| `shell.terminal` | `"auto"` | 默认命令解释器，auto 按平台选择 cmd 或 sh，新运行创建时固定 |
 | `shell.timeoutSec` | `120` | 普通命令默认超时秒数；审批前显示实际值 |
 | `ui.autoFollow` | `true` | 实时页是否自动跟随最新事件；用户回看历史或手动选择节点时暂停跟随 |
 | `workflow.activeLimit` | `1` | 全应用活动运行名额上限；固定为 1，等待/暂停/恢复中的运行也占名额 |
@@ -62,7 +63,7 @@ generated: true
 
 ## 与手写配置文档的覆盖对照
 
-`docs/reference/configuration.md` 的配置表共解析出 25 个配置键：22 个由 `settings` 默认值覆盖，3 个为固定行为/由请求决定的约定（未持久化为 `settings` 表项）。
+`docs/reference/configuration.md` 的配置表共解析出 26 个配置键：23 个由 `settings` 默认值覆盖，3 个为固定行为/由请求决定的约定（未持久化为 `settings` 表项）。
 
 | 配置键 | 文档默认 | 是否在 `settings` 中 | 说明 |
 |---|---|---|---|
@@ -76,6 +77,7 @@ generated: true
 | `scheduler.maxWorkers` | 3 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：3 |
 | `scheduler.replyReminderSec` | 90 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：90 |
 | `shell.policy` | ask | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：ask |
+| `shell.terminal` | auto | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：auto |
 | `shell.timeoutSec` | 120 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：120 |
 | `model.provider` | deepseek | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：deepseek |
 | `model.protocol` | chat_completions | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：chat_completions |

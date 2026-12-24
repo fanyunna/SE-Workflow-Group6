@@ -175,3 +175,23 @@ test('设置：角色模板新建/校验/编辑（生成新修订）；供应商
     await app.close()
   }
 })
+
+test('默认终端保存后刷新仍生效', async ({ page }) => {
+  const app = await startBrowserApp({ steps: [] })
+  try {
+    await page.goto(`${app.url}/settings`)
+    const tab = page.getByRole('tab', { name: '终端' })
+    await tab.click()
+    const terminal = page.getByLabel('默认终端', { exact: true })
+    await expect(terminal).toHaveValue('auto')
+    const id = process.platform === 'win32' ? 'powershell' : 'sh'
+    await terminal.selectOption(id)
+    await page.getByRole('button', { name: '保存默认终端' }).click()
+    await expect(page.getByText('默认终端已保存')).toBeVisible()
+    await page.reload()
+    await tab.click()
+    await expect(terminal).toHaveValue(id)
+  } finally {
+    await app.close()
+  }
+})

@@ -204,7 +204,7 @@ describe('A21：本机会话边界、幂等重放与数据库写失败', () => {
     cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
     const repo = await makeRepo({ 'README.md': '# redact\n' })
     const steps = singleTaskShellSteps({
-      command: "mkdir -p src && printf 'TOKEN=super-secret-123\\n' >> src/secret.log && echo TOKEN=super-secret-123",
+      command: "node -e \"const fs=require('fs');fs.mkdirSync('src',{recursive:true});fs.appendFileSync('src/secret.log','TOKEN=super-secret-123');console.log('TOKEN=super-secret-123')\"",
       purpose: '验证审批原文与历史脱敏',
       afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
       reviewSubject: 'CS-2',
@@ -307,4 +307,37 @@ describe('A21：本机会话边界、幂等重放与数据库写失败', () => {
     snap = await test.waitFor(runId, (s) => s.interactions.some((i) => i.kind === 'proposal' && i.state === 'open'), { label: 'proposal open' })
     await test.post(`/api/v1/runs/${runId}/cancel`, { expectedVersion: snap.version, reason: '清理' })
   })
+})
+
+it('默认终端按运行固定，失败命令的脱敏输出与退出码回填给原执行者', async () => {
+  const repo = await makeRepo()
+  cleanups.push(async () => removeTempDir(repo))
+  const win = process.platform === 'win32'
+  const terminal = win ? 'powershell' : 'sh'
+  const command = win
+    ? `Write-Output ("开始" + ("." * 9500) + "末尾"); [Console]::Error.WriteLine("诊断 TOKEN=hidden-value-123"); exit 7`
+    : `printf '开始%09500d末尾' 0; echo '诊断 TOKEN=hidden-value-123' >&2; exit 7`
+  const steps = singleTaskShellSteps({ command, reviewSubject: 'CS-1' })
+  steps.unshift({ when: { agentId: 'worker-dev', includes: 'COMMAND_FAILED' }, response: { text: '失败诊断已收到', toolCalls: [{ name: 'handoff', arguments: { changedPaths: [], summary: '已诊断' } }] } })
+  const { test, fake, handle } = await startSecApp(steps)
+  cleanups.push(() => handle.close())
+  const set = (value: string) => test.request('PATCH', '/api/v1/settings/terminal', { terminal: value })
+  expect((await set('./local.exe')).status).toBe(400)
+  expect((await set(terminal)).status).toBe(200)
+  const runId = await createRun(test, await bindWorkspace(test, repo, 'shell-feedback'), '验证终端输出')
+  const { snap, approvalId } = await driveToShellApproval(test, runId, answer)
+  expect(snap.approvals.find(item => item.approvalId === approvalId)?.terminal).toBe(terminal)
+  expect((await set('auto')).status).toBe(200)
+  await test.post(`/api/v1/approvals/${approvalId}/decisions`, { decision: 'once' })
+  const request = () => fake.requests.find(r => r.meta.agentId === 'worker-dev' && r.messages.some(m => m.role === 'tool' && m.name === 'shell'))
+  await test.waitFor(runId, () => !!request(), { label: 'shell feedback', timeoutMs: 15000 })
+  const messages = request()!.messages
+  const tool = messages.find(m => m.role === 'tool' && m.name === 'shell')!
+  expect(messages.some(m => m.toolCalls?.some(call => call.callId === tool.toolCallId))).toBe(true)
+  expect(messages[0]!.content).toContain(terminal)
+  const result = JSON.parse(tool.content)
+  expect(result.data).toMatchObject({ exitCode: 7, outputTruncated: true })
+  expect(result.data.stdout).toMatch(/开始.*省略.*末尾/s)
+  expect(result.data.stderr).toContain('诊断')
+  expect(result.data.stderr).not.toContain('hidden-value-123')
 })

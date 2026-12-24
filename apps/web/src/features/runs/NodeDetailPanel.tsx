@@ -15,6 +15,8 @@ import {
   phaseTitle,
 } from '../../app/format.js'
 import { detailScrollKey, useAppStore } from '../../transport/store.js'
+import { AgentSwitcher } from '../execution/AgentSwitcher.js'
+import { isNearBottom } from '../timeline/conversationFollow.js'
 import { ConversationTab } from '../timeline/ConversationTab.js'
 import { TraceTab } from '../timeline/TraceTab.js'
 import { ArtifactsTab } from '../artifacts/ArtifactsTab.js'
@@ -37,6 +39,7 @@ export interface NodeDetailPanelProps {
   /** 历史回放固定序号；实时为 undefined。 */
   atSeq?: number
   tab: DetailTab
+  onSelectNode?: (nodeId: string) => void
   onTabChange: (tab: DetailTab) => void
   attemptId: string | null
   onAttemptChange: (attemptId: string) => void
@@ -60,6 +63,7 @@ export function NodeDetailPanel({
   mode,
   atSeq,
   tab,
+  onSelectNode,
   onTabChange,
   attemptId,
   onAttemptChange,
@@ -124,7 +128,7 @@ export function NodeDetailPanel({
 
   // 详情滚动位置：内存记录并在切回同一 mode/run/node/tab 时恢复。
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const scrollKey = detailScrollKey(mode, runId, node?.nodeId ?? null, tab)
+  const scrollKey = detailScrollKey(mode, runId, node?.nodeId ?? null, tab === 'chat' && node?.kind === 'task' ? 'chat-' + attemptId : tab)
   const scrollKeyRef = useRef(scrollKey)
   scrollKeyRef.current = scrollKey
   const prevScrollPosRef = useRef<{ nodeId: string | null; tab: string } | null>(null)
@@ -136,8 +140,8 @@ export function NodeDetailPanel({
     const previous = prevScrollPosRef.current
     prevScrollPosRef.current = { nodeId, tab }
     const saved = useAppStore.getState().detailScroll[scrollKey]
-    if (saved != null) {
-      el.scrollTop = saved
+    if (saved != null && !detailLoading) {
+      el.scrollTop = saved === 'latest' ? el.scrollHeight : saved
       // 通知子组件（ConversationTab 自动跟随）当前已回到用户离开时的位置。
       el.dispatchEvent(new Event('scroll'))
       return
@@ -153,8 +157,10 @@ export function NodeDetailPanel({
   }, [scrollKey, detailLoading])
   const onScroll = () => {
     const el = scrollRef.current
-    if (!el) return
-    setDetailScroll(scrollKeyRef.current, el.scrollTop)
+    if (!el || detailLoading) return
+    // 任务离开时仍跟随底部，切回后定位到新增内容。上滚阅读时保存实际位置。
+    const follow = tab === 'chat' && node?.kind === 'task' && isNearBottom(el)
+    setDetailScroll(scrollKeyRef.current, follow ? 'latest' : el.scrollTop)
   }
 
   const discussion = node ? findDiscussionContext(snapshot, node) : null
@@ -201,6 +207,7 @@ export function NodeDetailPanel({
     if (tab === 'chat') {
       return (
         <ConversationTab
+          key={scrollKey}
           runId={runId}
           snapshot={snapshot}
           node={node}
@@ -288,6 +295,9 @@ export function NodeDetailPanel({
           ariaLabel="节点详情标签"
           idPrefix={`node-detail-${runId}`}
         />
+        {tab === 'chat' && onSelectNode && node && (node.kind === 'task' || node.kind === 'plan') && (
+          <AgentSwitcher snapshot={snapshot} node={node} onSelect={onSelectNode} />
+        )}
       </div>
       <div
         ref={scrollRef}

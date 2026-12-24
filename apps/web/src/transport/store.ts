@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import { applyDelta, deltaKey, markDeltaCompleted, removeDelta } from './sse.js'
-import type { DeltaMap, DeltaPayload, LiveDelta } from './sse.js'
+import { applyDelta, applyDeltaBatch, deltaKey, markDeltaCompleted, removeDelta } from './sse.js'
+import type { DeltaMap, DeltaPayload, DeltaUpdate, LiveDelta } from './sse.js'
 
 export type MobilePane = 'map' | 'detail'
 export type FlowView = 'graph' | 'list'
@@ -35,7 +35,7 @@ export interface AppStore {
   // 画布位置：`${runId}` 或 `${runId}:history` → viewport
   viewports: Record<string, FlowViewport>
   // 节点详情滚动位置：`${mode}:${runId}:${nodeId ?? '-'}:${tab}` → scrollTop（内存记录，切回时恢复）
-  detailScroll: Record<string, number>
+  detailScroll: Record<string, number | 'latest'>
   // 轻提示
   toast: string | null
 
@@ -51,12 +51,13 @@ export interface AppStore {
   setDraft(key: string, value: string): void
   clearDraft(key: string): void
   clearRunDrafts(runId: string): void
-  pushDelta(runId: string, payload: DeltaPayload, meta?: { nodeId?: string; taskId?: string }): void
+  pushDeltas(runId: string, updates: DeltaUpdate[]): void
+  pushDelta(runId: string, payload: DeltaPayload, meta?: { nodeId?: string; attemptId?: string; taskId?: string }): void
   completeDelta(runId: string, messageId: string): void
   dropDelta(runId: string, messageId: string): void
   clearRunDeltas(runId: string): void
   setViewport(key: string, viewport: FlowViewport): void
-  setDetailScroll(key: string, top: number): void
+  setDetailScroll(key: string, top: number | 'latest'): void
   showToast(message: string): void
   clearToast(): void
 }
@@ -147,6 +148,12 @@ export const useAppStore = create<AppStore>((set) => ({
       return { drafts: next }
     })
   },
+  pushDeltas(runId, updates) {
+    set((state) => {
+      const deltas = applyDeltaBatch(state.deltas, runId, updates)
+      return deltas === state.deltas ? state : { deltas }
+    })
+  },
   pushDelta(runId, payload, meta) {
     set((state) => ({ deltas: applyDelta(state.deltas, runId, payload, meta) }))
   },
@@ -170,7 +177,7 @@ export const useAppStore = create<AppStore>((set) => ({
   },
   setDetailScroll(key, top) {
     set((state) => {
-      const safe = Number.isFinite(top) && top > 0 ? Math.round(top) : 0
+      const safe = top === 'latest' ? top : Number.isFinite(top) && top > 0 ? Math.round(top) : 0
       if (state.detailScroll[key] === safe) return {}
       return { detailScroll: { ...state.detailScroll, [key]: safe } }
     })

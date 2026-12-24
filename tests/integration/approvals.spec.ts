@@ -227,7 +227,7 @@ describe('A14/A15/A24：Shell 逐条审批、拒绝不执行、命令后扫描�
     expect(secondPending.approvalId).not.toBe(pendingApproval.approvalId)
     expect(secondPending.command).toBe('echo never >> shell-runs.log')
     // 第一条已执行一次
-    expect(readFileSync(join(repo, 'shell-runs.log'), 'utf8')).toBe('run-1\n')
+    expect(readFileSync(join(repo, 'shell-runs.log'), 'utf8')).toBe(process.platform === 'win32' ? 'run-1 \r\n' : 'run-1\n')
     const denied = await approve(test, secondPending.approvalId, 'deny', '可选命令不需要')
     expect(denied.json.approval.state).toBe('denied')
     expect(denied.json.approval.reason).toBe('可选命令不需要')
@@ -241,7 +241,7 @@ describe('A14/A15/A24：Shell 逐条审批、拒绝不执行、命令后扫描�
     expect(snap.status).toBe('completed')
 
     // 命令只执行了一次；被拒绝的命令从未启动
-    expect(readFileSync(join(repo, 'shell-runs.log'), 'utf8')).toBe('run-1\n')
+    expect(readFileSync(join(repo, 'shell-runs.log'), 'utf8')).toBe(process.platform === 'win32' ? 'run-1 \r\n' : 'run-1\n')
     // 审批状态：一条 consumed、一条 denied；无 pending
     const finalApprovals = await test.get<{ items: ApprovalView[] }>(`/api/v1/approvals?runId=${runId}`)
     expect(finalApprovals.items.map((a) => `${a.command.split(' ')[1]}:${a.state}`).sort()).toEqual(['never:denied', 'run-1:consumed'])
@@ -288,11 +288,11 @@ const ALL_APPROVE_STEPS: FakeStep[] = [
     { taskId: 'T-02', title: '任务 B', objective: '运行命令 B', requirements: ['REQ-02'], designRefs: ['DES-02'], dependencies: [], ownerAgentId: 'worker-b', readPaths: [], writePaths: ['src/b/'], handoff: '完成 B' },
   ] } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute' }, response: { text: '开始 A。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-1', understoodScope: ['src/a/'] } }] } },
-  { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'mkdir -p src/a && echo all-a >> src/a/all.log', purpose: '执行任务 A 的命令', cwd: '.' } }] } },
+  { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: "node -e \"const fs=require('fs');fs.mkdirSync('src/a',{recursive:true});fs.appendFileSync('src/a/all.log','all-a')\"", purpose: '执行任务 A 的命令', cwd: '.' } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', includes: 'all-a' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'src/a/a.ts', content: 'export const a = 1\n' } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'write' }, response: { text: 'A 完成。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/a/a.ts'], summary: 'A 完成' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute' }, response: { text: '开始 B。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-2', understoodScope: ['src/b/'] } }] } },
-  { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'mkdir -p src/b && echo all-b >> src/b/all.log', purpose: '执行任务 B 的命令', cwd: '.' } }] } },
+  { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: "node -e \"const fs=require('fs');fs.mkdirSync('src/b',{recursive:true});fs.appendFileSync('src/b/all.log','all-b')\"", purpose: '执行任务 B 的命令', cwd: '.' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', includes: 'all-b' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'src/b/b.ts', content: 'export const b = 2\n' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'write' }, response: { text: 'B 完成。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/b/b.ts'], summary: 'B 完成' } }] } },
   { when: { role: 'orchestrator', phase: 'summarize_execution' }, response: { text: '执行总结：A、B 两个任务并行完成，两条命令均按全部批准执行；未执行测试。' } },

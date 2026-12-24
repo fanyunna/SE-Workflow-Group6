@@ -23,6 +23,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | scheduler.maxWorkers | 3 | 默认值，受依赖和冲突影响 |
 | scheduler.replyReminderSec | 90 | 默认值随运行配置冻结；当前版本未实现超时自动提醒（不会自动授权） |
 | shell.policy | ask | 当前运行可改 allow_all；关闭时未启动的自动批准退回待审、已启动的自动批准命令停止；重启复位 |
+| shell.terminal | auto | Windows 默认 cmd，可选系统 Windows PowerShell 和标准安装的 PowerShell 7。其他系统默认 sh，可选 /bin 下的 bash、zsh。仅列出可用程序 |
 | shell.timeoutSec | 120 | 普通命令默认值，审批前显示实际值 |
 | model.provider | deepseek | 用户可添加供应商；运行开始时冻结路由/能力快照，运行中修改不影响既有运行 |
 | model.protocol | chat_completions | 另支持 responses |
@@ -39,7 +40,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 
 ### 生效方式
 
-- **随运行冻结**：`discussion.maxRounds`、`scheduler.maxWorkers`、`shell.timeoutSec`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
+- **随运行冻结**：`discussion.maxRounds`、`scheduler.maxWorkers`、`shell.timeoutSec`、`shell.terminal`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
 - **启动时读取**：`logging.level`、`logging.retentionDays` 由服务启动时的 logger 使用；修改后需重启服务生效。
 - **固定行为（不写入 settings）**：`workflow.activeLimit`（固定 1）、`workflow.workspaceMode`（shared）、`discussion.allowInterruption`（false）、`proposals.count`（1～3 由主持人按批决定）、`documents.editable`（false）、`plan.requireConfirmation`（false）、`history.retention`（permanent）。生成目录 [设置与默认值（生成）](generated/config.md) 会对照列出这些固定项。
 - **默认常量/偏好**：`history.pageSize`、`history.timelinePageSize` 当前以接口/前端默认常量体现（20/50，上限 100）；`ui.autoFollow` 尚未被前端读取；`scheduler.replyReminderSec` 随运行保存但尚未实现超时提醒。

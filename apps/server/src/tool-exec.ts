@@ -2247,6 +2247,7 @@ function doShell(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknow
     workspaceId: run.workspaceId,
     agentId: env.agent.agentId,
     taskRevision: task.revision,
+    ...(run.config.shell.terminal ? { envDigest: run.config.shell.terminal } : {}),
     timeoutSec,
   })
   const policy = run.config.shellPolicy
@@ -2274,6 +2275,8 @@ function doShell(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknow
       'approval.requested',
       approvalRequestedPayload({
         approvalId,
+        sessionId: env.sessionId,
+        callId: env.callId,
         kind: 'shell',
         agentId: env.agent.agentId,
         taskId: task.taskId,

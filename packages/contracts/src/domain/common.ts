@@ -41,7 +41,7 @@ export const runConfigSchema = z.object({
     maxWorkers: z.number().int().min(1).max(8),
     replyReminderSec: z.number().int().min(1),
   }),
-  shell: z.object({ timeoutSec: z.number().int().min(1) }),
+  shell: z.object({ terminal: z.string().optional(), timeoutSec: z.number().int().min(1) }),
   context: z.object({
     window: z.number().int().min(1000),
     maxOutput: z.number().int().min(100),

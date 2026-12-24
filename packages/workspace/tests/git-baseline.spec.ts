@@ -628,7 +628,7 @@ describe('A11 / A24：命令后再扫描与读取凭据失效（工作区侧证�
     expect(verifyReadCredential({ credential, currentHash: read.hash, currentRealPath: read.realPath, epoch: 7 }).ok).toBe(true)
 
     // Shell 命令修改 src/a.ts（外部进程写入，无法归因时由调用方标 command）
-    const run = await runShellCommand({ root, command: "printf 'export const a = 2\n' > src/a.ts", cwd: '.' })
+    const run = await runShellCommand({ root, command: "node -e \"process.stdout.write('export const a = 2\\n')\" > src/a.ts", cwd: '.' })
     expect(run.state).toBe('exited')
     // 重新读取得到新摘要，旧凭据失效
     const reread = readTextFile(root, 'src/a.ts')

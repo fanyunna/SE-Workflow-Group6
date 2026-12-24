@@ -11,7 +11,7 @@ async function main(): Promise<void> {
   if (!dataDir || !repo || !readyFile) throw new Error('usage: helper-crash.ts <dataDir> <repo> <readyFile>')
   const markerFile = `${repo}/crash-marker.txt`
   const steps = singleTaskShellSteps({
-    command: 'echo started >> crash-marker.txt; sleep 6',
+    command: "node -e \"require('fs').appendFileSync('crash-marker.txt','started\\n');setTimeout(()=>{},6000)\"",
     purpose: '崩溃恢复验证命令（写入标记后长睡眠）',
     afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
     reviewSubject: 'CS-1',

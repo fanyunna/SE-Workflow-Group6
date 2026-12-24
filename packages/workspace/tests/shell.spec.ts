@@ -130,7 +130,7 @@ describe('runShellCommand', () => {
     const starts: number[] = []
     const res = await runShellCommand({
       root,
-      command: 'echo hello; echo oops >&2',
+      command: "node -e \"process.stdout.write('hello\\n');process.stderr.write('oops\\n')\"",
       onOutput: (stream, chunk, meta) => chunks.push({ stream, chunk, truncated: meta.truncated }),
       onStart: (pid) => starts.push(pid),
     })
@@ -150,7 +150,7 @@ describe('runShellCommand', () => {
   })
 
   it('非零退出 → failed 且保留退出码与已产生输出；被信号终止 → failed/signal', async () => {
-    const failed = await runShellCommand({ root, command: 'echo before; exit 3' })
+    const failed = await runShellCommand({ root, command: "node -e \"process.stdout.write('before\\n');process.exitCode=3\"" })
     expect(failed.state).toBe('failed')
     expect(failed.exitCode).toBe(3)
     expect(failed.stdout).toBe('before\n')
@@ -167,18 +167,18 @@ describe('runShellCommand', () => {
   })
 
   it('cwd 必须是 root 内真实目录；越界/缺失/文件/绝对路径直接拒绝', async () => {
-    const sub = await runShellCommand({ root, command: 'pwd', cwd: 'sub' })
+    const sub = await runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: 'sub' })
     expect(sub.state).toBe('exited')
     expect(sub.stdout.trim()).toBe(fs.realpathSync(path.join(root, 'sub')))
 
-    const dot = await runShellCommand({ root, command: 'pwd', cwd: '.' })
+    const dot = await runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: '.' })
     expect(dot.stdout.trim()).toBe(fs.realpathSync(root))
 
-    await expect(runShellCommand({ root, command: 'pwd', cwd: '..' })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
-    await expect(runShellCommand({ root, command: 'pwd', cwd: path.dirname(root) })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
-    await expect(runShellCommand({ root, command: 'pwd', cwd: 'missing' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
-    await expect(runShellCommand({ root, command: 'pwd', cwd: 'src' })).rejects.toMatchObject({ code: 'TOOL_INVALID_ARGS' })
-    await expect(runShellCommand({ root, command: 'pwd', cwd: '.git' })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
+    await expect(runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: '..' })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
+    await expect(runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: path.dirname(root) })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
+    await expect(runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: 'missing' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: 'src' })).rejects.toMatchObject({ code: 'TOOL_INVALID_ARGS' })
+    await expect(runShellCommand({ root, command: 'node -p "process.cwd()"', cwd: '.git' })).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' })
   })
 
   it('环境过滤：不继承父进程任意变量，密钥被过滤，extraEnv 保留', async () => {
@@ -186,7 +186,7 @@ describe('runShellCommand', () => {
     try {
       const res = await runShellCommand({
         root,
-        command: 'env',
+        command: process.platform === 'win32' ? 'set' : 'env',
         env: {
           SEW_TEST_VAR: 'ok',
           DEEPSEEK_API_KEY: 'sk-deepseek',
@@ -199,7 +199,7 @@ describe('runShellCommand', () => {
       })
       expect(res.state).toBe('exited')
       const envMap = new Map<string, string>()
-      for (const line of res.stdout.split('\n')) {
+      for (const line of res.stdout.split(/\r?\n/)) {
         const idx = line.indexOf('=')
         if (idx > 0) envMap.set(line.slice(0, idx), line.slice(idx + 1))
       }
@@ -351,8 +351,55 @@ describe('runShellCommand', () => {
     await expect(runShellCommand({ root, command: 'echo hi', killGraceMs: -1 })).rejects.toMatchObject({ code: 'TOOL_INVALID_ARGS' })
     await expect(runShellCommand({ root, command: 'echo hi', exitDrainMs: 0 })).rejects.toMatchObject({ code: 'TOOL_INVALID_ARGS' })
     // 非 WorkspaceError 之外的 reject 不应发生；结果类型自检
-    const res: ShellResult = await runShellCommand({ root, command: 'true' })
+    const res: ShellResult = await runShellCommand({ root, command: 'node -e "process.exit(0)"' })
     expect(res.state).toBe('exited')
     expect(res.exitCode).toBe(0)
+  })
+})
+
+describe.runIf(process.platform === 'win32')('Windows 后台命令', () => {
+  it('cmd 启动的进程没有可见控制台窗口', async () => {
+    const script = `
+      Add-Type -Name ConsoleProbe -Namespace Test -MemberDefinition '
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+      '
+      [Test.ConsoleProbe]::IsWindowVisible([Test.ConsoleProbe]::GetConsoleWindow())
+    `
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    const result = await runShellCommand({ root, command: 'powershell.exe -NoProfile -NonInteractive -EncodedCommand ' + encoded })
+    expect(result.state).toBe('exited')
+    expect(result.stdout.trim()).toBe('False')
+  })
+
+  it('同一管道保留系统代码页和 UTF-8 输出', async () => {
+    const result = await runShellCommand({ root, command: 'echo 中文 & node -e "console.log(123, String.fromCodePoint(20013,25991))"' })
+    expect(result.stdout).toContain('123 中文')
+    // 非中文代码页可能在 CMD 写入管道前就用问号代替了中文。
+    expect(result.stdout).not.toContain('�')
+    if (!result.stdout.startsWith('?')) expect(result.stdout).toMatch(/^中文/)
+  })
+
+  it('连续执行并捕获标准输出和错误', async () => {
+    for (let i = 0; i < 3; i++) {
+      const result = await runShellCommand({ root, command: 'echo hello & echo oops 1>&2' })
+      expect(result.state).toBe('exited')
+      expect(result.stdout.trim()).toBe('hello')
+      expect(result.stderr.trim()).toBe('oops')
+    }
+  })
+
+  it.each(['cancelled', 'timed_out'])('终止整个命令树 %s', async (state) => {
+    const controller = new AbortController()
+    const result = await runShellCommand({
+      root, command: 'node -e "console.log(process.pid);setTimeout(()=>{},30000)"',
+      timeoutSec: state === 'timed_out' ? 2 : 10, signal: controller.signal,
+      onOutput: () => { if (state === 'cancelled') controller.abort() },
+    })
+    expect(result.state).toBe(state)
+    const child = Number(result.stdout.trim())
+    expect(child).toBeGreaterThan(0)
+    expect(isAlive(child)).toBe(false)
+    expect(isAlive(result.pid)).toBe(false)
   })
 })

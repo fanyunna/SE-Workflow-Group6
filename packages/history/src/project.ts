@@ -58,10 +58,25 @@ interface InternalNode {
   order: number
 }
 
-/**
- * 纯函数回放：只消费已提交事件与不可变内容对象，不读当前工作区、不派发副作用、不展示未来版本。
- * 结果包含快照、公开消息与工具轨迹，供实时视图与只读历史共用。
- */
+function toolKey(sessionId: unknown, callId: unknown): string {
+  return JSON.stringify([sessionId, callId])
+}
+
+// 只公开文件目标或搜索模式。参数预览可能已截断，不能直接回显整个参数对象。
+function toolTarget(name: string, preview: unknown): string | undefined {
+  if (typeof preview !== 'string') return
+  const search = name === 'glob' || name === 'grep'
+  if (!search && !['read', 'read_image', 'get_file_info', 'list_directory', 'edit', 'write', 'mkdir', 'delete'].includes(name)) return
+  try {
+    const args = JSON.parse(preview)
+    const value = search ? args?.pattern : args?.path
+    if (typeof value === 'string') return redactSecrets(value)
+  } catch {
+    return undefined
+  }
+}
+
+/** 仅回放截至目标序号的已提交事件与不可变内容对象，不读当前工作区。 */
 export function projectRun(input: ProjectionInput): ProjectedRun {
   const now = input.now ?? new Date()
   const run = input.run
@@ -130,6 +145,7 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
   const messages: MessageView[] = []
   const tools = new Map<string, ToolCallView>()
   const toolOrder: string[] = []
+  const turnBoundary = new Map<string, number>()
   const usage: UsageView = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, requests: 0, byAgent: {} }
   const activeIntervals: Array<{ start: number; end?: number; status: RunStatus }> = []
   let activeSince: number | null = null
@@ -340,6 +356,7 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
           ...(p.taskId ? { taskId: p.taskId as string } : {}),
           ...(ev.nodeId ? { nodeId: ev.nodeId } : {}),
         }
+        if (ev.attemptId) view.attemptId = ev.attemptId
         messages.push(view)
         // 席位推进只认完整公开发言
         if (p.kind === 'speech' && p.topicId != null && p.roundNo != null && p.seatPosition != null) {
@@ -361,6 +378,10 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         }
         break
       }
+      case 'agent.turn.started':
+      case 'agent.turn.finished':
+        turnBoundary.set(p.sessionId as string, ev.seq)
+        break
       case 'tool.requested': {
         const id = p.toolCallId as string
         const view: ToolCallView = {
@@ -378,13 +399,19 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
           ...(ev.nodeId ? { nodeId: ev.nodeId } : {}),
           ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
         }
-        if (!tools.has(id)) toolOrder.push(id)
-        tools.set(id, view)
+        const key = toolKey(view.sessionId, view.callId)
+        const boundary = turnBoundary.get(view.sessionId)
+        if (boundary != null) view.turnSeq = boundary
+        const target = toolTarget(view.name, p.argumentsPreview)
+        if (target) view.target = target
+        if (!tools.has(key)) toolOrder.push(key)
+        tools.set(key, view)
         break
       }
       case 'tool.finished': {
         const id = (p.toolCallId as string) ?? (p.callId as string)
-        let view = tools.get(id)
+        const key = toolKey(p.sessionId, p.callId ?? id)
+        let view = tools.get(key)
         if (!view) {
           view = {
             toolCallId: id,
@@ -401,8 +428,8 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
             ...(ev.nodeId ? { nodeId: ev.nodeId } : {}),
             ...(ev.attemptId ? { attemptId: ev.attemptId } : {}),
           }
-          tools.set(id, view)
-          toolOrder.push(id)
+          tools.set(key, view)
+          toolOrder.push(key)
         }
         view.status = p.status as string
         if (p.resultPreview) view.resultPreview = redactSecrets(String(p.resultPreview))
@@ -721,6 +748,14 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         if (!commandOrder.includes(commandId)) commandOrder.push(commandId)
         break
       }
+      case 'command.output': {
+        const view = commands.get(p.commandId as string)
+        if (!view || view.state !== 'running' || typeof p.chunk !== 'string') break
+        const text = (view.outputPreview ?? '') + redactSecrets(p.chunk)
+        view.outputPreview = text.slice(0, 600)
+        if (p.truncated || text.length > 600) view.outputTruncated = true
+        break
+      }
       case 'command.exited': {
         const commandId = p.commandId as string
         if (!commandId) break
@@ -769,9 +804,14 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         break
       }
       case 'approval.requested': {
+        if (p.sessionId && p.callId) {
+          const tool = tools.get(toolKey(p.sessionId, p.callId))
+          if (tool?.name === 'shell') tool.approvalId = p.approvalId as string
+        }
         const view: ApprovalView = {
           approvalId: p.approvalId as string,
           kind: p.kind as ApprovalView['kind'],
+          ...(p.kind === 'shell' && config.shell.terminal ? { terminal: config.shell.terminal } : {}),
           ...(p.workspaceId ? { workspaceId: p.workspaceId as string } : {}),
           ...(ev.runId ? { runId: ev.runId } : {}),
           ...(p.agentId ? { agentId: p.agentId as string } : {}),
@@ -854,8 +894,7 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
 
   // 5. 收尾：活动时长、readOnly、canAnswer、节点顺序
   const asOfMs = asOfSeq > 0 ? atMs(contiguous[contiguous.length - 1]!.at) : atMs(startedAt)
-  void asOfMs
-  const nowMs = now.getTime()
+  const nowMs = readonly || asOfSeq < run.lastSeq ? asOfMs : now.getTime()
   const activeMs = Math.round(activeAccum + (activeSince != null ? Math.max(0, nowMs - activeSince) : 0))
   const effectiveEnd = endedAt
   const endMs = effectiveEnd ? atMs(effectiveEnd) : nowMs

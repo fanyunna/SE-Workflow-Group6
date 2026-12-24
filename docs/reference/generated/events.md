@@ -569,10 +569,12 @@ generated: true
 |---|---|---|---|
 | `agentId` | string | 否 | — |
 | `approvalId` | string | 是 | — |
+| `callId` | string | 否 | — |
 | `command` | string | 是 | — |
 | `cwd` | string | 是 | — |
 | `kind` | "shell" \| "init" | 是 | — |
 | `purpose` | string | 是 | — |
+| `sessionId` | string | 否 | — |
 | `taskId` | string | 否 | — |
 | `taskRevision` | integer | 否 | — |
 | `timeoutSec` | integer | 是 | — |

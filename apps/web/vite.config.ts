@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url'
+import { devServerPort } from '../../scripts/dev-port.js'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root,
   base: '/',
   plugins: [react()],
@@ -18,7 +19,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:3088',
+        target: `http://127.0.0.1:${command === 'serve' ? devServerPort() : 3088}`,
         changeOrigin: true,
       },
     },
@@ -27,4 +28,4 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
-})
+}))

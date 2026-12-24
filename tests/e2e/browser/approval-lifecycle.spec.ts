@@ -209,9 +209,10 @@ test('R24：暂停→表单提交被拒并提示→恢复→刷新仍定位待�
 
 test('R24：运行中命令可在审批标签停止；停止后不再显示停止按钮', async ({ page }) => {
   test.setTimeout(120_000)
+  const longCommand = 'node -e "setTimeout(() => console.log(123), 8000)"'
   const app = await startBrowserApp({
     steps: singleTaskShellSteps({
-      command: 'sleep 8 && echo done >> src/run.log',
+      command: longCommand,
       purpose: '长命令用于验证停止',
       afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
       reviewSubject: 'CS-2',
@@ -239,7 +240,7 @@ test('R24：运行中命令可在审批标签停止；停止后不再显示停�
     await expect
       .poll(async () => {
         const snap = await app.api<any>('GET', `/api/v1/runs/${runId}`)
-        const command = (snap.commands ?? []).find((c: any) => String(c.command).includes('sleep 8'))
+        const command = (snap.commands ?? []).find((c: any) => c.command === longCommand)
         return command?.state ?? 'missing'
       }, { timeout: 20_000 })
       .toMatch(/cancelled|failed|exited/)

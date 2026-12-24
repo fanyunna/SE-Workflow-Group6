@@ -38,6 +38,7 @@ import {
   lifecycleRequestSchema,
   modelCreateRequestSchema,
   modelUpdateRequestSchema,
+  terminalUpdateRequestSchema,
   nodeQuerySchema,
   providerCreateRequestSchema,
   providerUpdateRequestSchema,
@@ -51,7 +52,7 @@ import { BUILTIN_ROLES, ROLE_CATEGORY_TITLES } from '@se-workflow/agents'
 import { HistoryError } from '@se-workflow/history'
 import { createLlmAdapter, resolveCredential } from '@se-workflow/llm'
 import { sliceSection } from '@se-workflow/workflow'
-import { WorkspaceError, inspectGit, readTextFile } from '@se-workflow/workspace'
+import { availableTerminals, defaultTerminal, WorkspaceError, inspectGit, readTextFile } from '@se-workflow/workspace'
 import type { EventHub } from './sse.js'
 import type { SecurityManager } from './security.js'
 import { ApiError } from './errors.js'
@@ -1107,9 +1108,27 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     }),
   )
 
+  const settings = () => ({
+    values: store.listSettings(),
+    terminals: [
+      { id: 'auto', label: `系统默认（${defaultTerminal}）` },
+      ...availableTerminals().map(({ id, label }) => ({ id, label })),
+    ],
+  })
+  app.patch(`${API_PREFIX}/settings/terminal`, async (req, reply) =>
+    mutation(req, reply, async (_requestId, body) => {
+      const { terminal } = parseOrThrow(terminalUpdateRequestSchema, body)
+      if (!settings().terminals.some(item => item.id === terminal)) {
+        throw new ApiError('VALIDATION_ERROR', '请选择本机可用的终端', {}, 400)
+      }
+      store.setSetting('shell.terminal', terminal)
+      return { body: settings() }
+    }),
+  )
+
   app.get(`${API_PREFIX}/settings`, async (req) => {
     requireRead(req)
-    return { values: store.listSettings() }
+    return settings()
   })
 
   app.get(`${API_PREFIX}/openapi`, async () => ({

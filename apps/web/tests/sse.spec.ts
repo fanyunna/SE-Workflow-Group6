@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   applyDelta,
+  applyDeltaBatch,
   createRunEventStream,
   markDeltaCompleted,
   removeDelta,
@@ -9,6 +10,30 @@ import {
 import type { DeltaMap, StreamEvent } from '../src/transport/sse.js'
 
 describe('SSE 去重、缺号与 message.delta 拼接（纯函数）', () => {
+  it('分批合并一万片，跨批乱序、重放和并行发言不改变已发布内容', () => {
+    const chunks = Array.from({ length: 10000 }, (_, offset) => ({
+      payload: { messageId: 'M', offset, delta: String(offset % 10) },
+    }))
+    let state: DeltaMap = {}
+    for (let i = 0; i < chunks.length; i += 100) {
+      state = applyDeltaBatch(state, 'W', chunks.slice(i, i + 100))
+    }
+    expect(state['W:M']?.content).toBe('0123456789'.repeat(1000))
+    expect(applyDeltaBatch(state, 'W', chunks)).toBe(state)
+    const first = applyDeltaBatch(state, 'W', [
+      { payload: { messageId: 'B', delta: '后', offset: 1 }, meta: { nodeId: 'N' } },
+    ])
+    const next = applyDeltaBatch(first, 'W', [
+      { payload: { messageId: 'B', delta: '前', offset: 0 } },
+      { payload: { messageId: 'M', delta: '末' } },
+      { payload: { messageId: 'B', delta: '重', offset: 1 } },
+      { payload: { messageId: 'B', delta: '尾' } },
+    ])
+    expect(first['W:B']?.parts).toEqual({ 1: '后' })
+    expect(next['W:B']).toMatchObject({ content: '前后尾', nodeId: 'N' })
+    expect(next['W:M']?.content).toBe('0123456789'.repeat(1000) + '末')
+  })
+
   it('StreamCursor：忽略重复/倒序 seq，检测缺号，快照追平后继续接续', () => {
     const cursor = new StreamCursor(0)
     expect(cursor.accept(1)).toBe('apply')
