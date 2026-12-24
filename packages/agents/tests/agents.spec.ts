@@ -46,6 +46,14 @@ describe('内置角色库', () => {
 })
 
 describe('固定岗位与阶段提示词', () => {
+  it('复议可只开一题，发言保留依据并减少复述', () => {
+    expect(PHASE_GUIDANCE.roster).toContain('允许只开一题')
+    expect(PHASE_GUIDANCE.speak).toContain('新增证据')
+    expect(PHASE_GUIDANCE.speak).toContain('复杂问题可展开')
+    expect(PHASE_GUIDANCE.summarize_round).toContain('避免逐人复述')
+    expect(PHASE_GUIDANCE.decide).toContain('不打包无关细节')
+  })
+
   it('每个非讨论岗位都有档案且与 AGENT_ROLES 对齐', () => {
     for (const role of AGENT_ROLES) {
       if (role === 'discussant') continue

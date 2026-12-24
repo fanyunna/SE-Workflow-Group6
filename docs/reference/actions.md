@@ -20,7 +20,7 @@ summary: "普通对话与长篇文档保留在文本块中。工具参数承载�
 | ask_user | questions，每项含 key、prompt、kind、options、required | key 唯一，选项适配题型；可在 `clarify` 或 `propose` **发布首批方案前**调用，支持多轮追问。返回用户答复与 decisionId |
 | present_proposals | items，每项含 id、title、blockId、可选 recommendation（推荐理由） | 1～3 项，正文已完成；保存推荐理由并置 `recommended=true`，返回批次选择或反馈 |
 | create_discussion_role | name、responsibility、focus、reason | 生成运行内只读角色，限制同名与长度 |
-| select_participants | roleRefs、agenda，复议附 issueRefs | 模板和临时角色解析为稳定实例，返回 threadId、cycleId |
+| select_participants | roleRefs、agenda。复议单题默认绑定本批全部问题，多题逐项填写 issueRefs，完整覆盖且不重复。可选顶层 issueRefs 须与本批一致 | 模板和临时角色解析为稳定实例，返回 threadId、cycleId |
 | open_topic | agendaItem、question、orderedAgentIds | 名单非空、无重复、属于本届成员。引擎创建席位 |
 | finish_round | consensus、openIssues、outcome、nextOrder | 必须全席位完成，数值轮次由引擎维护。达到上限不可继续 |
 | request_decision | question、options（2～4 项）、recommendation、evidenceRefs | 保留自由裁决入口，仅能在主持人的待裁决步骤调用；evidenceRefs 可选保留 |

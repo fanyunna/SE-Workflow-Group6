@@ -1296,7 +1296,7 @@ generated: true
 - 允许岗位：`host`
 - 允许阶段：`roster`
 - 说明：选择本轮参会者并提交议题议程，创建会议线程与复议批次（复议沿用原 thread 与 cycle）。
-- 补充说明：roleRefs 填角色引用（内置/用户模板模板 ID 或临时角色 roleRef，重复引用合并）；agenda 为 1～10 个待决定议题，每项含 title、可选 goal/question；复议时 issueRefs 填需处理的 issueId。
+- 补充说明：roleRefs 填角色引用（内置/用户模板模板 ID 或临时角色 roleRef，重复引用合并）；agenda 为 1～10 个待决定议题，每项含 title、可选 goal/question；复议只处理本批问题。多个议题时每项必须填 issueRefs，每个问题恰好出现一次。单题默认包含本批全部问题。顶层 issueRefs 可省略或填写本批全部编号。
 
 参数 JSON Schema（来自 `TOOL_INPUT_SCHEMAS`，`z.toJSONSchema(schema, { io: "input" })`）：
 
@@ -1333,6 +1333,14 @@ generated: true
           "question": {
             "type": "string",
             "maxLength": 1000
+          },
+          "issueRefs": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "suggestedRoleRefs": {
             "maxItems": 12,

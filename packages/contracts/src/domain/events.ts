@@ -71,6 +71,12 @@ const id = z.string().min(1)
 const isoTime = z.string().min(1)
 const preview = z.string().max(600)
 
+export const agendaSetSchema = z.object({
+  threadId: id,
+  cycleNo: z.number().int().min(1),
+  topics: z.array(z.object({ topicId: id, title: id, question: z.string().optional(), issueRefs: z.array(id).optional() })),
+})
+
 const issueInput = z.object({
   issueId: id,
   location: id,
@@ -279,11 +285,7 @@ export const EVENT_DEFS = [
     issueRefs: z.array(z.string()).optional(),
     previousVersion: z.string().optional(),
   })),
-  def('agenda.set', 'meeting', '设置本轮议程', z.object({
-    threadId: id,
-    cycleNo: z.number().int().min(1),
-    topics: z.array(z.object({ topicId: id, title: id, question: z.string().optional() })),
-  })),
+  def('agenda.set', 'meeting', '设置本轮议程', agendaSetSchema),
   def('topic.opened', 'meeting', '开启议题', z.object({
     threadId: id,
     cycleNo: z.number().int().min(1),

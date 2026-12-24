@@ -43,6 +43,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D27 已定 | 议题按每次议程限制，执行子 Agent 按运行累计，允许创建时覆盖默认值 | 若执行者允许销毁并释放配额，重新评估计数。见[运行限制](../../.agents/notes/implemented/feature/2026-12-24-run-limits.md) |
 | D26 已定 | 思考行只展示 Agent 明确给出的公开摘要，和工具按事件顺序排列 | 若模型提供独立的公开摘要通道，重新评估首行约定。见[Agent 输出](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D28 已定 | 新运行采用所选模型的思考强度，允许运行和角色显式覆盖。DeepSeek 使用低、高、最高，旧中档映射为高 | 若供应商调整档位或历史推理回传规则，重新核对双协议。见[模型覆盖](../../.agents/notes/implemented/feature/2026-12-24-role-model-override.md) |
+| D29 已定 | 需求复议只处理用户勾选和补充的问题，每项只归入一个议题。发言优先补充新信息，保留必要依据 | 若需要把同一问题拆成多个独立裁决，重新评估分配规则。见[复议范围](../../.agents/notes/implemented/bug-fix/2026-12-24-review-scope.md) |
 
 ## 重新评估条件
 

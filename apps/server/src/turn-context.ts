@@ -1,5 +1,5 @@
 import type { AgentRole, Phase, RunRecord, RunSnapshot, TaskView } from '@se-workflow/contracts'
-import { RUN_PHASE_TITLES } from '@se-workflow/contracts'
+import { agendaSetSchema, RUN_PHASE_TITLES } from '@se-workflow/contracts'
 import {
   BUILTIN_ROLES,
   PHASE_GUIDANCE,
@@ -170,13 +170,20 @@ function inboxSection(store: Store, runId: string, agentId: string, markRead: bo
     .join('\n')
 }
 
-function latestReviewSection(store: Store, runId: string, scope: 'requirements' | 'code'): string {
-  const review = [...store.listReviews(runId)].reverse().find((r) => r.scope === scope && (r.state === 'revise' || r.state === 'ignored'))
+function latestReviewSection(store: Store, runId: string, scope: 'code' | readonly string[]): string {
+  const kind = scope === 'code' ? 'code' : 'requirements'
+  const review = [...store.listReviews(runId)].reverse().find((r) => r.scope === kind && (r.state === 'revise' || r.state === 'ignored'))
   if (!review) return '（无审查意见记录）'
   const lines: string[] = [`审查 ${review.reviewId}（状态 ${review.state}，受审版本 ${review.subjectVersion}）`]
   for (const issue of review.issues) {
+    if (scope !== 'code' && !scope.includes(issue.issueId)) continue
+    if (scope !== 'code' && issue.origin === 'user') {
+      lines.push('- ' + issue.issueId + ' 用户补充：' + issue.suggestion)
+      continue
+    }
     lines.push(`- ${issue.issueId} [${issue.severity}] ${issue.location}：${issue.title}｜影响：${issue.impact}｜依据：${issue.evidence}｜建议：${issue.suggestion}`)
   }
+  if (scope !== 'code') return lines.join('\n')
   if (review.selectedIssueIds && review.selectedIssueIds.length > 0) lines.push(`- 用户勾选处理：${review.selectedIssueIds.join('、')}`)
   if (review.additions && review.additions.length > 0) lines.push(`- 用户补充问题：${review.additions.join('；')}`)
   if (review.ignoredIssueIds && review.ignoredIssueIds.length > 0) lines.push(`- 用户忽略：${review.ignoredIssueIds.join('、')}`)
@@ -254,6 +261,22 @@ export function buildTurnContext(input: {
     const ids = store.listAgents(runId).filter(a => a.role === 'executor').map(a => a.agentId)
     push('执行者限制', `本次运行累计最多 ${run.config.maxSubAgents} 个不同执行子 Agent，取消不释放名额。已有 ID：${ids.join('、') || '无'}。多个任务可使用相同 ownerAgentId，达到上限必须复用已有 ID。`)
   }
+  function addReviewScope(topicId?: string) {
+    const cycle = store.getLatestCycle(runId)
+    if (!cycle?.issueRefs.length) return
+    let refs = cycle.issueRefs
+    if (topicId) {
+      // 旧议程未保存逐题分配，仍只允许本批问题。
+      const event = store.listEvents(runId, { kind: 'agenda.set' }).find((e) => e.payload.cycleNo === cycle.cycleNo)
+      const assigned = event && agendaSetSchema.parse(event.payload).topics.find((t) => t.topicId === topicId)?.issueRefs
+      if (assigned) refs = refs.filter((id) => assigned.includes(id))
+    }
+    push('复议范围', [
+      '仅处理 ' + refs.join('、') + '。可以说明直接依赖，不得将其他问题列为议题、未决项、裁决或修订任务。历史讨论不扩大本次范围。',
+      latestReviewSection(store, runId, refs),
+    ].join('\n'))
+  }
+
   switch (phase) {
     case 'preflight':
       break
@@ -295,11 +318,11 @@ export function buildTurnContext(input: {
           '复议上下文（沿用原会议线程）',
           [
             `- 线程：${latestCycle.threadId}；将进入 cycle ${latestCycle.cycleNo}；上一版：${latestCycle.previousVersion ?? '未知'}`,
-            `- 需要处理的审查问题：${latestCycle.issueRefs.join('、')}`,
-            latestReviewSection(store, runId, 'requirements'),
+            '只为本批问题安排议程。单个问题只开一题，多个问题可以合并。',
           ].join('\n'),
         )
       }
+      addReviewScope()
       push('可用正文块', blocks)
       break
     }
@@ -314,6 +337,7 @@ export function buildTurnContext(input: {
         .filter((a) => cycleMembers.length === 0 || cycleMembers.includes(a.agentId))
         .map((a) => `- ${a.agentId}：${a.name}（${a.responsibility ?? ''}）`)
       if (next) {
+        addReviewScope(next.topicId)
         push('待开启议题', `- 议题 ID：${next.topicId}\n- 标题：${next.title}\n- 目的/问题：${next.goal ?? next.question ?? '（由你拟定具体讨论问题）'}`)
       }
       push('本届参会者（orderedAgentIds 只能使用这些 ID）', members.join('\n') || '（无参会者）')
@@ -325,12 +349,13 @@ export function buildTurnContext(input: {
       const roundNo = turn.roundNo ?? currentTopicAndRound(store, runId)?.roundNo ?? 1
       const seatPosition = turn.seatPosition ?? 0
       if (topicId) {
+        addReviewScope(topicId)
         push('议题与当前轮次', `议题 ${topicId}，第 ${roundNo} 轮；你是第 ${seatPosition + 1} 位发言者。`)
         push('已完成并公开的发言（只包含完整发言，不含他人私有工具记录）', topicTranscript(store, runId, topicId, { currentRoundNo: roundNo, upToSeat: seatPosition }))
       }
       const sel = proposalSummary(store, runId)
       push('已确认方案与用户决定', `${sel.summary}\n\n${sel.content || '（方案正文缺失）'}\n\n${decisions}`)
-      push('行动要求', '本轮不能调用会议/提交类工具。可先读取工作区文件或产物作为依据；最终输出你的公开 Markdown 发言正文（结论、理由、依据、未决点）。发言将按完成顺序公开给后续席位。')
+      push('行动要求', '本轮不能调用会议/提交类工具。可先读取工作区文件或产物作为依据；最终输出你的公开 Markdown 发言正文（重点说明新增观点和依据，无分歧可简短确认）。发言将按完成顺序公开给后续席位。')
       break
     }
     case 'summarize_round': {
@@ -338,6 +363,7 @@ export function buildTurnContext(input: {
       const topicId = turn.topicId ?? cur?.topicId
       const roundNo = turn.roundNo ?? cur?.roundNo ?? 1
       if (topicId) {
+        addReviewScope(topicId)
         push('本轮完整公开记录', topicTranscript(store, runId, topicId, { includeCurrentSeats: true, currentRoundNo: -1 }))
       }
       push('行动要求', `输出面向用户的公开总结（共识、分歧、影响），然后调用 finish_round。当前是第 ${roundNo} 轮，上限 ${run.maxRounds} 轮。只有明确结论且 openIssues 为空才可收敛；达到上限仍有未决项时后端会转入用户裁决。`)
@@ -345,6 +371,7 @@ export function buildTurnContext(input: {
     }
     case 'decide': {
       const cur = currentTopicAndRound(store, runId)
+      addReviewScope(cur?.topicId)
       if (cur) push('当前议题公开记录', topicTranscript(store, runId, cur.topicId, { includeCurrentSeats: true, currentRoundNo: -1 }))
       push('行动要求', '达到轮次上限仍有未决项。调用 request_decision 提交争点、2～4 个互斥选项与推荐；用户可选一项或给出独立裁决。不要擅自替用户决定。')
       break
@@ -358,14 +385,13 @@ export function buildTurnContext(input: {
       push('已确认方案', `${sel.summary}\n\n${sel.content}`)
       push('用户决定（条款必须落实，编号引用 DEC-xx；不得推翻）', decisions)
       const latest = store.getLatestArtifactVersion(runId, 'requirements')
-      const reviseReview = [...store.listReviews(runId)].reverse().find((r) => r.scope === 'requirements' && r.state === 'revise')
-      if (latest && reviseReview) {
+      if (latest && store.getLatestCycle(runId)?.issueRefs.length) {
+        addReviewScope()
         push(
           '复议上下文',
           [
             `- 上一版：${latest.versionLabel}（${latest.versionId}）；本次发布 baseVersion 请填 ${latest.versionLabel}。`,
             `- 仅处理被选问题并保留未受影响的条款与编号；全文仍需完整输出并再次审查。`,
-            latestReviewSection(store, runId, 'requirements'),
           ].join('\n'),
         )
       } else if (latest) {

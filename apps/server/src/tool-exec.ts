@@ -942,15 +942,18 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
   requirePhase(runtime, env, 'roster', 'select_participants')
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前有待处理的用户表单；请等待用户处理后再继续。')
   const roleRefs = args.roleRefs as string[]
-  const agenda = args.agenda as Array<{ title: string; goal?: string; question?: string }>
+  const agenda = args.agenda as Array<{ title: string; goal?: string; question?: string; issueRefs?: string[] }>
   const maxTopics = runtime.store.getRun(env.runId)!.config.maxTopics ?? 10
   if (agenda.length > maxTopics) fail('INVALID_OPTION', `本次议程最多 ${maxTopics} 个议题，请合并议题后重新提交。`)
-  const issueRefs = (args.issueRefs as string[] | undefined) ?? []
+  const latestCycle = runtime.store.getLatestCycle(env.runId)
+  const issueRefs = latestCycle?.issueRefs ?? []
   const resolvedList = roleRefs.map((ref) => ({ ref, resolved: resolveRoleRef(runtime, env.runId, ref) }))
   const bad = resolvedList.find((r) => !r.resolved)
   if (bad) fail('INVALID_OPTION', `角色引用不存在：${bad.ref}。请先调用 list_roles 查看 roleRef。`)
   const resolve = (ref: string): string | null => resolveRoleRef(runtime, env.runId, ref)?.agentId ?? null
-  const validation = validateSelectParticipants({ roleRefs, agenda }, resolve)
+  const validation = validateSelectParticipants(
+    { roleRefs, agenda, issueRefs: args.issueRefs as string[] | undefined }, resolve, issueRefs,
+  )
   if (!validation.ok) fail('INVALID_OPTION', validation.errors.map((e) => e.message).join('；'), { errors: validation.errors })
 
   // 创建/复用讨论成员 Agent（复议复用同一会话）
@@ -981,7 +984,6 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
     if (!members.some((m) => m.agentId === r.agentId)) members.push({ agentId: r.agentId, name: r.name, role: 'discussant' })
   }
 
-  const latestCycle = runtime.store.getLatestCycle(env.runId)
   const existingTopics = latestCycle ? runtime.store.getTopics(env.runId, latestCycle.cycleNo) : []
   const reuseCycle = latestCycle != null && existingTopics.length === 0
   const threadId = latestCycle?.threadId ?? 'H-1'
@@ -1007,7 +1009,12 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
       runtime.store.updateCycleMembers(env.runId, cycleNo, memberIds)
     }
     const created = runtime.store.createTopics(env.runId, threadId, cycleNo, agenda.map((a) => ({ title: a.title, ...(a.goal ? { goal: a.goal } : {}), ...(a.question ? { question: a.question } : {}) })))
-    runtime.appendEvent(env.runId, 'agenda.set', { threadId, cycleNo, topics: created.map((t) => ({ topicId: t.topicId, title: t.title, ...(t.question ? { question: t.question } : {}) })) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
+    runtime.appendEvent(env.runId, 'agenda.set', { threadId, cycleNo, topics: created.map((t, index) => ({
+      topicId: t.topicId,
+      title: t.title,
+      ...(t.question ? { question: t.question } : {}),
+      ...(issueRefs.length ? { issueRefs: agenda[index]?.issueRefs ?? issueRefs } : {}),
+    })) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
     runtime.setPhaseTx(env.runId, 'open_topic', { threadId, cycleNo, topicId: created[0]?.topicId, roundNo: 1 })
     return created
   })

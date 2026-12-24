@@ -292,7 +292,7 @@ generated: true
 |---|---|---|---|
 | `cycleNo` | integer | 是 | — |
 | `threadId` | string | 是 | — |
-| `topics` | object{topicId, title, question}[] | 是 | — |
+| `topics` | object{topicId, title, question, issueRefs}[] | 是 | — |
 
 ### `cycle.started`
 

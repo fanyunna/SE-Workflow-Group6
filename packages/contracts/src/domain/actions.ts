@@ -114,6 +114,7 @@ export const agendaItemInputSchema = z.object({
   title: nonEmpty.max(120),
   goal: z.string().max(500).optional(),
   question: z.string().max(1000).optional(),
+  issueRefs: z.array(nonEmpty).min(1).optional(),
   suggestedRoleRefs: z.array(nonEmpty).max(12).optional(),
 })
 

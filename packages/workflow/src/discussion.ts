@@ -65,8 +65,9 @@ export function validateOpenTopic(
 
 /** 校验 select_participants：角色引用去重合并，议程 1～10 项且标题非空。 */
 export function validateSelectParticipants(
-  input: { roleRefs: string[]; agenda: Array<{ title: string }> },
+  input: { roleRefs: string[]; agenda: Array<{ title: string; issueRefs?: string[] }>; issueRefs?: string[] },
   resolveRole: (ref: string) => string | null,
+  cycleRefs: readonly string[] = [],
 ): { ok: boolean; errors: DiscussionError[]; memberIds: string[] } {
   const errors: DiscussionError[] = []
   const members: string[] = []
@@ -90,6 +91,20 @@ export function validateSelectParticipants(
       return
     }
   })
+  const allowed = new Set(cycleRefs)
+  const coversCycle = (refs: string[]) =>
+    refs.length === allowed.size && new Set(refs).size === allowed.size && refs.every((id) => allowed.has(id))
+  const assigned = input.agenda.flatMap((item) => item.issueRefs ?? [])
+  const implicit = input.agenda.length === 1 && input.agenda[0]?.issueRefs == null
+  if ((input.issueRefs && !coversCycle(input.issueRefs)) ||
+      (!implicit && (!coversCycle(assigned) || (allowed.size > 0 && input.agenda.some((item) => !item.issueRefs?.length))))) {
+    errors.push({
+      code: 'INVALID_ISSUE_SCOPE',
+      message: allowed.size
+        ? '复议仅限 ' + cycleRefs.join('、') + '。每题填写非空 issueRefs，每个问题恰好分配一次。顶层 issueRefs 可省略或填写全部编号。'
+        : '首次讨论没有复议问题，请移除 issueRefs。',
+    })
+  }
   return { ok: errors.length === 0, errors, memberIds: members }
 }
 

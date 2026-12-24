@@ -31,7 +31,14 @@ const REQ_V2 = validRequirementsMarkdown({
 })
 const DESIGN_MD = validDesignMarkdown()
 
-function reworkSteps(): FakeStep[] {
+type Revision = 'combined' | 'selected' | 'addition'
+
+function reworkSteps(mode: Revision): FakeStep[] {
+  const extraIssues = mode === 'selected' ? ['未选邮件提醒', '未选报表导出'].map((title) => ({
+    location: 'REQ-03', title, impact: '额外操作', evidence: '未说明', suggestion: title, severity: 'medium',
+  })) : []
+  const repeat = mode === 'addition'
+  const finalVersion = repeat ? 'requirements-v3' : 'requirements-v2'
   return [
     // 澄清
     {
@@ -57,19 +64,44 @@ function reworkSteps(): FakeStep[] {
     // 需求 v1（b5）：b1 方案 + b2/b3/b4 三轮总结
     { when: { role: 'host', phase: 'requirements' }, response: { text: REQ_V1, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'requirements', blockIds: ['b5'] } }] } },
     // 需求审查 v1：提出问题 Q-1
-    { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'requirements-v1', issues: [{ location: 'REQ-02', title: '未说明排队顺序与节假日时限', impact: '用户无法预期审批时间', evidence: 'REQ-02 只描述审批动作', suggestion: '补充排队顺序与节假日审批时限', severity: 'medium' }] } }] } },
+    { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'requirements-v1', issues: [{ location: 'REQ-02', title: '未说明排队顺序与节假日时限', impact: '用户无法预期审批时间', evidence: 'REQ-02 只描述审批动作', suggestion: '补充排队顺序与节假日审批时限', severity: 'medium' }, ...extraIssues] } }] } },
+    // 首次越界必须被拒，随后重试单题且省略编号。
+    ...(mode === 'selected' ? [{
+      when: { role: 'host', phase: 'roster' },
+      response: { text: '', toolCalls: [{ name: 'select_participants', arguments: {
+        roleRefs: ['product-manager'], agenda: [{ title: '越界议题', issueRefs: ['Q-2', 'Q-3'] }],
+      } }] },
+    }] satisfies FakeStep[] : []),
     // 复议（cycle 2）：重选参会者与议题
-    { when: { role: 'host', phase: 'roster' }, response: { text: '', toolCalls: [{ name: 'select_participants', arguments: { roleRefs: ['product-manager', 'requirements-analyst'], agenda: [{ title: '复议：排队顺序与节假日时限', question: '排队顺序与节假日审批时限如何规定？' }], issueRefs: ['Q-1', 'Q-2'] } }] } },
+    { when: { role: 'host', phase: 'roster' }, response: { text: '', toolCalls: [{ name: 'select_participants', arguments: { roleRefs: ['product-manager', 'requirements-analyst'], agenda: [{ title: '复议：排队顺序与节假日时限', question: '排队顺序与节假日审批时限如何规定？' }], ...(mode === 'combined' ? { issueRefs: ['Q-1', 'Q-2'] } : {}) } }] } },
     { when: { role: 'host', phase: 'open_topic' }, response: { text: '', toolCalls: [{ name: 'open_topic', arguments: { topicId: 'TP-2-1', question: '排队顺序与节假日审批时限如何规定？', orderedAgentIds: ['role-product-manager', 'role-requirements-analyst'] } }] } },
     { when: { role: 'discussant', agentId: 'role-product-manager', phase: 'speak' }, response: { text: '产品经理：建议按提交顺序处理排队，节假日 24 小时内给出审批结果。' } },
     { when: { role: 'discussant', agentId: 'role-requirements-analyst', phase: 'speak' }, response: { text: '需求分析师：同意，并将时限写成可验收条款。' } },
     { when: { role: 'host', phase: 'summarize_round' }, response: { text: '复议总结：已就排队顺序与节假日时限达成共识。', toolCalls: [{ name: 'finish_round', arguments: { consensus: ['按提交顺序处理排队', '节假日审批时限 24 小时'], openIssues: [], outcome: 'converged' } }] } },
     // 需求 v2（b7）：b6 复议总结
     { when: { role: 'host', phase: 'requirements' }, response: { text: REQ_V2, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'requirements', blockIds: ['b7'], baseVersion: 'requirements-v1' } }] } },
-    // 需求审查 v2：无问题
-    { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'requirements-v2', issues: [] } }] } },
+    // 仅补充场景再复议一批，验证旧问题不会成为新议程，且多题按各自编号注入。
+    ...(repeat ? [
+      { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { toolCalls: [{ name: 'submit_review', arguments: {
+        subjectVersion: 'requirements-v2',
+        issues: ['取消预约条件', '到期提醒方式'].map((title) => ({ title, location: 'REQ-03', impact: '用户不清楚', evidence: '缺少约定', suggestion: title, severity: 'medium' })),
+      } }] } },
+      { when: { role: 'host', phase: 'roster' }, response: { toolCalls: [{ name: 'select_participants', arguments: {
+        roleRefs: ['product-manager'], agenda: [{ title: '取消', issueRefs: ['Q-3'] }, { title: '提醒', issueRefs: ['Q-4'] }],
+      } }] } },
+      ...['允许在开始前取消', '到期前一天提醒'].flatMap((text): FakeStep[] => [
+        { when: { role: 'host', phase: 'open_topic' }, response: { toolCalls: [{ name: 'open_topic', arguments: { question: text + '是否合适？', orderedAgentIds: ['role-product-manager'] } }] } },
+        { when: { role: 'discussant', phase: 'speak' }, response: { text } },
+        { when: { role: 'host', phase: 'summarize_round' }, response: { text, toolCalls: [{ name: 'finish_round', arguments: { consensus: [text], openIssues: [], outcome: 'converged' } }] } },
+      ]),
+      { when: { role: 'host', phase: 'requirements' }, response: {
+        text: REQ_V2.replaceAll('requirements-v2', finalVersion).replaceAll('requirements-v1', 'requirements-v2').replace('明确排队顺序与节假日审批时限', '允许在开始前取消，到期前一天提醒'),
+        toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'requirements', blockIds: ['b10'], baseVersion: 'requirements-v2' } }],
+      } },
+    ] satisfies FakeStep[] : []),
+    { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: finalVersion, issues: [] } }] } },
     // 设计
-    { when: { role: 'design_author', phase: 'design' }, response: { text: DESIGN_MD, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'design', blockIds: ['b1'], baseVersion: 'requirements-v2' } }] } },
+    { when: { role: 'design_author', phase: 'design' }, response: { text: DESIGN_MD, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'design', blockIds: ['b1'], baseVersion: finalVersion } }] } },
     // 编排 v1：单任务 T-01
     { when: { role: 'orchestrator', phase: 'plan' }, response: { text: '', toolCalls: [{ name: 'submit_task_plan', arguments: { tasks: [{ taskId: 'T-01', title: '实现审批服务', objective: '实现预约审批与冲突提示', requirements: ['REQ-02'], designRefs: ['DES-02'], dependencies: [], ownerAgentId: 'worker-dev', readPaths: [], writePaths: ['src/'], handoff: '提供审批函数与冲突错误' }] } }] } },
     // T-01 执行
@@ -96,12 +128,12 @@ function reworkSteps(): FakeStep[] {
   ]
 }
 
-async function runToCompletion(steps: FakeStep[], opts: { fixAfterDecision?: boolean } = {}): Promise<{ test: TestApp; repo: string; runId: string; snap: RunSnapshot; dataDir: string }> {
+async function runToCompletion(mode: Revision = 'combined'): Promise<{ test: TestApp; repo: string; runId: string; snap: RunSnapshot; dataDir: string }> {
   const repo = await makeTempGitRepo({ files: { 'README.md': '# demo\n', 'src/app.ts': 'export const approve = () => true // baseline\n' } })
   cleanups.push(async () => removeTempDir(repo))
   const dataDir = mkdtempSync(join(tmpdir(), 'sew-rework-'))
   cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
-  const { test, handle } = await startTestApp(steps, { dataDir })
+  const { test, handle, fake } = await startTestApp(reworkSteps(mode), { dataDir })
   cleanups.push(async () => handle.close())
   // 运行前已有改动与未跟踪文件：记录进基线，但不属于本次运行新增改动
   writeFileSync(join(repo, 'README.md'), '# demo\n\nuser edit before run\n')
@@ -136,14 +168,46 @@ async function runToCompletion(steps: FakeStep[], opts: { fixAfterDecision?: boo
   expect(snap.decisions.map((d) => d.decisionId)).toEqual(['DEC-01'])
   expect(snap.artifacts.requirements.map((v) => v.versionLabel)).toEqual(['requirements-v1'])
   const revInter = snap.interactions.find((i) => i.kind === 'requirement_review' && i.state === 'open')!
-  expect(revInter.payload.issues as Array<{ issueId: string }>).toHaveLength(1)
+  expect(revInter.payload.issues as Array<{ issueId: string }>).toHaveLength(mode === 'selected' ? 3 : 1)
   // 空提交被拒
   const empty = await test.request('POST', `/api/v1/runs/${runId}/interactions/${revInter.interactionId}/answers`, { kind: 'requirement_review', expectedVersion: revInter.version, payload: { action: 'resolve', selectedIssueIds: [], additions: [] } })
   expect(empty.status).toBe(422)
-  await answer(test, runId, revInter.interactionId, 'requirement_review', { action: 'resolve', selectedIssueIds: ['Q-1'], additions: ['补充节假日的审批时限'] })
+  await answer(test, runId, revInter.interactionId, 'requirement_review', { action: 'resolve', selectedIssueIds: mode === 'addition' ? [] : ['Q-1'], additions: mode === 'selected' ? [] : ['补充节假日的审批时限'] })
+  let endOfCycle = Infinity
+  if (mode === 'addition') {
+    const second = await test.waitFor(runId, (s) => s.interactions.some((i) => i.kind === 'requirement_review' && i.state === 'open'), { label: 'second review' })
+    const review = second.interactions.find((i) => i.kind === 'requirement_review' && i.state === 'open')!
+    endOfCycle = fake.requests.length
+    await answer(test, runId, review.interactionId, 'requirement_review', { action: 'resolve', selectedIssueIds: ['Q-3', 'Q-4'], additions: [] })
+  }
   // 复议 cycle 2 → 需求 v2 → 再审通过 → 设计 → 编排 → 执行 → 代码审查有问题
   snap = await test.waitFor(runId, (s) => s.interactions.some((i) => i.kind === 'code_review' && i.state === 'open') || s.status === 'paused', { label: 'code review open', timeoutMs: 15000 })
   expect(snap.stopReason).toBeNull()
+  const agenda = handle.store.listEvents(runId, { kind: 'agenda.set' }).filter((e) => e.payload.cycleNo === 2)
+  expect(agenda).toHaveLength(1)
+  expect(agenda[0]!.payload.topics).toEqual([expect.objectContaining({
+    topicId: 'TP-2-1', issueRefs: mode === 'combined' ? ['Q-1', 'Q-2'] : mode === 'selected' ? ['Q-1'] : ['Q-2'],
+  })])
+  if (mode === 'addition') {
+    const scoped = fake.requests.slice(endOfCycle).filter((r) => ['open_topic', 'speak', 'summarize_round'].includes(String(r.meta.phase)))
+    expect(scoped).toHaveLength(6)
+    scoped.forEach((turn, index) => {
+      expect(turn.lastUserContent).toContain(index < 3 ? '取消预约条件' : '到期提醒方式')
+      expect(turn.lastUserContent).not.toContain(index < 3 ? '到期提醒方式' : '取消预约条件')
+      expect(turn.lastUserContent).not.toContain('Q-2 用户补充')
+    })
+  }
+  const turns = fake.requests.slice(0, endOfCycle).filter((r) => r.lastUserContent.includes('## 复议范围'))
+  expect(new Set(turns.map((r) => r.meta.phase))).toEqual(new Set(['roster', 'open_topic', 'speak', 'summarize_round', 'requirements']))
+  for (const turn of turns) {
+    expect(turn.lastUserContent).not.toMatch(/未选邮件提醒|未选报表导出/)
+    if (mode === 'addition') {
+      expect(turn.lastUserContent).toContain('Q-2 用户补充：补充节假日的审批时限')
+      expect(turn.lastUserContent).not.toContain('未说明排队顺序与节假日时限')
+    } else {
+      expect(turn.lastUserContent).toContain('未说明排队顺序与节假日时限')
+    }
+  }
   const codeInter = snap.interactions.find((i) => i.kind === 'code_review' && i.state === 'open')!
   expect(codeInter.payload.issues as Array<{ issueId: string }>).toHaveLength(1)
   expect((await answer(test, runId, codeInter.interactionId, 'code_review', { action: 'resolve', selectedIssueIds: ['C-1'], additions: ['补充单元测试说明'] })).status).toBe(200)
@@ -159,8 +223,16 @@ async function runToCompletion(steps: FakeStep[], opts: { fixAfterDecision?: boo
 }
 
 describe('复议与返工：A06 议题裁决、A07 需求复议、A13 增量修复与累计差异', () => {
+  it('仅选 Q-1 时拒绝 Q-2、Q-3 议程，重试后只复议 Q-1', async () => {
+    await runToCompletion('selected')
+  })
+
+  it('仅复议补充问题，下一批按议题隔离新问题', async () => {
+    await runToCompletion('addition')
+  })
+
   it('三轮未收敛强制用户裁决 → 需求审查复议 v2 → 代码审查追加 FIX-01 → 累计变更重审 → 交付', async () => {
-    const { test, repo, runId, snap } = await runToCompletion(reworkSteps())
+    const { test, repo, runId, snap } = await runToCompletion()
     // A06：达到轮次上限后进入 decide，用户自定义裁决生成 DEC-01
     expect(snap.decisions).toHaveLength(1)
     expect(snap.decisions[0]).toMatchObject({ decisionId: 'DEC-01', text: '允许排队，但需按提交顺序处理' })

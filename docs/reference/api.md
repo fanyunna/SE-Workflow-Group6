@@ -85,6 +85,8 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 
 ## 事件流
 
+需求复议使用 `cycle.started.issueRefs` 记录用户勾选和补充的问题。事件 `agenda.set` 的 `topics[].issueRefs` 可选，记录每题分配的问题编号。首次讨论和旧事件可缺省，旧复议恢复时沿用该批范围。
+
 ```text
 id: 218
 event: task.message

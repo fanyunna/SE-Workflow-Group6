@@ -253,6 +253,24 @@ describe('任务清单渲染与冲突', () => {
 })
 
 describe('会议与讨论规则', () => {
+  it('复议只允许完整、无重复地分配当前批次的问题', () => {
+    const check = (cycle: string[], groups: (string[] | undefined)[], issueRefs?: string[]) =>
+      validateSelectParticipants({
+        roleRefs: ['host'], issueRefs, agenda: groups.map((refs) => ({ title: '讨论', issueRefs: refs })),
+      }, (id) => id, cycle).ok
+    const refs = ['Q-1', 'Q-3']
+    expect(check(refs, [undefined])).toBe(true)
+    expect(check(refs, [refs])).toBe(true)
+    expect(check(refs, [['Q-3'], ['Q-1']], refs)).toBe(true)
+    expect(check(refs, [['Q-1'], ['Q-2']])).toBe(false)
+    expect(check(refs, [['Q-1']])).toBe(false)
+    expect(check(refs, [refs, ['Q-1']])).toBe(false)
+    expect(check(refs, [refs, undefined])).toBe(false)
+    expect(check(refs, [undefined], ['Q-1', 'Q-2'])).toBe(false)
+    expect(check(['Q-4'], [refs])).toBe(false)
+    expect(check([], [refs])).toBe(false)
+  })
+
   it('方案校验：1～3 个、正文块存在且不可共用、编号唯一', () => {
     const blocks: Record<string, string> = { b1: '方案 A 正文', b2: '方案 B 正文' }
     expect(validatePresentProposals([{ id: 'A', title: 'A', blockId: 'b1' }], (id) => blocks[id] ?? null).ok).toBe(true)
