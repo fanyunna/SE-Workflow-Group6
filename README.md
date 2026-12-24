@@ -33,7 +33,6 @@
 | pnpm | 11（`packageManager` 固定为 `pnpm@11.28.5`） |
 | Git | 已安装，用于工作区绑定、初始化与变更对照 |
 | Chromium（Playwright） | **仅浏览器 E2E 需要**：首次运行 `pnpm exec playwright install chromium`；`pnpm test` 与 `pnpm verify` 不依赖浏览器 |
-| Python | **仅旧版归档需要**：Python 3.10+，用于 `legacy/` 下的原型与测试；新系统不依赖 Python |
 
 ## 快速开始
 
@@ -82,13 +81,12 @@ pnpm start
 | `pnpm docs:check` | 依次检查 front matter、相对链接与锚点（含 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`）、索引覆盖、R/A/T 编号与追踪、生成目录漂移、持久化表覆盖、JSON 与 README 测试路径、包/应用 README 最低要求 |
 | `pnpm docs:links` | 只检查活动文档的相对链接与锚点 |
 | `pnpm run verify-notes` | 校验 `.agents/notes/` 的目录/命名/互链、头块/骨架/备选与归档封印；规则与阶段见[文档治理方案](docs/development/documentation-governance.md) |
-| `pnpm run archive-note` / `notes:board` / `notes:anchors` | 归档笔记并更新封印 / 生成 `.agent/notes-board.html` 决策看板 / 软检查代码中的 `// Note:` 锚点；用法见 [Agent Notes 说明](.agents/notes/README.md) |
-| `pnpm check:legacy` | 运行旧 Python 原型归档的快速测试（`python3 legacy/run_tests.py --quick`，离线） |
+| `pnpm run archive-note` / `notes:board` / `notes:anchors` | 归档笔记并更新封印 / 生成 `test-results/notes-board.html` 决策看板 / 软检查代码中的 `// Note:` 锚点；用法见 [Agent Notes 说明](.agents/notes/README.md) |
 | `pnpm verify` | 依次执行 `typecheck`、`build`（含边界检查）、`test`、`docs:check`、`verify-notes` |
 
-验收场景 A01～A30、R/T/A 追踪与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)；文档分层、决策记录（Agent Notes）与门禁见[文档治理方案](docs/development/documentation-governance.md)，Agent 常驻规则见 [AGENTS.md](AGENTS.md)。本仓库不把旧 Python 原型的测试结论当作新系统的验收证据。
+验收场景 A01～A30、R/T/A 追踪与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)；文档分层、决策记录（Agent Notes）与门禁见[文档治理方案](docs/development/documentation-governance.md)，Agent 常驻规则见 [AGENTS.md](AGENTS.md)。本仓库只以当前 TypeScript 实现与验收记录为准。
 
-当前本机已运行并记录的结果（2026-12-24 全量复跑结果）：`pnpm run typecheck`（host + client + browser）0 错误、`pnpm run check:boundaries`（156 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 全量 60 文件 / 522 用例全部通过（`packages` 28 文件 / 412 用例、`apps/web` 20 文件 / 66 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例；含 `approval-auth`、`runtime-guards`、`migration-recovery`、`security` 5 例、`commands` 等前端用例）；`pnpm run test:browser` 浏览器 E2E **8 文件 / 25 条用例全部通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 6、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）；`pnpm start` 以构建产物与临时数据目录在 3199 端口复核（`/api/v1/health` 200、`/` 200 且返回 `<title>序流 · SE Workflow</title>`、`/api/v1/session` 设置 HttpOnly/SameSite=Strict 的 `sew_session` Cookie、SIGTERM 干净退出码 0）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致、`pnpm run verify-notes` 通过（6 篇 implemented 笔记、0 篇归档）；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与真实缺口见验收页；真实模型付费请求、真实浏览器人工目测/截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等不在自动化范围或尚未实现。以上为 2026-12-24 全量复跑结果。
+当前本机已运行并记录的结果（2026-12-24 全量复跑结果）：`pnpm run typecheck`（host + client + browser）0 错误、`pnpm run check:boundaries`（156 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 全量 60 文件 / 522 用例全部通过（`packages` 28 文件 / 412 用例、`apps/web` 20 文件 / 66 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例；含 `approval-auth`、`runtime-guards`、`migration-recovery`、`security` 5 例、`commands` 等前端用例）；`pnpm run test:browser` 浏览器 E2E **8 文件 / 25 条用例全部通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 6、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）；`pnpm start` 以构建产物与临时数据目录在 3199 端口复核（`/api/v1/health` 200、`/` 200 且返回 `<title>序流 · SE Workflow</title>`、`/api/v1/session` 设置 HttpOnly/SameSite=Strict 的 `sew_session` Cookie、SIGTERM 干净退出码 0）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致、`pnpm run verify-notes` 通过（7 篇 implemented 笔记、0 篇归档）。验收场景 A01～A30 的自动化证据与真实缺口见验收页；真实模型付费请求、真实浏览器人工目测/截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等不在自动化范围或尚未实现。以上为 2026-12-24 全量复跑结果。
 
 ## 目录结构
 
@@ -103,17 +101,15 @@ packages/
   workspace/ tools/                  路径安全、基线、变更、Shell 与工具定义
   storage/ history/ observability/   SQLite/对象、只读历史投影、tslog 诊断
   test-support/      假模型、临时仓库、夹具
-docs/                需求、设计、用户指南、接口、开发、模板、决策、发布快照与归档
+docs/                需求、设计、用户指南、接口、开发、模板、决策与发布快照
 examples/            脱敏输入与产物样例（测试/演示用，非真实数据）
 scripts/             开发、边界检查、文档生成与检查等仓库脚本
 AGENTS.md / CLAUDE.md  Agent 与协作者常驻规则（CLAUDE.md 为链接；治理方案见 docs/development/documentation-governance.md）
 .agents/             跟踪的治理目录：notes/（决策笔记）与 skills/（write-notes-like-deepseek）
-.claude/skills       指向 .agents/skills 的兼容链接
-.github/             CI（verify / browser-e2e / legacy）与 PR 检查清单模板
+.github/             PR 检查清单模板（仓库不提供托管 CI）
 tests/               integration / e2e / recovery 跨包场景（e2e 为真实监听端口冒烟）
   e2e/browser/       Playwright 浏览器 E2E（8 个 spec / 25 条用例；真实服务 + 假模型 + Chromium）
-legacy/              旧 Python 原型的只读归档（含旧测试、基准、脚本与启动文件）
-workflow-ui.html     单文件交互设计稿（静态离线演示，不连接模型或改写文件）
+test-results/       本地测试截图、报告与决策看板（gitignored，不提交）
 task.md              平台重构实施任务（T01～T18 状态与证据；非运行时产物）
 playwright.config.ts 浏览器 E2E 配置（testDir、产物目录、Chromium/zh-CN、单 worker）
 tsconfig.browser.json 浏览器 E2E 与 playwright.config.ts 的类型检查配置
@@ -134,24 +130,14 @@ tsconfig.browser.json 浏览器 E2E 与 playwright.config.ts 的类型检查配�
 | 状态机、讨论、执行、运行历史 | [docs/subsystems/README.md](docs/subsystems/README.md) |
 | 验收矩阵、故障演练与证据 | [验收矩阵与故障演练](docs/development/acceptance.md) |
 | 浏览器 E2E、设计清理与修复清单 | [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md) |
-| 旧原型迁移对照与数据分界 | [旧项目与文档迁移对照](docs/development/migration.md) |
 | 目录、包边界与文档维护规则 | [仓库目录与包边界](docs/development/repository.md)、[文档系统与维护规则](docs/development/documentation.md) |
 | 文档治理、决策记录与 Agent Notes | [文档治理方案](docs/development/documentation-governance.md)、[AGENTS.md](AGENTS.md)、[Agent Notes 说明](.agents/notes/README.md) |
 | 参与开发 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 安全边界与漏洞报告 | [SECURITY.md](SECURITY.md) |
 | 发布变化 | [CHANGELOG.md](CHANGELOG.md) |
 | 1.0.0 发布快照 | [docs/releases/1.0.0.md](docs/releases/1.0.0.md) |
-| 旧 Python 原型与归档材料 | [legacy/README.md](legacy/README.md)、[旧版资料归档索引](docs/archive/legacy/README.md) |
 
-单文件交互稿可直接用浏览器打开 [workflow-ui.html](workflow-ui.html)：它使用本地示例数据与内联图形演示页面布局，刷新后复位，不连接模型、不启动进程、不改写工作区。
-
-## 与旧 Python 原型的关系
-
-- 迁移基线为 `2450af5` 的 Python 原型；旧代码、旧测试、旧基准、旧脚本与旧 CI 已整体移入 [legacy/](legacy/README.md)，**只读归档，不再作为默认入口**，也不再接收新功能。
-- 旧根目录入口（`python3 app.py`）、旧 `web/` 页面、`examples/` 中的旧规格样本与旧 `tests/` 都不在新根路径；如需运行旧原型，见 [legacy/README.md](legacy/README.md)。
-- 旧 `projects/`、`data/`、`runs/` 等本机运行数据不随仓库迁移，也不导入新系统。新运行历史只从新系统实际创建的运行开始；旧事件不会转换成可继续执行的命令、审批或任务。
-- 旧文档（`docs/SPEC.md`、`DESIGN-ALIGNMENT.md`、`CHECKLIST.md`、ADR-006/007/008、课程交接与评测证据、旧截图等）归档在 [docs/archive/legacy/](docs/archive/legacy/README.md)，保留原编号与正文，不作为当前操作指南或验收证据。
-- 旧原型中的执行副本与签收写回、设计审查、强制验收批次、外部卷子判分与离线模拟成功路径不进入新版主流程；旧 Python 的“想法 → 多体讨论 → 规格 → 编排”需求被保留并重构为上面的单机流程。完整对照见 [旧项目与文档迁移对照](docs/development/migration.md)。
+重构前 Python 原型代码、旧文档/评测证据与交互设计稿已从仓库移除，仅保留在 Git 历史中；旧系统运行数据保留在原位置，不随仓库交付、不导入新系统。
 
 ## 已知限制
 
@@ -160,5 +146,4 @@ tsconfig.browser.json 浏览器 E2E 与 playwright.config.ts 的类型检查配�
 - **共享目录直接写入**：执行者的文件修改立即生效，取消运行或拒绝后续命令**不会回滚已写文件**；平台不提供执行副本、自动提交、合并、发布或整目录覆盖。重要工作请提前自行保存版本。
 - **Shell 不是沙箱**：命令以当前系统用户权限运行，可访问宿主允许的其他路径与网络；应用层路径校验和审批不能替代操作系统隔离。“全部批准”只影响当前运行，重启、取消或结束即复位。
 - **初版不覆盖**：多用户远程协同、同时多个运行、在线任意编辑规格、拖动节点改业务顺序、固定技术栈脚手架、强制验收批次，以及把模拟模型当作正式执行结果。
-- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、审批授权、运行保护、历史、复议返工、任务、安全、会话与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404；`tests/e2e/browser/` 以 Playwright + Chromium 覆盖布局/视觉审计、真实 UI 主流程、审批生命周期、历史只读与分页、设置、键盘与焦点（8 文件 / 25 用例，独立命令 `pnpm run test:browser`，CI 有独立 `browser-e2e` job）。真实浏览器人工目测与截图敏感信息检查仍未自动化；A03/A06/A09/A10/A12/A14/A16/A23 另有少量未自动化细节，断网/重连的真实浏览器复现仍由接口/单测覆盖；历史检查点折叠、`read_image` 像素传输、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等尚未实现（见验收页“缺口”与“已知限制”）。
-- **旧原型仅归档**：`legacy/` 依赖 Python 3.10+ 与 Selenium/Pytest/Behave 等旧测试依赖，只保证归档可查阅与旧测试可尝试运行，不再随新系统演进；其旧测试结论不代表新系统状态。
+- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、审批授权、运行保护、历史、复议返工、任务、安全、会话与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404；`tests/e2e/browser/` 以 Playwright + Chromium 覆盖布局/视觉审计、真实 UI 主流程、审批生命周期、历史只读与分页、设置、键盘与焦点（8 文件 / 25 用例，独立命令 `pnpm run test:browser`；仓库不提供托管 CI，发布前本地运行）。真实浏览器人工目测与截图敏感信息检查仍未自动化；A03/A06/A09/A10/A12/A14/A16/A23 另有少量未自动化细节，断网/重连的真实浏览器复现仍由接口/单测覆盖；历史检查点折叠、`read_image` 像素传输、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等尚未实现（见验收页“缺口”与“已知限制”）。

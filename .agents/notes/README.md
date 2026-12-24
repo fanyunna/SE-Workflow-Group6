@@ -30,10 +30,10 @@ Status: implemented
 ```bash
 pnpm run verify-notes      # 目录/命名/互链、头块/骨架/备选、归档封印三线校验
 pnpm run archive-note -- .agents/notes/implemented/<class>/<file>.md [--superseded-by <新笔记>]
-pnpm run notes:board       # 生成 .agent/notes-board.html 本地决策看板（自动创建 .agent/，gitignored）
+pnpm run notes:board       # 生成 test-results/notes-board.html 本地决策看板（自动创建 test-results/，gitignored）
 pnpm run notes:anchors     # 软报告：代码里的 // Note: 锚点与笔记的双向体检（不阻塞；列出无锚点笔记只是提示，不必为此补锚点）
 ```
 
-写完或改完笔记必须运行 `pnpm run verify-notes`；CI 的 `verify` job 同样执行。链接检查分工：`AGENTS.md`、活跃笔记（含本 README）与 `.agents/skills/**` 的相对链接由 `docs:check` 第 2 项统一检查（代码块/行内代码中的示例链接不检查）；`verify-notes` 另查目录/命名/笔记树内互链、头块/骨架/备选与归档封印。
+写完或改完笔记必须运行 `pnpm run verify-notes`；`pnpm run verify` 同样包含该步骤。链接检查分工：`AGENTS.md`、活跃笔记（含本 README）与 `.agents/skills/**` 的相对链接由 `docs:check` 第 2 项统一检查（代码块/行内代码中的示例链接不检查）；`verify-notes` 另查目录/命名/笔记树内互链、头块/骨架/备选与归档封印。
 
-归档封印的 append-only 基线：本地默认对照 `HEAD`（未提交的归档改动可被发现，已提交后等同自校验）；CI 通过 `AGENT_NOTE_ARCHIVE_BASE_REF` 取 PR base 或推送前尖端，提供变更前基线。首次归档（基线尚无 `manifest.json`）、非 git 目录、新分支全零 `before`、基线 ref 不可读取时跳过 append-only，只做磁盘哈希与头布局校验；基线 manifest 内容非法会报错。因此归档后不能删除或修改归档文件/manifest 条目（CI 基线会拒绝）。
+归档封印的 append-only 基线：本地默认对照 `HEAD`（未提交的归档改动可被发现，已提交后等同自校验）；需要与变更前提交对照时手动设置 `AGENT_NOTE_ARCHIVE_BASE_REF`（仓库当前不提供托管 CI 自动提供基线）。首次归档（基线尚无 `manifest.json`）、非 git 目录、基线 ref 不可读取时跳过 append-only，只做磁盘哈希与头布局校验；基线 manifest 内容非法会报错。因此归档后不能删除或修改归档文件/manifest 条目。

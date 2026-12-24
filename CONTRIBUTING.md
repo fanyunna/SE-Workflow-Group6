@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-环境要求：Node.js `^24.22.3` 或 `>=26.13.1`、pnpm 11、Git；Python 3.10+ 只在运行旧版归档 `legacy/` 时需要；Chromium 只在运行浏览器 E2E 时需要（首次 `pnpm exec playwright install chromium`）。依赖版本以 `package.json`、`pnpm-lock.yaml` 与 `packageManager` 为准。
+环境要求：Node.js `^24.22.3` 或 `>=26.13.1`、pnpm 11、Git；Chromium 只在运行浏览器 E2E 时需要（首次 `pnpm exec playwright install chromium`）。依赖版本以 `package.json`、`pnpm-lock.yaml` 与 `packageManager` 为准。
 
 ```bash
 pnpm install
@@ -20,10 +20,10 @@ pnpm run verify-notes    # Agent Notes 目录/格式/归档封印检查
 pnpm run verify          # typecheck → build（含边界检查）→ test → docs:check → verify-notes
 ```
 
-- 开发时不要提交 `.env`、`.data/`、`*.sqlite`、`*.log`、`node_modules/`、`.pnpm-store/`、`.tmp-*` 或任何真实用户目录内容；这些已在 `.gitignore` 中排除。
+- 开发时不要提交 `.env`、`.data/`、`*.sqlite`、`*.log`、`test-results/`、`node_modules/`、`.pnpm-store/`、`.tmp-*` 或任何真实用户目录内容；这些已在 `.gitignore` 中排除。
 - 测试不访问外网、不使用真实用户目录，也不使用真实模型密钥。临时目录建在 `os.tmpdir()` 或仓库内 `.tmp-*`，用例结束清理；需要模型时使用 `packages/test-support` 的假适配器。
-- 真实模型冒烟测试只作为单独、显式标注的检查执行，需自备密钥并明确可能产生费用；不得作为未配置密钥时的替代结果，也不进入默认 CI。
-- 浏览器 E2E 使用 Playwright + Chromium 与确定性假模型，不发起真实模型请求；`tests/e2e/browser/**` 在 `vitest.config.ts` 中排除，因此与 `pnpm test` 分离。首次运行前执行 `pnpm exec playwright install chromium`；产物写入 `.agent/e2e-artifacts/`（gitignored），并行运行时可用 `SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 隔离。`_` 开头的 `*.spec.ts` 是本地临时审计脚本，不纳入套件、不要作为证据引用。
+- 真实模型冒烟测试只作为单独、显式标注的检查执行，需自备密钥并明确可能产生费用；不得作为未配置密钥时的替代结果，也不进入默认测试。
+- 浏览器 E2E 使用 Playwright + Chromium 与确定性假模型，不发起真实模型请求；`tests/e2e/browser/**` 在 `vitest.config.ts` 中排除，因此与 `pnpm test` 分离。首次运行前执行 `pnpm exec playwright install chromium`；产物写入 `test-results/e2e-artifacts/`（gitignored），并行运行时可用 `SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 隔离。`_` 开头的 `*.spec.ts` 是本地临时审计脚本，不纳入套件、不要作为证据引用。
 - `pnpm dev` 的 Vite 会把 `/api` 代理到 `127.0.0.1:3088`；构建后由本机服务同时提供页面与接口。服务始终只绑定回环地址，不提供多用户访问。
 
 ## 分层与包边界
@@ -47,7 +47,7 @@ pnpm run verify          # typecheck → build（含边界检查）→ test → 
 - 前端构建不得带入 Node 内置模块或后端实现；`history` 不触发模型、工具、审批或真实目录读取。
 - 工作流动作由服务端在单个 SQLite 事务中写业务行、事件与 outbox；长时操作不占事务。业务校验放在领域包纯函数中，HTTP 层只做身份、结构校验与映射。
 - 契约字段只能追加可选字段或新增事件，不修改已有字段名与语义；扩契约时同步更新 API/事件文档、生成目录、夹具与测试。
-- 边界由 `pnpm run check:boundaries`（`pnpm lint` 同义）检查，CI 与 `pnpm build` 都会执行；静态读取 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），type-only 依赖同样计入边界与循环检测；不要在源码里用忽略注释绕过。规则与有意放行项（如 `interaction` 的 `node:crypto`）以 `scripts/check-boundaries.ts` 文件头为准，支持 `--root <dir>` 夹具。
+- 边界由 `pnpm run check:boundaries`（`pnpm lint` 同义）检查，`pnpm build` 与 `pnpm run verify` 都会执行；静态读取 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），type-only 依赖同样计入边界与循环检测；不要在源码里用忽略注释绕过。规则与有意放行项（如 `interaction` 的 `node:crypto`）以 `scripts/check-boundaries.ts` 文件头为准，支持 `--root <dir>` 夹具。
 
 ## 提交规范
 
@@ -58,12 +58,12 @@ type(scope) : subject
 ```
 
 - `type` 只能是：`feat`、`fix`、`docs`、`style`、`refactor`、`perf`、`test`、`build`、`revert`、`chore`。
-- `scope` 用受影响的包、应用或领域，例如 `workflow`、`contracts`、`team`、`workspace`、`server`、`web`、`docs`、`legacy`、`ci`。
+- `scope` 用受影响的包、应用或领域，例如 `workflow`、`contracts`、`team`、`workspace`、`server`、`web`、`docs`、`repo`。
 - `subject` 用中文说明实际变化，简洁具体，结尾不加句号；冒号前后保留空格。例：`feat(workflow) : 需求审查退回原群聊复议并保留原编号`。
 - 一个提交只做一件可独立审阅的事；正文写清“为什么、改了什么、怎么验证”，涉及界面、状态或审批的改动附验收场景编号与验证命令。
-- 行为变化与对应文档、生成目录、夹具放在同一提交审阅；大范围移动（如归档旧原型）与行为修改分开提交，避免混合 diff。
+- 行为变化与对应文档、生成目录、夹具放在同一提交审阅；大范围移动或清理与行为修改分开提交，避免混合 diff。
 - 提交 PR 时按 [PR 模板](.github/pull_request_template.md) 填写为什么、改了什么、实际运行的验证与未运行缺口，并勾选 Agent Note、D/Note 互链、生成目录与归档边界检查。
-- 不提交密钥、真实用户数据、本机日志、运行数据库或旧 `projects/`、`data/`、`runs/` 内容；不提交 `node_modules/` 与构建产物。
+- 不提交密钥、真实用户数据、本机日志、运行数据库、截图或任何真实用户目录内容；不提交 `node_modules/` 与构建产物。
 
 ## 文档联动规则
 
@@ -74,10 +74,10 @@ type(scope) : subject
 - 规范分册页首使用 front matter：`title`、`kind`、`status`、`summary` 且非空；导航型 README 可省略。`decided` 表示已定设计；`implemented` 必须有对应验收证据；历史材料使用 `archived`，放在 `docs/archive/` 下且不参与活动文档检查。`apps/<app>/README.md`、`packages/<pkg>/README.md` 与带 front matter 的生成文件同样校验。
 - 需求编号只在 `docs/requirements.md` 定义（R01～R28 各一次），决策编号在 `docs/decisions/README.md`（D 编号只在该页定义），验收场景 A01～A30 与追踪在 `docs/development/acceptance.md`，实施任务 T01～T18 在 `task.md`；其他页面用相对链接解释，不复制维护大段枚举。工程决策的为什么、备选、代价与验证记在 `.agents/notes/`，与 D 台账互链、不双写。
 - 从源码声明派生的工具、事件、配置与表目录用 `pnpm docs:generate` 生成到 `docs/reference/generated/`（`tools.md`、`events.md`、`config.md`、`persistence.md`）；不要手改生成文件，也不要在源码声明缺失时伪造生成结果。`--check` 只比较不写。
-- `pnpm docs:check` 依次校验：front matter；活动文档相对链接与锚点（含 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`；排除 `docs/archive/**`、`.agents/notes/archived/**` 与 `legacy/**` 旧文）；索引覆盖（docs 页、apps/packages README）；R/A/T 编号与追踪；生成目录漂移；持久化表覆盖（迁移 ↔ 生成目录 ↔ `docs/reference/persistence.md`）；JSON 合法性与 README 声明的测试路径；包/应用 README 最低要求。CI 必须通过。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息、示例目标版本、浏览器 E2E 运行结果、生成内容之外的“设计是否已实现”等不在自动检查范围，发布前人工核对；也不要把验收页未列出的检查写成已通过。浏览器 E2E 由 `pnpm run test:browser` 与 CI 的 `browser-e2e` job 独立执行。Agent Notes 的目录/命名、头块/骨架/备选与归档封印由 `pnpm run verify-notes` 单独校验，不属于这 8 项；活跃笔记的链接仍在第 2 项统一检查，笔记树内互链两套门禁都会检查；`pnpm run verify` 为 `typecheck → build → test → docs:check → verify-notes`。
+- `pnpm docs:check` 依次校验：front matter；活动文档相对链接与锚点（含 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`；排除 `docs/archive/**` 与 `.agents/notes/archived/**` 旧文）；索引覆盖（docs 页、apps/packages README）；R/A/T 编号与追踪；生成目录漂移；持久化表覆盖（迁移 ↔ 生成目录 ↔ `docs/reference/persistence.md`）；JSON 合法性与 README 声明的测试路径；包/应用 README 最低要求。提交前必须通过。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息、示例目标版本、浏览器 E2E 运行结果、生成内容之外的“设计是否已实现”等不在自动检查范围，发布前人工核对；也不要把验收页未列出的检查写成已通过。浏览器 E2E 由 `pnpm run test:browser` 独立执行（仓库当前不提供托管 CI）。Agent Notes 的目录/命名、头块/骨架/备选与归档封印由 `pnpm run verify-notes` 单独校验，不属于这 8 项；活跃笔记的链接仍在第 2 项统一检查，笔记树内互链两套门禁都会检查；`pnpm run verify` 为 `typecheck → build → test → docs:check → verify-notes`。
 - 验收证据维护规则：`docs/development/acceptance.md` 的矩阵固定 5 列「用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据」；每个 A 行必须引用 ≥1 个 R 与 ≥1 个 T，R01～R28 与 T01～T18 全部被覆盖；证据列只写**现有**测试文件/用例主题或“缺口：…”，不写不存在的测试文件，不写未实际运行的结果数字（已运行的可写入验收页“当前已运行记录”）。补齐用例后同步更新 `task.md` 的“状态与完成证据”和验收页证据列，再运行 `pnpm docs:check`。证据与缺口须如实：例如 A22/A30 只写文档夹具实际覆盖的项，T02 兼容、迁移备份/恢复/checksum、审批授权、运行保护（预算/路由冻结/越界/`DOC_DRIFT`/关闭全部批准）、A21 的 503 语义由对应新增用例覆盖；`relocated/versioned`、真实浏览器人工目测/截图敏感检查、真实浏览器断网重连、检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签/`ui.autoFollow` 等未自动化或未实现项保持“缺口/限制”措辞。
 - 新增页面/README 后同步更新所在目录的 README 或 `docs/README.md` / `apps/README.md` / `packages/README.md` 索引；相对链接与锚点必须可达（锚点 slug 规则见 `scripts/check-links.ts` 文件头）。
-- 中文是初版权威正文。`docs/archive/legacy/` 只读，不修改旧编号、标题与正文；归档说明与新增历史入口写到 [归档索引](docs/archive/legacy/README.md)。
+- 中文是初版权威正文。`docs/archive/` 只放冻结历史材料，不修改旧编号、标题与正文；当前无归档材料，新增归档时同步所在目录索引。
 - 当前验证结果与测试计数以 [验收矩阵与故障演练](docs/development/acceptance.md) 的“当前已运行记录”为事实来源；复跑后先更新该表，再同步 `README.md`、`CONTRIBUTING.md`、`task.md`、`docs/development/frontend-e2e.md`、`docs/development/repository.md`、`docs/releases/<version>.md` 等摘要页；`CHANGELOG.md` 的既有批次按历史记录不回溯改写。摘要页重复计数的进一步收拢列在治理方案阶段 2。
 
 ## 决策笔记与文档治理
@@ -86,22 +86,21 @@ type(scope) : subject
 
 - 工程决策的为什么、真实备选、代价与验证记入 `.agents/notes/`（[说明](.agents/notes/README.md)，Skill 见 [write-notes-like-deepseek](.agents/skills/write-notes-like-deepseek/SKILL.md)）；D 编号与产品/设计基线仍在[决策记录](docs/decisions/README.md)，两者互链、不双写。
 - 非平凡改动（行为、架构、跨文件契约、流程/工具链、测试策略、落盘/网络/配置格式）必须写或更新 Agent Note；纯样式、格式化、无歧义重命名、不改行为的补丁与常规 CRUD 免写。被放弃的方案先写其最强理由，再写为何不用；落地后随代码同提交转为 `implemented`。
-- 写或改笔记后运行 `pnpm run verify-notes`；`pnpm run verify` 已包含该步骤，CI 的 `verify` job 同样执行。归档用 `pnpm run archive-note`，不要手工修改 `.agents/notes/archived/`，也不要新建 `.agents/notes/INDEX.md`。
-- `.agent/`（单数）是本地草稿、审计证据与截图，已 gitignore；`.agents/`（复数）是跟踪的治理目录（`notes/`、`skills/`）。不要把 `.agent/` 内容提交。
-- `.agents/notes/archived/` 是只增不减的冻结归档：归档后不能修改或删除文件/manifest 条目（CI 以 base ref 校验 append-only）；删除只发生在归档前。`AGENTS.md` 与 `CLAUDE.md` 是同一常驻规则的链接，`.claude/skills` 指向 `.agents/skills`；三处均需随仓库交付。
+- 写或改笔记后运行 `pnpm run verify-notes`；`pnpm run verify` 已包含该步骤，提交前同样执行。归档用 `pnpm run archive-note`，不要手工修改 `.agents/notes/archived/`，也不要新建 `.agents/notes/INDEX.md`。
+- 本地草稿、审计证据与截图放到 `test-results/` 等已忽略路径，不作为交付物；`.agents/` 是跟踪的治理目录（`notes/`、`skills/`），不要把本地产物提交。
+- `.agents/notes/archived/` 是只增不减的冻结归档：归档后不能修改或删除文件/manifest 条目（本地对照 `HEAD`，需要时可设置 `AGENT_NOTE_ARCHIVE_BASE_REF` 提供变更前基线；当前无托管 CI）；删除只发生在归档前。`AGENTS.md` 与 `CLAUDE.md` 是同一常驻规则的链接，两者均需随仓库交付。
 
 ## 测试与验收
 
 | 范围 | 命令 | 说明 |
 |---|---|---|
-| 全部单元与集成 | `pnpm test` | Vitest；默认 CI 门禁（含 `packages/*/tests`、`apps/*/tests`、`tests/**`） |
+| 全部单元与集成 | `pnpm test` | Vitest；默认校验（含 `packages/*/tests`、`apps/*/tests`、`tests/**`） |
 | 各包单元 | `pnpm test:unit` | `packages/*/tests/*.spec.ts` |
 | 跨包集成/恢复 | `pnpm test:integration` | `tests/integration`、`tests/e2e`、`tests/recovery` |
-| 浏览器 E2E | `pnpm run test:browser` / `test:browser:headed` | Playwright + Chromium，`tests/e2e/browser/`；先构建 Web；独立于 `pnpm test` 与 `pnpm verify`；CI 有独立 `browser-e2e` job |
+| 浏览器 E2E | `pnpm run test:browser` / `test:browser:headed` | Playwright + Chromium，`tests/e2e/browser/`；先构建 Web；独立于 `pnpm test` 与 `pnpm verify`；仓库不提供托管 CI，发布前本地运行 |
 | 类型与构建 | `pnpm typecheck`、`pnpm build` | `build` 先跑边界检查，再构建 Web 与服务端 |
 | 文档 | `pnpm docs:check`、`pnpm docs:generate`、`pnpm docs:links` | 生成目录漂移、断链、缺索引/编号/README 即失败 |
-| 边界 | `pnpm check:boundaries`（`pnpm lint`） | 静态检查 import 与包级循环依赖；`build` 与 CI 都执行 |
-| 旧版归档 | `pnpm check:legacy` 或 `cd legacy && python3 -X utf8 run_tests.py --quick` | 旧 Python 测试，`SE_WORKFLOW_OFFLINE=1`，不联网 |
+| 边界 | `pnpm check:boundaries`（`pnpm lint`） | 静态检查 import 与包级循环依赖；`build` 与 `pnpm verify` 都执行 |
 
 目录约定（截至 2026-12-24，全量复跑通过）：
 
@@ -112,14 +111,7 @@ type(scope) : subject
 - 验收用例在文件名或用例名中标注 `A01`～`A30`，并按 [验收矩阵与故障演练](docs/development/acceptance.md) 记录证据位置与已运行结果；没有证据就不要在文档里把对应能力写成已验收或 `implemented`。
 - 当前 `tests/integration`、`tests/recovery`、`tests/e2e`、`tests/e2e/browser`、`packages/observability/tests`、`packages/storage/tests` 与 `apps/web/tests` 已覆盖 A01～A30 的自动化场景（含 T02 兼容夹具、迁移恢复、审批授权、运行保护、A21 的 503/幂等作用域/脱敏、停止命令 UI、浏览器级布局与主流程、历史只读/筛选/分页、设置与可访问性）；新增/调整用例后同步 `docs/development/acceptance.md` 的“自动化证据”列与缺口说明、`task.md` 完成证据，并运行 `pnpm docs:check`。验收缺口只保留真实未自动化/未实现项（真实浏览器人工目测/截图敏感检查、断网重连的真实浏览器复现、真实模型请求、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签/`ui.autoFollow`，以及验收页逐条列出的少量细节）。
 - 浏览器 E2E 由 Chromium 自动化覆盖主要布局、窄屏/键盘/焦点与主流程（`pnpm run test:browser`）；真实浏览器人工目测、截图敏感检查与断网重连的真实浏览器复现仍未自动化。`tests/e2e/smoke.spec.ts` 不依赖浏览器，覆盖真实监听端口的静态页/会话/幂等/404。环境不具备时以自动化用例与验收页记录为准，不要用假通过代替。新增/调整浏览器用例后同步 `docs/development/frontend-e2e.md` 的覆盖表与验收页证据列。
-- 改行为时同时补测试与验收记录；修缺陷时补回归用例，并把旧版评测结论仅作为历史参考，不直接当作新系统证据。
-
-## 旧版归档（legacy/）
-
-- `legacy/` 保存迁移前 Python 原型（基线 `2450af5`）的源码、测试、基准、脚本与启动文件，**只读归档**，不接收新功能，也不作为默认入口。
-- 不修改旧业务逻辑；如遇仅与目录迁移相关的路径问题，做最小修正并在 `.agent/NOTES-legacy-docs.md` 记录原因。旧测试依赖 Python 3.10+；缺少 Selenium、Pytest、Behave 等依赖时测试可能失败，这属于归档环境限制。
-- 旧 `projects/`、`data/`、`runs/` 数据不迁移、不提交，也不导入新系统；旧事件不得转换为可继续执行的命令、审批或任务。
-- 旧版入口与运行方式见 [legacy/README.md](legacy/README.md)，旧文档见 [docs/archive/legacy/README.md](docs/archive/legacy/README.md)。
+- 改行为时同时补测试与验收记录；修缺陷时补回归用例；历史记录只作参考，不直接当作当前证据。
 
 ## 提交前检查
 
@@ -129,8 +121,7 @@ type(scope) : subject
 - [ ] 涉及迁移/备份/恢复、审批与命令授权、幂等、SSE、预算/越界/规格漂移的改动已跑对应 `tests/integration`、`tests/recovery` 或 `packages/storage/tests`，并同步 `docs/reference/{api,tools,persistence,configuration}.md` 与验收证据；未把未实现能力（如从检查点折叠、`read_image` 像素、relocated 自动化）写成已通过。
 - [ ] 行为变化有对应测试与验收场景记录；`docs/development/acceptance.md` 证据列与 `task.md` 完成证据已同步，未把缺口写成通过。
 - [ ] 非平凡改动已写或更新 `.agents/notes/` 的 Agent Note（`Alternatives considered` 写真实备选与最强理由、`Consequences` 同时写代价与收益）；D 台账与 Note 已互链且未双写；未手工修改 `archived/`。
-- [ ] 未把 `.agent/` 中的草稿、截图或审计产物加入提交；验证数字与验收页“当前已运行记录”一致。
+- [ ] 未把 `test-results/` 中的截图、报告或其他本地产物加入提交；验证数字与验收页“当前已运行记录”一致。
 - [ ] 没有真实密钥、用户目录、运行数据、日志或构建产物进入变更。
-- [ ] 没有改动 `docs/archive/legacy/` 中的旧正文，也没有改动 `legacy/` 的旧业务逻辑。
 - [ ] `git diff --check` 无空白错误；提交前再次核对 `git status` 与 `git diff --cached`。
 - [ ] 提交信息符合 `type(scope) : subject`，一个提交聚焦一件事。

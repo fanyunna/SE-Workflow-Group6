@@ -1,10 +1,10 @@
 /**
  * @se-workflow/core 公开出口：Agent 回合执行循环（runAgentTurn）。
  *
- * 接口见 .agent/PLAN.md「core 回合接口」；本包只依赖 @se-workflow/contracts，
+ * 本包只依赖 @se-workflow/contracts，
  * 不依赖 llm / context / test-support，也不直接访问文件、数据库、网络或时钟（sleep 可注入）。
  *
- * 接线要点（详见 .agent/NOTES-runtime.md）：
+ * 接线要点：
  * - requestId 与 assistant messageId 同值：每次 llm.stream 尝试调用 hooks.nextMessageId() 一次；
  * - 重试（含 429/断流/截断）会为新尝试生成新 id，上一尝试的 partial 以 complete:false 保存且不进入后续上下文；
  * - 工具调用顺序执行：emit tool.requested → toolExecutor → saveToolResult → emit tool.finished；

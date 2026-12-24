@@ -2,14 +2,14 @@
 title: "从需求输入到代码交付"
 kind: guide
 status: decided
-summary: "面向使用者的完整操作说明：从输入想法到交付的步骤、可见结果与常见故障；交互稿 workflow-ui.html 可用于脱机演示。"
+summary: "面向使用者的完整操作说明：从输入想法到交付的步骤、可见结果与常见故障。"
 ---
 
 [文档首页](../../README.md)　/　[完整目录](../../docs/README.md)　/　guide
 
 # 从需求输入到代码交付
 
-本页按当前实现说明从输入想法到交付的操作步骤、可见结果与常见故障；交互稿 [workflow-ui.html](../../workflow-ui.html) 用于脱机演示布局与交互。
+本页按当前实现说明从输入想法到交付的操作步骤、可见结果与常见故障。
 
 ## 开始前
 
@@ -43,4 +43,4 @@ summary: "面向使用者的完整操作说明：从输入想法到交付的步�
 
 ---
 
-继续阅读　[体验设计稿](../../workflow-ui.html)　·　[设置](../../docs/reference/configuration.md)
+继续阅读　[前端交互与视觉规范](../frontend.md)　·　[设置](../reference/configuration.md)

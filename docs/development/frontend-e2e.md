@@ -9,7 +9,7 @@ summary: "Playwright 浏览器 E2E 的规划矩阵、8 文件 25 用例套件与
 
 # 前端浏览器 E2E 与设计清理
 
-本页记录 2026-12-24 一轮以同源设计资料（`requirements.md`、`frontend.md`、`workflow-ui.html`、`acceptance.md`、`user/history.md`、`subsystems/history.md`；设计资料由用户在本机提供，不随仓库交付）与本仓库现有文档为基线的前端验证工作：Playwright 浏览器 E2E 的规划与套件、界面信息架构清理、缺陷修复、验证数字与剩余缺口。验收场景 A01～A30 的追踪与证据索引仍以[验收矩阵与故障演练](acceptance.md)为准；接口与历史实现口径分别见[本机 API 与 SSE 事件目录](../reference/api.md)与[运行历史与只读回放](../subsystems/history.md)。
+本页记录 2026-12-24 一轮以同源设计资料（`requirements.md`、`frontend.md`、`acceptance.md`、`user/history.md`、`subsystems/history.md`；设计资料由用户在本机提供，不随仓库交付）与本仓库现有文档为基线的前端验证工作：Playwright 浏览器 E2E 的规划与套件、界面信息架构清理、缺陷修复、验证数字与剩余缺口。验收场景 A01～A30 的追踪与证据索引仍以[验收矩阵与故障演练](acceptance.md)为准；接口与历史实现口径分别见[本机 API 与 SSE 事件目录](../reference/api.md)与[运行历史与只读回放](../subsystems/history.md)。
 
 本轮结论：累计 8 个永久 spec / 25 条浏览器用例（Chromium headless；前批 24 条，本批新增 390 长命令审批第 25 条），覆盖布局审计、真实 UI 主流程、Git 初始化与互斥、审批生命周期、议题裁决与审查、历史只读回放、设置、键盘与焦点；同时完成首页/运行/历史/设置/全局的降噪与控件分组，修复 5 项 P0、布局/文档对照 P1 7 项、功能/安全审计 P1 4 项、独立验证发现的去重/390 toast/窄屏画布控制台错误及一批 P2，后端/契约补充 `beforeSeq` 时间线向前分页、等待原因中文化、凭据引用仅 `env:VAR` 与角色模型覆盖可清除。`pnpm test` 为 60 文件 / 522 用例，浏览器套件独立运行。
 
@@ -21,7 +21,6 @@ summary: "Playwright 浏览器 E2E 的规划矩阵、8 文件 25 用例套件与
 |---|---|
 | 设计资料 `requirements.md` | R01～R28、N01～N05 的可观察行为与成功条件 |
 | 设计资料 `frontend.md` | 信息架构、218px 侧栏、45%/55% 画布/详情、≤1050 抽屉、≤760 画布/详情切换、最小字号 12px、状态图标+文字、Markdown/轨迹/产物阅读、历史界面 |
-| 设计资料 `workflow-ui.html` | 交互稿的布局层次、顶栏控件顺序、待办 Dock、弹窗 |
 | 设计资料 `acceptance.md` | A01～A30 验收场景与预期结果 |
 | 设计资料 `user/history.md`、`subsystems/history.md` | 历史只读语义、默认最新定位、缺失数据与窄屏行为 |
 | 本仓库文档 | 现有接口契约、历史分页、缺口与证据口径 |
@@ -74,7 +73,7 @@ summary: "Playwright 浏览器 E2E 的规划矩阵、8 文件 25 用例套件与
 - **浏览器**：Playwright Chromium headless，`locale=zh-CN`、`timezoneId=UTC`，单 worker、`retries=0`；测试视口 1440×900、1280×800、1040×800、760×900、390×844，顶栏扫描另取 360～1440 共 16 档宽度。
 - **数据布置**：UI 操作走真实浏览器交互；状态布置与断言可通过 `handle.app.inject` 直连 API（独立会话，不干扰浏览器 CSRF Cookie）；用例之间独立临时数据目录、临时仓库与端口，结束清理。
 - **异常收集**：每个用例跟踪未捕获页面异常、控制台错误与失败请求；仅对预期 404（未知 runId、非法绑定路径）做白名单，其余失败即判失败。暂停中提交的 409 由直连 API 断言、不经过浏览器网络；页面交互本身在暂停中会禁用提交按钮。
-- **截图与产物**：关键状态截图写入 `.agent/e2e-artifacts/`（gitignored）；布局审计截图位于其下 `layout/` 等子目录，供人工复核。
+- **截图与产物**：关键状态截图写入 `test-results/e2e-artifacts/`（gitignored）；布局审计截图位于其下 `layout/` 等子目录，供人工复核。
 - **审计工具**：`tests/e2e/browser/audit.ts` 在浏览器内执行布局审计；`ui.ts` 提供 UI 操作助手；`_` 开头的 `*.spec.ts` 是本地临时审计脚本，由 `playwright.config.ts` 的 `testIgnore` 与 `tsconfig.browser.json` 的 `exclude` 排除，不属于永久套件，也不在文档中作为证据引用。
 
 ## 二　测试套件与运行
@@ -110,12 +109,12 @@ pnpm run test:browser:headed
 pnpm exec playwright test tests/e2e/browser/history.spec.ts
 ```
 
-- `playwright.config.ts`：`testDir` 为 `tests/e2e/browser`、`testIgnore: '**/_*.spec.ts'`、输出目录 `.agent/e2e-artifacts/test-results`（可用 `SEW_E2E_OUTPUT_DIR` 覆盖）、JSON 报告 `.agent/e2e-artifacts/report.json`（可用 `SEW_E2E_REPORT` 覆盖）；这两个环境变量只隔离 `test-results` 与报告，各 spec 的关键截图仍固定写入 `.agent/e2e-artifacts/<spec>/`，并行运行浏览器 E2E 时请串行或使用独立工作区；Chromium headless、zh-CN、UTC、默认视口 1440×900；失败保留 trace 与截图，不录视频。
+- `playwright.config.ts`：`testDir` 为 `tests/e2e/browser`、`testIgnore: '**/_*.spec.ts'`、输出目录 `test-results/e2e-artifacts/test-results`（可用 `SEW_E2E_OUTPUT_DIR` 覆盖）、JSON 报告 `test-results/e2e-artifacts/report.json`（可用 `SEW_E2E_REPORT` 覆盖）；这两个环境变量只隔离 `test-results` 与报告，各 spec 的关键截图仍固定写入 `test-results/e2e-artifacts/<spec>/`，并行运行浏览器 E2E 时请串行或使用独立工作区；Chromium headless、zh-CN、UTC、默认视口 1440×900；失败保留 trace 与截图，不录视频。
 - `tsconfig.browser.json`：类型检查 `tests/e2e/browser/**/*.ts` 与 `playwright.config.ts`（排除 `_*.spec.ts`）；`pnpm typecheck` 已追加为 host + client + browser 三段。
 - 与 `pnpm test` 的关系：`vitest.config.ts` 的 `exclude` 保留 `tests/e2e/browser/**`，`pnpm test` 不运行浏览器套件；`tests/e2e/smoke.spec.ts` 仍属于 Vitest 的真实监听端口冒烟（不依赖浏览器）。全量 `pnpm test` 仍为 60 文件 / 522 用例。
 - 与 `pnpm verify` 的关系：`verify` = `typecheck`（含 browser 段）→ `build` → `test` → `docs:check` → `verify-notes`，**不包含**浏览器 E2E 运行。
-- 与 CI 的关系：`.github/workflows/ci.yml` 新增独立 `browser-e2e` job（仅 Node 24），执行 `pnpm install --frozen-lockfile`、`pnpm exec playwright install --with-deps chromium`、`pnpm run test:browser`；原 `verify`（Node 24/26）与 `legacy-tests` job 保留。浏览器 E2E 失败会使 CI 失败，但不改变 `verify` 的步骤组成。
-- 产物：截图、trace、JSON 报告与测试输出位于 `.agent/e2e-artifacts/`（`test-results/`、`layout/`、`main-flow/`、`history/`、`settings/`、`accessibility/`、`approval/`、`review-decision/` 等）；`.gitignore` 已忽略 `.agent/`、`test-results/`、`playwright-report/`、`blob-report/`，不提交。
+- 与本地门禁的关系：仓库当前不提供托管 CI；发布前在本地安装 Chromium（`pnpm exec playwright install chromium`）并运行 `pnpm run test:browser`（先构建 Web）。它独立于 `pnpm test` 与 `pnpm run verify`，不改变 `verify` 的步骤组成；未来若接入 CI，可直接复用该命令。
+- 产物：截图、trace、JSON 报告与测试输出位于 `test-results/e2e-artifacts/`（`test-results/`、`layout/`、`main-flow/`、`history/`、`settings/`、`accessibility/`、`approval/`、`review-decision/` 等）；`.gitignore` 已忽略 `test-results/`、`playwright-report/`、`blob-report/`，不提交。
 
 ### 2.3 布局审计规则与忽略项
 
@@ -139,7 +138,7 @@ pnpm exec playwright test tests/e2e/browser/history.spec.ts
 
 ## 四　发现并修复的问题
 
-以下按最终实现描述，逐项给出永久回归落点；仅由本地临时审计/独立探针核对而尚未沉淀为永久断言的项目在条目或 §六 中注明，不写成“已有永久回归”。问题来自浏览器审计、独立验证探针、临时审计脚本与人工复核（审计报告保存在本地未提交的 `.agent/`，不随仓库交付，此处不做链接）。
+以下按最终实现描述，逐项给出永久回归落点；仅由本地临时审计/独立探针核对而尚未沉淀为永久断言的项目在条目或 §六 中注明，不写成“已有永久回归”。问题来自浏览器审计、独立验证探针、临时审计脚本与人工复核（本地审计产物不随仓库交付、未提交，此处不做链接）。
 
 ### P0（阻断/整页不可用/关键交互失效）
 
@@ -195,13 +194,12 @@ pnpm exec playwright test tests/e2e/browser/history.spec.ts
 |---|---|
 | `pnpm run test` | **60 文件 / 522 用例全部通过**：`packages` 28 文件 / 412 用例、`apps/web` 20 文件 / 66 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例（`smoke.spec.ts`） |
 | `pnpm run test:browser` | **8 文件 / 25 条用例通过**（`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 6、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2；Chromium headless；`build:web` 后运行；1 worker） |
-| `pnpm run verify` | 通过：`typecheck`（host + client + browser）0 错误、边界检查 156 文件 0 错误、Vite + tsup 构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 通过（6 篇 implemented 笔记） |
+| `pnpm run verify` | 通过：`typecheck`（host + client + browser）0 错误、边界检查 156 文件 0 错误、Vite + tsup 构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 通过（7 篇 implemented 笔记） |
 | `tsx scripts/docs-generate.ts --check` | 生成目录一致（4 个生成文件；本轮未改事件/工具/持久化结构） |
 | `tsx scripts/docs-check.ts` | 8 项检查全部 PASS（含新增页面索引覆盖、R/T/A 追踪、README 测试路径） |
-| `tsx scripts/check-links.ts` | 90 个活动文档、611 个相对链接、0 错误（含 `AGENTS.md`、`.agents/notes/**` 与 `.agents/skills/**` 的 Markdown；行内代码/代码块中的示例链接不检查） |
+| `tsx scripts/check-links.ts` | 89 个活动文档、574 个相对链接、0 错误（含 `AGENTS.md`、`.agents/notes/**` 与 `.agents/skills/**` 的 Markdown；行内代码/代码块中的示例链接不检查） |
 | `npx vitest run tests/integration/docs-ci.spec.ts` | 9 个用例通过（A30 文档夹具与边界夹具；夹具只写 `os.tmpdir()`，不改真实仓库） |
 | 布局审计 | 1440/1280/1040/760/390 五档 × 12 个状态（≤760 另加画布态，共 13 个）无文档横向溢出、交互控件横向越界/裁切/遮挡/重叠、非可滚动容器文本横向裁切与 `<12px` 字号；顶栏 360～1440 共 16 档 × 5 页面无溢出；历史时间线列表高度 >110px（`layout.spec.ts`）且 390 下 >120px（`history.spec.ts`）；≥1280 历史时间线 260px + 画布/详情 40/60、详情列宽于画布列；≤760 历史列表状态行下移；画布 390↔1440 缩放后当前节点仍在视口内；390 裁决/审查表单与弹窗审计、toast 显示期间审计、390 长命令审批操作区审计无阻塞问题 |
-| `legacy/run_tests.py --quick` | 732 条通过（仅旧归档回归参照） |
 
 证据索引：`tests/e2e/browser/*.spec.ts`（8 个永久 spec，覆盖表见 §2.1；新增/更新回归包括暂停中开启全部批准恢复自动放行、凭据明文拒绝、角色模型覆盖、历史事件族筛选、被拒审批命令记录、方案正文去重、390 toast/表单/弹窗/长命令、Dock 滚回顶部、历史列宽与窄屏排布）；`packages/history/tests/history.spec.ts` 的时间线分页用例（`beforeSeq`/`hasMoreBefore`/`nextBeforeSeq`/排除规则）与审批投影去重；`apps/web/tests/history-fixes.spec.tsx`（默认最新窗口、`atSeq` 步进、加载更早事件、筛选检索）；`apps/web/tests/discussion.spec.tsx`（方案草稿隐藏/发言保留/确认后恢复）；`tests/integration/docs-ci.spec.ts`（文档门禁夹具，含 `AGENTS.md`/活跃笔记/技能断链、归档豁免、Agent Notes 反例、归档封印与关键文件守卫）。
 
@@ -210,7 +208,7 @@ pnpm exec playwright test tests/e2e/browser/history.spec.ts
 - **真实模型付费请求**：自动化全部使用 `FakeLlmAdapter`；`POST /providers/:id/check` 与正式运行按用户配置发起真实请求并可能计费。
 - **真实浏览器目测与截图敏感检查**：Chromium 自动化已覆盖主要布局/交互路径，但真实浏览器人工目测、截图中的敏感信息人工检查仍为发布前人工项（`docs:check` 不检查）。
 - **布局审计规则边界**：`audit.ts` 不检查控件对齐/错位、交互控件纵向越出视口（纵向被裁切仍报 `control-clipped`）、非交互元素重叠、纵向文本裁切/`line-clamp`/子元素文本裁切；主色/语义色一致、状态标签全量图标检查、弹窗居中/内容可滚动为人工或未自动化项；`small-target` 仅为提示级。
-- **浏览器 E2E 产物隔离**：`SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 只隔离 `test-results` 与报告，截图为各 spec 硬编码的 `.agent/e2e-artifacts/<spec>/`；并行运行浏览器套件时需串行或使用独立工作区。
+- **浏览器 E2E 产物隔离**：`SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 只隔离 `test-results` 与报告，截图为各 spec 硬编码的 `test-results/e2e-artifacts/<spec>/`；并行运行浏览器套件时需串行或使用独立工作区。
 - **历史检查点折叠**：`history_checkpoints` 仅用于定位/诊断，回放仍从事件流重放。
 - **`read_image` 像素**：仅返回元数据（路径/大小/MIME），不向模型传输像素。
 - **任务 revision 图展开、阶段 group node**：尚未实现，列为前端展示缺口。
@@ -219,8 +217,8 @@ pnpm exec playwright test tests/e2e/browser/history.spec.ts
 - **验收矩阵逐条缺口**：A03（0/4 方案与选旧版批次）、A06（`maxRounds=1` 首轮裁决）、A09（无效任务图工具通道）、A10（重启后未读信件）、A12（汇总节点工具轨迹）、A14（任意目标路径发布）、A16（granted 未启动审批重启回退）、A23（`versioned` 分支）等仍缺独立自动化断言；A19/A20 的真实浏览器路径已由本轮 Chromium E2E 覆盖主要场景，但断网重连、鼠标/触屏与人工目测仍以接口/单测与人工为准。
 - **目录浏览面板与错误态**：仅在本地临时审计脚本中核对，未沉淀为永久浏览器用例；永久套件覆盖绑定/校验/初始化审批/解绑/弹窗/抽屉。
 - **关闭全部批准与失败细节**：关闭全部批准后“未启动的自动批准退回待审、已启动的自动批准命令停止”仅由 `tests/integration/runtime-guards.spec.ts` 覆盖，浏览器 UI 未独立覆盖；拒绝/失效审批命令记录等 P2 的其余细节以验收页与对应测试为准。
-- **设计原文与示例任务命名**：`docs/frontend.md` 与 `workflow-ui.html` 仍保留设计稿的 `T1/T2/T3` 示例命名，`examples/`（`task-plan.md` 等）与运行时任务统一使用 `T-01`～`T-04`；两者属设计材料与示例/运行时的口径差异，本轮未改设计原文，阅读时以示例与运行时产物为准。
-- **浏览器 E2E 与 CI**：`browser-e2e` 为独立 job（Node 24，需下载 Chromium 与系统依赖）；无浏览器缓存时首次安装耗时较长。`pnpm verify` 本身不含浏览器 E2E。
+- **设计原文与示例任务命名**：`docs/frontend.md` 仍保留设计稿的 `T1/T2/T3` 示例命名，`examples/`（`task-plan.md` 等）与运行时任务统一使用 `T-01`～`T-04`；两者属设计材料与示例/运行时的口径差异，本轮未改设计原文，阅读时以示例与运行时产物为准。
+- **浏览器 E2E 与本地门禁**：仓库不提供托管 CI；`pnpm run test:browser` 需本地安装 Chromium 与系统依赖，无浏览器缓存时首次安装耗时较长。`pnpm verify` 本身不含浏览器 E2E，发布前需单独运行。
 
 ## 七　相关文档
 

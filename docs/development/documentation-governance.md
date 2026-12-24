@@ -2,7 +2,7 @@
 title: "文档治理方案"
 kind: development
 status: implemented
-summary: "文档分层与唯一归属、产品决策与工程笔记双轨、Agent Notes 的写作与归档规则、门禁与 CI、维护责任与落地边界。"
+summary: "文档分层与唯一归属、产品决策与工程笔记双轨、Agent Notes 的写作与归档规则、本地门禁、维护责任与落地边界。"
 ---
 
 [文档首页](../../README.md)　/　[完整目录](../README.md)　/　development
@@ -36,7 +36,7 @@ summary: "文档分层与唯一归属、产品决策与工程笔记双轨、Agen
 | 生成目录 | `docs/reference/generated/` | 由 `pnpm docs:generate` 从工具注册表、事件定义、配置种子与迁移声明生成的目录 | 手改内容；生成器未覆盖的手写说明留在对应手写页 |
 | 工程过程 | `docs/development/`、`docs/cookbook/`、`docs/templates/`、`examples/` | 仓库目录与边界、迁移、验收矩阵、E2E 与设计清理、文档治理、可复现改动步骤、模板与脱敏示例 | 产品基线、已完成的实施计划流水账 |
 | 工程决策笔记 | `.agents/notes/` | 为什么这样改、放弃过什么、代价、验证与缺口；`implemented/` 与代码同步；`archived/` 冻结历史 | 产品 D 编号、迁移计划与验收清单（`implemented/` 中禁止）、机械改动的流水记录 |
-| 可复用技能 | `.agents/skills/`（`.claude/skills` 为同一目录的兼容链接） | 上游或项目维护的 Agent 工作流与检查脚本；[PROVENANCE](../../.agents/skills/write-notes-like-deepseek/PROVENANCE.md) 记录来源与适配 | 产品契约正文、对上游脚本的静默改写 |
+| 可复用技能 | `.agents/skills/` | 上游或项目维护的 Agent 工作流与检查脚本；[PROVENANCE](../../.agents/skills/write-notes-like-deepseek/PROVENANCE.md) 记录来源与适配 | 产品契约正文、对上游脚本的静默改写 |
 | 发布与历史 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/releases/`、`docs/archive/` | 按交付批次的变化、版本能力与验证快照、旧资料只读归档 | 作为当前操作指南或验收证据使用旧归档 |
 
 放置判定按问题性质走：
@@ -49,7 +49,7 @@ summary: "文档分层与唯一归属、产品决策与工程笔记双轨、Agen
 | “怎么完成一次具体改动” | `docs/cookbook/`；验收与证据在 [验收矩阵与故障演练](acceptance.md) |
 | “某次交付包含什么、验证数字” | [CHANGELOG.md](../../CHANGELOG.md) 与 `docs/releases/` |
 | “这个旧方案/旧文档不再有效” | 迁入 `docs/archive/`（旧文档）或 `pnpm run archive-note`（旧笔记），并在当前页留替代链接 |
-| 单次审计草稿、截图、临时脚本、本机日志 | `.agent/`（已忽略，不提交）；结论与证据沉淀后再写入跟踪文档 |
+| 单次审计草稿、截图、临时脚本、本机日志 | `test-results/` 等已忽略路径（不提交）；结论与证据沉淀后再写入跟踪文档 |
 
 同一内容若已在归属页存在，其他页面只写一句上下文并链接，不复述大段规则、编号表或生成目录。`docs/development/documentation.md` 的读者/来源表与变更联动表继续有效；本页补充治理判断与责任。
 
@@ -138,7 +138,7 @@ Status: implemented
 - **示例与版本**：用户示例与模板使用脱敏的实验室预约场景，任务编号与 [docs/templates/artifacts.md](../templates/artifacts.md) 保持一致；示例注明适用版本，不把示例当成实测记录。
 - **文档与实现不一致时**：实现是事实来源；先确认测试与验收证据，再更新文档、生成目录与验收页；未实现的能力写成“缺口/未实现”，不按设计稿写成现状。
 
-## 六　门禁、命令与 CI
+## 六　门禁、命令与本地验证
 
 | 命令 | 检查什么 | 失败意味着 |
 |---|---|---|
@@ -147,13 +147,13 @@ Status: implemented
 | `pnpm run docs:links` | 仅活动文档的相对链接与锚点（`check-links` 可直接调用） | 出现断链、坏锚点或越界链接；修复路径或同步索引 |
 | `pnpm run verify-notes` | 依次运行笔记树（目录/类别/命名/笔记间相对链接）、格式（头块/状态/必备节/备选/implemented 禁用提案标题）、归档封印（头布局/manifest 哈希/只增不改）三线校验 | 笔记结构或归档被改动；按输出修复，归档走脚本 |
 | `pnpm run archive-note -- <path>` | 归档一篇 implemented 笔记：插入 `Archived:`、更新封印、列出活跃笔记中的入站链接；可配合 `--superseded-by` 在替代笔记写互链 | 归档前置条件或入站链接未处理完；入站死链另由 `docs:check` 捕获 |
-| `pnpm run notes:board` / `notes:anchors` | 自动创建 `.agent/` 并生成 `.agent/notes-board.html`；软检查代码中的 `// Note:` 锚点 | 仅本地辅助，失败不阻塞门禁；`notes:anchors` 列出无锚点笔记只是提示，不必补锚点 |
+| `pnpm run notes:board` / `notes:anchors` | 自动创建 `test-results/` 并生成 `test-results/notes-board.html`；软检查代码中的 `// Note:` 锚点 | 仅本地辅助，失败不阻塞门禁；`notes:anchors` 列出无锚点笔记只是提示，不必补锚点 |
 | `pnpm run verify` | `typecheck`（host + client + browser）→ `build`（含边界检查）→ `test` → `docs:check` → `verify-notes` | 任一环节失败即不可声称通过；修根因后重跑 |
 | `pnpm run test:browser` | Playwright Chromium 浏览器 E2E（先构建 Web，8 个 spec / 25 条用例） | 布局、交互或可访问性回归；与 `verify` 分离，见 [前端浏览器 E2E 与设计清理](frontend-e2e.md) |
 
-`docs:check` 的链接扫描范围为根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`task.md`、`AGENTS.md`、`docs/**`（排除 `docs/archive/**`）、`.agents/notes/**`（排除 `archived/**`）、`.agents/skills/**`（技能说明与 `PROVENANCE.md`；行内代码/代码块中的示例链接不检查）、`apps/**/README.md`、`packages/**/README.md`、`examples/**/*.md`、`legacy/README.md`；不扫描 `docs/archive/**`、`.agents/notes/archived/**`、`legacy/**` 旧文、`CHANGELOG.md` 历史长文。链接统一由 `docs:check` 第 2 项检查（含活跃笔记与技能的链接）；`verify-notes` 另查笔记目录/命名、头块/骨架/备选、归档封印与笔记树内相对链接；两者互不替代。
+`docs:check` 的链接扫描范围为根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`task.md`、`AGENTS.md`、`docs/**`（排除 `docs/archive/**`）、`.agents/notes/**`（排除 `archived/**`）、`.agents/skills/**`（技能说明与 `PROVENANCE.md`；行内代码/代码块中的示例链接不检查）、`apps/**/README.md`、`packages/**/README.md`、`examples/**/*.md`；不扫描 `docs/archive/**`、`.agents/notes/archived/**`、`CHANGELOG.md` 历史长文。链接统一由 `docs:check` 第 2 项检查（含活跃笔记与技能的链接）；`verify-notes` 另查笔记目录/命名、头块/骨架/备选、归档封印与笔记树内相对链接；两者互不替代。
 
-CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26 的 `verify` job 中执行 `typecheck → check:boundaries → build → test`、重新生成参考目录并校验无漂移、`docs:check`，随后执行 `verify-notes`；`fetch-depth: 0` 与 `AGENT_NOTE_ARCHIVE_BASE_REF`（PR base 或 push 前的分支尖端）让归档封印与变更前提交对照，新分支 push 的 `before` 为全零时脚本降级为哈希自校验。独立 `browser-e2e` job（Node 24，安装 Chromium 后运行 `pnpm run test:browser`）与 `legacy-tests` job 保留。仓库内只提供 job 定义；合并前必须通过 `verify` 与 `browser-e2e` 依赖仓库管理员在 GitHub 分支保护中设为必需检查，文档不能替代该设置。任何门禁失败都应修复后重跑，不跳过、不删除断言、不修改门禁来迁就实现。
+本仓库当前**不提供托管 CI**，也不保留 `.github/workflows/`：发布前在本地干净工作区运行 `pnpm run verify`（`typecheck → check:boundaries → build → test → docs:check → verify-notes`）、`pnpm run docs:generate --check`（重新生成并比较已追踪内容、拦截多余生成文件）与 `pnpm run test:browser`（Node 24 环境，需 Chromium；可设置 `SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 隔离输出）。`verify-notes` 的归档基线本地默认对照 `HEAD`，需要与变更前提交对照时手动设置 `AGENT_NOTE_ARCHIVE_BASE_REF`（覆盖完整历史时使用完整 git 历史）；无 git、基线 ref 不可读取或基线尚无 `manifest.json` 时降级为磁盘哈希与头布局校验。若未来重新接入 CI，可复用上述命令并保持完整历史检出；当前分支保护与必需检查需在外部平台按实际配置维护。任何门禁失败都应修复后重跑，不跳过、不删除断言、不修改门禁来迁就实现。
 
 自动检查不能替代人工判断的部分：设计是否真的按规范实现、字段语义是否与文档一致、验收证据是否对应真实行为、备选方案是否写的是真实权衡、截图是否含敏感信息、真实浏览器目测与断网重连体验。这些由 PR 评审与发布前人工检查负责，并在验收页如实标注。
 
@@ -163,7 +163,7 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 
 1. **动手前**：读 [AGENTS.md](../../AGENTS.md) 与目标领域文档；按 §4.2 检索 `.agents/notes/` 和 [决策记录](../decisions/README.md)；确认归属页、需要更新的生成目录/验收证据/测试；决定是否新建或更新 Agent Note（判不准从严）。
 2. **改动中**：代码、测试、文档、生成目录、验收证据、`task.md` 与 Agent Note 同步修改；新增页面加入索引；产品基线变化走决策记录；生成目录用 `pnpm docs:generate` 重算。
-3. **提交前**：运行 `pnpm run docs:check`、`pnpm run verify-notes`（或完整 `pnpm run verify`）；涉及前端布局/交互/可访问性时运行 `pnpm run test:browser`；涉及迁移/审批/幂等/SSE/恢复时运行对应集成或恢复用例；核对 `git status` 与 `git diff --cached`，不夹带 `.agent/`、截图、数据库、日志或无关改动。
+3. **提交前**：运行 `pnpm run docs:check`、`pnpm run verify-notes`（或完整 `pnpm run verify`）；涉及前端布局/交互/可访问性时运行 `pnpm run test:browser`；涉及迁移/审批/幂等/SSE/恢复时运行对应集成或恢复用例；核对 `git status` 与 `git diff --cached`，不夹带 `test-results/`、截图、数据库、日志或无关改动。
 4. **提交**：按 `type(scope) : subject`（冒号前后空格、中文 subject、结尾不加句号）；正文写清为什么、改了什么、怎么验证，涉及界面/状态/审批附验收编号与验证命令；笔记与代码/文档同提交。
 5. **评审**：按 [PR 模板](../../.github/pull_request_template.md) 核对一个事实一个归属、链接与索引、R/A/T/D 编号、证据与缺口、Agent Note 的备选与后果、D 与 Note 互链且不双写、归档是否被触发；检查未运行项是否被误写成已通过。
 6. **发布时**：更新 `CHANGELOG.md` 与 `docs/releases/<version>.md`；旧文档移入 `docs/archive/` 并保留索引入口；已无当前指导价值且完成使命的 implemented 笔记用 `pnpm run archive-note` 归档；重新核对 `pnpm verify` 与浏览器 E2E 结果并如实写入。
@@ -183,7 +183,7 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 | `CHANGELOG.md`、`docs/releases/` | 发布负责人 | 交付批次与版本发布 |
 | `docs/archive/`、`.agents/notes/archived/` | 迁移/归档操作者（归档后只读） | 旧资料归档；仅通过归档脚本或明确的归档提交 |
 
-`docs/development/documentation.md` 中的“变更联动与检查”表仍是代码/文档联动的唯一执行清单（`CONTRIBUTING.md` 只链接该表）；新增 `AGENTS.md`、`.agents/notes/`、`.agents/skills/` 或门禁脚本时，同步更新该表与本页。责任表中的角色由当前仓库维护者承担；人员或分工变化时更新本表或在 PR 说明，不留下无主文档。新增/修改命令或门禁时按固定清单同步：`package.json`、[README.md](../../README.md) 根脚本表、[AGENTS.md](../../AGENTS.md) 常用命令、[CONTRIBUTING.md](../../CONTRIBUTING.md) 本地开发/提交前检查、[documentation.md](documentation.md) 命令与 CI 段、本页门禁表、[frontend-e2e.md](frontend-e2e.md) 的 `verify` 关系行（若涉及浏览器）、`tests/integration/docs-ci.spec.ts` 夹具与[验收矩阵与故障演练](acceptance.md)的当前已运行记录；验证数字只按验收页事实来源同步摘要页。
+`docs/development/documentation.md` 中的“变更联动与检查”表仍是代码/文档联动的唯一执行清单（`CONTRIBUTING.md` 只链接该表）；新增 `AGENTS.md`、`.agents/notes/`、`.agents/skills/` 或门禁脚本时，同步更新该表与本页。责任表中的角色由当前仓库维护者承担；人员或分工变化时更新本表或在 PR 说明，不留下无主文档。新增/修改命令或门禁时按固定清单同步：`package.json`、[README.md](../../README.md) 根脚本表、[AGENTS.md](../../AGENTS.md) 常用命令、[CONTRIBUTING.md](../../CONTRIBUTING.md) 本地开发/提交前检查、[documentation.md](documentation.md) 命令与本地验证段、本页门禁表、[frontend-e2e.md](frontend-e2e.md) 的 `verify` 关系行（若涉及浏览器）、`tests/integration/docs-ci.spec.ts` 夹具与[验收矩阵与故障演练](acceptance.md)的当前已运行记录；验证数字只按验收页事实来源同步摘要页。
 
 ## 八　落地路线与当前状态
 
@@ -191,16 +191,16 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 
 ### 8.1 阶段 0：治理基座（已完成）
 
-- 项目级安装 write-notes-like-deepseek：`.agents/skills/write-notes-like-deepseek/` 与上游提交 `72573a5b179de7798bbb7c4aeacdc0df6bf62439` 一致（未改写脚本，仅新增 [PROVENANCE.md](../../.agents/skills/write-notes-like-deepseek/PROVENANCE.md) 说明来源与适配）；`.claude/skills` 指向同一目录、根 `CLAUDE.md` 指向 `AGENTS.md`，用于兼容 Claude Code 技能与规则发现；DSH 等运行时按项目技能根发现该技能。
-- 新增 [AGENTS.md](../../AGENTS.md) 常驻规则与 [.agents/notes/README.md](../../.agents/notes/README.md) 目录说明；`package.json` 接入 `verify-notes`、`archive-note`、`notes:board`、`notes:anchors`，并把 `verify-notes` 纳入 `pnpm run verify`；CI 的 `verify` job 增加 `verify-notes` 与归档基线。
+- 项目级安装 write-notes-like-deepseek：`.agents/skills/write-notes-like-deepseek/` 与上游提交 `72573a5b179de7798bbb7c4aeacdc0df6bf62439` 一致（未改写脚本，仅新增 [PROVENANCE.md](../../.agents/skills/write-notes-like-deepseek/PROVENANCE.md) 说明来源与适配）；根 `CLAUDE.md` 指向 `AGENTS.md`，DSH 等运行时按项目技能根 `.agents/skills/` 发现该技能。
+- 新增 [AGENTS.md](../../AGENTS.md) 常驻规则与 [.agents/notes/README.md](../../.agents/notes/README.md) 目录说明；`package.json` 接入 `verify-notes`、`archive-note`、`notes:board`、`notes:anchors`，并把 `verify-notes` 纳入 `pnpm run verify`；门禁在本地执行（仓库不提供托管 CI）。
 - `scripts/check-links.ts` 与 `scripts/docs-check.ts` 的链接检查范围扩展到 `AGENTS.md`、`.agents/notes/**`（排除 `archived/**`）与 `.agents/skills/**`；`tests/integration/docs-ci.spec.ts` 增加对应夹具（`AGENTS.md`/活跃笔记/技能断链被拦截、归档笔记豁免、Agent Notes 的 format/tree 反例、归档流程与归档篡改检测、关键治理文件存在性守卫），证明门禁会拒绝坏输入。
 - 新增 [`.github/pull_request_template.md`](../../.github/pull_request_template.md)：PR 描述需写明为什么、改了什么、实际运行的验证与未运行缺口，并勾选 Agent Note、D/Note 互链、生成目录与归档边界等检查项。
 - 本方案与 [文档系统与维护规则](documentation.md) 分工：本页管分层、决策双轨、笔记规则、门禁边界、责任与落地路线；`documentation.md` 管目录、生成、8 项检查与发布检查细节；[决策记录](../decisions/README.md) 的 D 行与相关 Agent Note 互链。
 
 ### 8.2 阶段 1：决策回填与互链（近期改动已回填，早期条目按需处理）
 
-- 为上线前已完成的非平凡改动补记 Agent Notes（首次提出日按 2026-12-24 记录）：[文档与 Agent Notes 治理](../../.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md)、[Playwright 浏览器 E2E](../../.agents/notes/implemented/testing/2026-12-24-playwright-browser-e2e.md)、[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)、[时间线向前分页](../../.agents/notes/implemented/bug-fix/2026-12-24-history-timeline-forward-paging.md)、[角色模型覆盖](../../.agents/notes/implemented/feature/2026-12-24-role-model-override.md)、[审批恢复与凭据视图修复](../../.agents/notes/implemented/bug-fix/2026-12-24-approval-recovery-and-credential-view.md)。
-- 更早的 D 条目：自 2026-12-24 起，[决策记录](../decisions/README.md) 已在 D09、D12、D15、D17、D18 行加上相关 Note 或治理页链接，其余条目（D07/D08/D11/D14/D16 等）由现有需求、设计、子系统与验收页面承载；后续修改相关实现时若产生新的工程取舍，再写或更新对应 Agent Note 并在 D 行保留链接，不为补齐格式而批量改写旧文档。
+- 为上线前已完成的非平凡改动补记 Agent Notes（首次提出日按 2026-12-24 记录）：[文档与 Agent Notes 治理](../../.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md)、[Playwright 浏览器 E2E](../../.agents/notes/implemented/testing/2026-12-24-playwright-browser-e2e.md)、[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)、[时间线向前分页](../../.agents/notes/implemented/bug-fix/2026-12-24-history-timeline-forward-paging.md)、[角色模型覆盖](../../.agents/notes/implemented/feature/2026-12-24-role-model-override.md)、[审批恢复与凭据视图修复](../../.agents/notes/implemented/bug-fix/2026-12-24-approval-recovery-and-credential-view.md)、[移除重构前旧代码与本地 .agent 产物](../../.agents/notes/implemented/simplification/2026-12-24-remove-pre-refactor-legacy-and-local-agent.md)。
+- 更早的 D 条目：自 2026-12-24 起，[决策记录](../decisions/README.md) 已在 D06、D09、D12、D15、D17、D18、D19 行加上相关 Note 或治理页链接，其余条目（D07/D08/D11/D14/D16 等）由现有需求、设计、子系统与验收页面承载；后续修改相关实现时若产生新的工程取舍，再写或更新对应 Agent Note 并在 D 行保留链接，不为补齐格式而批量改写旧文档。
 - `docs/decisions/README.md` 与 `docs/subsystems/*.md` 的 `status` 维持原状：前者是产品基线（`decided` 表示已定设计，不代表未实现），后者待有对应验收证据时再改；本轮不改变产品基线。
 
 ### 8.3 阶段 2：验证事实与计数收敛（待做）
@@ -221,13 +221,13 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 | 文档责任归属门禁、`docs/postmortem/` 专层 | 责任表由评审执行；事故根因暂记入 Agent Note 与验收证据 | 事故需要独立叙事或责任人分散到外部协作者时建立 |
 | 每条非平凡提交强制关联 Agent Note 的自动检查 | 目前由 AGENTS.md、提交评审与评审清单约束；脚本难判断语义上的“非平凡” | 出现多次漏记或大规模并行贡献时，评估 PR 模板/标签与变更检测辅助 |
 | 上游技能脚本的仓库内自有测试 | `verify-notes` 直接运行上游脚本；`docs-ci` 夹具覆盖目录/格式、归档封印与技能断链反例；上游自带 `test-skill-install` 不在本仓库运行 | 上游脚本需要本地修改或频繁出现兼容问题时，先同步上游或记录差异再补自有测试 |
-| 自动化仓库引用门禁（禁止行号/提交哈希引用）与空白门禁 | 历史引用使用版本/提交说明；`git diff --check` 已写入提交前检查与 PR 模板（手工步骤，尚未接入 CI/钩子）；机械化禁止行号或 hex 引用未采用 | 需要机械化禁止行号或 hex 引用、或此类问题反复出现时，引入 `verify-repository-references` 类检查并把 `git diff --check` 接入 CI/钩子 |
+| 自动化仓库引用门禁（禁止行号/提交哈希引用）与空白门禁 | 历史引用使用版本/提交说明；`git diff --check` 已写入提交前检查与 PR 模板（手工步骤）；机械化禁止行号或 hex 引用未采用；仓库当前无托管 CI/钩子 | 需要机械化禁止行号或 hex 引用、或此类问题反复出现时，引入 `verify-repository-references` 类检查并把 `git diff --check` 接入托管检查 |
 
 ### 8.5 已知边界与缺口
 
 - 门禁只验证结构、链接、编号、生成漂移与归档封印；是否写的是真实原因、备选是否真实、文档是否与实现语义一致，靠评审与验收证据。
-- `verify-notes` 的归档只增校验依赖 git 历史：本地默认对照 `HEAD`（未提交的归档改动可发现，提交后等同自校验）；CI 通过 `fetch-depth: 0` 与 `AGENT_NOTE_ARCHIVE_BASE_REF` 提供变更前基线；无 git、基线 ref 不可读取、新分支全零 `before` 或基线尚无 `manifest.json`（含首次归档）时跳过 append-only，仍做磁盘哈希与头布局校验；基线 manifest 内容不是合法 JSON 时会报错而不是降级。
-- `D` 编号唯一性与“D 只出现在决策记录”目前靠评审：`docs:check` 第 4 项只校验 R/A/T；归档流程与归档正文篡改由 `docs-ci` 夹具覆盖（篡改报 `seal mismatch`），但相对 git 基线“删除已归档条目”的反例仍依赖 CI 的 append-only 校验与人工演练。`.agents/skills/**` 已纳入链接扫描，但行内代码/代码块中的示例链接不检查；`notes:anchors` 是软报告，列出无代码锚点的笔记只是提示，不阻断 CI。
+- `verify-notes` 的归档只增校验依赖 git 历史：本地默认对照 `HEAD`（未提交的归档改动可发现，提交后等同自校验）；需要与变更前提交对照时手动设置 `AGENT_NOTE_ARCHIVE_BASE_REF`（当前仓库不提供托管 CI 自动提供基线）；无 git、基线 ref 不可读取或基线尚无 `manifest.json`（含首次归档）时跳过 append-only，仍做磁盘哈希与头布局校验；基线 manifest 内容不是合法 JSON 时会报错而不是降级。
+- `D` 编号唯一性与“D 只出现在决策记录”目前靠评审：`docs:check` 第 4 项只校验 R/A/T；归档流程与归档正文篡改由 `docs-ci` 夹具覆盖（篡改报 `seal mismatch`），但相对 git 基线“删除已归档条目”的反例仍依赖手动设置基线的 append-only 校验与人工演练（当前无托管 CI）。`.agents/skills/**` 已纳入链接扫描，但行内代码/代码块中的示例链接不检查；`notes:anchors` 是软报告，列出无代码锚点的笔记只是提示，不阻断门禁。
 - 0 篇笔记时 `verify-notes` 仍通过；`AGENTS.md`、`.agents/notes/README.md` 与技能文件的存在/可达由 `docs-ci` 夹具守卫；若全部笔记被删除且引用也被清除，目前没有最小数量门禁，需评审把关或后续在仓库脚本补最小数量检查。
 - `docs:check` 不检查 `.agents/notes/` 的格式与 `archived/` 封印，`verify-notes` 不检查 `docs/` 页面；两套门禁必须都运行（`pnpm run verify` 已包含二者）。
 - 本仓库当前无独立事故复盘层与双语层；真实浏览器目测、截图敏感检查、验收矩阵逐条缺口仍属人工或未自动化项，见 [验收矩阵与故障演练](acceptance.md) 与 [前端浏览器 E2E 与设计清理](frontend-e2e.md)。

@@ -1,6 +1,6 @@
 import type { SVGProps } from 'react'
 
-/** 内联 SVG 图标，避免引入图标依赖。路径参考设计稿 workflow-ui.html。 */
+/** 内联 SVG 图标，避免引入图标依赖。 */
 export const ICON_PATHS = {
   panel: 'M3 4h18v16H3z M9 4v16',
   plus: 'M12 5v14M5 12h14',

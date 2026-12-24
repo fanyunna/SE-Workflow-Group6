@@ -6,7 +6,7 @@ import { auditLayout } from './audit.js'
 import { startBrowserApp, trackPageIssues, waitForRunStatus, waitSnapshot } from './harness.js'
 import { answerClarificationViaUi, bindWorkspaceViaUi, createRunViaUi, openPendingApprovalViaUi } from './ui.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'review-decision')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'review-decision')
 
 /**
  * 议题裁决 + 需求审查（带 issues）+ 全部忽略二次确认 + 交付回看。

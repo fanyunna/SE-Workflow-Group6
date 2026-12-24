@@ -12,9 +12,8 @@ import { fileURLToPath } from 'node:url'
  * - `.agents/notes/**`（Agent Notes 活跃笔记与 `README.md`；**排除 `archived/`** 冻结归档）
  * - `.agents/skills/**`（随仓库交付的技能说明与 `PROVENANCE.md`；行内代码/代码块中的示例链接不检查）
  * - `apps/<app>/README.md`、`packages/<pkg>/README.md`（任意层级 README，排除 node_modules/dist）
- * - `examples/<dir>/*.md`、`legacy/README.md`（若存在）
- * 不扫描 `legacy/**` 其他旧文档、`docs/archive/**`、`.agents/notes/archived/**`、`CHANGELOG.md`
- * （历史长文，见文档系统说明）。
+ * - `examples/<dir>/*.md`（若存在）
+ * 不扫描 `docs/archive/**`、`.agents/notes/archived/**`、`CHANGELOG.md`（历史长文，见文档系统说明）。
  *
  * 解析：
  * - 行内链接 `[text](target)`、图片 `![alt](target)`；引用式链接定义 `[label]: target`（按定义行校验目标）。
@@ -143,7 +142,6 @@ export function collectActiveDocFiles(root: string): string[] {
   const skillFiles: string[] = []
   walkMarkdown(join(root, '.agents/skills'), root, skillFiles)
   for (const f of skillFiles) out.add(f)
-  if (existsSync(join(root, 'legacy/README.md'))) out.add('legacy/README.md')
   return [...out].sort()
 }
 
@@ -514,7 +512,7 @@ const USAGE = `用法：tsx scripts/check-links.ts [--root <dir>]
 
 检查活动文档（根 README/CONTRIBUTING/SECURITY/task.md/AGENTS.md、docs/ 非 archive、
 .agents/notes 非 archived、.agents/skills/**、apps 与 packages 的 README、
-examples/**/*.md、legacy/README.md）的相对链接与锚点；
+examples/**/*.md）的相对链接与锚点；
 忽略代码块、外部 URL 与纯锚点。
 --root 指定检查根目录（测试夹具），默认当前工作目录。`
 

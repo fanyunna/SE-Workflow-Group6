@@ -7,8 +7,8 @@ import { defineConfig } from 'playwright/test'
  * 该套件与 `pnpm test`（vitest）分离：`tests/e2e/browser/**` 已在 vitest exclude 中。
  * 首次使用需准备浏览器：`pnpm exec playwright install chromium`（本机已安装）。
  */
-const outputRoot = process.env.SEW_E2E_OUTPUT_DIR ?? '.agent/e2e-artifacts/test-results'
-const reportFile = process.env.SEW_E2E_REPORT ?? '.agent/e2e-artifacts/report.json'
+const outputRoot = process.env.SEW_E2E_OUTPUT_DIR ?? 'test-results/e2e-artifacts/test-results'
+const reportFile = process.env.SEW_E2E_REPORT ?? 'test-results/e2e-artifacts/report.json'
 
 export default defineConfig({
   testDir: './tests/e2e/browser',

@@ -9,7 +9,7 @@ summary: "当前仓库布局、包分层规则与开发入口。能力包通过�
 
 # 仓库目录与包边界
 
-参考 DeepSeek Harness 的 apps、packages 能力分组、包内契约和独立脚本。本页描述当前仓库的实际布局：TypeScript 模块化单体（Fastify + SQLite + React），14 个能力包与 2 个应用。旧 Python 原型已归档到 `legacy/`，旧文档在 `docs/archive/legacy/`。
+参考 DeepSeek Harness 的 apps、packages 能力分组、包内契约和独立脚本。本页描述当前仓库的实际布局：TypeScript 模块化单体（Fastify + SQLite + React），14 个能力包与 2 个应用。重构前旧代码与旧文档已从仓库移除（仅保留 Git 历史）。
 
 ## 目录树
 
@@ -21,10 +21,8 @@ SE-Workflow-Group6/
 ├── SECURITY.md                       本地服务、密钥与命令权限说明
 ├── AGENTS.md / CLAUDE.md             Agent 与协作者常驻规则（CLAUDE.md 为链接；治理方案见 docs/development/documentation-governance.md）
 ├── task.md                           平台重构实施任务（T01～T18 状态与证据）
-├── workflow-ui.html                  单文件交互设计稿（脱机演示）
 ├── .agents/                          跟踪的治理目录：notes/（工程决策笔记）与 skills/（write-notes-like-deepseek）
-├── .claude/skills                    指向 .agents/skills 的兼容链接
-├── .github/workflows/ci.yml          自动检查（verify + browser-e2e + legacy quick tests）；.github/pull_request_template.md 为 PR 清单
+├── .github/pull_request_template.md  PR 自检清单（仓库不提供托管 CI）
 ├── package.json / pnpm-workspace.yaml / pnpm-lock.yaml
 ├── tsconfig.json / tsconfig.base.json / tsconfig.client.json / tsconfig.host.json / tsconfig.browser.json
 ├── vitest.config.ts / playwright.config.ts / tsup.config.ts
@@ -75,12 +73,11 @@ SE-Workflow-Group6/
 │   ├── subsystems/                     工作流、讨论、历史与执行
 │   ├── reference/                      手写接口说明；generated/ 为生成目录
 │   │   └── generated/                  tools.md、events.md、config.md、persistence.md
-│   ├── development/                    结构、迁移、文档维护、验收与前端浏览器 E2E
+│   ├── development/                    结构、文档维护、验收与前端浏览器 E2E
 │   ├── cookbook/                       扩展与排障操作
 │   ├── decisions/                      决策编号和替代关系
 │   ├── templates/                      维护和产物模板
-│   ├── releases/                       1.0.0 发布快照与后续版本快照
-│   └── archive/legacy/                 迁移后保存的历史材料（不参与活动文档检查）
+│   └── releases/                       1.0.0 发布快照与后续版本快照
 ├── examples/                          脱敏输入和规格样例
 ├── scripts/
 │   ├── dev.ts                          同时启动本机服务与 Vite
@@ -92,7 +89,7 @@ SE-Workflow-Group6/
 │   ├── integration/                    跨包集成（golden-path、审批、审批授权、历史、复议返工、任务、运行保护、安全、文档夹具等）
 │   ├── recovery/                       崩溃恢复与 SSE 续读（restart.spec.ts）
 │   └── e2e/                            真实监听端口冒烟（smoke.spec.ts）与浏览器 E2E（browser/*.spec.ts：8 个 spec / 25 条用例 + 辅助模块）
-└── legacy/                             旧 Python 原型的只读归档
+└── test-results/                       本地测试截图、报告与决策看板（gitignored，不提交）
 ```
 
 花括号是同级文件的简写。apps 只有可运行入口。每个能力组对应一个 workspace 包并自带 README.md，在 `src` 内按职责拆文件；只有存在独立消费者、可替换实现或依赖隔离需求时再拆成叶子包。pnpm 匹配 `apps/*` 与 `packages/*`。包的公开出口是各包 `src/index.ts`，`package.json` 的 `exports` 指向 `./src/index.ts`。
@@ -116,7 +113,7 @@ SE-Workflow-Group6/
 
 ### 边界检查
 
-`scripts/check-boundaries.ts`（`pnpm lint` / `pnpm check:boundaries`，`pnpm build` 前置步骤，CI 执行）用 TypeScript AST 读取 `packages/*/src` 与 `apps/*/src` 的 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），按上表与 task 的规则报告 `文件:行` 与修复提示；同时根据包级 import 图检测循环依赖并打印环路径。支持 `--root <dir>` 以便夹具测试；当前仓库检查通过。规则细节与有意放行项（例如 `interaction` 允许 `node:crypto`）以脚本文件头注释为准。
+`scripts/check-boundaries.ts`（`pnpm lint` / `pnpm check:boundaries`，`pnpm build` 前置步骤，`pnpm verify` 同样执行）用 TypeScript AST 读取 `packages/*/src` 与 `apps/*/src` 的 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），按上表与 task 的规则报告 `文件:行` 与修复提示；同时根据包级 import 图检测循环依赖并打印环路径。支持 `--root <dir>` 以便夹具测试；当前仓库检查通过。规则细节与有意放行项（例如 `interaction` 允许 `node:crypto`）以脚本文件头注释为准。
 
 ## 包内部约定
 
@@ -155,10 +152,9 @@ packages/team/
 | `pnpm test:unit` / `test:integration` | 只跑各包 / 跑 `tests/integration`、`tests/e2e`、`tests/recovery` |
 | `pnpm test:browser` / `test:browser:headed` | 先 `build:web`，再用 Playwright + Chromium 运行 `tests/e2e/browser/`（8 个 spec / 25 条用例）；`headed` 为有界面模式；首次需 `pnpm exec playwright install chromium`；与 `pnpm test` 分离 |
 | `pnpm docs:generate` / `docs:check` / `docs:links` | 生成参考目录 / 文档总检查 / 仅链接与锚点检查 |
-| `pnpm check:legacy` | `cd legacy` 语义下运行旧 Python 快速测试（`python3 legacy/run_tests.py --quick`） |
 | `pnpm verify` | `typecheck → build → test → docs:check → verify-notes`（`build` 内含边界检查） |
 
-版本通过 `packageManager`（`pnpm@11.28.5`）、`engines`（Node `^24.22.3 || >=26.13.1`）与锁文件固定。CI（`.github/workflows/ci.yml`）在 Node 24/26 以上完整历史检出（`fetch-depth: 0`）执行 `typecheck`、`check:boundaries`、`build`、`test`、生成目录无漂移检查、`docs:check` 与 `verify-notes`（归档基线取 `AGENT_NOTE_ARCHIVE_BASE_REF`）；独立 `browser-e2e` job（Node 24）安装 Chromium 并执行 `pnpm run test:browser`；另单独运行 legacy 快速测试。`pnpm verify` 不包含浏览器 E2E 运行。文档分层、决策双轨与笔记规则见[文档治理方案](documentation-governance.md)。
+版本通过 `packageManager`（`pnpm@11.28.5`）、`engines`（Node `^24.22.3 || >=26.13.1`）与锁文件固定。仓库当前不提供托管 CI；发布前在本地按顺序执行 `pnpm run verify`（`typecheck → build → test → docs:check → verify-notes`，其中 `build` 含边界检查）、`pnpm run docs:generate --check` 与 `pnpm run test:browser`（需 Chromium；`verify` 本身不含浏览器 E2E）。验证数字与缺口以[验收矩阵与故障演练](acceptance.md)的当前已运行记录为准。文档分层、决策双轨与笔记规则见[文档治理方案](documentation-governance.md)。
 
 ### 测试分层与目录
 
@@ -176,4 +172,4 @@ packages/team/
 
 ---
 
-继续阅读　[迁移对照](../../docs/development/migration.md)　·　[能力组清单](../../packages/README.md)
+继续阅读　[文档治理方案](../../docs/development/documentation-governance.md)　·　[能力组清单](../../packages/README.md)

@@ -10,7 +10,7 @@ import type {
 } from '@se-workflow/contracts'
 
 /**
- * core 回合接口（与 .agent/PLAN.md「core 回合接口」一致，另按 lead 约定追加了两个可选扩展）：
+ * core 回合接口：
  * - `AgentTurnHooks.findExistingToolResult?`：恢复时查询已有工具结果（纯复用，不执行/不保存/不发事件）；
  * - `AgentTurnInput.maxOutputTokens?`：透传给 ModelRequest.maxOutputTokens。
  *

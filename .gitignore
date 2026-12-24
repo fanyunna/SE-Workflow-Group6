@@ -9,7 +9,6 @@ blob-report/
 .tmp-*/
 .tmp-* 
 .npmcache/
-.agent/
 
 # local app data & runtime artifacts (never commit)
 .data/
@@ -20,13 +19,6 @@ blob-report/
 .env
 .env.*
 !.env.example
-
-# legacy prototype local state (root only; do not ignore source dirs like apps/web/src/features/runs/)
-/projects/
-/data/
-/runs/
-__pycache__/
-*.py[cod]
 
 # OS
 .DS_Store

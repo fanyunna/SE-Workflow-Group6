@@ -12,7 +12,7 @@ import {
   selectProposalViaUi,
 } from './ui.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'approval')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'approval')
 
 test('A15/R19：拒绝命令不执行但可继续交接；命令记录与实际文件一致', async ({ page }) => {
   test.setTimeout(120_000)

@@ -3,6 +3,24 @@
 按交付批次记录每次增量。`1.0.0` 之前为旧 Python 原型的交付批次记录（原对应 `docs/CHECKLIST.md`，该文件已归档到 [`docs/archive/legacy/`](docs/archive/legacy/README.md)）；`1.0.0` 起为 TypeScript 重构版。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-24 · 移除重构前旧代码、旧文档、交互稿与 `.agent` 本地产物
+
+按用户要求清理仓库中不再使用的重构前物料：删除 `legacy/`、`docs/archive/legacy/`、`docs/development/migration.md`、`workflow-ui.html`、`.claude/`、`.github/workflows/` 与 `.agent/`；退役 `.agent/` 本地产物路径并清理所有活动引用。旧内容保留在 Git 历史中，外部旧运行数据不触碰；设计规范以 `docs/frontend.md`、`apps/web` 与验收证据为准；`.github/pull_request_template.md`、`CLAUDE.md -> AGENTS.md`、`.agents/` 治理目录保留。清理取舍见[移除重构前旧代码、旧文档与本地 .agent 产物](.agents/notes/implemented/simplification/2026-12-24-remove-pre-refactor-legacy-and-local-agent.md)。
+
+### 变更
+
+- **旧代码与旧文档**：删除约 6.7 MB `legacy/`（旧 Python 原型源码、测试、基准、脚本、模板与旧 CI）、约 5.3 MB `docs/archive/legacy/` 与旧迁移说明 `docs/development/migration.md`；移除 `check:legacy` 脚本、`legacy-tests` job、`vitest`/`tsconfig` 的 legacy 排除、`.gitattributes` 的 `.bat`/`.cmd` 规则、`check-links` 的 legacy 特例与 `docs-ci` 夹具中的 legacy/archive 复制；测试中的临时夹具名 `legacy` 改为 `existing`。
+- **交互稿、Claude 兼容与 CI**：删除 `workflow-ui.html` 及其在 README、docs/README、frontend、user/guide、user/history、frontend-e2e、acceptance、repository 中的引用；D06 保留历史决定并注明交互稿已移除。删除 `.claude/`（技能发现改用 DSH 的 `.agents/skills/`）与 `.github/workflows/`（仓库不提供托管 CI，门禁改为本地 `pnpm run verify`、`docs:generate --check`、`test:browser`）；保留 `.github/pull_request_template.md` 与 `CLAUDE.md -> AGENTS.md`。
+- **`.agent` 退役**：删除 `.agent/`（约 204 MB 旧草稿/审计/截图）、`.gitignore` 中的 `.agent/` 与旧原型规则；E2E 默认输出/截图改到 `test-results/e2e-artifacts/`，`notes:board` 改到 `test-results/notes-board.html`；清理 AGENTS、CONTRIBUTING、PR 模板、文档、PROVENANCE、`packages/core` 与 `apps/web` 注释中的 `.agent` 引用。
+- **文档与治理**：同步 README、CONTRIBUTING、SECURITY、examples/README、task、acceptance、frontend-e2e、repository、documentation、documentation-governance、releases/1.0.0、docs/README、docs/development/README 与 decisions（D06/D12/D17/D19）；新增清理 Agent Note，当前 7 篇 implemented 笔记。
+
+### 验证
+
+- `pnpm run verify`：typecheck（host + client + browser）0 错误、边界检查 156 文件 0 错误、build 成功、Vitest **60 文件 / 522 用例**通过、`docs:check` 8/8 PASS、`verify-notes` **7 篇** implemented 笔记通过。
+- `pnpm run test:browser`：**8 文件 / 25 条**用例通过（Chromium headless，2.1m；截图与报告写入 `test-results/e2e-artifacts/`）。
+- `docs:generate --check` 一致；`check-links` 0 错误（活动文档/链接计数见验收页当前已运行记录）；`git diff --check` 无空白错误。
+- 仓库不再提供托管 CI；未运行/未自动化项继续按验收页保留为缺口，不写成通过。
+
 ## 2026-12-24 · Agent Notes 文档治理与前端验证收尾
 
 接入工程决策笔记与常驻规则，完成文档治理方案落地，并处理独立浏览器 E2E 验证发现的前端回归与文档口径问题。治理方案见 [文档治理方案](docs/development/documentation-governance.md)，前端修复与规则边界见 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)，验收证据见 [验收矩阵与故障演练](docs/development/acceptance.md)。

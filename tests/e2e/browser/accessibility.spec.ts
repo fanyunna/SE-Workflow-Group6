@@ -4,7 +4,7 @@ import { singleTaskShellSteps } from '../../integration/flows.js'
 import { startBrowserApp, trackPageIssues, waitForRunStatus } from './harness.js'
 import { bindWorkspaceViaUi, createRunViaUi } from './ui.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'accessibility')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'accessibility')
 
 /**
  * N04/可访问性：键盘操作（Tab/Enter/Esc）、焦点可见与归还、弹窗与抽屉焦点陷阱；

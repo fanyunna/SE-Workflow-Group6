@@ -30,7 +30,7 @@ export default defineConfig({
       'apps/*/tests/**/*.spec.tsx',
       'tests/**/*.spec.ts',
     ],
-    exclude: ['node_modules', '**/dist', 'legacy/**', 'tests/e2e/browser/**'],
+    exclude: ['node_modules', '**/dist', 'tests/e2e/browser/**'],
     environment: 'node',
     testTimeout: 45_000,
     hookTimeout: 45_000,

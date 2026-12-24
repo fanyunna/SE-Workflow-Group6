@@ -56,7 +56,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     await expect(page.locator('.side-workspaces')).toContainText('plain-ws')
     await expect(page.locator('.warn-box', { hasText: 'Git 未初始化，暂不能创建运行' })).toBeVisible()
     await expect(page.getByRole('button', { name: '创建并开始运行' })).toBeDisabled()
-    await page.screenshot({ path: '.agent/e2e-artifacts/main-flow/10-non-git-bound.png' })
+    await page.screenshot({ path: 'test-results/e2e-artifacts/main-flow/10-non-git-bound.png' })
 
     // 请求 Git 初始化审批：全局待办卡展示 git init；只支持批准一次/拒绝，无“本次全部批准”
     await page.getByRole('button', { name: '为工作区 plain-ws 请求 Git 初始化审批' }).click()
@@ -65,7 +65,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     const initCard = globalTodo.locator('.approval-card')
     await expect(initCard).toContainText('git init')
     await expect(initCard.getByRole('button', { name: /本次全部批准/ })).toHaveCount(0)
-    await page.screenshot({ path: '.agent/e2e-artifacts/main-flow/11-init-approval.png' })
+    await page.screenshot({ path: 'test-results/e2e-artifacts/main-flow/11-init-approval.png' })
     await initCard.getByRole('button', { name: /批准一次/ }).click()
     await expect(plainCard.locator('.tag', { hasText: 'Git 已就绪' })).toBeVisible({ timeout: 15_000 })
     expect(existsSync(join(plainDir, '.git')), '批准一次后应执行 git init').toBe(true)
@@ -119,7 +119,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     await expect(page.locator('[aria-label="新建运行表单"]')).toHaveCount(0)
     await expect(page.getByRole('link', { name: /继续运行/ })).toHaveAttribute('href', `/runs/${runId}`)
     await expect(page.locator('.side-nav a', { hasText: '当前运行' })).toBeVisible()
-    await page.screenshot({ path: '.agent/e2e-artifacts/main-flow/12-home-active.png' })
+    await page.screenshot({ path: 'test-results/e2e-artifacts/main-flow/12-home-active.png' })
 
     // 解绑非活动工作区（plain-ws）：二次确认 → 列表移除；历史仍可查（无运行，仅验证侧栏与列表）
     await page.getByRole('button', { name: '解绑工作区 plain-ws' }).click()

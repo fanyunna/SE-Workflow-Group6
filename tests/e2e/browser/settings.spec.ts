@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { startBrowserApp, trackPageIssues } from './harness.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'settings')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'settings')
 
 /**
  * R20/R05 设置页：角色模板/供应商/模型的新建、校验、编辑与刷新持久化；

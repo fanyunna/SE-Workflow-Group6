@@ -178,7 +178,7 @@ async function driveShellFlow(test: TestApp, runId: string): Promise<RunSnapshot
 
 describe('A14/A15/A24：Shell 逐条审批、拒绝不执行、命令后扫描与读取凭据失效', () => {
   it('T-02 命令待批时 T-03 独立完成；批准一次执行命令并重新扫描；旧读取凭据失效后需重读；拒绝的命令不启动；交付记录保留未执行证据', async () => {
-    const repo = await makeTempGitRepo({ files: { 'README.md': '# shell flow\n', 'src/shared/types.ts': 'export const legacy = 1\n' } })
+    const repo = await makeTempGitRepo({ files: { 'README.md': '# shell flow\n', 'src/shared/types.ts': 'export const existing = 1\n' } })
     cleanups.push(async () => removeTempDir(repo))
     const { test, handle, fake } = await freshApp(SHELL_FLOW_STEPS)
     const ws = await bindWorkspace(test, repo, 'shellflow')

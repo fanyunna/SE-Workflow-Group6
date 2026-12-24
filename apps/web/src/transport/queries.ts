@@ -27,7 +27,7 @@ import type { RunListFilters, RunListQueryParams, TimelineQueryParams } from './
 
 const enc = encodeURIComponent
 
-// ── 接口返回的补充类型（与后端约定一致，见 .agent/NOTES-web.md） ──
+// ── 接口返回的补充类型（与后端约定一致） ──
 
 export interface ProposalContentItem {
   proposalId: string

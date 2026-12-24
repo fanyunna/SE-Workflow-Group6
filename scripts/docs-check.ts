@@ -21,7 +21,7 @@ import {
  *    title/kind/status/summary 且非空；status ∈ decided/implemented/archived。
  *    导航页（任意 README.md）、docs/archive/**、docs/README.md 豁免。
  * 2. links：复用 check-links 的活动文档相对链接与锚点检查（含 AGENTS.md、.agents/notes 活跃笔记与
- *    .agents/skills/**；docs/archive/**、.agents/notes/archived/**、legacy/** 旧文不扫描）。
+ *    .agents/skills/**；docs/archive/** 与 .agents/notes/archived/** 旧文不扫描）。
  * 3. index-coverage：docs 各页可被所在目录 README / docs/README 链接到达；顶层 docs/*.md 被 docs/README 列出；
  *    apps/<app>/README.md 与 packages/<pkg>/README.md 存在并被 apps/README.md / packages/README.md 列出。
  * 4. numbering-traceability：R01～R28 各定义一次；A01～A30 各定义一次，矩阵列固定为
@@ -261,7 +261,7 @@ function checkLinksItem(root: string): CheckItemResult {
     name: '相对链接与锚点（活动文档）',
     ok: issues.length === 0,
     issues,
-    notes: [`检查了 ${result.filesChecked} 个活动文档、${result.linksChecked} 个相对链接；含 AGENTS.md、.agents/notes 活跃笔记与 .agents/skills/**；docs/archive/**、.agents/notes/archived/** 与 legacy/** 旧文不扫描。`],
+    notes: [`检查了 ${result.filesChecked} 个活动文档、${result.linksChecked} 个相对链接；含 AGENTS.md、.agents/notes 活跃笔记与 .agents/skills/**；docs/archive/** 与 .agents/notes/archived/** 旧文不扫描。`],
   }
 }
 

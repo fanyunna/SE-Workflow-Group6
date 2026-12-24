@@ -6,7 +6,7 @@ import { auditLayout } from './audit.js'
 import { driveToPendingShellApproval, startBrowserApp, trackPageIssues, waitForRunStatus, waitSnapshot } from './harness.js'
 import type { BrowserApp } from './harness.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'history')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'history')
 
 function steps(): FakeStep[] {
   return [

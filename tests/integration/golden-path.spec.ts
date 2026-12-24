@@ -135,7 +135,7 @@ function goldenSteps(): FakeStep[] {
 
 describe('端到端主线：从想法到交付（A01/A03/A05/A07/A08/A09/A10/A12/A13/A17）', () => {
   it('澄清 → 方案 → 群聊 → 需求 → 审查 → 设计 → 编排 → 并行执行 → 总结 → 代码审查 → 原地交付', async () => {
-    const repo = await makeTempGitRepo({ files: { 'README.md': '# lab booking\n', 'src/legacy.ts': 'export const old = 1\n' } })
+    const repo = await makeTempGitRepo({ files: { 'README.md': '# lab booking\n', 'src/existing.ts': 'export const existing = 1\n' } })
     cleanups.push(async () => removeTempDir(repo))
     const dataDir = mkdtempSync(join(tmpdir(), 'sew-data-'))
     cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
@@ -248,7 +248,7 @@ describe('端到端主线：从想法到交付（A01/A03/A05/A07/A08/A09/A10/A12
     // 双向通信记录：派工 → 确认 → 交接
     expect((await test.get<{ items: Array<{ kind: string }> }>(`/api/v1/runs/${runId}/tasks/T-01/messages`)).items.map((m) => m.kind)).toEqual(['assign', 'handoff'])
 
-    // 变更集与交付清单：含运行前已有文件的对照（README/legacy 未改），新增 6 个文件；不自动提交
+    // 变更集与交付清单：含运行前已有文件的对照（README/existing 未改），新增 6 个文件；不自动提交
     expect(snap.changes).toHaveLength(1)
     expect(snap.changes[0]!.changeSetId).toBe('CS-1')
     expect(snap.changes[0]!.files.map((f) => `${f.changeType}:${f.path}`).sort()).toEqual(

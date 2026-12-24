@@ -60,21 +60,18 @@ function makeDocsFixture(): string {
     'SECURITY.md',
     'CHANGELOG.md',
     'task.md',
-    'workflow-ui.html',
     'package.json',
     'tsconfig.base.json',
     'tsconfig.client.json',
     'tsconfig.host.json',
-    'legacy/README.md',
   ]) {
     copyFile(rel)
   }
-  // docs：复制活动文档与生成目录；归档只保留被活动文档链接的索引与旧 README（归档正文不参与检查，节省夹具体积）
+  // docs：复制活动文档与生成目录；docs/archive 不参与活动文档检查（当前仓库无归档文件，仍按通用规则排除）
   cpSync(join(REPO_ROOT, 'docs'), join(dir, 'docs'), {
     recursive: true,
     filter: (src) => !src.split(/[\\/]/).includes('archive'),
   })
-  for (const rel of ['docs/archive/legacy/README.md', 'docs/archive/legacy/README-legacy.md']) copyFile(rel)
   // Agent Notes 与技能：AGENTS.md、活跃笔记与技能 Markdown 参与链接扫描；归档目录豁免（仍复制以证明豁免）
   cpSync(join(REPO_ROOT, '.agents'), join(dir, '.agents'), {
     recursive: true,

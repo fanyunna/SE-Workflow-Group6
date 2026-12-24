@@ -10,7 +10,7 @@ import {
   selectProposalViaUi,
 } from './ui.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'main-flow')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'main-flow')
 
 /**
  * 浏览器端到端主线（真实 UI 交互，非 API 布置）：

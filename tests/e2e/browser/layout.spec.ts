@@ -13,7 +13,7 @@ import {
 } from './harness.js'
 import type { BrowserApp } from './harness.js'
 
-const SHOT_DIR = join(process.cwd(), '.agent', 'e2e-artifacts', 'layout')
+const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'layout')
 mkdirSync(SHOT_DIR, { recursive: true })
 
 const VIEWPORTS = [
@@ -44,7 +44,7 @@ interface AuditRecord {
  * 历史（列表/详情）与设置（角色/供应商/模型）均无横向溢出、交互控件无越界/裁切/遮挡、
  * 非可滚动容器文本无横向裁切、无 <12px 文本；另断言侧栏、分栏比例、历史列宽与窄屏排布。
  * 审计不做对齐/错位与纵向越界（交互控件被纵向裁切除外）检查，相关人工项见文档。
- * 视觉截图写入 `.agent/e2e-artifacts/layout/` 供人工复核。
+ * 视觉截图写入 `test-results/e2e-artifacts/layout/` 供人工复核。
  */
 for (const vp of VIEWPORTS) {
   test(`布局 ${vp.name}：各页面无横向溢出、控件不越界/不遮挡、状态与分栏符合规范`, async ({ page }) => {
