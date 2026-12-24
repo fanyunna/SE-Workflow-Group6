@@ -1,5 +1,6 @@
-import type { InteractionView, ReviewIssue } from '@se-workflow/contracts'
+import type { InteractionView, ReviewIssue, RunSnapshot } from '@se-workflow/contracts'
 import { INTERACTION_KIND_TITLES, INTERACTION_STATE_TITLES } from '../../app/format.js'
+import type { ProposalsResponse } from '../../transport/queries.js'
 
 /** 表单 payload 解析与校验辅助；所有字段做防御式读取，不信任 payload 形状。 */
 
@@ -134,6 +135,8 @@ export interface ProposalPayloadItem {
   title: string
   preview: string
   recommended?: boolean
+  /** 主持人建议（可选；旧交互 payload 可能没有）。 */
+  recommendation?: string
 }
 
 export interface ProposalPayload {
@@ -154,6 +157,7 @@ export function parseProposalPayload(payload: Record<string, unknown>): Proposal
       title: asString(rec.title) ?? proposalId,
       preview: asString(rec.preview) ?? '',
       recommended: rec.recommended === true,
+      recommendation: asString(rec.recommendation),
     })
   }
   const batchNo = typeof payload.batchNo === 'number' && Number.isFinite(payload.batchNo) ? Math.floor(payload.batchNo) : 1
@@ -161,7 +165,122 @@ export function parseProposalPayload(payload: Record<string, unknown>): Proposal
 }
 
 export interface ProposalContentMap {
-  [proposalId: string]: { title: string; content: string }
+  [proposalId: string]: { title: string; content: string; recommendation?: string }
+}
+
+export interface ProposalBatchContentItem {
+  proposalId: string
+  title: string
+  content: string
+  recommended?: boolean
+  recommendation?: string
+}
+
+export interface ProposalBatchContent {
+  batchNo: number
+  state?: string
+  items: ProposalBatchContentItem[]
+}
+
+export interface ProposalFeedbackSource {
+  text: string
+  targetId?: string
+  targetTitle?: string
+  fromBatchNo?: number
+  at?: string
+}
+
+/**
+ * 组装方案批次正文：优先使用 `/proposals`（历史页带 `atSeq`）的完整正文；
+ * 快照中缺失的批次用 payload/preview 兜底（旧批次仍可折叠查看摘要）。
+ */
+export function buildProposalBatches(
+  data: ProposalsResponse | undefined,
+  snapshot: RunSnapshot | undefined,
+): ProposalBatchContent[] {
+  const batches: ProposalBatchContent[] = []
+  for (const batch of data?.batches ?? []) {
+    batches.push({
+      batchNo: batch.batchNo,
+      state: batch.state,
+      items: (batch.items ?? []).map((item) => ({
+        proposalId: item.proposalId,
+        title: item.title ?? item.proposalId,
+        content: item.content ?? '',
+        recommended: item.recommended,
+        recommendation: item.recommendation,
+      })),
+    })
+  }
+  for (const batch of snapshot?.proposals?.batches ?? []) {
+    if (batches.some((b) => b.batchNo === batch.batchNo)) continue
+    const items = (batch.items ?? []).map((item) => {
+      const rec = item as { recommendation?: unknown }
+      return {
+        proposalId: item.proposalId,
+        title: item.title ?? item.proposalId,
+        content: item.preview ?? '',
+        recommended: item.recommended,
+        recommendation: typeof rec.recommendation === 'string' ? rec.recommendation : undefined,
+      }
+    })
+    if (items.length > 0) batches.push({ batchNo: batch.batchNo, state: batch.state, items })
+  }
+  return batches.sort((a, b) => a.batchNo - b.batchNo)
+}
+
+/** 从批次构建 proposalId → 正文映射（供方案卡片与历史摘要复用）。 */
+export function proposalContentsFromBatches(batches: ProposalBatchContent[]): ProposalContentMap {
+  const map: ProposalContentMap = {}
+  for (const batch of batches) {
+    for (const item of batch.items ?? []) {
+      if (!item || typeof item.proposalId !== 'string') continue
+      map[item.proposalId] = {
+        title: item.title ?? item.proposalId,
+        content: item.content ?? '',
+        ...(item.recommendation ? { recommendation: item.recommendation } : {}),
+      }
+    }
+  }
+  return map
+}
+
+/**
+ * 当前方案批次的来源：最近一次已解决的 feedback 意见（文本与针对项）。
+ * 仅使用快照中的历史交互；历史回放按 as-of 快照自然只包含当时之前的反馈。
+ */
+export function findLatestProposalFeedback(
+  interactions: InteractionView[] | null | undefined,
+  beforeSeq?: number,
+): ProposalFeedbackSource | undefined {
+  let best: { seq: number; source: ProposalFeedbackSource } | undefined
+  for (const interaction of interactions ?? []) {
+    if (interaction.kind !== 'proposal' || interaction.state === 'open') continue
+    if (beforeSeq != null && interaction.openedSeq >= beforeSeq) continue
+    const answer = asRecord(interaction.answer)
+    if (!answer || answer.action !== 'feedback') continue
+    const text = asString(answer.text)
+    if (!text) continue
+    const targetId = asString(answer.targetId)
+    const items = parseProposalPayload(asRecord(interaction.payload) ?? {}).items
+    const targetTitle = targetId ? items.find((item) => item.proposalId === targetId)?.title : undefined
+    const payload = asRecord(interaction.payload)
+    const fromBatchNo = typeof payload?.batchNo === 'number' ? Math.floor(payload.batchNo) : undefined
+    const seq = interaction.openedSeq
+    if (!best || seq >= best.seq) {
+      best = {
+        seq,
+        source: {
+          text,
+          ...(targetId ? { targetId } : {}),
+          ...(targetTitle ? { targetTitle } : {}),
+          ...(fromBatchNo != null ? { fromBatchNo } : {}),
+          ...(interaction.resolvedAt ? { at: interaction.resolvedAt } : {}),
+        },
+      }
+    }
+  }
+  return best?.source
 }
 
 // ── topic_decision ──

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageView, NodeDetailView, NodeView, RunSnapshot, ToolCallView } from '@se-workflow/contracts'
 import { EmptyState } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
@@ -10,6 +10,15 @@ import { useAppStore } from '../../transport/store.js'
 import { agentRoleTitle, formatTime } from '../../app/format.js'
 import { ToolRow } from './ToolRow.js'
 import { messageKindTitle } from './toolTrace.js'
+import {
+  bottomScrollTop,
+  followStateAfterScroll,
+} from './conversationFollow.js'
+import {
+  currentSeatForAgent,
+  findDiscussionContext,
+  seatStatusTitle,
+} from '../discussion/discussionContext.js'
 
 export interface ConversationTabProps {
   runId: string
@@ -53,10 +62,12 @@ type ConversationItem =
 
 /**
  * 对话标签：
- * - 用户消息靠右、Agent 公开发言按角色与时间靠左，Markdown 渲染；
+ * - 用户消息靠右、Agent 公开发言按角色与时间靠左，Markdown 渲染；只展示 visibility !== 'private' 的消息；
  * - 工具调用折叠为一行（操作/目标/状态）；
  * - 正在流式输出的 message.delta 即时追加显示（按 messageId 拼接，收到节点详情后自动替换）；
- * - 讨论阶段提示“旁听中…”，不提供通用聊天输入框；已解决表单只读展示。
+ * - 自动跟随：仅当用户接近底部时随新内容/流式增量滚动；用户上滚后停止并出现“返回最新”；
+ * - 讨论阶段展示当前议题/轮次/席位与主持人总结，流式发言者高亮并标注当前席位；
+ * - 不提供通用聊天输入框；已解决表单只读展示。
  */
 export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq }: ConversationTabProps) {
   const isTaskNode = node.kind === 'task' || Boolean(node.taskId)
@@ -78,7 +89,12 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     return map
   }, [snapshot.agents])
 
-  const messageIds = useMemo(() => new Set(detail.messages.map((m) => m.messageId)), [detail.messages])
+  // 防御式过滤私有消息：即使后端返回了 private 行，也不在公开对话中渲染。
+  const publicMessages = useMemo(
+    () => (detail.messages ?? []).filter((message) => message.visibility !== 'private'),
+    [detail.messages],
+  )
+  const messageIds = useMemo(() => new Set(publicMessages.map((m) => m.messageId)), [publicMessages])
   const liveDeltas = useMemo(
     () =>
       Object.values(deltas).filter((d) => {
@@ -92,37 +108,171 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
   )
 
   const items = useMemo<ConversationItem[]>(() => {
-    const messages: ConversationItem[] = detail.messages.map((message) => ({
+    const messages: ConversationItem[] = publicMessages.map((message) => ({
       type: 'message',
       seq: message.seq,
       order: 0,
       message,
     }))
-    const tools: ConversationItem[] = detail.tools.map((tool) => ({
+    const tools: ConversationItem[] = (detail.tools ?? []).map((tool) => ({
       type: 'tool',
       seq: tool.requestedSeq || 0,
       order: 1,
       tool,
     }))
     return [...messages, ...tools].sort((a, b) => a.seq - b.seq || a.order - b.order)
-  }, [detail.messages, detail.tools])
+  }, [publicMessages, detail.tools])
 
   const resolvedInteractions = useMemo(
     () => (detail.interactions ?? []).filter((i) => i.state !== 'open').slice().sort((a, b) => a.openedSeq - b.openedSeq),
     [detail.interactions],
   )
 
+  const discussion = useMemo(() => findDiscussionContext(snapshot, node), [snapshot, node])
+  const liveAgentIds = useMemo(
+    () => new Set(liveDeltas.map((delta) => delta.agentId).filter((id): id is string => Boolean(id))),
+    [liveDeltas],
+  )
+
+  // ── 自动跟随：监听最近的 .scroll 容器；仅接近底部时跟随，用户上滚后停止 ──
+  const anchorRef = useRef<HTMLDivElement | null>(null)
+  const scrollRef = useRef<HTMLElement | null>(null)
+  const [following, setFollowing] = useState(true)
+  const liveSignature = liveDeltas.map((d) => `${d.messageId}:${d.content.length}:${d.completed ? 1 : 0}`).join('|')
+
+  useEffect(() => {
+    const el = anchorRef.current?.closest('.scroll') as HTMLElement | null
+    scrollRef.current = el
+    if (!el) return
+    const onScroll = () => {
+      setFollowing(
+        followStateAfterScroll({
+          scrollTop: el.scrollTop,
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+        }),
+      )
+    }
+    el.addEventListener('scroll', onScroll)
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    if (!following) return
+    const el = scrollRef.current ?? (anchorRef.current?.closest('.scroll') as HTMLElement | null)
+    if (!el) return
+    scrollRef.current = el
+    el.scrollTop = bottomScrollTop({ scrollHeight: el.scrollHeight })
+  }, [following, items.length, liveSignature, resolvedInteractions.length, isTaskNode])
+
+  const stickToBottom = () => {
+    const el = scrollRef.current ?? (anchorRef.current?.closest('.scroll') as HTMLElement | null)
+    setFollowing(true)
+    if (el) el.scrollTop = bottomScrollTop({ scrollHeight: el.scrollHeight })
+  }
+
   const hasConversation = items.length > 0 || liveDeltas.length > 0 || resolvedInteractions.length > 0
   const tools = detail.tools ?? []
   const approvalsForTools = detail.approvals ?? []
 
   return (
-    <div className="conversation-tab">
+    <div className="conversation-tab" ref={anchorRef}>
       {node.kind === 'discussion' ? (
         <div className="listen-hint" role="note">
           <Icon name="users" />
           <span>旁听中，仅在主持人请求裁决/审查处理时作答。</span>
         </div>
+      ) : null}
+
+      {discussion && (discussion.topic || discussion.round || discussion.seats.length > 0 || discussion.topicId) ? (
+        <section className="discussion-context" aria-label="当前议题与轮次">
+          <div className="section-head">
+            <h3 className="section-title">
+              <Icon name="users" /> 当前议题与轮次
+              {discussion.round ? (
+                <small>第 {discussion.round.roundNo} 轮 · {discussion.round.status === 'open' ? '进行中' : '已结束'}</small>
+              ) : discussion.roundNo != null ? (
+                <small>第 {discussion.roundNo} 轮</small>
+              ) : null}
+            </h3>
+            {discussion.topic?.status ? (
+              <small className="hint">
+                议题状态：
+                {discussion.topic.status === 'open' ? '讨论中' : discussion.topic.status === 'closed' ? '已结束' : '待讨论'}
+                {discussion.cycleNo != null ? ` · 第 ${discussion.cycleNo} 周期` : ''}
+              </small>
+            ) : null}
+          </div>
+          {discussion.topic ? (
+            <div className="discussion-topic" data-topic-id={discussion.topic.topicId}>
+              <p className="discussion-topic-title">
+                <b>{discussion.topic.title}</b>
+              </p>
+              <p className="discussion-topic-question">{discussion.topic.question}</p>
+            </div>
+          ) : (
+            <p className="hint">
+              当前节点尚未关联到议题正文（议题 {discussion.topicId ?? '—'}
+              {discussion.roundNo != null ? ` · 第 ${discussion.roundNo} 轮` : ''}）。
+            </p>
+          )}
+          {discussion.round && (discussion.round.outcome || discussion.round.consensus?.length || discussion.round.openIssues?.length) ? (
+            <div className="discussion-round-meta">
+              {discussion.round.outcome ? (
+                <span className="tag tone-muted">
+                  轮次结果：
+                  {discussion.round.outcome === 'converged'
+                    ? '已收敛'
+                    : discussion.round.outcome === 'decision_required'
+                      ? '需要裁决'
+                      : '继续讨论'}
+                </span>
+              ) : null}
+              {discussion.round.consensus?.length ? (
+                <p className="hint">
+                  <b>共识：</b>
+                  {discussion.round.consensus.join('；')}
+                </p>
+              ) : null}
+              {discussion.round.openIssues?.length ? (
+                <p className="hint">
+                  <b>未决问题：</b>
+                  {discussion.round.openIssues.join('；')}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {discussion.seats.length > 0 ? (
+            <ul className="seat-list" aria-label="本轮席位">
+              {discussion.seats.map((seat) => {
+                const speaking = liveAgentIds.has(seat.agentId)
+                return (
+                  <li
+                    key={`${seat.position}-${seat.agentId}`}
+                    className={`seat-item ${speaking ? 'speaking' : ''}`.trim()}
+                    data-seat-agent-id={seat.agentId}
+                    aria-current={speaking ? 'true' : undefined}
+                  >
+                    <span className="tag tone-muted inline-tag">#{seat.position + 1}</span>
+                    <b>{seat.name}</b>
+                    <span className="hint">{agentRoleTitle(seat.role) || seat.role}</span>
+                    <span className={`tag ${speaking ? 'tone-info' : seat.status === 'done' ? 'tone-ok' : 'tone-muted'} inline-tag`}>
+                      {speaking ? '正在发言…' : seatStatusTitle(seat.status)}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+          {discussion.summaryPreview ? (
+            <div className="discussion-round-summary" aria-label="主持人总结">
+              <div className="hint">
+                <Icon name="chat" /> 主持人总结（第 {discussion.round?.roundNo ?? discussion.roundNo ?? '—'} 轮）
+              </div>
+              <Markdown content={discussion.summaryPreview} />
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       {isTaskNode ? (
@@ -193,10 +343,18 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
           {liveDeltas.length > 0 ? (
             <div className="conversation live-stream" aria-label="正在生成的回复">
               {liveDeltas.map((delta) => {
-                const role = delta.role ?? ''
-                const name = (delta.agentId ? agentNames.get(delta.agentId) : undefined) ?? agentRoleTitle(role) ?? 'Agent'
+                const seat = currentSeatForAgent(discussion, delta.agentId)
+                const role = delta.role ?? seat?.role ?? ''
+                const name = seat?.name ?? (delta.agentId ? agentNames.get(delta.agentId) : undefined) ?? agentRoleTitle(role) ?? 'Agent'
+                const activeSpeaker = Boolean(seat) || node.kind === 'discussion'
                 return (
-                  <article key={`live-${delta.messageId}`} className="speaker streaming" data-live-message-id={delta.messageId}>
+                  <article
+                    key={`live-${delta.messageId}`}
+                    className={`speaker streaming ${activeSpeaker ? 'active-speaker' : ''}`.trim()}
+                    data-live-message-id={delta.messageId}
+                    data-seat-agent-id={seat?.agentId}
+                    aria-current={activeSpeaker ? 'true' : undefined}
+                  >
                     <div className={`avatar ${avatarTone(role)}`} aria-hidden="true">
                       {name.slice(0, 1)}
                     </div>
@@ -204,6 +362,11 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
                       <div className="row wrap speaker-meta">
                         <b>{name}</b>
                         {role ? <span className="tag tone-muted inline-tag">{agentRoleTitle(role)}</span> : null}
+                        {seat ? (
+                          <span className="tag tone-info inline-tag seat-tag" aria-label={`当前席位 ${seat.position + 1}：${seat.name}`}>
+                            <Icon name="users" /> 当前席位 #{seat.position + 1}：{seat.name}（{agentRoleTitle(seat.role) || seat.role}）
+                          </span>
+                        ) : null}
                         <span className="tag tone-info inline-tag" role="status">
                           <span className="spinner size-sm" aria-hidden="true" /> {delta.completed ? '即将完成…' : '生成中…'}
                         </span>
@@ -230,7 +393,7 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
                 <small className="hint">已解决的表单只读展示</small>
               </div>
               {resolvedInteractions.map((interaction) => (
-                <InteractionSummary key={interaction.interactionId} interaction={interaction} />
+                <InteractionSummary key={interaction.interactionId} interaction={interaction} reviews={snapshot.reviews} />
               ))}
             </section>
           ) : null}
@@ -242,6 +405,14 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
           该节点还没有公开发言、工具调用或用户操作。节点进行中时，新的公开内容会自动出现。
         </EmptyState>
       )}
+      {hasConversation && !following ? (
+        <div className="follow-latest-wrap">
+          <button type="button" className="btn sm follow-latest" onClick={stickToBottom} aria-label="返回最新内容">
+            <Icon name="down" />
+            <span>返回最新</span>
+          </button>
+        </div>
+      ) : null}
       <span className="sr-only">工具调用共 {tools.length} 次</span>
     </div>
   )

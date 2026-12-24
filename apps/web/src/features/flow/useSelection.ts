@@ -9,17 +9,17 @@ import { defaultActiveNodeId } from './graphLayout.js'
  * - 未钉住时跟随当前节点（优先进行中的最后一个节点，否则最后创建节点）。
  */
 export function useRunSelection(runId: string, nodes: NodeView[]) {
-  const selection = useAppStore((s) => s.selection)
+  const selection = useAppStore((s) => s.selections[runId])
   const selectNodeAction = useAppStore((s) => s.selectNode)
   const autoSelect = useAppStore((s) => s.autoSelect)
   const defaultId = defaultActiveNodeId(nodes)
-  const valid = selection !== null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
+  const valid = selection != null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
   const selectedNodeId = valid && selection ? selection.nodeId : defaultId
 
   useEffect(() => {
     if (nodes.length === 0) return
     const currentValid =
-      selection !== null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
+      selection != null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
     const fallback = defaultActiveNodeId(nodes)
     if (!currentValid) {
       if (fallback) autoSelect(runId, fallback)
@@ -42,19 +42,19 @@ export function useRunSelection(runId: string, nodes: NodeView[]) {
  * 若选中的节点在当前 asOfSeq 尚不存在，则回退到首选节点。
  */
 export function useHistorySelection(runId: string, nodes: NodeView[], preferredNodeId: string | null | undefined) {
-  const selection = useAppStore((s) => s.selection)
+  const selection = useAppStore((s) => s.selections[runId])
   const selectNodeAction = useAppStore((s) => s.selectNode)
   const autoSelect = useAppStore((s) => s.autoSelect)
   const preferredValid =
     preferredNodeId && nodes.some((n) => n.nodeId === preferredNodeId) ? preferredNodeId : null
   const fallback = preferredValid ?? defaultActiveNodeId(nodes)
-  const valid = selection !== null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
+  const valid = selection != null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
   const selectedNodeId = valid && selection ? selection.nodeId : fallback
 
   useEffect(() => {
     if (nodes.length === 0) return
     const currentValid =
-      selection !== null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
+      selection != null && selection.runId === runId && nodes.some((n) => n.nodeId === selection.nodeId)
     if (!currentValid) {
       if (fallback) autoSelect(runId, fallback)
       return

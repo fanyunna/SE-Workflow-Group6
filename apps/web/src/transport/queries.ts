@@ -34,6 +34,8 @@ export interface ProposalContentItem {
   title: string
   content: string
   recommended?: boolean
+  /** 主持人建议（后端新增可选字段；旧数据可能缺失）。 */
+  recommendation?: string
 }
 
 export interface ProposalContentBatch {
@@ -92,6 +94,17 @@ export interface ChangesResponse {
   items: ChangeSetView[]
 }
 
+/** 只读工作区文件预览（GET /runs/:r/files/preview，live 运行可用；历史回放不读取当前工作区文件）。 */
+export interface FilePreviewResponse {
+  path: string
+  content: string
+  lineCount: number
+  startLine: number
+  endLine: number
+  truncated: boolean
+  hash?: string
+}
+
 // ── Query Keys：包含 runId / asOfSeq(atSeq) / attemptId / 筛选条件，避免实时与历史互相污染 ──
 
 export const qk = {
@@ -104,7 +117,9 @@ export const qk = {
   interactions: (runId: string) => ['run', runId, 'interactions'] as const,
   node: (runId: string, nodeId: string, attemptId: string, atSeq?: number) =>
     ['run', runId, 'node', nodeId, attemptId, atSeq ?? 'live'] as const,
-  proposals: (runId: string) => ['run', runId, 'proposals'] as const,
+  proposals: (runId: string, atSeq?: number) => ['run', runId, 'proposals', atSeq ?? 'live'] as const,
+  filePreview: (runId: string, path: string, startLine?: number, endLine?: number) =>
+    ['run', runId, 'filePreview', path, startLine ?? 0, endLine ?? 0] as const,
   tasks: (runId: string, atSeq?: number) => ['run', runId, 'tasks', atSeq ?? 'live'] as const,
   taskMessages: (runId: string, taskId: string, atSeq?: number) =>
     ['run', runId, 'taskMessages', taskId, atSeq ?? 'live'] as const,
@@ -243,16 +258,51 @@ export function useNodeDetail({ runId, nodeId, attemptId, atSeq }: NodeDetailArg
     enabled: Boolean(runId && nodeId && attemptId),
     retry: retryQuery,
     staleTime: 1_000,
+    // 同一节点切换尝试时保留上一份详情，避免短暂卸载对话/工具区（流式或测试中造成闪烁）；
+    // 切换到其他节点/运行/历史序号时不复用旧节点详情。
+    placeholderData: (previousData, previousQuery) => {
+      if (!previousData || !previousQuery) return undefined
+      const key = previousQuery.queryKey
+      if (key[0] !== 'run' || key[1] !== runId || key[3] !== (nodeId ?? '')) return undefined
+      if (key[5] !== (atSeq ?? 'live')) return undefined
+      return previousData
+    },
   })
 }
 
-export function useProposals(runId: string, enabled = true) {
+export function useProposals(runId: string, enabled = true, atSeq?: number) {
   return useQuery({
-    queryKey: qk.proposals(runId),
-    queryFn: () => apiGet<ProposalsResponse>(`/runs/${enc(runId)}/proposals`),
+    queryKey: qk.proposals(runId, atSeq),
+    queryFn: () => apiGet<ProposalsResponse>(`/runs/${enc(runId)}/proposals`, { atSeq }),
     enabled: enabled && Boolean(runId),
     retry: retryQuery,
     staleTime: 10_000,
+  })
+}
+
+/**
+ * 只读预览工作区文件（运行页 live 模式）。
+ * 历史回放不得调用此接口：调用方必须传 enabled=false（或根本不用这个 hook）。
+ */
+export function useFilePreview(
+  runId: string,
+  path: string | null | undefined,
+  startLine?: number,
+  endLine?: number,
+  enabled = true,
+) {
+  const trimmed = (path ?? '').trim()
+  return useQuery({
+    queryKey: qk.filePreview(runId, trimmed, startLine, endLine),
+    queryFn: () =>
+      apiGet<FilePreviewResponse>(`/runs/${enc(runId)}/files/preview`, {
+        path: trimmed,
+        startLine,
+        endLine,
+      }),
+    enabled: enabled && Boolean(runId) && trimmed.length > 0,
+    retry: retryQuery,
+    staleTime: 5_000,
   })
 }
 
@@ -385,10 +435,22 @@ export function useHistorySnapshot(runId: string, atSeq?: number) {
 
 export function useHistoryTimeline(
   runId: string,
-  params: { throughSeq: number | undefined; nodeId?: string; agentId?: string; kind?: string; limit?: number },
+  params: {
+    throughSeq: number | undefined
+    /** 初始窗口起点（深 atSeq 定位时传 max(0, atSeq-40)）；后续“加载更多”使用服务端 nextAfterSeq。 */
+    afterSeq?: number
+    nodeId?: string
+    agentId?: string
+    kind?: string
+    limit?: number
+  },
   enabled = true,
 ) {
   const throughSeq = params.throughSeq
+  const initialAfterSeq =
+    typeof params.afterSeq === 'number' && Number.isFinite(params.afterSeq) && params.afterSeq > 0
+      ? Math.floor(params.afterSeq)
+      : undefined
   const queryParamsKey = buildTimelineQuery({
     throughSeq: throughSeq ?? 0,
     nodeId: params.nodeId,
@@ -399,6 +461,7 @@ export function useHistoryTimeline(
   return useInfiniteQuery({
     queryKey: qk.historyTimeline(runId, {
       throughSeq: throughSeq ?? 0,
+      afterSeq: initialAfterSeq,
       nodeId: params.nodeId,
       agentId: params.agentId,
       kind: params.kind,
@@ -409,7 +472,7 @@ export function useHistoryTimeline(
         ...queryParamsKey,
         afterSeq: pageParam ?? undefined,
       }),
-    initialPageParam: undefined as number | undefined,
+    initialPageParam: initialAfterSeq as number | undefined,
     getNextPageParam: (lastPage) => (lastPage?.hasMore ? lastPage.nextAfterSeq : undefined),
     enabled: enabled && Boolean(runId) && typeof throughSeq === 'number' && Number.isFinite(throughSeq),
     retry: retryQuery,

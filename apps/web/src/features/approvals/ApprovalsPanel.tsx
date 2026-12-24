@@ -4,12 +4,16 @@ import { ErrorBanner, EmptyState } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
 import { ApiError } from '../../transport/api.js'
 import { useApprovalDecision } from '../../transport/mutations.js'
+import { useApprovals } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 import { ApprovalCard } from './ApprovalCard.js'
+import { CommandRecords } from '../commands/CommandRecords.js'
+import { selectCommandRecords } from '../commands/commands.js'
 import {
   belongsToRunContext,
   dedupeApprovals,
   isApprovableForRun,
+  overlayPendingCommands,
   sortApprovals,
 } from './approvalRules.js'
 
@@ -29,10 +33,19 @@ export function RunApprovalsTab({ runId, snapshot, nodeDetail }: RunApprovalsTab
   const showToast = useAppStore((s) => s.showToast)
   const [error, setError] = useState<unknown>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  // 待批审批的原始命令由 GET /approvals?runId= 提供（快照仍全部脱敏）；
+  // 只有 pending 行会覆盖快照 command，已处理行保持快照中的脱敏文本。
+  const liveApprovals = useApprovals({ runId })
 
   const all = useMemo(
-    () => dedupeApprovals(snapshot.approvals, nodeDetail?.approvals),
-    [snapshot.approvals, nodeDetail?.approvals],
+    () =>
+      overlayPendingCommands(
+        dedupeApprovals(snapshot.approvals, nodeDetail?.approvals),
+        liveApprovals.data,
+        runId,
+        snapshot.workspaceId,
+      ),
+    [snapshot.approvals, nodeDetail?.approvals, liveApprovals.data, runId, snapshot.workspaceId],
   )
   const scoped = useMemo(
     () => all.filter((a) => belongsToRunContext(a, runId, snapshot.workspaceId)),
@@ -41,6 +54,7 @@ export function RunApprovalsTab({ runId, snapshot, nodeDetail }: RunApprovalsTab
   const validPending = useMemo(() => sortApprovals(scoped.filter((a) => isApprovableForRun(a, runId, snapshot.workspaceId))), [scoped, runId, snapshot.workspaceId])
   const ignoredPending = all.filter((a) => a.state === 'pending' && !isApprovableForRun(a, runId, snapshot.workspaceId))
   const resolved = useMemo(() => sortApprovals(scoped.filter((a) => a.state !== 'pending')), [scoped])
+  const commands = useMemo(() => selectCommandRecords(snapshot, all), [snapshot, all])
 
   const decide = (approval: ApprovalView, decision: ApprovalDecision) => {
     // 二次校验：只提交属于当前运行且仍为 pending 的审批。
@@ -146,23 +160,52 @@ export function RunApprovalsTab({ runId, snapshot, nodeDetail }: RunApprovalsTab
           ))}
         </div>
       )}
+
+      <div className="section-head">
+        <h3 className="section-title">
+          <Icon name="terminal" /> 命令记录
+          <small>{commands.length} 条</small>
+        </h3>
+        <small className="hint">运行中/已结束状态、退出码与输出摘要；运行中的命令可在此停止</small>
+      </div>
+      <CommandRecords
+        runId={runId}
+        commands={commands}
+        allowStop
+        emptyHint="尚无命令记录：快照未提供命令列表，也没有已结束的审批命令。"
+      />
     </div>
   )
 }
 
 export interface HistoryApprovalsTabProps {
+  runId?: string
   snapshot: RunSnapshot
   nodeDetail?: NodeDetailView | null
 }
 
-/** 历史详情「审批」标签：只读记录，不渲染任何批准/拒绝按钮。 */
-export function HistoryApprovalsTab({ snapshot, nodeDetail }: HistoryApprovalsTabProps) {
+/**
+ * 历史详情「审批」标签：只读记录，不渲染任何批准/拒绝/停止/复制按钮。
+ * 只使用快照中的脱敏审批与命令数据（不请求 /approvals 的原始命令）。
+ */
+export function HistoryApprovalsTab({ runId, snapshot, nodeDetail }: HistoryApprovalsTabProps) {
   const all = useMemo(
     () => sortApprovals(dedupeApprovals(snapshot.approvals, nodeDetail?.approvals)),
     [snapshot.approvals, nodeDetail?.approvals],
   )
+  const commands = useMemo(() => selectCommandRecords(snapshot, snapshot.approvals), [snapshot])
   if (all.length === 0) {
-    return (
+    return commands.length > 0 ? (
+      <div className="approvals-tab readonly">
+        <div className="section-head">
+          <h3 className="section-title">
+            <Icon name="terminal" /> 命令记录
+            <small>{commands.length} 条</small>
+          </h3>
+        </div>
+        <CommandRecords runId={runId ?? snapshot.runId} commands={commands} readOnly allowStop={false} />
+      </div>
+    ) : (
       <EmptyState compact icon="shield" title="当时没有审批记录">
         该运行在所选事件时刻之前未产生 Shell 或 Git 初始化审批。
       </EmptyState>
@@ -186,6 +229,18 @@ export function HistoryApprovalsTab({ snapshot, nodeDetail }: HistoryApprovalsTa
           />
         ))}
       </div>
+      {commands.length > 0 ? (
+        <>
+          <div className="section-head">
+            <h3 className="section-title">
+              <Icon name="terminal" /> 命令记录
+              <small>{commands.length} 条</small>
+            </h3>
+            <small className="hint">只读：展示状态、退出码与输出摘要，不提供停止或复用命令</small>
+          </div>
+          <CommandRecords runId={runId ?? snapshot.runId} commands={commands} readOnly allowStop={false} />
+        </>
+      ) : null}
     </div>
   )
 }

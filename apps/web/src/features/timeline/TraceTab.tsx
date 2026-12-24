@@ -8,6 +8,7 @@ import {
   interactionKindLabel,
   summarizeInteraction,
 } from '../discussion/interactions.js'
+import { findDiscussionContext } from '../discussion/discussionContext.js'
 import { messageKindTitle, approvalHintForTool } from './toolTrace.js'
 
 export interface TraceTabProps {
@@ -34,12 +35,15 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
   }, [snapshot.agents])
 
   const items = useMemo<TraceItem[]>(() => {
-    const messages: TraceItem[] = (detail.messages ?? []).map((message) => ({
-      type: 'message',
-      seq: message.seq,
-      order: 0,
-      message,
-    }))
+    // 防御式过滤私有消息：公开轨迹不展示 private 内容。
+    const messages: TraceItem[] = (detail.messages ?? [])
+      .filter((message) => message.visibility !== 'private')
+      .map((message) => ({
+        type: 'message',
+        seq: message.seq,
+        order: 0,
+        message,
+      }))
     const tools: TraceItem[] = (detail.tools ?? []).map((tool) => ({
       type: 'tool',
       seq: tool.requestedSeq || 0,
@@ -61,6 +65,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
     for (const a of detail.approvals ?? []) map.set(a.approvalId, a)
     return Array.from(map.values())
   }, [snapshot.approvals, detail.approvals])
+  const discussion = useMemo(() => findDiscussionContext(snapshot, node), [snapshot, node])
 
   if (items.length === 0) {
     return (
@@ -75,6 +80,16 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
       <p className="hint">
         <Icon name="list" /> 按事件序号排列；节点 {node.title}（尝试 {node.attemptNo}）
       </p>
+      {node.kind === 'discussion' && discussion && (discussion.topic || discussion.roundNo != null) ? (
+        <div className="discussion-trace-meta" role="note">
+          <span className="tag tone-muted">
+            <Icon name="users" /> 议题
+          </span>
+          {discussion.topic ? <b>{discussion.topic.title}</b> : <b>{discussion.topicId ?? '未记录'}</b>}
+          {discussion.round ? <span className="hint">第 {discussion.round.roundNo} 轮 · {discussion.round.status === 'open' ? '进行中' : '已结束'}</span> : null}
+          {discussion.topic?.question ? <p className="hint">{discussion.topic.question}</p> : null}
+        </div>
+      ) : null}
       <ol className="trace-list">
         {items.map((item) => {
           if (item.type === 'tool') {

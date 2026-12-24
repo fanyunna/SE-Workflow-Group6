@@ -290,7 +290,7 @@ export function HistoryListPage() {
                             </small>
                             {item.stopReason ? (
                               <small className="danger-text">
-                                <Icon name="alert" /> 停止原因：{item.stopReason}
+                                <Icon name="alert" /> 等待/停止原因：{item.stopReason}
                               </small>
                             ) : null}
                           </span>

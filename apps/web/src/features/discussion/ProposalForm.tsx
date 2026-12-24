@@ -8,13 +8,23 @@ import {
   isEditable,
   parseProposalPayload,
 } from './interactions.js'
-import type { InteractionFormProps, ProposalContentMap } from './interactions.js'
+import type {
+  InteractionFormProps,
+  ProposalBatchContent,
+  ProposalContentMap,
+  ProposalFeedbackSource,
+} from './interactions.js'
+import { ProposalFeedbackNote, ProposalPastBatches } from './ProposalContent.js'
 
 export interface ProposalFormProps extends InteractionFormProps {
   /** proposalId → 完整 Markdown 正文；缺失时退化为 payload.preview。 */
   contents?: ProposalContentMap
   /** 完整正文加载失败时的提示（不阻塞表单）。 */
   contentHint?: string
+  /** 全部方案批次正文（含此前批次）；此前批次折叠展示，正文来自 /proposals 或 payload 兜底。 */
+  batches?: ProposalBatchContent[]
+  /** 当前批次来源（最近一次用户反馈文本/针对项）。 */
+  feedbackSource?: ProposalFeedbackSource
 }
 
 const LETTERS = ['A', 'B', 'C', 'D']
@@ -24,7 +34,18 @@ const LETTERS = ['A', 'B', 'C', 'D']
  * - 1～3 张卡片（完整正文 Markdown），选择与反馈互斥：选择方案会清空意见，填写意见会取消选择。
  * - 空意见禁止提交反馈；未选择方案禁止确认选择；两者不会同时提交。
  */
-export function ProposalForm({ interaction, runId, readOnly, submitting, error, onSubmit, contents, contentHint }: ProposalFormProps) {
+export function ProposalForm({
+  interaction,
+  runId,
+  readOnly,
+  submitting,
+  error,
+  onSubmit,
+  contents,
+  contentHint,
+  batches,
+  feedbackSource,
+}: ProposalFormProps) {
   const payload = useMemo(() => parseProposalPayload(interaction.payload), [interaction.payload])
   const editable = isEditable(interaction, readOnly)
   const draftKey = interactionDraftKey(runId, interaction.interactionId, 'proposal-feedback')
@@ -90,6 +111,8 @@ export function ProposalForm({ interaction, runId, readOnly, submitting, error, 
         </span>
         {contentHint ? <span className="hint warn-text">{contentHint}</span> : null}
       </div>
+      <ProposalFeedbackNote source={feedbackSource} />
+      <ProposalPastBatches batches={batches ?? []} currentBatchNo={payload.batchNo} />
       {payload.items.length === 0 ? (
         <p className="hint">方案内容不完整，未找到可选择的方案。</p>
       ) : (
@@ -97,6 +120,7 @@ export function ProposalForm({ interaction, runId, readOnly, submitting, error, 
           {payload.items.map((item, index) => {
             const selected = selectedId === item.proposalId
             const content = contents?.[item.proposalId]?.content ?? item.preview ?? ''
+            const recommendation = item.recommendation ?? contents?.[item.proposalId]?.recommendation
             const target = targetId === item.proposalId
             return (
               <section
@@ -121,6 +145,11 @@ export function ProposalForm({ interaction, runId, readOnly, submitting, error, 
                     </span>
                   ) : null}
                 </div>
+                {recommendation ? (
+                  <p className="hint proposal-recommendation">
+                    <StatusIcon tone="info" /> 主持人建议：{recommendation}
+                  </p>
+                ) : null}
                 <div className="proposal-body">
                   {content ? (
                     <Markdown content={content} />

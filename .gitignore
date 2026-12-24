@@ -18,10 +18,10 @@ coverage/
 .env.*
 !.env.example
 
-# legacy prototype local state
-projects/
-data/
-runs/
+# legacy prototype local state (root only; do not ignore source dirs like apps/web/src/features/runs/)
+/projects/
+/data/
+/runs/
 __pycache__/
 *.py[cod]
 

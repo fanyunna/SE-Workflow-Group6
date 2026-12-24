@@ -70,6 +70,14 @@ export function TimelinePanel({
   onResetFilters,
 }: TimelinePanelProps) {
   const highlightedSeq = selectedAtSeq ?? currentSeq
+  const currentIndex = useMemo(
+    () => (highlightedSeq != null ? items.findIndex((entry) => entry.seq === highlightedSeq) : -1),
+    [items, highlightedSeq],
+  )
+  const prevEntry = currentIndex > 0 ? items[currentIndex - 1] : undefined
+  const nextEntry = currentIndex >= 0 && currentIndex < items.length - 1 ? items[currentIndex + 1] : undefined
+  const targetLoaded = selectedAtSeq == null || items.some((entry) => entry.seq === selectedAtSeq)
+  const kindIsFamily = !filters.kind || EVENT_FAMILY_ORDER.includes(filters.kind)
 
   const nodeOptions = useMemo(() => {
     const map = new Map<string, string>()
@@ -121,6 +129,37 @@ export function TimelinePanel({
             '加载中…'
           )}
         </p>
+        <div className="timeline-step row wrap" role="group" aria-label="事件步进">
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              if (prevEntry) onSelectEntry(prevEntry)
+            }}
+            disabled={!prevEntry}
+            aria-label={prevEntry ? `上一条事件 #${prevEntry.seq}` : '上一条事件'}
+            title={prevEntry ? `上一条事件 #${prevEntry.seq}` : '已到达已加载事件的开头'}
+          >
+            <Icon name="left" />
+            <span>上一条</span>
+          </button>
+          <span className="hint" aria-live="polite">
+            {currentIndex >= 0 ? `第 ${currentIndex + 1}/${items.length} 条` : '未定位到当前事件'}
+          </span>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              if (nextEntry) onSelectEntry(nextEntry)
+            }}
+            disabled={!nextEntry}
+            aria-label={nextEntry ? `下一条事件 #${nextEntry.seq}` : '下一条事件'}
+            title={nextEntry ? `下一条事件 #${nextEntry.seq}` : '已到达已加载事件的末尾'}
+          >
+            <span>下一条</span>
+            <Icon name="right" />
+          </button>
+        </div>
         <div className="timeline-filters">
           <div className="field">
             <label htmlFor="tl-node">节点</label>
@@ -165,8 +204,25 @@ export function TimelinePanel({
                   {EVENT_FAMILY_TITLES[family] ?? family}
                 </option>
               ))}
+              {!kindIsFamily ? (
+                <option value={filters.kind}>
+                  {filters.kind === 'decision.made' ? '裁决（decision.made）' : filters.kind}
+                </option>
+              ) : null}
             </select>
           </div>
+          <button
+            type="button"
+            className={`btn sm timeline-quick ${filters.kind === 'decision.made' ? 'primary' : ''}`.trim()}
+            aria-pressed={filters.kind === 'decision.made'}
+            onClick={() =>
+              onFiltersChange({ ...filters, kind: filters.kind === 'decision.made' ? '' : 'decision.made' })
+            }
+            title="快捷筛选裁决事件（kind=decision.made）"
+          >
+            <Icon name="check" />
+            <span>裁决</span>
+          </button>
           {hasFilter ? (
             <button type="button" className="btn sm timeline-clear" onClick={onResetFilters}>
               <Icon name="close" />
@@ -180,6 +236,11 @@ export function TimelinePanel({
         {pending ? <LoadingBlock label="加载事件时间线…" /> : null}
         {error ? (
           <ErrorBanner error={error} title="时间线加载失败" onRetry={onRetry} compact />
+        ) : null}
+        {!pending && !error && !targetLoaded ? (
+          <p className="hint warn-text timeline-target-missing" role="status">
+            <Icon name="alert" /> 目标事件 #{selectedAtSeq} 尚未出现在当前已加载/筛选结果中；可清空筛选或加载更多事件后再定位。
+          </p>
         ) : null}
         {!pending && !error && items.length === 0 ? (
           <EmptyState compact icon="list" title={hasFilter ? '没有符合筛选的事件' : '尚无事件记录'}>

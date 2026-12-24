@@ -79,3 +79,38 @@ export function dedupeApprovals(...lists: Array<ApprovalView[] | undefined | nul
   }
   return Array.from(map.values())
 }
+
+/**
+ * 合并 `GET /approvals?runId=` 的 pending 原始命令：
+ * - 仅当接口行仍为 pending 且属于当前运行上下文时，按 approvalId 覆盖快照中的脱敏 command；
+ * - resolved / denied / stale / consumed 行一律不覆盖（历史与已处理只使用快照中的脱敏文本）；
+ * - 接口返回但快照尚未包含的 pending 行（属于当前运行上下文）追加到队列。
+ */
+export function overlayPendingCommands(
+  base: ApprovalView[],
+  live: ApprovalView[] | undefined | null,
+  runId: string,
+  workspaceId?: string | null,
+): ApprovalView[] {
+  const livePending = new Map<string, ApprovalView>()
+  for (const approval of live ?? []) {
+    if (!approval || approval.state !== 'pending') continue
+    if (!belongsToRunContext(approval, runId, workspaceId)) continue
+    livePending.set(approval.approvalId, approval)
+  }
+  const seen = new Set<string>()
+  const out: ApprovalView[] = []
+  for (const approval of base) {
+    seen.add(approval.approvalId)
+    const raw = livePending.get(approval.approvalId)
+    if (raw && approval.state === 'pending') {
+      out.push({ ...approval, command: raw.command })
+    } else {
+      out.push(approval)
+    }
+  }
+  for (const raw of livePending.values()) {
+    if (!seen.has(raw.approvalId)) out.push(raw)
+  }
+  return out
+}

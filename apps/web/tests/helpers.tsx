@@ -5,8 +5,10 @@ import type { ReactNode } from 'react'
 import type {
   AgentView,
   ApprovalView,
+  CommandView,
   InteractionView,
   NodeView,
+  ReviewView,
   RunSnapshot,
 } from '@se-workflow/contracts'
 import { RouterProvider } from '../src/app/router.js'
@@ -67,11 +69,12 @@ const INITIAL_STORE = {
   sidebarOpen: false,
   mobilePane: 'map' as const,
   flowView: 'graph' as const,
-  selection: null,
+  selections: {},
   attempts: {},
   drafts: {},
   deltas: {},
   viewports: {},
+  detailScroll: {},
   toast: null,
 }
 
@@ -294,6 +297,52 @@ export function makeApproval(overrides: Partial<ApprovalView> = {}): ApprovalVie
   }
 }
 
+export function makeCommand(overrides: Partial<CommandView> = {}): CommandView {
+  return {
+    commandId: 'CMD-1',
+    approvalId: 'AP-1',
+    agentId: 'A-exec',
+    taskId: 'T2',
+    command: 'npm run test',
+    cwd: '/home/you/projects/lab-booking',
+    state: 'exited',
+    exitCode: 0,
+    outputPreview: 'Tests 12 passed',
+    outputTruncated: false,
+    durationMs: 4_200,
+    startedAt: '2026-12-23T10:20:10.000Z',
+    endedAt: '2026-12-23T10:20:14.000Z',
+    ...overrides,
+  }
+}
+
+export function makeReview(overrides: Partial<ReviewView> = {}): ReviewView {
+  return {
+    reviewId: 'R-1',
+    scope: 'requirements',
+    subjectVersion: 'requirements-v1',
+    issues: [
+      {
+        issueId: 'IS-1',
+        location: 'docs/requirements.md:14',
+        title: '审批时限未定义',
+        impact: '管理员可能无限期搁置申请',
+        evidence: '需求条目仅写“及时审批”',
+        suggestion: '明确 24 小时内审批',
+        severity: 'high',
+        origin: 'reviewer',
+      },
+    ],
+    state: 'revise',
+    selectedIssueIds: ['IS-1'],
+    additions: ['补充节假日的审批时限'],
+    ignoredIssueIds: [],
+    createdAt: '2026-12-23T10:10:00.000Z',
+    resolvedAt: '2026-12-23T10:12:00.000Z',
+    ...overrides,
+  }
+}
+
 export function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
   const modelRef = { providerId: 'deepseek', modelId: 'deepseek-chat', effort: 'high' as const }
   return {
@@ -332,6 +381,7 @@ export function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot 
     thread: null,
     interactions: [],
     approvals: [],
+    commands: [],
     nodes: [],
     artifacts: { requirements: [], design: [], tasks: [] },
     reviews: [],

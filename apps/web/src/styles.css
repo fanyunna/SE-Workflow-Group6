@@ -3713,3 +3713,416 @@ fieldset {
     display: none;
   }
 }
+
+/* ── 审计修复新增：会话跟随 / 会议上下文 / 命令记录 / 交付清单 / 文件预览 / 历史步进 ── */
+.follow-latest-wrap {
+  position: sticky;
+  bottom: 6px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.follow-latest {
+  pointer-events: auto;
+  box-shadow: 0 4px 14px rgba(23, 33, 58, 0.18);
+  background: #fff;
+}
+
+/* 会议：当前议题 / 轮次 / 席位 / 流式发言者高亮 */
+.discussion-context {
+  border: 1px solid #e6eaf2;
+  background: #fbfcfe;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.discussion-topic-title {
+  margin: 0;
+}
+.discussion-topic-question {
+  margin: 3px 0 0;
+  color: var(--m);
+  font-size: 13px;
+}
+.discussion-round-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.seat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #e2e7f0;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: #fff;
+  font-size: 12px;
+}
+.seat-item.speaking {
+  border-color: #9cc2f7;
+  background: #eef5ff;
+  box-shadow: 0 0 0 2px rgba(56, 132, 244, 0.12);
+}
+.discussion-round-summary {
+  border-top: 1px dashed #e2e7f0;
+  padding-top: 7px;
+}
+.speaker.streaming.active-speaker .avatar {
+  outline: 2px solid #9cc2f7;
+  outline-offset: 2px;
+}
+.discussion-trace-meta {
+  border: 1px solid #e6eaf2;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fbfcfe;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.discussion-trace-meta p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* 命令记录 */
+.command-list,
+.delivery-list,
+.review-rounds {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.command-item {
+  border: 1px solid #e6eaf2;
+  border-left: 3px solid #cbd3e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.command-item.tone-info {
+  border-left-color: #6ea8f8;
+}
+.command-item.tone-ok {
+  border-left-color: #46b37a;
+}
+.command-item.tone-err {
+  border-left-color: #e06464;
+}
+.command-item-head {
+  align-items: center;
+  gap: 6px;
+}
+.command-text {
+  margin: 0;
+  padding: 7px 9px;
+  background: #f5f7fb;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+.command-cwd,
+.command-reason,
+.command-source-note,
+.command-no-output {
+  margin: 0;
+}
+.command-output {
+  border: 1px dashed #dce1eb;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: #fcfdff;
+}
+.command-output > summary {
+  cursor: pointer;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--m);
+}
+.command-output-text {
+  margin: 6px 0 4px;
+  padding: 7px 9px;
+  background: #f5f7fb;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+}
+
+/* 交付清单 */
+.delivery-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.delivery-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.delivery-record {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.delivery-record-head {
+  align-items: center;
+  gap: 8px;
+}
+.delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.delivery-block h4 {
+  margin: 0 0 5px;
+  font-size: 12.5px;
+  color: var(--m);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.delivery-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.ignored-list li {
+  border: 1px dashed #e2e7f0;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.delivery-verification {
+  margin: 0;
+}
+.review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.review-detail-head {
+  align-items: center;
+  gap: 6px;
+}
+.review-disposition {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 7px 12px;
+  font-size: 12px;
+}
+.review-disposition dt {
+  color: var(--m);
+  font-weight: 600;
+}
+.review-disposition dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.additions-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+/* Markdown 文件引用 + 只读文件预览 */
+.md-file-ref,
+.md-file-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: #2563c9;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-file-ref .md-code {
+  color: inherit;
+  border-bottom: 1px dashed #2563c9;
+}
+.md-file-ref:hover,
+.md-file-link:hover {
+  color: #1749a6;
+}
+.file-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.file-preview-meta {
+  align-items: center;
+  gap: 7px;
+}
+.file-preview-code {
+  border: 1px solid #e6eaf2;
+  border-radius: 8px;
+  background: #fbfcfe;
+  overflow: auto;
+  max-height: 52vh;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.file-line {
+  display: flex;
+  gap: 9px;
+  padding: 0 9px;
+  white-space: pre;
+}
+.file-line.target {
+  background: #fff6d9;
+  box-shadow: inset 2px 0 0 #e0a52e;
+}
+.file-line-no {
+  flex: none;
+  width: 42px;
+  text-align: right;
+  color: #97a1b3;
+  user-select: none;
+}
+.file-line-text {
+  flex: 1;
+  min-width: 0;
+}
+.file-preview-history {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.file-preview-history .warn-box p {
+  margin: 5px 0 0;
+}
+
+/* 方案此前批次 / 来源 / 已解决正文 */
+.proposal-past {
+  border: 1px dashed #dce1eb;
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: #fcfdff;
+}
+.proposal-past > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--m);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.proposal-past-batch {
+  margin-top: 8px;
+  border-top: 1px dashed #e6eaf2;
+  padding-top: 7px;
+}
+.proposal-past-batch h4 {
+  margin: 0 0 5px;
+  font-size: 12.5px;
+}
+.proposal-past-item {
+  border: 1px solid #eef1f6;
+  border-radius: 6px;
+  padding: 7px 9px;
+  margin-top: 6px;
+  background: #fff;
+}
+.proposal-feedback-source {
+  border: 1px solid #dbe8ff;
+  background: #f5f9ff;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+.proposal-feedback-source p {
+  margin: 0 0 3px;
+}
+.proposal-feedback-source p:last-child {
+  margin-bottom: 0;
+}
+.proposal-feedback-text {
+  overflow-wrap: anywhere;
+}
+.proposal-recommendation {
+  margin: 5px 0 0;
+}
+.proposal-summary-content {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 8px;
+}
+.proposal-summary-item {
+  border: 1px solid #eef1f6;
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.proposal-summary-item > .markdown {
+  margin-top: 5px;
+}
+.review-summary {
+  margin-top: 8px;
+}
+.review-summary-meta {
+  margin: 0 0 6px;
+}
+
+/* 历史时间线步进 / 裁决快捷筛选 / 目标事件缺失提示 */
+.timeline-step {
+  align-items: center;
+  gap: 6px;
+  margin: 5px 0 2px;
+}
+.timeline-quick {
+  align-self: end;
+  white-space: nowrap;
+}
+.timeline-target-missing {
+  margin: 4px 0;
+}
+
+/* 窄屏保留工作区可见（1050 断点不再隐藏 crumb；窄屏同时由 stats 中的工作区标签兜底） */
+@media (max-width: 1050px) {
+  .topbar .crumb {
+    display: inline-flex;
+    max-width: 104px;
+  }
+}
+@media (max-width: 760px) {
+  .topbar .crumb {
+    max-width: 76px;
+    font-size: 12px;
+  }
+  .delivery-grid {
+    grid-template-columns: 1fr;
+  }
+  .timeline-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

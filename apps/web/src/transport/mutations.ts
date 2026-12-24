@@ -15,7 +15,7 @@ import type {
   ShellPolicyView,
   WorkspaceView,
 } from '@se-workflow/contracts'
-import { apiPatch, apiPost, apiPut } from './api.js'
+import { ApiError, apiPatch, apiPost, apiPut } from './api.js'
 import { qk } from './queries.js'
 
 const enc = encodeURIComponent
@@ -155,13 +155,38 @@ export function useRunLifecycle(runId: string) {
   })
 }
 
+/**
+ * 停止命令接口参数：后端为 `POST /runs/:r/commands/:c/stop`，必须同时提供 runId 与 commandId。
+ * 导出纯函数便于校验与测试：任一为空/空白时抛出 VALIDATION_ERROR，不发起请求。
+ */
+export function buildStopCommandPath(runId: string, commandId: string): string {
+  const r = runId.trim()
+  const c = commandId.trim()
+  if (!r || !c) {
+    throw new ApiError({
+      code: 'VALIDATION_ERROR',
+      message: '停止命令需要同时提供 runId 与 commandId，已取消提交。',
+      status: 400,
+      requestId: '-',
+    })
+  }
+  return `/runs/${enc(r)}/commands/${enc(c)}/stop`
+}
+
 export function useStopCommand(runId: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (commandId: string) =>
-      apiPost<{ commandId: string; state: string }>(`/runs/${enc(runId)}/commands/${enc(commandId)}/stop`, {}),
+      apiPost<{ commandId: string; state: string }>(buildStopCommandPath(runId, commandId), {}),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: qk.run(runId) })
+      void qc.invalidateQueries({ queryKey: qk.snapshot(runId) })
+      void qc.invalidateQueries({ queryKey: ['approvals'] })
+      void qc.invalidateQueries({ queryKey: qk.activeRun })
+    },
+    onError: () => {
+      // 命令可能已结束/已被停止：失败后也刷新快照与审批，避免界面停留在过期状态。
+      void qc.invalidateQueries({ queryKey: qk.snapshot(runId) })
+      void qc.invalidateQueries({ queryKey: ['approvals'] })
     },
   })
 }

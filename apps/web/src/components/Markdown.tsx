@@ -1,8 +1,12 @@
+import { createContext, useContext, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Icon } from './icons.js'
+import { useFilePreviewOpener } from '../features/files/FilePreview.js'
+import { parseFileRef } from '../features/files/fileRef.js'
+import type { FileRefTarget } from '../features/files/fileRef.js'
 
 /**
  * 只读 Markdown 渲染：react-markdown + remark-gfm；禁用原始 HTML（skipHtml），不执行脚本。
@@ -78,44 +82,102 @@ export interface MarkdownProps {
   className?: string
   /** 为 h1~h3 添加稳定 id，供目录定位；普通对话渲染不需要。 */
   headingIds?: boolean
+  /**
+   * 工作区文件引用回调（相对链接与行内代码中的 `src/foo.ts:12-20`）。
+   * 仅在提供回调（或页面级 FilePreviewProvider）时启用；未提供时文件引用保持普通文本/代码。
+   */
+  onFileRef?: (target: FileRefTarget) => void
 }
 
-export function Markdown({ content, className, headingIds = false }: MarkdownProps) {
-  const counters = new Map<string, number>()
-  const heading = (level: 1 | 2 | 3 | 4) =>
-    function Heading({ children }: { children?: ReactNode }) {
-      const text = reactNodeToText(children)
-      const id = headingIds ? nextHeadingId(counters, text) : undefined
-      const className = `md-heading md-h${level}`
-      if (level === 1) return <h1 id={id} className={className}>{children}</h1>
-      if (level === 2) return <h2 id={id} className={className}>{children}</h2>
-      if (level === 3) return <h3 id={id} className={className}>{children}</h3>
-      return <h4 id={id} className={className}>{children}</h4>
-    }
+/** 区分围栏代码块（pre 内）与行内代码，避免把代码块内容误判为文件引用。 */
+const InPreContext = createContext(false)
 
-  const components: Components = {
-    h1: heading(1),
-    h2: heading(2),
-    h3: heading(3),
-    h4: heading(4),
-    a: ({ href, children }) => {
-      const safe = typeof href === 'string' && /^https?:\/\//i.test(href)
-      return (
-        <a href={safe ? href : undefined} target={safe ? '_blank' : undefined} rel={safe ? 'noreferrer noopener' : undefined}>
-          {children}
-        </a>
-      )
-    },
-    pre: ({ children }) => <pre className="md-pre">{children}</pre>,
-    code: ({ className: codeClass, children }) => (
-      <code className={codeClass ? `md-code ${codeClass}` : 'md-code'}>{children}</code>
-    ),
-    table: ({ children }) => (
-      <div className="md-table-wrap">
-        <table>{children}</table>
-      </div>
-    ),
-  }
+function codeText(children: ReactNode): string {
+  return reactNodeToText(children)
+}
+
+export function Markdown({ content, className, headingIds = false, onFileRef }: MarkdownProps) {
+  const previewContext = useFilePreviewOpener()
+  // 通过 ref 读取最新回调，使 components 在内容流式更新时保持稳定：
+  // React 按组件类型引用协调元素，稳定的 Code/a 组件可复用 DOM，避免每次增量都重建按钮/代码块。
+  const openRef = useRef<((target: FileRefTarget) => void) | undefined>(undefined)
+  openRef.current = onFileRef ?? previewContext?.openFileRef
+  const countersRef = useRef<Map<string, number>>(new Map())
+  countersRef.current = new Map<string, number>()
+
+  const components = useMemo<Components>(() => {
+    const heading = (level: 1 | 2 | 3 | 4) =>
+      function Heading({ children }: { children?: ReactNode }) {
+        const text = reactNodeToText(children)
+        const id = headingIds ? nextHeadingId(countersRef.current, text) : undefined
+        const headingClass = `md-heading md-h${level}`
+        if (level === 1) return <h1 id={id} className={headingClass}>{children}</h1>
+        if (level === 2) return <h2 id={id} className={headingClass}>{children}</h2>
+        if (level === 3) return <h3 id={id} className={headingClass}>{children}</h3>
+        return <h4 id={id} className={headingClass}>{children}</h4>
+      }
+    return {
+      h1: heading(1),
+      h2: heading(2),
+      h3: heading(3),
+      h4: heading(4),
+      a: ({ href, children }) => {
+        const safe = typeof href === 'string' && /^https?:\/\//i.test(href)
+        const openFileRef = openRef.current
+        if (!safe && openFileRef && typeof href === 'string') {
+          const target = parseFileRef(href)
+          if (target) {
+            return (
+              <button
+                type="button"
+                className="md-file-link"
+                title={`打开只读文件预览：${target.path}`}
+                onClick={() => openRef.current?.(target)}
+              >
+                {children}
+              </button>
+            )
+          }
+        }
+        return (
+          <a href={safe ? href : undefined} target={safe ? '_blank' : undefined} rel={safe ? 'noreferrer noopener' : undefined}>
+            {children}
+          </a>
+        )
+      },
+      pre: ({ children }) => (
+        <pre className="md-pre">
+          <InPreContext.Provider value={true}>{children}</InPreContext.Provider>
+        </pre>
+      ),
+      code: function Code({ className: codeClass, children }) {
+        const inPre = useContext(InPreContext)
+        const openFileRef = openRef.current
+        if (!inPre && openFileRef) {
+          const target = parseFileRef(codeText(children))
+          if (target) {
+            return (
+              <button
+                type="button"
+                className="md-file-ref"
+                title={`打开只读文件预览：${target.path}`}
+                data-file-ref={target.path}
+                onClick={() => openRef.current?.(target)}
+              >
+                <code className={codeClass ? `md-code ${codeClass}` : 'md-code'}>{children}</code>
+              </button>
+            )
+          }
+        }
+        return <code className={codeClass ? `md-code ${codeClass}` : 'md-code'}>{children}</code>
+      },
+      table: ({ children }) => (
+        <div className="md-table-wrap">
+          <table>{children}</table>
+        </div>
+      ),
+    }
+  }, [headingIds])
 
   return (
     <div className={`markdown prose ${className ?? ''}`.trim()}>

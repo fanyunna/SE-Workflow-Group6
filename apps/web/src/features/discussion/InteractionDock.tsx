@@ -7,10 +7,12 @@ import { useAppStore } from '../../transport/store.js'
 import { InteractionPanel } from './InteractionPanel.js'
 import {
   INTERACTION_DRAFT_FIELDS,
+  buildProposalBatches,
+  findLatestProposalFeedback,
   interactionDraftKey,
   interactionKindLabel,
+  proposalContentsFromBatches,
 } from './interactions.js'
-import type { ProposalContentMap } from './interactions.js'
 
 export interface InteractionDockProps {
   runId: string
@@ -28,19 +30,15 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
   )
   const hasProposal = open.some((i) => i.kind === 'proposal')
   const proposalsQuery = useProposals(runId, hasProposal)
-  const contents = useMemo<ProposalContentMap | undefined>(() => {
-    const batches = proposalsQuery.data?.batches
-    if (!batches || batches.length === 0) return undefined
-    const map: ProposalContentMap = {}
-    for (const batch of batches) {
-      for (const item of batch.items ?? []) {
-        if (item && typeof item.proposalId === 'string') {
-          map[item.proposalId] = { title: item.title ?? item.proposalId, content: item.content ?? '' }
-        }
-      }
-    }
-    return map
-  }, [proposalsQuery.data])
+  const batches = useMemo(
+    () => buildProposalBatches(proposalsQuery.data, snapshot),
+    [proposalsQuery.data, snapshot],
+  )
+  const contents = useMemo(
+    () => (batches.length > 0 ? proposalContentsFromBatches(batches) : undefined),
+    [batches],
+  )
+  const feedbackSource = useMemo(() => findLatestProposalFeedback(snapshot.interactions), [snapshot.interactions])
   const contentHint =
     hasProposal && proposalsQuery.isError
       ? '完整方案正文加载失败，当前仅显示摘要；可稍后重试。'
@@ -140,6 +138,9 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
           runId={runId}
           contents={contents}
           contentHint={contentHint}
+          batches={batches}
+          feedbackSource={feedbackSource}
+          reviews={snapshot.reviews}
           submitting={submittingId === interaction.interactionId}
           error={errorState?.interactionId === interaction.interactionId ? errorState.error : undefined}
           headingPrefix={open.length > 1 ? `待办 ${index + 1}/${open.length}` : undefined}
@@ -171,6 +172,23 @@ export function HistoryInteractionDock({ runId, snapshot, nodeDetail }: HistoryI
     }
     return Array.from(map.values()).sort((a, b) => a.openedSeq - b.openedSeq)
   }, [snapshot.interactions, nodeDetail])
+  const hasProposal = items.some((i) => i.kind === 'proposal')
+  // 历史只读：按 as-of 时刻拉取当时方案正文（后端支持 /proposals?atSeq）；不请求当前工作区文件。
+  const atSeq = snapshot.asOfSeq
+  const proposalsQuery = useProposals(runId, hasProposal, atSeq)
+  const batches = useMemo(
+    () => buildProposalBatches(proposalsQuery.data, snapshot),
+    [proposalsQuery.data, snapshot],
+  )
+  const contents = useMemo(
+    () => (batches.length > 0 ? proposalContentsFromBatches(batches) : undefined),
+    [batches],
+  )
+  const feedbackSource = useMemo(() => findLatestProposalFeedback(snapshot.interactions), [snapshot.interactions])
+  const contentHint =
+    hasProposal && proposalsQuery.isError
+      ? '当时方案完整正文加载失败，当前仅显示摘要/preview；可稍后重试。'
+      : undefined
   if (items.length === 0) return null
   return (
     <div className="dock readonly-dock" id="history-interaction-dock" aria-label="当时的待办与用户操作（只读）">
@@ -180,6 +198,11 @@ export function HistoryInteractionDock({ runId, snapshot, nodeDetail }: HistoryI
           interaction={interaction}
           runId={runId}
           readOnly
+          contents={contents}
+          contentHint={contentHint}
+          batches={batches}
+          feedbackSource={feedbackSource}
+          reviews={snapshot.reviews}
           onSubmit={() => {
             /* 只读回放：不提交任何回答 */
           }}

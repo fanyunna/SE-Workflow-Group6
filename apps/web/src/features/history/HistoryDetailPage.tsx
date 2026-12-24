@@ -7,17 +7,22 @@ import { Icon } from '../../components/icons.js'
 import { RunStatusTag } from '../../components/Status.js'
 import { formatDateTime, formatElapsed } from '../../app/format.js'
 import { isApiError } from '../../transport/api.js'
-import { useActiveRun, useHistorySnapshot, useHistoryTimeline, useNodeDetail } from '../../transport/queries.js'
+import { useActiveRun, useHistorySnapshot, useHistoryTimeline } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 import { FlowCanvas } from '../flow/FlowCanvas.js'
 import { useHistorySelection } from '../flow/useSelection.js'
-import { NodeDetailPanel, useAttemptId } from '../runs/NodeDetailPanel.js'
+import { NodeDetailPanel } from '../runs/NodeDetailPanel.js'
 import type { DetailTab } from '../runs/NodeDetailPanel.js'
+import { useResolvedAttempt } from '../runs/useResolvedAttempt.js'
 import { HistoryInteractionDock } from '../discussion/InteractionDock.js'
 import { ActiveRunTodoPill } from '../approvals/ActiveRunTodoPill.js'
 import { TimelinePanel, EMPTY_TIMELINE_FILTERS } from './TimelinePanel.js'
 import type { TimelineFilterState } from './TimelinePanel.js'
 import { historyDetailPath } from './historyQuery.js'
+import { FilePreviewProvider } from '../files/FilePreview.js'
+
+/** 深 atSeq 时间线窗口：目标事件前最多回看 40 个序号，保证目标事件落在首批 50 条内。 */
+export const TIMELINE_LOOKBACK_SEQ = 40
 
 export interface HistoryDetailPageProps {
   runId: string
@@ -39,6 +44,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
   const mobilePane = useAppStore((s) => s.mobilePane)
   const setMobilePane = useAppStore((s) => s.setMobilePane)
   const setAttempt = useAppStore((s) => s.setAttempt)
+  const clearAttempt = useAppStore((s) => s.clearAttempt)
 
   const [tab, setTab] = useState<DetailTab>('chat')
   const [timelineFilters, setTimelineFilters] = useState<TimelineFilterState>(EMPTY_TIMELINE_FILTERS)
@@ -47,11 +53,16 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
   const snapshot = historyQuery.data
   const currentSeq = snapshot ? (atSeqParam ?? snapshot.asOfSeq) : undefined
   const throughSeq = snapshot ? Math.max(snapshot.lastSeq ?? 0, snapshot.asOfSeq ?? 0) : undefined
+  // 深 atSeq：以目标事件为窗口中心加载（afterSeq = max(0, atSeq-40)），避免目标事件落在首批 50 条之外；
+  // 之后仍可通过“加载更多”/“回到最新”继续浏览。atSeq 较浅（<=40）时 afterSeq=0，请求不携带 afterSeq。
+  const timelineAfterSeq =
+    atSeqParam != null && Number.isFinite(atSeqParam) ? Math.max(0, Math.floor(atSeqParam) - TIMELINE_LOOKBACK_SEQ) : undefined
 
   const timelineQuery = useHistoryTimeline(
     runId,
     {
       throughSeq,
+      afterSeq: timelineAfterSeq,
       nodeId: timelineFilters.nodeId || undefined,
       agentId: timelineFilters.agentId || undefined,
       kind: timelineFilters.kind || undefined,
@@ -74,29 +85,36 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
     atEntry?.nodeId ?? null,
   )
   const node = useMemo(() => nodes.find((n) => n.nodeId === selectedNodeId) ?? null, [nodes, selectedNodeId])
-  const attemptId = useAttemptId(runId, node)
-  const detailQuery = useNodeDetail({ runId, nodeId: node?.nodeId ?? null, attemptId, atSeq: currentSeq })
+  // 默认尝试策略（优先最新已完成 attempt）与详情查询：用户手动选择/事件尝试优先。
+  const { attemptId, detailQuery, manualAttemptId } = useResolvedAttempt(runId, node, currentSeq)
 
   // URL 中的 atSeq 变化（点击条目/前进后退/刷新）时，在时间线中找到对应事件并选中其 nodeId。
   // 若事件节点在当前 asOfSeq 快照中尚未出现（快照仍在加载），等新快照到达后再选中。
   const appliedAtSeqRef = useRef<number | undefined>(undefined)
   const pendingTimelineNodeRef = useRef<string | null>(null)
+  const pendingTimelineAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (atSeqParam == null) {
       appliedAtSeqRef.current = undefined
       pendingTimelineNodeRef.current = null
+      pendingTimelineAttemptRef.current = null
       return
     }
     if (appliedAtSeqRef.current !== atSeqParam && atEntry) {
       appliedAtSeqRef.current = atSeqParam
       if (atEntry.nodeId) pendingTimelineNodeRef.current = atEntry.nodeId
+      pendingTimelineAttemptRef.current = atEntry.attemptId ?? null
     }
     const pendingNodeId = pendingTimelineNodeRef.current
     if (pendingNodeId && nodes.some((n) => n.nodeId === pendingNodeId)) {
       pendingTimelineNodeRef.current = null
+      const pendingAttemptId = pendingTimelineAttemptRef.current
+      pendingTimelineAttemptRef.current = null
       selectFromTimeline(pendingNodeId)
+      // 目标事件带有 attemptId 时同时选中该尝试（例如历史事件发生在旧尝试上）；用户随后仍可手动切换。
+      if (pendingAttemptId) setAttempt(runId, pendingNodeId, pendingAttemptId)
     }
-  }, [atSeqParam, atEntry, nodes, selectFromTimeline])
+  }, [atSeqParam, atEntry, nodes, selectFromTimeline, setAttempt, runId])
 
   // 尝试版本失效（404）时回退到节点在当前 asOfSeq 的最新尝试。
   useEffect(() => {
@@ -107,16 +125,21 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
       detailQuery.error.code === 'NOT_FOUND' &&
       attemptId !== node.attemptId
     ) {
-      setAttempt(runId, node.nodeId, node.attemptId)
+      if (manualAttemptId) clearAttempt(runId, node.nodeId)
+      else setAttempt(runId, node.nodeId, node.attemptId)
     }
-  }, [node, attemptId, currentSeq, detailQuery.isError, detailQuery.error, runId, setAttempt])
+  }, [node, attemptId, currentSeq, detailQuery.isError, detailQuery.error, runId, clearAttempt, manualAttemptId, setAttempt])
 
   const handleSelectEntry = useCallback(
     (entry: TimelineEntry) => {
-      if (entry.nodeId) selectFromTimeline(entry.nodeId)
+      if (entry.nodeId) {
+        selectFromTimeline(entry.nodeId)
+        // 事件尝试与节点最新尝试可能不同：点击事件时优先定位到事件记录的尝试。
+        if (entry.attemptId) setAttempt(runId, entry.nodeId, entry.attemptId)
+      }
       navigate(historyDetailPath(runId, entry.seq))
     },
-    [navigate, runId, selectFromTimeline],
+    [navigate, runId, selectFromTimeline, setAttempt],
   )
   const handleBackToLatest = useCallback(() => {
     navigate(historyDetailPath(runId))
@@ -227,7 +250,8 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
   const showStopReason = Boolean(stopReason) || snapshot.status === 'failed' || snapshot.status === 'cancelled'
 
   return (
-    <div className={`page history-page ${mobilePane === 'map' ? 'map' : 'detail'}`}>
+    <FilePreviewProvider runId={runId} mode="history">
+      <div className={`page history-page ${mobilePane === 'map' ? 'map' : 'detail'}`}>
       <header className="topbar history-topbar">
         <SidebarToggle />
         <Link className="btn sm text" to="/history">
@@ -284,7 +308,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
         </div>
         {showStopReason ? (
           <p className={`stop-reason ${snapshot.status === 'failed' ? 'danger-text' : ''}`.trim()}>
-            <b>停止原因：</b>
+            <b>等待/停止原因：</b>
             {stopReason || '未记录停止原因'}
           </p>
         ) : null}
@@ -357,6 +381,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
           />
         </div>
       </div>
-    </div>
+      </div>
+    </FilePreviewProvider>
   )
 }

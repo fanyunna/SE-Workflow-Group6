@@ -24,8 +24,8 @@ export interface AppStore {
   sidebarOpen: boolean
   mobilePane: MobilePane
   flowView: FlowView
-  // 每个 run 的当前选中节点（不同运行不复用）
-  selection: SelectionState | null
+  // 每个 run 的当前选中节点（以 runId 为键，不同运行互不覆盖；切回原运行保留原选中）
+  selections: Record<string, SelectionState>
   // 尝试版本选择：`${runId}:${nodeId}` → attemptId
   attempts: Record<string, string>
   // 表单草稿：`${runId}:${interactionId}:${field}` → 文本
@@ -34,6 +34,8 @@ export interface AppStore {
   deltas: DeltaMap
   // 画布位置：`${runId}` 或 `${runId}:history` → viewport
   viewports: Record<string, FlowViewport>
+  // 节点详情滚动位置：`${mode}:${runId}:${nodeId ?? '-'}:${tab}` → scrollTop（内存记录，切回时恢复）
+  detailScroll: Record<string, number>
   // 轻提示
   toast: string | null
 
@@ -45,6 +47,7 @@ export interface AppStore {
   autoSelect(runId: string, nodeId: string): void
   clearSelection(runId?: string): void
   setAttempt(runId: string, nodeId: string, attemptId: string): void
+  clearAttempt(runId: string, nodeId: string): void
   setDraft(key: string, value: string): void
   clearDraft(key: string): void
   clearRunDrafts(runId: string): void
@@ -53,22 +56,26 @@ export interface AppStore {
   dropDelta(runId: string, messageId: string): void
   clearRunDeltas(runId: string): void
   setViewport(key: string, viewport: FlowViewport): void
+  setDetailScroll(key: string, top: number): void
   showToast(message: string): void
   clearToast(): void
 }
 
 export const attemptKey = (runId: string, nodeId: string): string => `${runId}:${nodeId}`
+export const detailScrollKey = (mode: 'run' | 'history', runId: string, nodeId: string | null | undefined, tab: string): string =>
+  `${mode}:${runId}:${nodeId ?? '-'}:${tab}`
 
 export const useAppStore = create<AppStore>((set) => ({
   sidebarCollapsed: false,
   sidebarOpen: false,
   mobilePane: 'map',
   flowView: 'graph',
-  selection: null,
+  selections: {},
   attempts: {},
   drafts: {},
   deltas: {},
   viewports: {},
+  detailScroll: {},
   toast: null,
 
   setSidebarCollapsed(collapsed) {
@@ -85,27 +92,39 @@ export const useAppStore = create<AppStore>((set) => ({
   },
   selectNode(runId, nodeId, opts) {
     set((state) => ({
-      selection: { runId, nodeId, pinned: opts?.pinned ?? true },
+      selections: { ...state.selections, [runId]: { runId, nodeId, pinned: opts?.pinned ?? true } },
       mobilePane: opts?.switchPane === false ? state.mobilePane : 'detail',
     }))
   },
   autoSelect(runId, nodeId) {
     set((state) => {
-      const current = state.selection
+      const current = state.selections[runId]
       // 用户已钉住旧节点时不抢焦点；同一运行未钉住时跟随当前节点。
       if (current && current.runId === runId && current.pinned && current.nodeId) return {}
       if (current && current.runId === runId && current.nodeId === nodeId && !current.pinned) return {}
-      return { selection: { runId, nodeId, pinned: false } }
+      return { selections: { ...state.selections, [runId]: { runId, nodeId, pinned: false } } }
     })
   },
   clearSelection(runId) {
     set((state) => {
-      if (runId && state.selection?.runId !== runId) return {}
-      return { selection: null }
+      if (!runId) return { selections: {} }
+      if (!(runId in state.selections)) return {}
+      const next = { ...state.selections }
+      delete next[runId]
+      return { selections: next }
     })
   },
   setAttempt(runId, nodeId, attemptId) {
     set((state) => ({ attempts: { ...state.attempts, [attemptKey(runId, nodeId)]: attemptId } }))
+  },
+  clearAttempt(runId, nodeId) {
+    set((state) => {
+      const key = attemptKey(runId, nodeId)
+      if (!(key in state.attempts)) return {}
+      const next = { ...state.attempts }
+      delete next[key]
+      return { attempts: next }
+    })
   },
   setDraft(key, value) {
     set((state) => ({ drafts: { ...state.drafts, [key]: value } }))
@@ -148,6 +167,13 @@ export const useAppStore = create<AppStore>((set) => ({
   },
   setViewport(key, viewport) {
     set((state) => ({ viewports: { ...state.viewports, [key]: viewport } }))
+  },
+  setDetailScroll(key, top) {
+    set((state) => {
+      const safe = Number.isFinite(top) && top > 0 ? Math.round(top) : 0
+      if (state.detailScroll[key] === safe) return {}
+      return { detailScroll: { ...state.detailScroll, [key]: safe } }
+    })
   },
   showToast(message) {
     set({ toast: message })
