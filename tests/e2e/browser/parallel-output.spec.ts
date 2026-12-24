@@ -17,7 +17,11 @@ test('三个并行执行者的输出与画布同步，旧尝试和其他节点�
     ].map((n) => ({ ...n, startedAt, kind: 'task', attemptId: n.nodeId + '-2', attemptNo: 2, status: 'running' }))
     const snapshot = {
       runId, title: '并行输出', workspaceId: 'ws', workspaceLabel: 'test', status: 'active', phase: 'execute',
-      version: 1, lastSeq: 1, asOfSeq: 1, nodes, agents: [], modelRef, config: { modelRef },
+      version: 1, lastSeq: 1, asOfSeq: 1, nodes, modelRef, config: { modelRef },
+      agents: [{
+        agentId: 'worker2', name: '执行者二', role: 'executor', sessionId: 's2',
+        thinkingAttemptId: 'N2-2', thinking: true, modelRef: { ...modelRef, effort: 'max' },
+      }],
       interactions: [], approvals: [], tasks, reviews: [], deliveries: [], changes: [],
       commands: [{ approvalId: 'ap', command: 'pnpm typecheck', state: 'exited', exitCode: 0, outputPreview: '类型检查成功' }],
       artifacts: { requirements: [], design: [], tasks: [] }, proposals: { batches: [] },
@@ -32,11 +36,14 @@ test('三个并行执行者的输出与画布同步，旧尝试和其他节点�
       const old = { ...node, attemptId: node.nodeId + '-1', attemptNo: 1, status: 'done' }
       const attemptId = url.searchParams.get('attemptId') ?? node.attemptId
       const tools = ['read', 'grep', 'shell'].map((name, i) => ({
-        name, requestedSeq: i + 2, toolCallId: String(i), status: 'ok', sessionId: node.agentId,
+        name, requestedSeq: i + 3, toolCallId: String(i), status: 'ok', sessionId: node.agentId,
         agentId: node.agentId, target: ['src/App.tsx', 'useRunEvents'][i], approvalId: i === 2 ? 'ap' : undefined,
       }))
       return route.fulfill({ json: { runId, node, attempts: [old, node], attemptId, tools, approvals: [],
-        messages: [{ messageId: 'msg', role: 'user', agentId: 'user', visibility: 'public', complete: true,
+        messages: [{ messageId: 'thought', role: node.role, agentId: node.agentId, sessionId: node.agentId,
+          kind: 'analysis', visibility: 'public', complete: true, thinkingSummary: true, seq: 2, at: startedAt,
+          content: '核对 ' + attemptId + ' 的事件归属，确认切换任务后只展示当前任务的输出。' },
+          { messageId: 'msg', role: 'user', agentId: 'user', visibility: 'public', complete: true,
           at: startedAt, seq: 1, content: '检查任务 ' + attemptId }] } })
     })
     await page.addInitScript(() => {
@@ -65,8 +72,17 @@ test('三个并行执行者的输出与画布同步，旧尝试和其他节点�
       await bar.getByRole('button', { name: 'T' + i }).click()
       await expect(page.locator('[data-node-id="N' + i + '"]').first()).toHaveAttribute('aria-pressed', 'true')
       await expect(page.locator('[data-live-message-id]')).toHaveCount(1)
+      await expect(page.getByText('执行者二 · 思考中…')).toHaveCount(i === 2 ? 1 : 0)
+      if (i === 2) await expect(page.locator('.stats')).toContainText('最高')
       await expect(page.locator('.live-stream')).toContainText('执行输出 N' + i + '-2')
     }
+    const thought = page.locator('.thinking-row')
+    await expect(page.locator('.process-rows > details').first()).toHaveClass(/thinking-row/)
+    await expect(thought.locator('summary')).toContainText('思考')
+    await expect(thought.locator('summary')).toContainText('核对 N1-2')
+    await thought.locator('summary').click()
+    await expect(thought.locator('.tool-body')).toBeVisible()
+    await thought.locator('summary').click()
     await expect(page.locator('.file-target')).toHaveText('src/App.tsx')
     await page.screenshot({ path: testInfo.outputPath('parallel.png') })
     await page.locator('[data-tool-call-id="2"] summary').click()

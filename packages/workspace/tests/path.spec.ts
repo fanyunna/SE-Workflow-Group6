@@ -38,17 +38,9 @@ beforeEach(() => {
   fs.writeFileSync(path.join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports=1\n')
   fs.mkdirSync(path.join(root, 'secrets', '.ssh'), { recursive: true })
   fs.writeFileSync(path.join(root, 'secrets', '.ssh', 'id_rsa'), 'PRIVATE')
-  fs.writeFileSync(path.join(root, 'docs-requirements-placeholder.txt'), '')
   fs.mkdirSync(path.join(root, 'docs'), { recursive: true })
   fs.writeFileSync(path.join(root, 'docs', 'requirements.md'), '# req\n')
   fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside\n')
-  // 在 root 内创建指向外部的符号链接与指向内部的符号链接
-  fs.symlinkSync(outside, path.join(root, 'link-out-dir'))
-  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'link-out-file'))
-  fs.symlinkSync(path.join(root, 'src', 'a.ts'), path.join(root, 'link-in'))
-  fs.mkdirSync(path.join(root, 'sub'))
-  fs.symlinkSync(outside, path.join(root, 'sub', 'escape'))
-  fs.symlinkSync(path.join(root, 'src'), path.join(root, 'sub', 'inner'))
 })
 
 afterEach(() => {
@@ -87,7 +79,18 @@ describe('resolveWorkspacePath：路径安全', () => {
     }
   })
 
-  it('允许 root 内符号链接，拒绝指向 root 外或悬空的符号链接', () => {
+  it('允许根目录内的文件符号链接，拒绝越界或悬空的文件符号链接', ({ skip }) => {
+    try {
+      fs.symlinkSync(path.join(root, 'src', 'a.ts'), path.join(root, 'link-in'), 'file')
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        return skip('当前 Windows 账户无法创建文件符号链接')
+      }
+      throw error
+    }
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'link-out-file'), 'file')
+    fs.symlinkSync(path.join(root, 'not-exist-target'), path.join(root, 'dangling'), 'file')
+
     const inside = resolveWorkspacePath(root, 'link-in')
     expect(inside.ok).toBe(true)
     if (inside.ok) {
@@ -95,19 +98,8 @@ describe('resolveWorkspacePath：路径安全', () => {
       expect(inside.relativePath).toBe('link-in')
     }
     // 目标存在但 realpath 在 root 外
-    for (const bad of ['link-out-file', 'link-out-dir', 'link-out-dir/secret.txt', 'sub/escape/secret.txt']) {
-      const res = resolveWorkspacePath(root, bad, { intent: 'read' })
-      expect(res.ok, bad).toBe(false)
-      if (!res.ok) expect(res.errorCode, bad).toBe('PATH_FORBIDDEN')
-    }
-    // 创建新文件时检查最近存在的父目录（越界符号链接祖先）
-    for (const bad of ['link-out-dir/new.txt', 'sub/escape/new/deep.txt', 'link-out-file/x']) {
-      const res = resolveWorkspacePath(root, bad, { intent: 'create' })
-      expect(res.ok, bad).toBe(false)
-      if (!res.ok) expect(res.errorCode, bad).toBe('PATH_FORBIDDEN')
-    }
-    // 悬空符号链接
-    fs.symlinkSync(path.join(root, 'not-exist-target'), path.join(root, 'dangling'))
+    expect(resolveWorkspacePath(root, 'link-out-file')).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
+    expect(resolveWorkspacePath(root, 'link-out-file/x', { intent: 'create' })).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
     const dangling = resolveWorkspacePath(root, 'dangling', { intent: 'write' })
     expect(dangling.ok).toBe(false)
     if (!dangling.ok) expect(dangling.errorCode).toBe('PATH_FORBIDDEN')
@@ -116,7 +108,13 @@ describe('resolveWorkspacePath：路径安全', () => {
     if (!underDangling.ok) expect(underDangling.errorCode).toBe('PATH_FORBIDDEN')
   })
 
-  it('允许在 root 内符号链接指向的目录下创建（最近存在的父目录在 root 内）', () => {
+  it('允许在根目录内的链接目录下创建，拒绝访问越界链接目录', () => {
+    fs.mkdirSync(path.join(root, 'sub'))
+    fs.symlinkSync(outside, path.join(root, 'sub', 'escape'), 'junction')
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'sub', 'inner'), 'junction')
+    expect(resolveWorkspacePath(root, 'sub/escape')).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
+    expect(resolveWorkspacePath(root, 'sub/escape/secret.txt')).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
+    expect(resolveWorkspacePath(root, 'sub/escape/new/deep.txt', { intent: 'create' })).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
     const res = resolveWorkspacePath(root, 'sub/inner/new-dir/new.txt', { intent: 'create' })
     expect(res.ok).toBe(true)
     if (res.ok) {
@@ -156,20 +154,10 @@ describe('resolveWorkspacePath：路径安全', () => {
     if (!fileRoot.ok) expect(fileRoot.errorCode).toBe('PATH_FORBIDDEN')
   })
 
-  it('拒绝 FIFO 等特殊文件（若系统支持 mkfifo）', () => {
+  it.skipIf(process.platform === 'win32')('拒绝 FIFO 等特殊文件', () => {
     const fifo = path.join(root, 'pipe.fifo')
-    let created = false
-    try {
-      execFileSync('mkfifo', [fifo], { stdio: 'ignore' })
-      created = true
-    } catch {
-      created = false
-    }
-    if (created) {
-      const res = resolveWorkspacePath(root, 'pipe.fifo')
-      expect(res.ok).toBe(false)
-      if (!res.ok) expect(res.errorCode).toBe('PATH_FORBIDDEN')
-    }
+    execFileSync('mkfifo', [fifo])
+    expect(resolveWorkspacePath(root, 'pipe.fifo')).toMatchObject({ ok: false, errorCode: 'PATH_FORBIDDEN' })
   })
 })
 

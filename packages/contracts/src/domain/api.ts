@@ -5,7 +5,7 @@ import {
   SHELL_POLICIES,
   NODE_KINDS,
 } from './status.js'
-import { modelRefSchema } from './common.js'
+import { modelRefSchema, runLimitsSchema } from './common.js'
 
 const nonEmpty = z.string().trim().min(1)
 
@@ -35,6 +35,7 @@ export const initWorkspaceRequestSchema = z.object({
 
 // ── 运行 ──
 export const createRunRequestSchema = z.object({
+  ...runLimitsSchema.partial().shape,
   workspaceId: nonEmpty,
   idea: nonEmpty.max(8000),
   maxRounds: z.number().int().min(1).max(10).optional(),
@@ -151,7 +152,7 @@ export const modelCreateRequestSchema = z.object({
   window: z.number().int().min(1000).max(10_000_000).optional(),
   maxOutput: z.number().int().min(100).max(1_000_000).optional(),
   thinking: z.boolean().optional(),
-  effort: z.enum(['low', 'medium', 'high']).optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
   tools: z.boolean().optional(),
   images: z.boolean().optional(),
   cacheUsage: z.boolean().optional(),
@@ -161,7 +162,7 @@ export const modelUpdateRequestSchema = z.object({
   window: z.number().int().min(1000).max(10_000_000).optional(),
   maxOutput: z.number().int().min(100).max(1_000_000).optional(),
   thinking: z.boolean().optional(),
-  effort: z.enum(['low', 'medium', 'high']).optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
   tools: z.boolean().optional(),
   images: z.boolean().optional(),
   cacheUsage: z.boolean().optional(),

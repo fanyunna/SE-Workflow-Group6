@@ -245,7 +245,7 @@ export async function auditLayout(page: Page): Promise<LayoutAuditResult> {
       const cs = getComputedStyle(sidebarEl)
       sidebar = { width: Math.round(r.width), left: Math.round(r.left), visible: cs.visibility !== 'hidden' && cs.display !== 'none' && r.right > 0 }
     }
-    const panels = Array.from(document.querySelectorAll('.panels > *'))
+    const panels = Array.from(document.querySelectorAll('.panels > :is(.canvas, .panel)'))
       .filter(visible)
       .map((el) => {
         const r = el.getBoundingClientRect()

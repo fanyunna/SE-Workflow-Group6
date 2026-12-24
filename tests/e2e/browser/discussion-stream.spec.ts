@@ -108,6 +108,23 @@ test('群聊长发言期间保留 Markdown，切换标签后仍能跟随并接�
     })
     await expect(page.locator('[data-message-id="live"]')).toContainText('末')
     await expect(live).toHaveCount(0)
+    // 第二条发言的辅助文字位于长正文之后，不能撑高整页或让顶栏随页面滚走。
+    for (const [width, height] of [[2048, 1024], [1280, 720]] as const) {
+      await page.setViewportSize({ width, height })
+      const layout = await page.locator('.tab-scroll').evaluate((panel) => {
+        panel.scrollTop = panel.scrollHeight
+        return {
+          panelScroll: panel.scrollTop,
+          pageHeight: document.documentElement.scrollHeight,
+          pageTop: window.scrollY,
+          footerBottom: document.querySelector('.stats')!.getBoundingClientRect().bottom,
+        }
+      })
+      expect(layout.panelScroll).toBeGreaterThan(0)
+      expect(layout.pageHeight).toBe(height)
+      expect(layout.pageTop).toBe(0)
+      expect(layout.footerBottom).toBeCloseTo(height, 0)
+    }
     expect(result.updates).toBeLessThan(100)
     expect(result.p95).toBeLessThan(200)
   } finally {

@@ -94,8 +94,8 @@ export const INTERACTION_KIND_TITLES: Record<InteractionKind, string> = {
   code_review: '代码审查',
 }
 
-/** 思考强度中文展示（配置/接口仍使用 low/medium/high）。 */
-export const EFFORT_TITLES: Record<string, string> = { low: '低', medium: '中', high: '高' }
+/** 思考强度中文展示（配置/接口仍使用 low/medium/high/max）。 */
+export const EFFORT_TITLES: Record<string, string> = { low: '低', medium: '中', high: '高', max: '最高' }
 export function effortTitle(effort?: string | null): string {
   return effort ? (EFFORT_TITLES[effort] ?? effort) : '默认'
 }

@@ -1,3 +1,4 @@
+import { effectiveEffort, isDeepSeek } from '@se-workflow/contracts'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { RoleTemplateView } from '@se-workflow/contracts'
@@ -34,6 +35,7 @@ export function RolesSection() {
   const updateRole = useUpdateRole()
   const showToast = useAppStore((s) => s.showToast)
   const providers = providersQuery.data ?? []
+  const providerFor = (id: string) => providers.find(p => p.providerId === id) ?? { providerId: id }
   const models = modelsQuery.data ?? []
 
   const [formOpen, setFormOpen] = useState(false)
@@ -44,8 +46,9 @@ export function RolesSection() {
   const [prompt, setPrompt] = useState('')
   // 角色模型覆盖（可选）：留空沿用运行默认/全局默认；讨论者实例化时按此路由。
   const [overrideProvider, setOverrideProvider] = useState('')
+  const deepSeek = isDeepSeek(providerFor(overrideProvider))
   const [overrideModel, setOverrideModel] = useState('')
-  const [overrideEffort, setOverrideEffort] = useState<'' | 'low' | 'medium' | 'high'>('')
+  const [overrideEffort, setOverrideEffort] = useState<'' | 'low' | 'medium' | 'high' | 'max'>('')
   const [validation, setValidation] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const busy = createRole.isPending || updateRole.isPending
@@ -71,7 +74,7 @@ export function RolesSection() {
     setPrompt(role.prompt ?? '')
     setOverrideProvider(role.modelRef?.providerId ?? '')
     setOverrideModel(role.modelRef?.modelId ?? '')
-    setOverrideEffort(role.modelRef?.effort ?? '')
+    setOverrideEffort(role.modelRef?.effort ? effectiveEffort(providerFor(role.modelRef.providerId), role.modelRef.effort) : '')
     setValidation(null)
     setError(null)
     setFormOpen(true)
@@ -212,7 +215,7 @@ export function RolesSection() {
             {role.modelRef ? (
               <p className="hint">
                 模型：{role.modelRef.providerId}/{role.modelRef.modelId}
-                {role.modelRef.effort ? ` · 思考强度 ${effortTitle(role.modelRef.effort)}` : ''}
+                {role.modelRef.effort ? ` · 思考强度 ${effortTitle(effectiveEffort(providerFor(role.modelRef.providerId), role.modelRef.effort))}` : ''}
               </p>
             ) : null}
             {role.prompt ? (
@@ -290,6 +293,7 @@ export function RolesSection() {
                   disabled={busy}
                   onChange={(event) => {
                     setOverrideProvider(event.target.value)
+                    setOverrideEffort('')
                     setOverrideModel('')
                   }}
                 >
@@ -332,12 +336,13 @@ export function RolesSection() {
                   id="role-effort"
                   value={overrideEffort}
                   disabled={busy || !overrideProvider}
-                  onChange={(event) => setOverrideEffort(event.target.value as '' | 'low' | 'medium' | 'high')}
+                  onChange={(event) => setOverrideEffort(event.target.value as '' | 'low' | 'medium' | 'high' | 'max')}
                 >
                   <option value="">默认</option>
                   <option value="low">低</option>
-                  <option value="medium">中</option>
+                  {!deepSeek && <option value="medium">中</option>}
                   <option value="high">高</option>
+                  {deepSeek && <option value="max">最高</option>}
                 </select>
               </div>
             </div>

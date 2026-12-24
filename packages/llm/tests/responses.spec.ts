@@ -860,10 +860,12 @@ describe('Responses 请求映射纯函数', () => {
     expect(toResponsesInput([{ role: 'user', content: 'x' }])).toEqual({ input: [{ role: 'user', content: 'x' }] })
   })
 
-  it('buildResponsesRequestBody：thinking=false 不发 reasoning；无工具不发 tools；工具定义扁平；不依赖 previous_response_id', () => {
+  it('buildResponsesRequestBody：DeepSeek 关闭发送 none，其他供应商省略；无工具不发 tools；工具定义扁平；不依赖 previous_response_id', () => {
     const route = responsesRoute('http://127.0.0.1:1', { thinking: false, effort: 'low' })
     const body = buildResponsesRequestBody(makeRequest(route, [{ role: 'user', content: 'x' }]))
-    expect(body).not.toHaveProperty('reasoning')
+    expect(body.reasoning).toEqual({ effort: 'none' })
+    const other = buildResponsesRequestBody(makeRequest({ ...route, providerId: 'other' }, []))
+    expect(other).not.toHaveProperty('reasoning')
     expect(body).not.toHaveProperty('tools')
     expect(body).not.toHaveProperty('instructions')
     expect(body.input).toEqual([{ role: 'user', content: 'x' }])
@@ -874,7 +876,8 @@ describe('Responses 请求映射纯函数', () => {
     const withTools = buildResponsesRequestBody(
       makeRequest(thinkingRoute, [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], { tools: TOOLS, maxOutputTokens: 512 }),
     )
-    expect(withTools.reasoning).toEqual({ effort: 'medium' })
+    expect(withTools.reasoning).toEqual({ effort: 'high' })
+    expect(buildResponsesRequestBody(makeRequest({ ...thinkingRoute, providerId: 'other' }, [])).reasoning).toEqual({ effort: 'medium' })
     expect(withTools.tools?.[0]).toEqual({
       type: 'function',
       name: 'read',

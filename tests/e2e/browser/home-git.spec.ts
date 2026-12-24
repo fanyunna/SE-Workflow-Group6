@@ -99,6 +99,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     await page.locator('#run-idea').fill('做一个实验室设备预约系统')
     await page.locator('#run-max-rounds').fill('2')
     await page.selectOption('#run-provider', 'deepseek')
+    await app.api('PATCH', '/api/v1/models/deepseek-chat', { effort: 'low', thinking: true })
     await page.selectOption('#run-model', 'deepseek-chat')
     await page.getByRole('button', { name: '创建并开始运行' }).click()
     await page.waitForURL(/\/runs\/[^/]+$/, { timeout: 15_000 })
@@ -106,9 +107,10 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     await page.locator('[aria-label="需求澄清表单"]').waitFor({ timeout: 15_000 })
     const snap = await app.api<any>('GET', `/api/v1/runs/${runId}`)
     expect(snap.maxRounds, '最大讨论轮次选择应冻结进运行').toBe(2)
-    expect(snap.modelRef, '新建运行时选择的模型应冻结进运行').toMatchObject({ providerId: 'deepseek', modelId: 'deepseek-chat' })
+    expect(snap.modelRef, '新建运行时选择的模型应冻结进运行').toMatchObject({ providerId: 'deepseek', modelId: 'deepseek-chat', effort: 'low' })
+    expect(snap.agents.some((a: any) => a.thinking && a.modelRef?.effort === 'low')).toBe(true)
     await expect(page.locator('.stats')).toContainText('deepseek/deepseek-chat')
-    await expect(page.locator('.stats')).toContainText('高')
+    await expect(page.locator('.stats')).toContainText('低')
 
     // 已有活动运行：首页显示活动卡片、禁用新建并解释全局互斥、提供继续运行入口
     await page.locator('.side-nav a', { hasText: '工作台' }).click()

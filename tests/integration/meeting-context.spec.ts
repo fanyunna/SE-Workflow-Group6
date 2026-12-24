@@ -1,10 +1,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeTempGitRepo, removeTempDir } from '@se-workflow/test-support'
 import type { FakeStep } from '@se-workflow/test-support'
 import type { RunSnapshot } from '@se-workflow/contracts'
+import { driveToShellApproval, singleTaskShellSteps } from './flows.js'
 import { answer, bindWorkspace, createRun, startTestApp, type TestApp } from './helpers.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -16,6 +17,80 @@ afterEach(async () => {
       // ignore
     }
   }
+})
+
+describe('群聊消息跨运行持久化', () => {
+  async function setup(steps: FakeStep[]) {
+    const repo = await makeTempGitRepo({ files: { 'README.md': '# discussion\n' } })
+    cleanups.push(() => removeTempDir(repo))
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-public-msg-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const app = await startTestApp(steps, { dataDir })
+    cleanups.push(() => app.handle.close())
+    return { ...app, ws: await bindWorkspace(app.test, repo, 'discussion') }
+  }
+
+  it('旧发言与新运行共存，主键冲突回滚后只发布一次发言和执行总结', async () => {
+    const flow = (name: string, reviewSubject: string) => singleTaskShellSteps({
+      command: 'echo test', reviewSubject,
+      deniedWrite: { path: 'src/' + name + '.ts', content: 'export const ok = true\n' },
+    })
+    const { test, handle, ws } = await setup([
+      ...flow('first', 'CS-1'),
+      { when: { phase: 'speak' }, response: { text: '这条发言未能保存' } },
+      // 首次运行的工作区改动会形成第二次运行的初始差异。
+      ...flow('second', 'CS-2'),
+    ])
+    // 首轮模拟旧版编号，第二轮故意重复一次，让真实 SQLite 主键约束触发事务回滚。
+    const ids = vi.spyOn(handle.runtime as unknown as { nextPublicMessageId(runId: string): string }, 'nextPublicMessageId')
+    const finish = async (runId: string, approvalId: string) => {
+      await test.post(`/api/v1/approvals/${approvalId}/decisions`, { decision: 'deny', reason: '无需命令' })
+      const done = await test.waitFor(runId, s => ['completed', 'paused', 'failed'].includes(s.status))
+      expect(done.status, done.stopReason ?? undefined).toBe('completed')
+    }
+    const history = async (runId: string) => {
+      const events = await test.get<{ items: Array<{ payload: { kind: string; messageId: string } }> }>(
+        `/api/v1/runs/${runId}/history/timeline?kind=message.completed&limit=100`)
+      return events.items.map(e => e.payload).filter(p => ['speech', 'execution_summary'].includes(p.kind))
+    }
+    ids.mockReturnValueOnce('SM-1')
+    const first = await createRun(test, ws, '第一次讨论')
+    await finish(first, (await driveToShellApproval(test, first, answer)).approvalId)
+    const before = await history(first)
+    expect(before.map(p => p.kind)).toEqual(['speech', 'execution_summary'])
+    expect(before[0]!.messageId).toBe('SM-1')
+
+    ids.mockReturnValueOnce('SM-1')
+    const second = await createRun(test, ws, '第二次讨论')
+    for (const kind of ['clarification', 'proposal'] as const) {
+      const snap = await test.waitFor(second, s => s.interactions.some(i => i.kind === kind && i.state === 'open'))
+      await answer(test, second, snap.interactions.find(i => i.kind === kind)!.interactionId, kind,
+        kind === 'clarification' ? { answers: { scope: '单任务' } } : { action: 'select', proposalId: 'A' })
+    }
+    const paused = await test.waitFor(second, s => s.status === 'paused')
+    expect(paused.phase).toBe('speak')
+    expect(paused.stopReason).toContain('数据库操作失败')
+    expect(paused.stopReason).not.toMatch(/MODEL_UNAVAILABLE|UNIQUE constraint/)
+    expect(await history(second)).toEqual([])
+    expect(handle.store.getSeats(second, 'TP-1-1', 1)[0]!.status).not.toBe('done')
+    ids.mockRestore()
+    await test.post(`/api/v1/runs/${second}/resume`, { expectedVersion: paused.version })
+    const resumed = await test.waitFor(second, s => s.status === 'paused' || s.approvals.some(a => a.state === 'pending'))
+    expect(resumed.status, resumed.stopReason ?? undefined).not.toBe('paused')
+    await finish(second, resumed.approvals.find(a => a.state === 'pending')!.approvalId)
+    const after = await history(second)
+    expect(after.map(p => p.kind)).toEqual(['speech', 'execution_summary'])
+    expect(new Set([...before, ...after].map(p => p.messageId)).size).toBe(4)
+    expect(handle.store.getSeats(second, 'TP-1-1', 1)).toMatchObject([{ status: 'done', messageId: after[0]!.messageId }])
+    expect(await history(first)).toEqual(before)
+  })
+
+  it('真正的模型故障仍提示模型调用失败', async () => {
+    const { test, ws } = await setup([{ when: { phase: 'clarify' }, fail: { code: 'MODEL_UNAVAILABLE', retryable: false } }])
+    const runId = await createRun(test, ws, '模型故障')
+    const paused = await test.waitFor(runId, s => s.status === 'paused')
+    expect(paused.stopReason).toContain('模型调用失败：MODEL_UNAVAILABLE')
+  })
 })
 
 const REQ_MD = `# 需求规格：实验室预约系统
@@ -122,11 +197,11 @@ describe('A04/A05/A14：临时角色、断流重试与权限边界', () => {
       { when: { role: 'host', phase: 'roster', lastToolName: 'create_discussion_role' }, response: { text: '', toolCalls: [{ name: 'select_participants', arguments: { roleRefs: ['architect', 'role-temp-1'], agenda: [{ title: '审批积压与设备停用', question: '审批积压与设备停用如何处理？' }] } }] } },
       { when: { role: 'host', phase: 'open_topic' }, response: { text: '', toolCalls: [{ name: 'open_topic', arguments: { topicId: 'TP-1-1', question: '审批积压与设备停用如何处理？', orderedAgentIds: ['role-architect', 'role-temp-1'] } }] } },
       // A：先做私有读取，再遇到一次流中断（同席位重试），最终给出公开完整发言
-      { when: { role: 'discussant', agentId: 'role-architect', phase: 'speak' }, response: { text: '', toolCalls: [{ name: 'read', arguments: { path: 'src/note.txt' } }] } },
+      { when: { role: 'discussant', agentId: 'role-architect', phase: 'speak' }, response: { text: '【思考摘要】查阅设备说明', toolCalls: [{ name: 'read', arguments: { path: 'src/note.txt' } }] } },
       {
         when: { role: 'discussant', agentId: 'role-architect', phase: 'speak' },
         fail: { afterText: '半截发言：私有读取显示……', code: 'MODEL_STREAM_INCOMPLETE', retryable: true },
-        response: { text: '架构师完整发言：审批积压应用排队列表展示，设备停用时冻结新申请。' },
+        response: { reasoning: 'private-reasoning-only', text: ['【思', '考摘要】核对设备状态 TOKEN=hidden-123', '\n架构师完整发言：审批积压应用排队列表展示，设备停用时冻结新申请。'] },
       },
       // B（临时角色）：尝试写文件被拒，随后发言；只应看到 A 的完整公开发言，不包含 A 的私有工具内容或半截发言
       { when: { role: 'discussant', agentId: 'role-temp-1', phase: 'speak' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'hack-temp.txt', content: 'temp role should not write' } }] } },
@@ -183,7 +258,21 @@ describe('A04/A05/A14：临时角色、断流重试与权限边界', () => {
     expect(architectMsgs.some((m) => !m.complete && (handle.store.getObjectText(m.contentRef) ?? '').includes('半截发言'))).toBe(true)
     const discussionNode = snap.nodes.find((n) => n.nodeId === 'N-discussion-TP-1-1-r1')!
     expect(discussionNode).toBeTruthy()
-    const detail = await test.get<{ messages: Array<{ speakerName?: string; content: string; kind: string }>; tools: Array<{ name: string }> }>(`/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1`)
+    const detail = await test.get<{ messages: Array<{ speakerName?: string; content: string; kind: string; thinkingSummary?: boolean; seq: number }>; tools: Array<{ name: string }> }>(`/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1`)
+    const summaries = detail.messages.filter(m => m.thinkingSummary)
+    expect(summaries).toMatchObject([
+      { kind: 'analysis', content: '查阅设备说明' },
+      { kind: 'analysis', content: '核对设备状态 TOKEN=[REDACTED]' },
+    ])
+    const events = JSON.stringify(handle.store.getAllEvents(runId))
+    const states = handle.store.getAllEvents(runId).filter(e => e.kind === 'agent.thinking' && e.agentId === 'role-architect')
+    expect(states.map(e => e.payload)).toEqual([
+      { agentId: 'role-architect', active: true },
+      { agentId: 'role-architect', active: false },
+    ])
+    expect(events).not.toMatch(/private-reasoning-only|hidden-123|【思考摘要】/)
+    const early = await test.get<typeof detail>(`/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1?atSeq=${summaries[0]!.seq - 1}`)
+    expect(early.messages.some(m => m.thinkingSummary)).toBe(false)
     const publicSpeeches = detail.messages.filter((m) => m.kind === 'speech')
     expect(publicSpeeches.map((m) => m.speakerName)).toEqual(['架构师', '实验设备管理员'])
     expect(publicSpeeches[0]!.content).toContain('架构师完整发言')
@@ -192,11 +281,13 @@ describe('A04/A05/A14：临时角色、断流重试与权限边界', () => {
     const bReq = fake.requests.find((r) => r.meta.agentId === 'role-temp-1' && r.meta.phase === 'speak')!
     const bContext = bReq.lastUserContent + '\n' + bReq.messages.map((m) => m.content).join('\n')
     expect(bContext).toContain('架构师完整发言')
+    expect(bContext).not.toContain('核对设备状态')
     expect(bContext).not.toContain('半截发言')
     expect(bContext).not.toContain('SECRET-NOTE-ARCHITECT-PRIVATE-123')
     // 席位只记录一次完成（同一 seatId 重试）
     const timeline = await test.get<{ items: Array<{ kind: string; payload: Record<string, unknown> }> }>(`/api/v1/runs/${runId}/history/timeline?kind=message.completed&limit=100`)
     const speeches = timeline.items.filter((e) => e.payload.kind === 'speech' && e.payload.complete === true)
+    expect(new Set(speeches.map(e => e.payload.messageId)).size).toBe(2)
     expect(speeches.map((e) => e.payload.speakerName)).toEqual(['架构师', '实验设备管理员'])
     expect(detail.tools.length).toBeGreaterThan(0)
     // 文件未被越权创建

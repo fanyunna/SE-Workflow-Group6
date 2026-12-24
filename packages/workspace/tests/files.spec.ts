@@ -64,8 +64,6 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, 'logs'))
   fs.writeFileSync(path.join(root, 'logs', 'app.log'), 'log line\n')
   fs.writeFileSync(path.join(root, 'lit.txt'), 'a.b\naxb\n')
-  fs.symlinkSync(path.join(root, 'src', 'a.txt'), path.join(root, 'link-in'))
-  fs.symlinkSync(outside, path.join(root, 'link-out'))
 })
 
 afterEach(() => {
@@ -158,11 +156,12 @@ describe('getFileInfo / listDirectory', () => {
     const dir = getFileInfo(root, 'src')
     expect(dir.kind).toBe('directory')
     expect(dir.hash).toBeUndefined()
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'link-in'), 'junction')
     const link = getFileInfo(root, 'link-in')
-    expect(link.kind).toBe('file')
+    expect(link.kind).toBe('directory')
     expect(link.isSymlink).toBe(true)
-    expect(link.linkTarget).toBe(path.join(root, 'src', 'a.txt'))
-    expect(link.realPath).toBe(fs.realpathSync(path.join(root, 'src', 'a.txt')))
+    expect(link.linkTarget).toBe(path.join(root, 'src'))
+    expect(link.realPath).toBe(fs.realpathSync(path.join(root, 'src')))
     expect(errCode(() => getFileInfo(root, '.env'))).toBe('PATH_FORBIDDEN')
     expect(errCode(() => getFileInfo(root, 'nope.txt'))).toBe('NOT_FOUND')
     const bin = getFileInfo(root, 'bin.dat')
@@ -170,6 +169,8 @@ describe('getFileInfo / listDirectory', () => {
   })
 
   it('listDirectory：默认隐藏忽略目录与敏感文件、目录优先、父路径与符号链接标记', () => {
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'link-in'), 'junction')
+    fs.symlinkSync(outside, path.join(root, 'link-out'), 'junction')
     const res = listDirectory(root)
     expect(res.path).toBe('.')
     expect(res.parent).toBeNull()
@@ -330,10 +331,13 @@ describe('原子写与编辑', () => {
     expect(raw.bytes).toBe(3)
     expect([...fs.readFileSync(path.join(root, 'raw.bin'))]).toEqual([0, 255, 1])
 
-    // 覆盖时保留原权限位
-    fs.chmodSync(path.join(root, 'src', 'new.txt'), 0o755)
-    atomicWriteFile(root, 'src/new.txt', 'hello3\n')
-    expect(fs.statSync(path.join(root, 'src', 'new.txt')).mode & 0o111).not.toBe(0)
+    // POSIX 文件覆盖时保留执行权限位。
+    if (process.platform !== 'win32') {
+      const target = path.join(root, 'src', 'new.txt')
+      fs.chmodSync(target, 0o755)
+      atomicWriteFile(root, 'src/new.txt', 'hello3\n')
+      expect(fs.statSync(target).mode & 0o111).toBe(0o111)
+    }
 
     // 受保护路径拒绝
     expect(errCode(() => atomicWriteFile(root, '.env', 'x'))).toBe('PATH_FORBIDDEN')
@@ -342,6 +346,7 @@ describe('原子写与编辑', () => {
     expect(errCode(() => atomicWriteFile(root, 'node_modules/new.js', 'x'))).toBe('PATH_FORBIDDEN')
     expect(errCode(() => atomicWriteFile(root, 'secrets/server.pem', 'x'))).toBe('PATH_FORBIDDEN')
     expect(errCode(() => atomicWriteFile(root, '../outside/x.txt', 'x'))).toBe('PATH_FORBIDDEN')
+    fs.symlinkSync(outside, path.join(root, 'link-out'), 'junction')
     expect(errCode(() => atomicWriteFile(root, 'link-out/x.txt', 'x'))).toBe('PATH_FORBIDDEN')
   })
 
@@ -632,10 +637,10 @@ describe('目录 / 移动 / 删除', () => {
     expect(fs.existsSync(path.join(root, 'withdeps'))).toBe(false)
 
     // 符号链接：只删除链接本身，不删目标
-    fs.symlinkSync(path.join(root, 'src', 'a.txt'), path.join(root, 'sym.txt'))
-    const symDel = deletePath(root, 'sym.txt')
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'link-in'), 'junction')
+    const symDel = deletePath(root, 'link-in')
     expect(symDel.kind).toBe('symlink')
-    expect(fs.existsSync(path.join(root, 'sym.txt'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'link-in'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'src', 'a.txt'))).toBe(true)
 
     // 规格路径与根目录

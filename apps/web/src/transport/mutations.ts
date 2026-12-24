@@ -245,7 +245,9 @@ export interface CreateRunVars {
   workspaceId: string
   idea: string
   maxRounds?: number
-  modelRef?: { providerId: string; modelId: string; effort?: 'low' | 'medium' | 'high' }
+  maxTopics?: number
+  maxSubAgents?: number
+  modelRef?: { providerId: string; modelId: string; effort?: 'low' | 'medium' | 'high' | 'max' }
 }
 
 export interface CreateRunResult {
@@ -263,6 +265,8 @@ export function useCreateRun() {
       apiPost<CreateRunResult>('/runs', {
         workspaceId: vars.workspaceId,
         idea: vars.idea,
+        ...(vars.maxTopics != null ? { maxTopics: vars.maxTopics } : {}),
+        ...(vars.maxSubAgents != null ? { maxSubAgents: vars.maxSubAgents } : {}),
         ...(typeof vars.maxRounds === 'number' ? { maxRounds: vars.maxRounds } : {}),
         ...(vars.modelRef ? { modelRef: vars.modelRef } : {}),
       }),
@@ -278,7 +282,7 @@ export function useCreateRun() {
 export interface RoleModelRefVars {
   providerId: string
   modelId: string
-  effort?: 'low' | 'medium' | 'high'
+  effort?: 'low' | 'medium' | 'high' | 'max'
 }
 
 export interface RoleCreateVars {
@@ -391,7 +395,7 @@ export interface ModelCreateVars {
   window?: number
   maxOutput?: number
   thinking?: boolean
-  effort?: 'low' | 'medium' | 'high'
+  effort?: 'low' | 'medium' | 'high' | 'max'
   tools?: boolean
   images?: boolean
   cacheUsage?: boolean
@@ -402,7 +406,7 @@ export interface ModelUpdateVars {
   window?: number
   maxOutput?: number
   thinking?: boolean
-  effort?: 'low' | 'medium' | 'high'
+  effort?: 'low' | 'medium' | 'high' | 'max'
   tools?: boolean
   images?: boolean
   cacheUsage?: boolean

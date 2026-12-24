@@ -11,12 +11,15 @@ import { ModelsSection } from './ModelsSection.js'
 import { ProvidersSection } from './ProvidersSection.js'
 import { RolesSection } from './RolesSection.js'
 
-type SettingsTab = 'roles' | 'providers' | 'models' | 'terminal'
+import { RunLimitsSection } from './RunLimits.js'
+
+type SettingsTab = 'limits' | 'roles' | 'providers' | 'models' | 'terminal'
 
 const TABS: Array<TabItem<SettingsTab>> = [
   { id: 'roles', label: '角色模板', icon: 'users' },
   { id: 'providers', label: '供应商', icon: 'model' },
   { id: 'models', label: '模型', icon: 'code' },
+  { id: 'limits', label: '运行限制', icon: 'flow' },
   { id: 'terminal', label: '终端', icon: 'terminal' },
 ]
 
@@ -61,6 +64,7 @@ export function SettingsPage() {
             {tab === 'roles' ? <RolesSection /> : null}
             {tab === 'providers' ? <ProvidersSection /> : null}
             {tab === 'models' ? <ModelsSection /> : null}
+            {tab === 'limits' && <RunLimitsSection />}
             {tab === 'terminal' && <TerminalSection />}
           </div>
         </div>

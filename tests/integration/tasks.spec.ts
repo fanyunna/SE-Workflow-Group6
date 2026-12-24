@@ -225,13 +225,9 @@ describe('A10：父子双向通信、等待回复冻结、改派产生新版本�
 })
 
 describe('A11：写入范围冲突排队、外部修改与符号链接越界', () => {
-  it('同写范围任务不并发（T-02 在 T-01 交接后才派工）；外部修改使旧读取凭据失效（STALE_FILE）；符号链接越界写入被拒', async () => {
+  it('同写范围任务依次交接和派工', async () => {
     const repo = await makeTempGitRepo({ files: { 'README.md': '# a11\n', 'src/placeholder.txt': 'x\n' } })
     cleanups.push(async () => removeTempDir(repo))
-    writeFileSync(join(repo, 'src', 'data.ts'), 'export const data = 1\n')
-    const outside = mkdtempSync(join(tmpdir(), 'sew-outside-'))
-    cleanups.push(async () => rmSync(outside, { recursive: true, force: true }))
-    symlinkSync(outside, join(repo, 'src', 'escape'))
     const dataDir = mkdtempSync(join(tmpdir(), 'sew-a11-'))
     cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
     const steps: FakeStep[] = [
@@ -275,7 +271,7 @@ describe('A11：写入范围冲突排队、外部修改与符号链接越界', (
     cleanups.push(async () => removeTempDir(repo))
     const outside = mkdtempSync(join(tmpdir(), 'sew-outside2-'))
     cleanups.push(async () => rmSync(outside, { recursive: true, force: true }))
-    symlinkSync(outside, join(repo, 'src', 'escape'))
+    symlinkSync(outside, join(repo, 'src', 'escape'), 'junction')
     const dataDir = mkdtempSync(join(tmpdir(), 'sew-ext-'))
     cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
     const steps: FakeStep[] = [

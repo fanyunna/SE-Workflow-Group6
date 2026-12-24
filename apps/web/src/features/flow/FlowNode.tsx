@@ -77,6 +77,8 @@ export function FlowNodeView({ data }: NodeProps<FlowNodeType>) {
         <span>{statusLabel}</span>
       </span>
       <Handle type="source" position={Position.Bottom} isConnectable={false} className="flow-handle" />
+      <Handle id="rework" type="source" position={Position.Top} isConnectable={false} className="flow-handle" style={{ left: '75%' }} />
+      <Handle id="rework" type="target" position={Position.Bottom} isConnectable={false} className="flow-handle" style={{ left: '75%' }} />
     </div>
   )
 }

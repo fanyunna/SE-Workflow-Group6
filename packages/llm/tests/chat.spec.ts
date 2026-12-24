@@ -716,7 +716,7 @@ describe('ChatCompletionsAdapter：非流式回退与请求映射纯函数', () 
     }
   })
 
-  it('DeepSeek Chat 带工具时回传历史 reasoning_content；无工具的 assistant 不回传；工具消息带 tool_call_id', () => {
+  it('DeepSeek Chat 带工具时回传历史 reasoning_content；包括直接回答的 assistant；工具消息带 tool_call_id', () => {
     const tools = TOOLS
     const messages: ModelMessage[] = [
       { role: 'system', content: '系统' },
@@ -727,7 +727,7 @@ describe('ChatCompletionsAdapter：非流式回退与请求映射纯函数', () 
         private: { reasoningContent: '我需要先读取文件' },
       }),
       { role: 'tool', content: '{"ok":true,"data":{"content":"hello"}}', toolCallId: 'call_1', name: 'read' },
-      assistantMessage({ content: '读完了', private: { reasoningContent: '不需要回传的推理' } }),
+      assistantMessage({ content: '读完了', private: { reasoningContent: '上一轮摘要前推理' } }),
       { role: 'user', content: '继续' },
     ]
     const route = makeRoute({ baseUrl: 'http://127.0.0.1:1' })
@@ -742,18 +742,28 @@ describe('ChatCompletionsAdapter：非流式回退与请求映射纯函数', () 
         reasoning_content: '我需要先读取文件',
       },
       { role: 'tool', content: '{"ok":true,"data":{"content":"hello"}}', tool_call_id: 'call_1' },
-      { role: 'assistant', content: '读完了' },
+      { role: 'assistant', content: '读完了', reasoning_content: '上一轮摘要前推理' },
       { role: 'user', content: '继续' },
     ])
+    const plain = buildChatRequestBody(makeRequest(route, messages))
+    expect(JSON.stringify(plain.messages)).not.toContain('reasoning_content')
+    const other = buildChatRequestBody(makeRequest({ ...route, providerId: 'other' }, messages, { tools }))
+    expect(other.messages[4]).not.toHaveProperty('reasoning_content')
     // 不修改入参
     expect(messages[2].private).toEqual({ reasoningContent: '我需要先读取文件' })
     expect(messages[2].content).toBe('')
   })
 
-  it('thinking=false 不发送思考参数；无工具时不发送 tools；effort 缺省 high', () => {
+  it('DeepSeek 显式关闭思考；无工具时不发送 tools；effort 缺省 high', () => {
     const offRoute = makeRoute({ baseUrl: 'http://127.0.0.1:1', thinking: false, effort: 'low' })
     const offBody = buildChatRequestBody(makeRequest(offRoute, [{ role: 'user', content: 'x' }]))
-    expect(offBody).not.toHaveProperty('thinking')
+    expect(offBody.thinking).toEqual({ type: 'disabled' })
+    const other = buildChatRequestBody(makeRequest({ ...offRoute, providerId: 'other' }, []))
+    expect(other).not.toHaveProperty('thinking')
+    for (const effort of ['low', 'medium', 'high', 'max'] as const) {
+      const on = buildChatRequestBody(makeRequest({ ...offRoute, thinking: true, effort }, []))
+      expect(on.reasoning_effort).toBe(effort === 'medium' ? 'high' : effort)
+    }
     expect(offBody).not.toHaveProperty('reasoning_effort')
     expect(offBody).not.toHaveProperty('tools')
 

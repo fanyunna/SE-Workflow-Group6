@@ -250,6 +250,10 @@ export function buildTurnContext(input: {
     )
   }
 
+  if (role === 'orchestrator' && run.config.maxSubAgents != null) {
+    const ids = store.listAgents(runId).filter(a => a.role === 'executor').map(a => a.agentId)
+    push('执行者限制', `本次运行累计最多 ${run.config.maxSubAgents} 个不同执行子 Agent，取消不释放名额。已有 ID：${ids.join('、') || '无'}。多个任务可使用相同 ownerAgentId，达到上限必须复用已有 ID。`)
+  }
   switch (phase) {
     case 'preflight':
       break
@@ -279,6 +283,7 @@ export function buildTurnContext(input: {
       break
     }
     case 'roster': {
+      push('议程限制', `本次议程最多 ${run.config.maxTopics ?? 10} 个议题，请合并相关问题。`)
       const sel = proposalSummary(store, runId)
       push('已确认方案', `${sel.summary}\n\n${sel.content}`)
       const builtin = BUILTIN_ROLES.map((r) => `- ${r.templateId}：${r.name}（${r.responsibility}）`).join('\n')

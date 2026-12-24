@@ -145,7 +145,7 @@ describe('运行保护：预算不足、供应商路由冻结与命令越界', (
         { taskId: 'T-02', title: '命令 B', objective: '运行命令 B', requirements: ['REQ-01'], designRefs: ['DES-01'], dependencies: [], ownerAgentId: 'worker-b', readPaths: [], writePaths: ['src/b/'], handoff: '完成 B' },
       ] } }] } },
       { when: { role: 'executor', agentId: 'worker-a', phase: 'execute' }, response: { text: '开始 A。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-1', understoodScope: ['src/a/'] } }] } },
-      { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'sleep 2; echo a >> src/a/a.log', purpose: '慢命令 A', cwd: '.' } }] } },
+      { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: `node -e "setTimeout(() => require('node:fs').appendFileSync('src/a/a.log', 'a\\n'), 2000)"`, purpose: '慢命令 A', cwd: '.' } }] } },
       { when: { role: 'executor', agentId: 'worker-b', phase: 'execute' }, response: { text: '开始 B。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-2', understoodScope: ['src/b/'] } }] } },
       { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'echo b >> src/b/b.log', purpose: '命令 B', cwd: '.' } }] } },
       // 被停止后的回合收尾（避免无匹配步骤导致测试噪声；运行在断言后可清理）
@@ -188,7 +188,7 @@ describe('运行保护：预算不足、供应商路由冻结与命令越界', (
     expect(commands).toHaveLength(2)
     expect(commands.some((c) => c.state === 'cancelled')).toBe(true)
     expect(commands.every((c) => c.state !== 'running')).toBe(true)
-    // 被取消/停止的命令都未完成预期写入（睡眠命令被中止；第二条未启动）
+    // 延迟写入的命令被中止，第二条未启动。
     expect(existsSync(join(repo, 'src/a/a.log'))).toBe(false)
     expect(existsSync(join(repo, 'src/b/b.log'))).toBe(false)
     const latest = await test.snapshot(runId)

@@ -83,6 +83,7 @@ describe('estimateTokens / estimateMessagesTokens', () => {
 
     // private 推理字段不计入通用估算（按约定仅估算公开可见字段）
     const withPrivate: ModelMessage = { role: 'assistant', content: 'ok', private: { reasoningContent: ascii(40000) } }
+    expect(estimateMessagesTokens([withPrivate], true)).toBeGreaterThan(estimateMessagesTokens([withPrivate]))
     expect(estimateMessagesTokens([withPrivate])).toBe(estimateMessagesTokens([assistant('ok')]))
   })
 })

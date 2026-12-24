@@ -273,6 +273,9 @@ export const deliveryViewSchema = deliveryRecordSchema.extend({
 export type DeliveryView = z.infer<typeof deliveryViewSchema>
 
 export const agentViewSchema = z.object({
+  thinkingAttemptId: z.string().optional(),
+  modelRef: modelRefSchema.optional(),
+  thinking: z.boolean().optional(),
   agentId: z.string(),
   role: z.enum(AGENT_ROLES),
   name: z.string(),
@@ -379,6 +382,8 @@ export const runSnapshotSchema = z.object({
 export type RunSnapshot = z.infer<typeof runSnapshotSchema>
 
 export const messageViewSchema = z.object({
+  thinkingSummary: z.boolean().optional(),
+  turnSeq: z.number().int().optional(),
   messageId: z.string(),
   sessionId: z.string(),
   agentId: z.string(),
@@ -567,7 +572,7 @@ export const modelViewSchema = z.object({
   window: z.number().int().min(1),
   maxOutput: z.number().int().min(1),
   thinking: z.boolean(),
-  effort: z.enum(['low', 'medium', 'high']),
+  effort: z.enum(['low', 'medium', 'high', 'max']),
   tools: z.boolean(),
   images: z.boolean(),
   cacheUsage: z.boolean(),
@@ -601,7 +606,7 @@ export interface ModelRouteView {
   protocol: 'chat_completions' | 'responses'
   baseUrl: string
   credentialRef: string
-  effort?: 'low' | 'medium' | 'high'
+  effort?: 'low' | 'medium' | 'high' | 'max'
   modelRef?: ModelRef
   timeoutSec?: number
 }

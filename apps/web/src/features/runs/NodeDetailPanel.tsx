@@ -103,8 +103,14 @@ export function NodeDetailPanel({
     ...(showDeliveryTab ? [{ id: 'delivery' as const, label: '交付', icon: 'box' as const }] : []),
   ]
 
-  const modelText = snapshot.modelRef ? `${snapshot.modelRef.providerId}/${snapshot.modelRef.modelId}` : '—'
-  const effortText = effortTitle(snapshot.modelRef?.effort)
+  const agentId = attempts.find(a => a.attemptId === attemptId)?.agentId ?? node?.agentId
+  const activeAttempt = attemptId ?? node?.attemptId
+  const thinkingAgent = activeAttempt && snapshot.agents?.find(a => a.thinkingAttemptId === activeAttempt)
+  const selectedAgent = thinkingAgent || snapshot.agents?.find(a => a.agentId === agentId)
+  const modelRef = selectedAgent?.modelRef ?? snapshot.modelRef
+  const modelText = modelRef ? `${modelRef.providerId}/${modelRef.modelId}` : '—'
+  const thinking = selectedAgent?.thinking ?? snapshot.config?.routeSnapshot?.thinking
+  const effortText = thinking === false ? '已关闭' : effortTitle(modelRef?.effort)
   const usage = snapshot.usage
   const usageText =
     usage && (usage.inputTokens > 0 || usage.outputTokens > 0 || (usage.cachedTokens ?? 0) > 0)
@@ -279,7 +285,7 @@ export function NodeDetailPanel({
                 {node.roundNo != null ? ` · 第 ${node.roundNo} 轮` : ''}
               </span>
             ) : null}
-            {node.summary ? <span className="hint">摘要：{node.summary}</span> : null}
+            {node.summary ? <span className="hint node-summary">摘要：{node.summary}</span> : null}
           </div>
         ) : (
           <div className="phead-meta">

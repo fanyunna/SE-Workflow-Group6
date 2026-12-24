@@ -150,7 +150,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
   const webDist = options.webDist === null ? null : (options.webDist ?? DEFAULT_WEB_DIST)
   const serveWeb = webDist != null && existsSync(join(webDist, 'index.html'))
   if (serveWeb && webDist) {
-    await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: false, decorateReply: true })
+    // Vite 重新构建会更换文件名，按请求查找，避免只注册启动时的文件。
+    await app.register(fastifyStatic, {
+      root: webDist,
+      wildcard: true,
+      allowedPath: (_path, _root, req) => !req.url.startsWith('/api/'),
+    })
   }
 
   app.setNotFoundHandler((req, reply) => {
@@ -159,7 +164,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
     if (url.startsWith('/api/')) {
       return reply.code(404).send(errorBody(new ApiError('NOT_FOUND', `接口不存在：${req.method} ${url}`, undefined, 404), requestId))
     }
-    if (req.method === 'GET' && serveWeb) {
+    if (req.method === 'GET' && serveWeb && !url.startsWith('/assets/')) {
       return reply.type('text/html; charset=utf-8').sendFile('index.html')
     }
     return reply.code(404).type('text/plain; charset=utf-8').send('Not Found')

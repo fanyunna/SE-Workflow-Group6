@@ -357,6 +357,11 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
           ...(ev.nodeId ? { nodeId: ev.nodeId } : {}),
         }
         if (ev.attemptId) view.attemptId = ev.attemptId
+        if (p.thinkingSummary === true && view.kind === 'analysis' && view.visibility === 'public') {
+          view.thinkingSummary = true
+          const boundary = turnBoundary.get(view.sessionId)
+          if (boundary != null) view.turnSeq = boundary
+        }
         messages.push(view)
         // 席位推进只认完整公开发言
         if (p.kind === 'speech' && p.topicId != null && p.roundNo != null && p.seatPosition != null) {
@@ -378,10 +383,25 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         }
         break
       }
-      case 'agent.turn.started':
-      case 'agent.turn.finished':
+      case 'agent.thinking': {
+        const agent = agents.get(p.agentId as string)
+        if (agent) agent.thinkingAttemptId = p.active ? ev.attemptId : undefined
+        break
+      }
+      case 'agent.turn.started': {
+        const agent = agents.get(p.agentId as string)
+        if (agent) delete agent.thinkingAttemptId
+        if (agent && p.modelRef) agent.modelRef = p.modelRef as AgentView['modelRef']
+        if (agent && typeof p.thinking === 'boolean') agent.thinking = p.thinking
         turnBoundary.set(p.sessionId as string, ev.seq)
         break
+      }
+      case 'agent.turn.finished': {
+        const agent = agents.get(p.agentId as string)
+        if (agent) delete agent.thinkingAttemptId
+        turnBoundary.set(p.sessionId as string, ev.seq)
+        break
+      }
       case 'tool.requested': {
         const id = p.toolCallId as string
         const view: ToolCallView = {

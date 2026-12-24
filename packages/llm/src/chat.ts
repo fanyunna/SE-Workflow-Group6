@@ -1,3 +1,4 @@
+import { effectiveEffort, isDeepSeek } from '@se-workflow/contracts'
 import type {
   LlmAdapter,
   ModelFinishReason,
@@ -30,7 +31,6 @@ import { asArray, asNumber, asRecord, asString, fallbackCallId, readPrivateReaso
  * 不进入任何公开事件。密钥绝不进入日志、错误消息或事件。
  */
 
-const DEFAULT_EFFORT = 'high' as const
 
 // ── 请求体类型 ────────────────────────────────────────────────────────────────
 
@@ -78,12 +78,12 @@ export interface ChatRequestBody {
   stream_options?: { include_usage: true }
   tools?: ChatToolPayload[]
   max_tokens?: number
-  thinking?: { type: 'enabled' }
-  reasoning_effort?: 'low' | 'medium' | 'high'
+  thinking?: { type: 'enabled' | 'disabled' }
+  reasoning_effort?: 'low' | 'medium' | 'high' | 'max'
 }
 
 /** 把统一的 ModelMessage 映射成 Chat Completions 消息（不修改入参）。 */
-export function toChatMessage(message: ModelMessage): ChatMessage {
+export function toChatMessage(message: ModelMessage, includeReasoning = Boolean(message.toolCalls?.length)): ChatMessage {
   switch (message.role) {
     case 'system':
       return { role: 'system', content: message.content }
@@ -98,7 +98,8 @@ export function toChatMessage(message: ModelMessage): ChatMessage {
           type: 'function' as const,
           function: { name: call.name, arguments: call.arguments },
         }))
-        // DeepSeek Chat 带工具时必须把历史 assistant 的 reasoning_content 原样回传
+      }
+      if (includeReasoning) {
         const reasoning = readPrivateReasoning(message.private)
         if (reasoning !== undefined) out.reasoning_content = reasoning
       }
@@ -117,9 +118,12 @@ export function toChatMessage(message: ModelMessage): ChatMessage {
 export function buildChatRequestBody(request: ModelRequest): ChatRequestBody {
   const route = request.route
   const stream = request.stream !== false
+  const deepSeek = isDeepSeek(route)
   const body: ChatRequestBody = {
     model: route.modelId,
-    messages: request.messages.map(toChatMessage),
+    messages: request.messages.map(message =>
+      toChatMessage(message, deepSeek ? request.tools.length > 0 : undefined),
+    ),
     stream,
   }
   if (stream) body.stream_options = { include_usage: true }
@@ -127,7 +131,9 @@ export function buildChatRequestBody(request: ModelRequest): ChatRequestBody {
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens
   if (route.thinking === true) {
     body.thinking = { type: 'enabled' }
-    body.reasoning_effort = route.effort ?? DEFAULT_EFFORT
+    body.reasoning_effort = effectiveEffort(route, route.effort)
+  } else if (deepSeek && route.thinking === false) {
+    body.thinking = { type: 'disabled' }
   }
   return body
 }

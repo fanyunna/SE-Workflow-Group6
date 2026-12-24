@@ -1524,6 +1524,8 @@ fieldset {
   line-height: 1.5;
 }
 .scroll {
+  /* 将消息中绝对定位的辅助文字限制在详情滚动区，避免长对话撑高文档。 */
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   flex: 1;
@@ -4455,6 +4457,14 @@ fieldset {
 .process-rows .tool-target { color: inherit; max-width: none; font: inherit; }
 .process-rows .tool-body { background: #f8fafc; overflow-wrap: anywhere; }
 .process-rows .tool-body pre { white-space: pre-wrap; }
+.process-rows .thinking-row > summary { flex-wrap: nowrap; }
+.thinking-row .tool-op { max-width: 52%; }
+.thinking-row .tool-op b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thinking-row .tool-op .ico { flex: none; }
+.thinking-row .tool-body { padding: 9px 14px 10px 25px; line-height: 1.7; color: var(--t); }
+.thinking-row[open] > summary .tool-target { visibility: hidden; }
+.thinking-row > summary::after { content: '⌄'; margin-left: auto; color: var(--m); }
+.thinking-row[open] > summary::after { transform: rotate(180deg); }
 .file-target {
   background: none;
   padding: 0;
@@ -4466,4 +4476,89 @@ fieldset {
 @media (max-width: 520px) {
   .process-rows .tool-row > summary { gap: 4px; flex-wrap: wrap; }
   .process-rows .tool-target { flex: 1 1 60px; }
+}
+
+/* 运行页分隔线位于详情内边距，不额外占用画布或详情的宽度。 */
+@media (min-width: 761px) {
+  .run-page .panels {
+    position: relative;
+    --default-share: 45%;
+    grid-template-columns: clamp(320px, var(--canvas-share, var(--default-share)), 100% - 400px) minmax(0, 1fr);
+  }
+  .run-page .panel { container-type: inline-size; }
+}
+@media (min-width: 761px) and (max-width: 1270px) {
+  .run-page .panels { --default-share: 44%; }
+}
+@media (min-width: 1700px) {
+  .run-page .panels { --default-share: 48%; }
+}
+.run-divider {
+  position: absolute;
+  grid-column: 2;
+  inset: 0 auto 0 0;
+  width: 12px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.run-divider::before, .run-divider::after {
+  content: "";
+  position: absolute;
+  border-radius: 6px;
+  transition: background-color .15s;
+}
+.run-divider::before { width: 2px; height: 100%; }
+.run-divider::after {
+  width: 4px;
+  height: 42px;
+  background: #aebbd0;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+.run-divider:is(:hover, :focus-visible, :active)::before { background: #aec1ff; }
+.run-divider:is(:hover, :focus-visible, :active)::after { background: var(--b); }
+.run-divider:focus-visible { outline: none; }
+
+.run-page .phead-meta { gap: 5px 10px; margin-top: 8px; }
+.run-page .node-summary {
+  flex-basis: 100%;
+  padding: 6px 10px;
+  border-left: 3px solid #ccd8fa;
+  background: var(--bg3);
+  color: #52617a;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.run-page .phead .tabs {
+  gap: 4px;
+  margin: 10px 0 8px;
+  padding: 3px;
+  background: var(--bg2);
+  border-radius: 9px;
+}
+.run-page .phead .tabs button {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+}
+.run-page .phead .tabs .chosen {
+  background: var(--bg);
+  box-shadow: 0 1px 4px #22385c1a;
+}
+.run-page .conversation-tab { max-width: 860px; margin-inline: auto; }
+.run-page .conversation .speaker-meta { margin-bottom: 6px; }
+.run-page .conversation .markdown { line-height: 1.75; }
+.run-page .conversation .markdown th { background: #f1f5fc; }
+.run-page .conversation .markdown tbody tr:nth-child(even) { background: #f9fbfe; }
+@container (max-width: 520px) {
+  .run-page .phead { padding: 10px 12px 0; }
+  .run-page .phead-row { gap: 6px; }
+  .run-page .phead-title h2 { font-size: 16px; }
+  .run-page .scroll { padding-inline: 12px; }
+  .run-page .phead .tabs button { padding-inline: 4px; }
 }

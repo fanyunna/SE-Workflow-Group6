@@ -18,7 +18,7 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 **凭据引用与角色模型覆盖**：
 
 - 凭据只允许 `env:VAR` 形式的环境变量引用：`credentialRefSchema` 在创建/更新供应商时校验 `^env:[A-Za-z_][A-Za-z0-9_]*$`，明文密钥或其他形式返回 422；前端表单同样校验并即时提示。当前实现只解析 `env:VAR`（从服务端进程环境读取；系统凭据库条目未实现）。UI 只显示引用与“已配置”状态，不显示明文；历史数据中若混入非 `env:` 引用，provider 视图显示“（已隐藏：仅支持 env: 引用）”，避免经接口/界面泄露明文。
-- 设置-角色模板已可配置“模型覆盖（可选）”：选择供应商、模型与思考强度（低/中/高）后，卡片显示 `模型：provider/model · 思考强度 ...`；清空供应商即清除覆盖（`PATCH /roles/:id` 传 `modelRef: null`），缺省表示保持不变。覆盖只影响该角色在讨论者实例化时的模型路由，不改变运行默认/冻结快照；运行中保存新修订不影响既有运行。思考强度在界面统一以中文展示（缺省“默认”），接口与配置仍使用 `low/medium/high`。
+- 设置-角色模板已可配置“模型覆盖（可选）”：选择供应商、模型与思考强度（DeepSeek 低/高/最高，其他低/中/高）后，卡片显示 `模型：provider/model · 思考强度 ...`；清空供应商即清除覆盖（`PATCH /roles/:id` 传 `modelRef: null`），缺省表示保持不变。覆盖只影响该角色在讨论者实例化时的模型路由，不改变运行默认/冻结快照；运行中保存新修订不影响既有运行。思考强度在界面统一以中文展示（缺省“默认”），接口与配置仍使用 `low/medium/high/max`。
 
 连接检查 `POST /providers/:id/check` 会：先做一次文本 ping；若该供应商首个模型 `tools=true`，再发起一次无副作用工具回合（只提供 `noop_ping` 工具定义，服务端**不执行**任何工具），返回 `toolRound`；模型未返回工具调用则检查失败（`ok=false`、`MODEL_UNAVAILABLE`）。两次检查都是真实模型请求，可能产生费用；凭据未配置时不发请求并返回 `MODEL_AUTH`，供应商下没有模型时返回 `INVALID_OPTION`。
 
@@ -42,7 +42,7 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 | 语义 | Chat Completions | Responses |
 |---|---|---|
 | 上下文 | messages 与 system 消息 | instructions 和 input 项 |
-| DeepSeek 思考参数 | thinking.type = enabled 与 reasoning_effort = high | reasoning.effort = high |
+| DeepSeek 思考参数 | thinking.type = enabled 或 disabled，开启时发送 reasoning_effort | reasoning.effort = none（关闭）或有效档位 |
 | 工具定义 | tools[].function 内的 name、parameters | tools[] 直接含 type、name、parameters |
 | 正文增量 | choices[].delta.content | response.output_text.delta |
 | 调用拼接 | 依 choice、index、id 组装 tool_calls | 按 output_index、item_id 累积参数并保存 call_id |
@@ -50,7 +50,7 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 | 成功结束 | 解析 finish_reason、最终用量和结束标记 | response.completed，读取 response.usage |
 | 中断 | length、异常断开、缺失结束原因 | response.incomplete、response.failed 或断流 |
 
-DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_content，原样随保留的调用组回传。Responses 路由保留必要输出项、顺序与 call_id，本地重建 input，不依赖 previous_response_id 或 conversation。协议要求的私有字段仅限同一会话、同一适配器使用，隔离保存。非发言者的 assistant 正文（主持人开场/轮次总结、编排器执行总结、设计/审查/执行角色的分析）作为 **public** 的过程摘要（`analysis`）进入节点详情、对话与时间线；协议私有的 reasoning 只保留在会话私有字段，不进入事件、时间线或群聊。禁止将原始推理或供应商请求体写到通用日志或共享群聊。图片工具 `read_image` 当前只返回图片元数据（路径、大小、MIME），不向模型传输像素；模型 `images` 能力字段用于能力展示与后续扩展。
+DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_content，包括没有发起调用的直接回复，并将这些字段计入上下文预算。无工具时省略。运行显式强度优先于模型设置，角色显式覆盖优先于运行快照。内置 deepseek 或 api.deepseek.com 端点将旧 medium 映射到 high，支持 low、high、max。Responses 路由保留必要输出项、顺序与 call_id，本地重建 input，不依赖 previous_response_id 或 conversation。协议要求的私有字段仅限同一会话、同一适配器使用，隔离保存。非发言者的 assistant 正文（主持人开场/轮次总结、编排器执行总结、设计/审查/执行角色的分析）作为 **public** 的过程摘要（`analysis`）进入节点详情、对话与时间线；协议私有的 reasoning 只保留在会话私有字段，不进入事件、时间线或群聊。禁止将原始推理或供应商请求体写到通用日志或共享群聊。图片工具 `read_image` 当前只返回图片元数据（路径、大小、MIME），不向模型传输像素；模型 `images` 能力字段用于能力展示与后续扩展。
 
 ## 输出和异常
 

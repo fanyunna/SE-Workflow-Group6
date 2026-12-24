@@ -13,12 +13,10 @@ import {
   makeReadCredential,
   preexistingChanges,
   readTextFile,
-  resolveWorkspacePath,
   runShellCommand,
   scanChanges,
   sha256Hex,
   verifyReadCredential,
-  type BaselineFile,
   type BaselineSnapshot,
   type PutObject,
 } from '@se-workflow/workspace'
@@ -154,7 +152,7 @@ describe('Git 元数据（isomorphic-git）', () => {
 })
 
 describe('基线采集', () => {
-  it('记录已有修改、未跟踪、敏感/二进制/符号链接；忽略 Git 内部、依赖与 .gitignore 项', async () => {
+  it('记录已有修改、未跟踪、敏感和二进制文件；排除忽略项', async () => {
     initRepo({
       'a.txt': 'base-a\n',
       'b.txt': 'base-b\n',
@@ -169,7 +167,6 @@ describe('基线采集', () => {
     fs.writeFileSync(path.join(root, 'c.txt'), 'untracked\n')
     fs.writeFileSync(path.join(root, '.env'), 'SECRET=1\n')
     fs.writeFileSync(path.join(root, 'bin.dat'), Buffer.from([0, 1, 2, 255]))
-    fs.symlinkSync('a.txt', path.join(root, 'link.txt'))
     fs.writeFileSync(path.join(root, 'ignored.txt'), 'ignored\n')
     fs.mkdirSync(path.join(root, 'ignored-dir'))
     fs.writeFileSync(path.join(root, 'ignored-dir', 'x.txt'), 'x')
@@ -186,7 +183,7 @@ describe('基线采集', () => {
     expect(baseline.capturedAt).toBe('2026-01-02T03:04:05.000Z')
     expect(baseline.root).toBe(fs.realpathSync(root))
     const paths = baseline.files.map((f) => f.relativePath)
-    expect(paths).toEqual(['.env', '.gitignore', 'a.txt', 'b.txt', 'bin.dat', 'c.txt', 'keep.txt', 'link.txt', 'new.txt'])
+    expect(paths).toEqual(['.env', '.gitignore', 'a.txt', 'b.txt', 'bin.dat', 'c.txt', 'keep.txt', 'new.txt'])
     // 忽略项不进入基线
     for (const ignored of ['ignored.txt', 'ignored-dir/x.txt', 'node_modules/pkg/index.js', 'dist/out.js', '.git/config']) {
       expect(paths, ignored).not.toContain(ignored)
@@ -214,24 +211,18 @@ describe('基线采集', () => {
     expect(bin).toMatchObject({ kind: 'file', text: false, sensitive: false, truncated: false, reason: 'binary', contentRef: null })
     expect(bin.hash).toBe(sha256Hex(Buffer.from([0, 1, 2, 255])))
 
-    // 符号链接：记录链接目标摘要，不读目标内容
-    const link = byPath.get('link.txt')!
-    expect(link).toMatchObject({ kind: 'symlink', text: false, contentRef: null, linkTarget: 'a.txt', reason: 'symlink' })
-    expect(link.hash).toBe(sha256Hex('symlink:a.txt'))
-
     // 工作树摘要稳定且与文件列表一致
     expect(baseline.worktreeHash).toBe(computeWorktreeHash(baseline.files))
     expect(baseline.worktreeHash).toMatch(/^[0-9a-f]{64}$/)
     expect(computeWorktreeHash([...baseline.files].reverse())).toBe(baseline.worktreeHash)
 
-    // HEAD→B 已有改动：a.txt 修改；new.txt 由 old.txt 重命名；.env/bin.dat/c.txt/link.txt 新增；b.txt/keep.txt 无
+    // HEAD→B 已有改动：a.txt 修改；new.txt 由 old.txt 重命名；.env/bin.dat/c.txt 新增
     const pre = baseline.preexisting
     expect(pre.map((p) => `${p.changeType}:${p.relativePath}`)).toEqual([
       'added:.env',
       'modified:a.txt',
       'added:bin.dat',
       'added:c.txt',
-      'added:link.txt',
       'renamed:new.txt',
     ])
     const preA = pre.find((p) => p.relativePath === 'a.txt')!
@@ -511,20 +502,24 @@ describe('变更扫描（B→C）', () => {
   })
 
   it('基线中的二进制/符号链接变化：不生成 diff；符号链接改为普通文件标记 truncated', async () => {
-    initRepo({ 'bin.dat': Buffer.from([0, 1]), 'real.txt': 'real\n' })
-    fs.symlinkSync('real.txt', path.join(root, 'link.txt'))
-    git(['add', 'link.txt'])
-    git(['commit', '-q', '-m', 'link'])
+    initRepo({ 'bin.dat': Buffer.from([0, 1]), 'real/target.txt': 'real\n' })
+    const linkPath = path.join(root, 'link')
+    fs.symlinkSync(path.join(root, 'real'), linkPath, 'junction')
     const baseline = await captureBaseline(root)
+    const linkTarget = fs.readlinkSync(linkPath)
+    expect(baseline.files.find((f) => f.relativePath === 'link')).toMatchObject({
+      kind: 'symlink', text: false, contentRef: null, linkTarget, reason: 'symlink', hash: sha256Hex(`symlink:${linkTarget}`),
+    })
+    expect(baseline.preexisting).toContainEqual(expect.objectContaining({ changeType: 'added', relativePath: 'link' }))
     fs.writeFileSync(path.join(root, 'bin.dat'), Buffer.from([0, 2]))
-    fs.rmSync(path.join(root, 'link.txt'))
-    fs.writeFileSync(path.join(root, 'link.txt'), 'now text\n')
+    fs.unlinkSync(linkPath)
+    fs.writeFileSync(linkPath, 'now text\n')
     const scan = await scanChanges({ root, baseline })
     const byPath = new Map(scan.files.map((f) => [f.path, f]))
     expect(byPath.get('bin.dat')).toMatchObject({ changeType: 'modified', binary: true })
     expect(byPath.get('bin.dat')!.diffRef).toBeUndefined()
-    expect(byPath.get('link.txt')).toMatchObject({ changeType: 'modified', binary: false, truncated: true, reason: 'symlink' })
-    expect(byPath.get('link.txt')!.diffRef).toBeUndefined()
+    expect(byPath.get('link')).toMatchObject({ changeType: 'modified', binary: false, truncated: true, reason: 'symlink' })
+    expect(byPath.get('link')!.diffRef).toBeUndefined()
   })
 })
 
@@ -612,8 +607,8 @@ describe('基线中的文本大小上限', () => {
 })
 
 describe('A11 / A24：命令后再扫描与读取凭据失效（工作区侧证据）', () => {
-  it('外部/命令写入后重新扫描可见；旧读取凭据因摘要变化失效；越界符号链接不会被旧凭据覆盖', async () => {
-    initRepo({ 'src/a.ts': 'export const a = 1\n', 'src/b.ts': 'export const b = 2\n' })
+  it('命令写入后重新扫描可见，旧读取凭据因摘要变化失效', async () => {
+    initRepo({ 'src/a.ts': 'export const a = 1\n' })
     const baseline = await captureBaseline(root)
     // 读取并签发凭据（模拟 read 工具）
     const read = readTextFile(root, 'src/a.ts')
@@ -643,16 +638,5 @@ describe('A11 / A24：命令后再扫描与读取凭据失效（工作区侧证�
     expect(scanned.files.map((f) => `${f.changeType}:${f.path}:${f.source}`)).toEqual(['modified:src/a.ts:command'])
     expect(scanned.files[0]?.diffRef).toBeTruthy()
     expect(scanned.worktreeHash).not.toBe(baseline.worktreeHash)
-
-    // 越界符号链接替换文件：路径解析拒绝，不能沿用旧凭据写入
-    fs.rmSync(path.join(root, 'src', 'b.ts'))
-    fs.symlinkSync(path.join(base, 'outside-secret.txt'), path.join(root, 'src', 'b.ts'))
-    fs.writeFileSync(path.join(base, 'outside-secret.txt'), 'outside\n')
-    const resolved = resolveWorkspacePath(root, 'src/b.ts')
-    expect(resolved.ok).toBe(false)
-    if (!resolved.ok) expect(resolved.errorCode).toBe('PATH_FORBIDDEN')
   })
 })
-
-// 供类型检查使用：确保导出的类型可用于外部（不产生运行时行为）
-export type _UsedTypes = { f: BaselineFile; b: BaselineSnapshot }

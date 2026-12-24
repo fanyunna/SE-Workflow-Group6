@@ -1,3 +1,4 @@
+import { effectiveEffort, isDeepSeek } from '@se-workflow/contracts'
 import type {
   LlmAdapter,
   ModelFinishReason,
@@ -32,7 +33,6 @@ import { asArray, asNumber, asRecord, asString, fallbackCallId } from './value.j
  * 与 Chat 一样：只产出归一化事件；reasoning.delta 只给 core；密钥不进入任何输出。
  */
 
-const DEFAULT_EFFORT = 'high' as const
 
 // ── 请求体类型 ────────────────────────────────────────────────────────────────
 
@@ -68,7 +68,7 @@ export interface ResponsesRequestBody {
   instructions?: string
   input: ResponsesInputItem[]
   tools?: ResponsesToolPayload[]
-  reasoning?: { effort: 'low' | 'medium' | 'high' }
+  reasoning?: { effort: 'none' | 'low' | 'medium' | 'high' | 'max' }
   max_output_tokens?: number
   stream: boolean
 }
@@ -122,7 +122,8 @@ export function buildResponsesRequestBody(request: ModelRequest): ResponsesReque
     }))
   }
   if (request.maxOutputTokens !== undefined) body.max_output_tokens = request.maxOutputTokens
-  if (route.thinking === true) body.reasoning = { effort: route.effort ?? DEFAULT_EFFORT }
+  if (route.thinking === true) body.reasoning = { effort: effectiveEffort(route, route.effort) }
+  else if (isDeepSeek(route) && route.thinking === false) body.reasoning = { effort: 'none' }
   return body
 }
 

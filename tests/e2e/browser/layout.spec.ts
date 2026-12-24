@@ -93,6 +93,8 @@ for (const vp of VIEWPORTS) {
       // 4) 运行页：澄清
       await page.goto(`${app.url}/runs/${runId}`, { waitUntil: 'networkidle' })
       await page.locator('.flow-canvas').waitFor()
+      await page.reload({ waitUntil: 'networkidle' })
+      await page.locator('.flow-canvas').waitFor()
       if (narrow) {
         await audit('run-clarify-map')
         await page.getByRole('button', { name: '切换到详情' }).click()
@@ -435,6 +437,36 @@ test('画布随窗口缩放重新定位：390↔1440 往返后当前节点仍在
     expect((await withinCanvas()).ok, '放大到 1440 后当前节点应在画布内').toBe(true)
     await page.setViewportSize({ width: 390, height: 844 })
     expect((await withinCanvas()).ok, '缩回 390 后当前节点应在画布内').toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('运行页拖动分栏、刷新记忆、键盘微调和恢复默认', async ({ page }) => {
+  const app = await startBrowserApp({ steps: makeSteps() })
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await app.bindRepo('resize')
+    const id = await app.createRun('分栏宽度')
+    await page.goto(`${app.url}/runs/${id}`)
+    const divider = page.getByRole('separator', { name: '调整工作流画布宽度' })
+    const width = () => page.locator('.panels > .panel').evaluate(el => el.clientWidth)
+    await divider.waitFor()
+    const initial = await width()
+    const box = (await divider.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + 140)
+    await page.mouse.down()
+    await page.mouse.move(box.x - 114, box.y + 140, { steps: 8 })
+    await page.mouse.up()
+    await expect.poll(width).toBe(initial + 120)
+    await page.reload()
+    await expect.poll(width).toBe(initial + 120)
+    await divider.press('ArrowRight')
+    await expect.poll(width).toBe(initial + 104)
+    await divider.dblclick()
+    await expect.poll(width).toBe(initial)
+    await page.setViewportSize({ width: 760, height: 900 })
+    await expect(divider).toHaveCount(0)
   } finally {
     await app.close()
   }

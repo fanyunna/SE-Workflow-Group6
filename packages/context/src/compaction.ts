@@ -25,6 +25,8 @@ export interface CompactionOptions {
   triggerTokens: number
   /** 从尾向前保留的近期原文目标（通常取 computeBudget().retainTokens）。 */
   retainTokens: number
+  /** 仅对回传历史推理的请求计入推理长度。 */
+  includeReasoning?: boolean
   /** 额外保留的开头消息条数；缺省只保留开头连续的 system 消息。 */
   keepPrefix?: number
 }
@@ -86,7 +88,7 @@ export function resolvePrefixCount(messages: readonly ModelMessage[], keepPrefix
 }
 
 /** 把 prefixCount 之后的消息切成不可拆的对话单元。 */
-export function splitConversationUnits(messages: readonly ModelMessage[], prefixCount = 0): ConversationUnit[] {
+export function splitConversationUnits(messages: readonly ModelMessage[], prefixCount = 0, includeReasoning = false): ConversationUnit[] {
   const units: ConversationUnit[] = []
   let index = Math.max(0, Math.min(prefixCount, messages.length))
   while (index < messages.length) {
@@ -97,7 +99,7 @@ export function splitConversationUnits(messages: readonly ModelMessage[], prefix
     units.push({
       start: index,
       end,
-      tokens: estimateMessagesTokens(messages.slice(index, end)),
+      tokens: estimateMessagesTokens(messages.slice(index, end), includeReasoning),
     })
     index = end
   }
@@ -116,7 +118,7 @@ export function planCompaction(
     throw new RangeError('retainTokens 必须是非负有限数字')
   }
 
-  const totalTokens = estimateMessagesTokens(messages)
+  const totalTokens = estimateMessagesTokens(messages, options.includeReasoning)
   const prefixCount = resolvePrefixCount(messages, options.keepPrefix)
   const prefixTokens = estimateMessagesTokens(messages.slice(0, prefixCount))
   const overTrigger = totalTokens > triggerTokens
@@ -136,7 +138,7 @@ export function planCompaction(
     }
   }
 
-  const units = splitConversationUnits(messages, prefixCount)
+  const units = splitConversationUnits(messages, prefixCount, options.includeReasoning)
   if (units.length === 0) {
     return {
       needed: false,
@@ -183,7 +185,7 @@ export function planCompaction(
     }
   }
 
-  const summaryTokens = estimateMessagesTokens(messages.slice(fromIndex, toIndex))
+  const summaryTokens = estimateMessagesTokens(messages.slice(fromIndex, toIndex), options.includeReasoning)
   return {
     needed: true,
     overTrigger: true,

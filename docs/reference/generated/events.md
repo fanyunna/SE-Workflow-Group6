@@ -12,7 +12,7 @@ generated: true
 
 > 本文件由 `pnpm docs:generate` 从可信源码声明生成，请勿手工编辑。
 
-共 50 个事件，按 family（`EVENT_FAMILIES` 顺序）与 kind 排序；payload 字段取自 `EVENT_DEF_MAP[kind].payload`（`z.toJSONSchema` 输入视角，按字段名排序）。
+共 51 个事件，按 family（`EVENT_FAMILIES` 顺序）与 kind 排序；payload 字段取自 `EVENT_DEF_MAP[kind].payload`（`z.toJSONSchema` 输入视角，按字段名排序）。
 
 手写接口与事件示例见 [工作流工具参数与事件示例](../actions.md)、[本机 API 与 SSE 事件目录](../api.md)。
 
@@ -23,7 +23,7 @@ generated: true
 | `run` | 运行 | 6 |
 | `baseline` | 基线 | 2 |
 | `node` | 节点与尝试 | 2 |
-| `agent` | Agent 与角色 | 3 |
+| `agent` | Agent 与角色 | 4 |
 | `message` | 消息 | 2 |
 | `tool` | 工具调用 | 2 |
 | `meeting` | 会议与讨论 | 10 |
@@ -62,7 +62,7 @@ generated: true
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `config` | object{maxRounds, modelRef, routeSnapshot, shellPolicy, workspaceMode, scheduler, shell, context} | 是 | — |
+| `config` | object{maxTopics, maxSubAgents, maxRounds, modelRef, routeSnapshot, shellPolicy, workspaceMode, scheduler, shell, context} | 是 | — |
 | `idea` | string | 是 | — |
 | `maxRounds` | integer | 是 | — |
 | `modelRef` | object{providerId, modelId, effort} | 是 | — |
@@ -173,6 +173,15 @@ generated: true
 | `templateRevision` | integer | 否 | — |
 | `temporary` | boolean | 否 | — |
 
+### `agent.thinking`
+
+说明：模型思考状态变化（仅状态，不含推理正文）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `active` | boolean | 是 | — |
+| `agentId` | string | 是 | — |
+
 ### `agent.turn.finished`
 
 说明：一次模型回合结束
@@ -193,9 +202,11 @@ generated: true
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `agentId` | string | 是 | — |
+| `modelRef` | object{providerId, modelId, effort} | 否 | — |
 | `phase` | "preflight" \| "clarify" \| "propose" \| "choose" \| "roster" \| "open_topic" \| "speak" \| "summarize_round" \| "decide" \| "next_topic" \| "requirements" \| "review_req" \| "resolve_req" \| "design" \| "plan" \| "execute" \| "summarize_execution" \| "review_code" \| "resolve_code" \| "deliver" | 是 | — |
 | `role` | "host" \| "discussant" \| "design_author" \| "orchestrator" \| "executor" \| "reviewer_requirements" \| "reviewer_code" | 是 | — |
 | `sessionId` | string | 是 | — |
+| `thinking` | boolean | 否 | — |
 | `turnId` | string | 否 | — |
 
 ## message（消息）
@@ -219,6 +230,7 @@ generated: true
 | `sessionId` | string | 是 | — |
 | `speakerName` | string | 否 | — |
 | `taskId` | string | 否 | — |
+| `thinkingSummary` | boolean | 否 | — |
 | `threadId` | string | 否 | — |
 | `topicId` | string | 否 | — |
 | `visibility` | "public" \| "private" | 是 | — |

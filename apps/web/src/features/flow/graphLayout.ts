@@ -46,6 +46,7 @@ export type FlowNodeType = Node<FlowNodeData, 'flowNode'>
 export type StageLabelNodeType = Node<StageLabelData, 'stageLabel'>
 export type AppFlowNode = FlowNodeType | StageLabelNodeType
 export type AppFlowEdge = Edge
+export type ReworkEdgeType = Edge<{ laneX: number }, 'rework'>
 
 export interface BuildFlowInput {
   snapshot: Pick<RunSnapshot, 'nodes' | 'tasks' | 'reviews' | 'approvals'> & {
@@ -315,19 +316,33 @@ export function buildFlowGraph({ snapshot, selectedNodeId }: BuildFlowInput): Bu
 
   // ── 边 ──
   const edges: AppFlowEdge[] = []
+  const flowNodesById = new Map(flowNodes.map((node) => [node.id, node]))
   const seenPairs = new Set<string>()
   const addEdge = (source: string, target: string, kind: 'stage' | 'task' | 'rework', label?: string): void => {
     if (!source || !target || source === target) return
     const pair = `${source}->${target}`
     if (seenPairs.has(pair)) return
-    if (!indexOf.has(source) || !indexOf.has(target)) return
+    const sourceNode = flowNodesById.get(source)
+    const targetNode = flowNodesById.get(target)
+    if (!sourceNode || !targetNode) return
     seenPairs.add(pair)
     const styleInfo = edgeStyle(kind)
+    let laneX: number | undefined
+    if (kind === 'rework') {
+      // 只绕过起点与终点之间的卡片，其他阶段的宽度不影响返工线。
+      const rightmost = flowNodes.reduce((right, node) => {
+        if (node.type !== 'flowNode' || node.position.y < targetNode.position.y || node.position.y > sourceNode.position.y) return right
+        return Math.max(right, node.position.x + NODE_WIDTH)
+      }, 0)
+      laneX = rightmost + 24
+    }
     edges.push({
       id: `e:${kind}:${source}->${target}`,
       source,
       target,
-      type: kind === 'rework' ? 'default' : 'smoothstep',
+      type: kind === 'rework' ? 'rework' : 'smoothstep',
+      sourceHandle: kind === 'rework' ? 'rework' : undefined,
+      targetHandle: kind === 'rework' ? 'rework' : undefined,
       className: `flow-edge edge-${kind}`,
       style: {
         stroke: styleInfo.color,
@@ -347,7 +362,7 @@ export function buildFlowGraph({ snapshot, selectedNodeId }: BuildFlowInput): Bu
       labelBgBorderRadius: 4,
       labelStyle: { fill: kind === 'rework' ? '#955812' : '#5d6b80', fontSize: 12, fontWeight: 600 },
       zIndex: kind === 'rework' ? 2 : 0,
-      data: { kind, label: label ?? '' },
+      data: { kind, label: label ?? '', laneX },
     })
   }
 

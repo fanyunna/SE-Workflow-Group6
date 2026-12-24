@@ -13,7 +13,7 @@ export interface ModelRoute {
   /** 服务端已解析的密钥，只透传给适配器，不进入日志、事件或浏览器。 */
   apiKey?: string
   thinking?: boolean
-  effort?: 'low' | 'medium' | 'high'
+  effort?: 'low' | 'medium' | 'high' | 'max'
   timeoutSec?: number
 }
 
@@ -112,7 +112,7 @@ export interface ModelConfig {
   window: number
   maxOutput: number
   thinking: boolean
-  effort: 'low' | 'medium' | 'high'
+  effort: 'low' | 'medium' | 'high' | 'max'
   tools: boolean
   images: boolean
   cacheUsage: boolean

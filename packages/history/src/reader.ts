@@ -134,6 +134,9 @@ export function summarizeEvent(env: EventEnvelope): string {
     case 'agent.created':
       text = `创建 Agent ${s(p.name)}（${s(p.role)}）`
       break
+    case 'agent.thinking':
+      text = s(p.agentId) + (p.active ? ' 开始思考' : ' 结束思考')
+      break
     case 'agent.turn.started':
       text = `模型回合开始：${s(p.agentId)} @ ${s(p.phase)}`
       break
@@ -144,7 +147,7 @@ export function summarizeEvent(env: EventEnvelope): string {
       text = `正文流增量：${s(p.messageId)}（+${s(p.delta).length} 字符）`
       break
     case 'message.completed':
-      text = `消息完成：${p.kind === 'speech' ? '发言' : p.kind === 'round_summary' ? '轮次总结' : p.kind === 'execution_summary' ? '执行总结' : p.kind === 'handoff' ? '交接' : '说明'}${p.complete === false ? '（未完成）' : ''}：${s(p.preview)}`
+      text = `消息完成：${p.thinkingSummary ? '思考摘要' : p.kind === 'speech' ? '发言' : p.kind === 'round_summary' ? '轮次总结' : p.kind === 'execution_summary' ? '执行总结' : p.kind === 'handoff' ? '交接' : '说明'}${p.complete === false ? '（未完成）' : ''}：${s(p.preview)}`
       break
     case 'tool.requested':
       text = `调用工具：${s(p.summary) || s(p.name)}`

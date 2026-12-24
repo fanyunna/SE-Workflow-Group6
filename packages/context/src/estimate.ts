@@ -36,13 +36,16 @@ export function estimateTokens(text: string): number {
  *
  * 计入：每条消息的固定开销 + 正文（content）+ 工具调用名称与参数（toolCalls）；
  * role=tool 的消息额外计入 toolCallId 与 name 的少量开销。
- * 不计入 ModelMessage.private（推理回传字段只对部分协议生效，不纳入通用预算；需要时由调用方
- * 通过 computeBudget 的 prefixTokens / safetyTokens 追加保守余量）。
+ * 仅当调用方确认请求会回传推理时，将其长度计入预算。
  */
-export function estimateMessagesTokens(messages: readonly ModelMessage[]): number {
+export function estimateMessagesTokens(messages: readonly ModelMessage[], includeReasoning = false): number {
   let total = 0
   for (const message of messages) {
     total += MESSAGE_OVERHEAD_TOKENS + estimateTokens(message.content ?? '')
+    if (includeReasoning && message.role === 'assistant') {
+      const reasoning = message.private?.reasoningContent ?? message.private?.reasoning_content
+      if (typeof reasoning === 'string') total += estimateTokens(reasoning)
+    }
     if (message.role === 'tool') {
       total += 2 + estimateTokens(message.toolCallId ?? '') + estimateTokens(message.name ?? '')
     }

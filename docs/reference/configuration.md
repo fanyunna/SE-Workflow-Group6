@@ -15,6 +15,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 |---|---|---|
 | workflow.activeLimit | 1 | 全应用固定，包含等待和暂停 |
 | workflow.workspaceMode | shared | 直接写入已绑定 Git 根，固定 |
+| run.limits | {"maxTopics":10,"maxSubAgents":3} | 每次议程 1～10 题，每次运行累计 1～40 个执行子 Agent，创建时可逐项覆盖 |
 | discussion.maxRounds | 3 | 启动前输入正整数，按题计数 |
 | discussion.allowInterruption | false | 固定，限主持人提交的裁决 |
 | proposals.count | 1～3 | 每版由主持人决定 |
@@ -27,7 +28,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | shell.timeoutSec | 120 | 普通命令默认值，审批前显示实际值 |
 | model.provider | deepseek | 用户可添加供应商；运行开始时冻结路由/能力快照，运行中修改不影响既有运行 |
 | model.protocol | chat_completions | 另支持 responses |
-| model.id / effort | deepseek-flash / high | 按模型能力调整；运行开始冻结 |
+| model.id / effort | deepseek-flash / high | 优先使用运行显式档位或所选模型的档位，运行开始冻结 |
 | context.triggerRatio / retainRatio | 0.80 / 0.16 | 每个模型按独立窗口计算，保留比例小于触发比例 |
 | logging.level | info | 启动时读取并传给 logger；debug 仍脱敏 |
 | logging.retentionDays | 14 | 启动时读取；按日日志文件清理旧日志，与运行历史分开 |
@@ -40,7 +41,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 
 ### 生效方式
 
-- **随运行冻结**：`discussion.maxRounds`、`scheduler.maxWorkers`、`shell.timeoutSec`、`shell.terminal`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
+- **随运行冻结**：`discussion.maxRounds`、`run.limits`、`scheduler.maxWorkers`、`shell.timeoutSec`、`shell.terminal`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
 - **启动时读取**：`logging.level`、`logging.retentionDays` 由服务启动时的 logger 使用；修改后需重启服务生效。
 - **固定行为（不写入 settings）**：`workflow.activeLimit`（固定 1）、`workflow.workspaceMode`（shared）、`discussion.allowInterruption`（false）、`proposals.count`（1～3 由主持人按批决定）、`documents.editable`（false）、`plan.requireConfirmation`（false）、`history.retention`（permanent）。生成目录 [设置与默认值（生成）](generated/config.md) 会对照列出这些固定项。
 - **默认常量/偏好**：`history.pageSize`、`history.timelinePageSize` 当前以接口/前端默认常量体现（20/50，上限 100）；`ui.autoFollow` 尚未被前端读取；`scheduler.replyReminderSec` 随运行保存但尚未实现超时提醒。

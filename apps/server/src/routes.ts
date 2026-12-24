@@ -39,6 +39,7 @@ import {
   modelCreateRequestSchema,
   modelUpdateRequestSchema,
   terminalUpdateRequestSchema,
+  runLimitsSchema,
   nodeQuerySchema,
   providerCreateRequestSchema,
   providerUpdateRequestSchema,
@@ -969,7 +970,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
         baseUrl: provider.baseUrl,
         credentialRef: provider.credentialRef,
         timeoutSec: provider.timeoutSec,
-        ...(model.thinking ? { thinking: true } : {}),
+        thinking: model.thinking,
         effort: model.effort,
       }
       const started = Date.now()
@@ -1115,6 +1116,12 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       ...availableTerminals().map(({ id, label }) => ({ id, label })),
     ],
   })
+  app.patch(`${API_PREFIX}/settings/run-limits`, async (req, reply) =>
+    mutation(req, reply, async (_requestId, body) => {
+      store.setSetting('run.limits', parseOrThrow(runLimitsSchema, body))
+      return { body: settings() }
+    }),
+  )
   app.patch(`${API_PREFIX}/settings/terminal`, async (req, reply) =>
     mutation(req, reply, async (_requestId, body) => {
       const { terminal } = parseOrThrow(terminalUpdateRequestSchema, body)

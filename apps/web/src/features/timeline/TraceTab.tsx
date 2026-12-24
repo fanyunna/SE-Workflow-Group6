@@ -176,7 +176,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
               <div className="trace-head">
                 <span className="trace-seq">#{message.seq}</span>
                 <span className="tag tone-muted">
-                  <Icon name="chat" /> {messageKindTitle(message.kind)}
+                  <Icon name={message.thinkingSummary ? 'idea' : 'chat'} /> {message.thinkingSummary ? '思考摘要' : messageKindTitle(message.kind)}
                 </span>
                 <b>{name}</b>
                 {message.role ? <span className="hint">{agentRoleTitle(message.role)}</span> : null}

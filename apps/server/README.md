@@ -47,4 +47,6 @@ HTTP 适配层只做身份和结构校验、命令分发、查询及错误映射
 - 运行：`./node_modules/.bin/vitest run tests/integration tests/recovery tests/e2e`；文档/边界：`tsx scripts/docs-check.ts`、`tsx scripts/check-boundaries.ts`。
 - 验收映射：A01、A02、A05、A10、A14～A21、A24～A29（证据与真实缺口见本 README 测试小节；截至 2026-12-24 全量 Vitest 60 文件 / 522 用例通过，浏览器 E2E 8 文件 / 25 用例通过；`tests/integration` 41 + `tests/recovery` 2 + `tests/e2e` 1 合计 44 用例，不含浏览器套件；`vitest run tests/integration tests/recovery tests/e2e` 的路径过滤会额外匹配 `packages/core/tests/integration-adapters.spec.ts` 的 2 用例，见本 README 测试小节说明）。
 
+`/assets/` 下的构建文件按请求从磁盘读取。服务启动后重新构建前端，刷新页面即可加载新文件。缺失的资源返回 404，前端页面路由仍回退到 `index.html`。
+
 [接口约定](../../docs/reference/api.md) · [恢复规则](../../docs/reference/persistence.md) · [应用索引](../README.md)

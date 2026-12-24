@@ -1,3 +1,4 @@
+import { LimitFields, useLimitDraft } from '../settings/RunLimits.js'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -26,6 +27,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
   const queryClient = useQueryClient()
   const showToast = useAppStore((s) => s.showToast)
   const createRun = useCreateRun()
+  const limits = useLimitDraft()
   const providersQuery = useProviders()
   const modelsQuery = useModels()
 
@@ -64,6 +66,10 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
       setValidation('最大讨论轮次需为 1～10 的整数。')
       return
     }
+    if (!limits.valid) {
+      setValidation('最大议题数需为 1～10 的整数，最大子 Agent 数需为 1～40 的整数。')
+      return
+    }
     setValidation(null)
     setError(null)
     const modelRef = providerId && modelId ? { providerId, modelId } : undefined
@@ -72,6 +78,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
         workspaceId: selectedWorkspaceId,
         idea: trimmedIdea,
         maxRounds: rounds,
+        ...limits.overrides,
         ...(modelRef ? { modelRef } : {}),
       },
       {
@@ -219,6 +226,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
         </fieldset>
       </div>
 
+      <LimitFields draft={limits} disabled={busy} />
       {validation ? (
         <p className="form-error" role="alert">
           {validation}

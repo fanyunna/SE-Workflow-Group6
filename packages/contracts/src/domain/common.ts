@@ -11,9 +11,18 @@ import {
 export const modelRefSchema = z.object({
   providerId: z.string().min(1),
   modelId: z.string().min(1),
-  effort: z.enum(['low', 'medium', 'high']).optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
 })
 export type ModelRef = z.infer<typeof modelRefSchema>
+
+/** 自定义名称的官方端点与内置供应商使用相同的思考参数。 */
+export function isDeepSeek(provider: { providerId: string; baseUrl?: string }): boolean {
+  return provider.providerId === 'deepseek' || /^https?:\/\/api\.deepseek\.com(?::\d+)?(?:\/|$)/i.test(provider.baseUrl ?? '')
+}
+
+export function effectiveEffort(provider: { providerId: string; baseUrl?: string }, effort: ModelRef['effort']) {
+  return effort === 'medium' && isDeepSeek(provider) ? 'high' : effort ?? 'high'
+}
 
 export const routeSnapshotSchema = z.object({
   providerId: z.string().min(1),
@@ -23,14 +32,22 @@ export const routeSnapshotSchema = z.object({
   credentialRef: z.string().min(1),
   timeoutSec: z.number().int().min(1),
   thinking: z.boolean().optional(),
-  effort: z.enum(['low', 'medium', 'high']).optional(),
+  effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
   tools: z.boolean().optional(),
   images: z.boolean().optional(),
   cacheUsage: z.boolean().optional(),
 })
 export type RouteSnapshot = z.infer<typeof routeSnapshotSchema>
 
+export const runLimitsSchema = z.object({
+  maxTopics: z.number().int().min(1).max(10),
+  maxSubAgents: z.number().int().min(1).max(40),
+}).strict()
+export type RunLimits = z.infer<typeof runLimitsSchema>
+export const DEFAULT_RUN_LIMITS: RunLimits = { maxTopics: 10, maxSubAgents: 3 }
+
 export const runConfigSchema = z.object({
+  ...runLimitsSchema.partial().shape,
   maxRounds: z.number().int().min(1),
   modelRef: modelRefSchema,
   /** 运行开始时冻结的模型路由与能力快照；运行期间供应商/模型配置变化不影响本运行。 */

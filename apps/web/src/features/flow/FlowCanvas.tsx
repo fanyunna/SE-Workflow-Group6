@@ -19,11 +19,13 @@ import { FlowInteractionContext } from './flowContext.js'
 import type { FlowInteraction } from './flowContext.js'
 import { FlowNodeView, StageLabelView } from './FlowNode.js'
 import { NodeListView } from './NodeListView.js'
+import { ReworkEdge } from './ReworkEdge.js'
 
 const nodeTypes = {
   flowNode: FlowNodeView,
   stageLabel: StageLabelView,
 } as unknown as NodeTypes
+const edgeTypes = { rework: ReworkEdge }
 
 type FlowSnapshot = Pick<RunSnapshot, 'runId' | 'nodes' | 'tasks' | 'reviews' | 'approvals' | 'agents'>
 
@@ -191,6 +193,7 @@ function FlowCanvasInner(props: FlowCanvasProps) {
               nodes={graph.nodes}
               edges={graph.edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               fitView={!savedViewport}
               fitViewOptions={{ padding: 0.2, maxZoom: 1.05 }}
               defaultViewport={savedViewport ?? undefined}

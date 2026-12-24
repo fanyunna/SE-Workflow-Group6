@@ -167,6 +167,12 @@ export const EVENT_DEFS = [
     role: z.enum(AGENT_ROLES),
     phase: z.enum(PHASES),
     turnId: z.string().optional(),
+    modelRef: modelRefSchema.optional(),
+    thinking: z.boolean().optional(),
+  })),
+  def('agent.thinking', 'agent', '模型思考状态变化（仅状态，不含推理正文）', z.object({
+    agentId: id,
+    active: z.boolean(),
   })),
   def('agent.turn.finished', 'agent', '一次模型回合结束', z.object({
     agentId: id,
@@ -210,6 +216,7 @@ export const EVENT_DEFS = [
     agentId: id,
     role: z.enum(AGENT_ROLES),
     kind: z.enum(['speech', 'round_summary', 'execution_summary', 'handoff', 'analysis']),
+    thinkingSummary: z.boolean().optional(),
     visibility: z.enum(['public', 'private']),
     complete: z.boolean(),
     ordinal: z.number().int().min(0),

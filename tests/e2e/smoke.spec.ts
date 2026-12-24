@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -38,7 +38,7 @@ describe('E2E 冒烟：真实监听端口上的静态页与本机 API', () => {
     const { url } = await handle.listen(0, '127.0.0.1')
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
 
-    // 1) 静态首页与 SPA 回退（任意非 /api 路径返回 index.html）
+    // 1) 静态首页与 SPA 回退
     const home = await fetch(`${url}/`)
     expect(home.status).toBe(200)
     expect(home.headers.get('content-type')).toContain('text/html')
@@ -105,5 +105,24 @@ describe('E2E 冒烟：真实监听端口上的静态页与本机 API', () => {
     expect(home.headers.get('x-content-type-options')).toBe('nosniff')
     expect(home.headers.get('referrer-policy')).toBe('no-referrer')
     expect(typeof home.headers.get('x-request-id')).toBe('string')
+
+    // 模拟服务启动后 Vite 重建，刷新深层路由应能加载新入口引用的资源。
+    mkdirSync(join(webDist, 'assets'))
+    writeFileSync(join(webDist, 'assets/index-new.css'), 'body{color:red}')
+    writeFileSync(join(webDist, 'assets/index-new.js'), 'export default 1')
+    writeFileSync(join(webDist, 'index.html'), '<link rel="stylesheet" href="/assets/index-new.css"><script type="module" src="/assets/index-new.js"></script>')
+    const refreshed = await fetch(`${url}/runs/W-2`)
+    expect(await refreshed.text()).toContain('index-new.js')
+    const css = await fetch(`${url}/assets/index-new.css`)
+    expect(css.status).toBe(200)
+    expect(css.headers.get('content-type')).toMatch(/^text\/css\b/)
+    expect(await css.text()).toBe('body{color:red}')
+    const js = await fetch(`${url}/assets/index-new.js`)
+    expect(js.status).toBe(200)
+    expect(js.headers.get('content-type')).toMatch(/^(text|application)\/javascript\b/)
+    expect(await js.text()).toBe('export default 1')
+    const missing = await fetch(`${url}/assets/index-old.js?v=1`)
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('content-type')).not.toContain('text/html')
   })
 })

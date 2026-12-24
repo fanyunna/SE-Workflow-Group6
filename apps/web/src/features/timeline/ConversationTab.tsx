@@ -61,13 +61,22 @@ type ConversationItem =
   | { type: 'message'; seq: number; order: number; message: MessageView }
   | { type: 'tool'; seq: number; order: number; tool: ToolCallView }
 
-function groupTools(items: ConversationItem[]) {
-  const groups: Array<Extract<ConversationItem, { type: 'message' }> | { type: 'tools'; seq: number; tools: ToolCallView[] }> = []
+function groupProcess(items: ConversationItem[]) {
+  const groups: Array<Extract<ConversationItem, { type: 'message' }> | { type: 'process'; seq: number; entries: (MessageView | ToolCallView)[] }> = []
   for (const item of items) {
     const last = groups.at(-1)
-    if (item.type === 'message') groups.push(item)
-    else if (last?.type === 'tools' && last.tools[0]?.sessionId === item.tool.sessionId && last.tools[0]?.turnSeq === item.tool.turnSeq) last.tools.push(item.tool)
-    else groups.push({ type: 'tools', seq: item.seq, tools: [item.tool] })
+    if (item.type === 'message' && !item.message.thinkingSummary) {
+      groups.push(item)
+      continue
+    }
+    const entry = item.type === 'message' ? item.message : item.tool
+    const first = last?.type === 'process' ? last.entries[0] : undefined
+    if (last?.type === 'process' && first && first.sessionId === entry.sessionId &&
+        first.agentId === entry.agentId && first.turnSeq === entry.turnSeq) {
+      last.entries.push(entry)
+    } else {
+      groups.push({ type: 'process', seq: item.seq, entries: [entry] })
+    }
   }
   return groups
 }
@@ -200,7 +209,7 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
       (detail.messages ?? []).filter(
         (message) =>
           message.visibility !== 'private' &&
-          !(hideProposalDraft && !isUserMessage(message) && message.kind !== 'speech'),
+          !(hideProposalDraft && !message.thinkingSummary && !isUserMessage(message) && message.kind !== 'speech'),
       ),
     [detail.messages, hideProposalDraft],
   )
@@ -303,10 +312,13 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     if (el) el.scrollTop = bottomScrollTop({ scrollHeight: el.scrollHeight })
   }
 
-  const hasConversation = items.length > 0 || liveDeltas.length > 0 || resolvedInteractions.length > 0
+  const thinkingAgents = !readOnly && atSeq == null && snapshot.status === 'active' && attempt.status === 'running'
+    ? (snapshot.agents ?? []).filter(a => a.thinkingAttemptId === attempt.attemptId)
+    : []
+  const hasConversation = thinkingAgents.length > 0 || items.length > 0 || liveDeltas.length > 0 || resolvedInteractions.length > 0
   const tools = detail.tools ?? []
-  const groups = useMemo(() => groupTools(items), [items])
-  const firstReply = groups.findIndex((g) => g.type === 'tools' || !isUserMessage(g.message))
+  const groups = useMemo(() => groupProcess(items), [items])
+  const firstReply = groups.findIndex((g) => g.type === 'process' || !isUserMessage(g.message))
   const status = <AttemptStatus attempt={attempt} snapshot={snapshot} live={!readOnly && atSeq == null} />
 
   return (
@@ -426,10 +438,10 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
           {items.length > 0 ? (
             <div className="conversation" aria-label="公开对话">
               {groups.map((item, index) => (
-                <Fragment key={item.type === 'tools' ? 'tools-' + item.seq : item.message.messageId}>
+                <Fragment key={item.type === 'process' ? 'process-' + item.seq : item.message.messageId}>
                   {index === firstReply && status}
-                  {item.type === 'tools' ? (
-                    <ProcessLog tools={item.tools} detail={detail} snapshot={snapshot}
+                  {item.type === 'process' ? (
+                    <ProcessLog entries={item.entries} detail={detail} snapshot={snapshot}
                       active={attempt.status === 'running' && index === groups.length - 1} />
                   ) : (
                     <PublishedMessage message={item.message} name={speakerName(item.message, agentNames)} />
@@ -440,6 +452,11 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
           ) : null}
 
           {firstReply === -1 && status}
+          {thinkingAgents.map(agent => (
+            <div key={agent.agentId} className="attempt-status" role="status">
+              <span className="spinner size-sm" aria-hidden="true" /> {agent.name} · 思考中…
+            </div>
+          ))}
           {liveDeltas.length > 0 ? (
             <div className="conversation live-stream" aria-label="正在生成的回复">
               {liveDeltas.map((delta) => {

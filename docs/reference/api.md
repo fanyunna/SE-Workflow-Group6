@@ -26,7 +26,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | POST /workspaces | 绑定与检查 | path、真实根、gitReady、dirty、head |
 | POST /workspaces/:id/unbind，POST /workspaces/:id/init-requests | 解绑、请求初始化 | 解绑只写 `unbound_at`、保留历史；初始化创建一次 Git 命令审批，未批不执行 |
 | GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |
-| POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef；运行开始冻结模型路由/能力快照 |
+| POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef，可选 maxTopics（1～10）、maxSubAgents（1～40），未指定的项使用运行默认值；运行开始冻结模型路由/能力快照。modelRef.effort 可选，缺省使用所选模型的档位，DeepSeek 支持 low、high、max，兼容 medium |
 | GET /runs/:r | 快照 | phase、status、nodes、pending、lastSeq、versions、approvals、`commands` 读模型 |
 | POST /runs/:r/pause，/resume，/cancel | 生命周期命令 | expectedVersion、reason |
 | GET /runs/:r/nodes/:n | 节点详情 | attemptId、atSeq、`messageLimit`（1～200，取最近 N 条公开消息；缺省返回全部）、工具与关联文档 |
@@ -46,6 +46,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | `credentialRef` 仅接受 `env:[A-Za-z_][A-Za-z0-9_]*`（创建/更新均校验，其他形式 422）；历史遗留的非 `env:` 引用在 provider 视图显示“（已隐藏：仅支持 env: 引用）”；配置及密钥引用状态；运行中修改不影响既有运行 |
 | POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 连接检查：文本 ping；模型 `tools=true` 时追加一次无副作用工具回合（只提供 `noop_ping` 定义，服务端不执行），返回 `toolRound`；未返回工具调用则 `ok=false`/`MODEL_UNAVAILABLE`。会发起真实模型请求、可能计费 |
 | GET /settings，GET /openapi | 设置与接口描述 | 设置返回 values 和可选 terminals（id、label）。审批视图可选 terminal 表示固定的解释器 |
+| PATCH /settings/run-limits | 保存 `{"maxTopics":10,"maxSubAgents":3}`，两个字段均为整数且必填 | 需要会话、CSRF 和幂等键。返回更新后的设置，GET /settings 的 `values["run.limits"]` 可读取默认值 |
 | PATCH /settings/terminal | 保存默认终端，正文为 `{"terminal":"auto"}` 或可用终端 ID | 需要会话、CSRF 和幂等键，返回更新后的设置，非法选择返回 400 |
 
 不提供任意写文件、执行任意工具、注入旁听消息、直接修改规格或按运行导出事件的浏览器接口。父子通信在运行时内部路由，前端仅查询。凭据只以引用（`env:VAR`）保存；普通配置 API 不返回明文，也不提供写入密钥明文的接口。
@@ -102,6 +103,8 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 | command | command.started、command.output、command.exited、command.unknown | 限长显示；结果未知时停止自动恢复；命令/输出已脱敏 |
 
 同一运行事件序号严格递增，事务提交后发送。初次使用快照 lastSeq，重连优先采用合法的 `Last-Event-ID`（合法时覆盖 `after`）。服务端先补历史再无缝切换实时流，保持缓冲至高水位后去重。客户端忽略重复序号，检测缺口时回补。心跳用 SSE 注释，历史不足返回重建快照指令。
+
+公开思考摘要使用 `message.completed`，带 `kind=analysis` 和可选 `thinkingSummary=true`。节点消息透传该标识和可选回合边界 `turnSeq`。摘要与当前回复共享正文序号，使用独立 messageId，按 seq 排序。
 
 可见性：非发言者的 assistant 正文（主持人开场/轮次总结、编排器执行总结、设计/审查/执行角色的分析）作为 **public** 的过程摘要（`analysis`）进入节点详情、对话与时间线；协议私有的 reasoning 私有字段不进入事件，历史时间线不携带 private preview。审批/命令事件写脱敏命令与输出，凭据不通过事件散发，待批原始命令只在 `GET /approvals?state=pending` 中出现。
 
@@ -162,3 +165,5 @@ q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字
 ```
 
 上例为详情摘要的字段节选。历史只返回可公开投影（含 public 过程摘要），不重发授权令牌、运行时私有推理字段或未脱敏请求/命令；审批原始命令只在当次待批 API 中出现。当前不提供按运行导出事件的 HTTP 接口，事件/时间线/SSE 本身不携带明文密钥。
+
+运行快照的 agents 可选返回 modelRef、thinking 和 thinkingAttemptId，分别表示最近回合路由、思考开关和正在接收推理增量的尝试。agent.turn.started 可携带 modelRef、thinking，agent.thinking 仅通知 agentId 与 active。

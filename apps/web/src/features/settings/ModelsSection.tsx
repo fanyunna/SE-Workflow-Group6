@@ -1,3 +1,4 @@
+import { effectiveEffort, isDeepSeek } from '@se-workflow/contracts'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ModelView } from '@se-workflow/contracts'
@@ -9,7 +10,7 @@ import { useCreateModel, useUpdateModel } from '../../transport/mutations.js'
 import { useModels, useProviders } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 
-const EFFORT_TITLES: Record<ModelView['effort'], string> = { low: '低', medium: '中', high: '高' }
+import { effortTitle } from '../../app/format.js'
 
 function capabilityTag(label: string, supported: boolean) {
   return (
@@ -46,6 +47,8 @@ export function ModelsSection() {
 
   const models = modelsQuery.data ?? []
   const providers = providersQuery.data ?? []
+  const providerFor = (id: string) => providers.find(p => p.providerId === id) ?? { providerId: id }
+  const deepSeek = isDeepSeek(providerFor(providerId))
   const providerName = (id: string) => providers.find((p) => p.providerId === id)?.name ?? id
   const busy = createModel.isPending || updateModel.isPending
 
@@ -56,7 +59,7 @@ export function ModelsSection() {
     setWindowSize('64000')
     setMaxOutput('8192')
     setThinking(false)
-    setEffort('medium')
+    setEffort(providers[0] && isDeepSeek(providers[0]) ? 'high' : 'medium')
     setTools(true)
     setImages(false)
     setCacheUsage(true)
@@ -71,7 +74,7 @@ export function ModelsSection() {
     setWindowSize(String(model.window))
     setMaxOutput(String(model.maxOutput))
     setThinking(model.thinking)
-    setEffort(model.effort)
+    setEffort(effectiveEffort(providerFor(model.providerId), model.effort))
     setTools(model.tools)
     setImages(model.images)
     setCacheUsage(model.cacheUsage)
@@ -184,7 +187,7 @@ export function ModelsSection() {
                     <Icon name="check" /> 当前默认
                   </span>
                 ) : null}
-                <span className="tag tone-muted">思考强度 {EFFORT_TITLES[model.effort] ?? model.effort}</span>
+                <span className="tag tone-muted">思考强度 {model.thinking ? effortTitle(effectiveEffort(providerFor(model.providerId), model.effort)) : '关闭'}</span>
               </div>
               <div className="row wrap">
                 <button
@@ -248,7 +251,10 @@ export function ModelsSection() {
                 id="model-provider"
                 value={providerId}
                 disabled={busy || Boolean(editing) || providers.length === 0}
-                onChange={(event) => setProviderId(event.target.value)}
+                onChange={(event) => {
+                  setProviderId(event.target.value)
+                  setEffort(isDeepSeek(providerFor(event.target.value)) ? 'high' : 'medium')
+                }}
               >
                 {providers.length === 0 ? <option value="">请先添加供应商</option> : null}
                 {providers.map((provider) => (
@@ -291,12 +297,13 @@ export function ModelsSection() {
               <select
                 id="model-effort"
                 value={effort}
-                disabled={busy}
+                disabled={busy || !thinking}
                 onChange={(event) => setEffort(event.target.value as ModelView['effort'])}
               >
                 <option value="low">低</option>
-                <option value="medium">中</option>
+                {!deepSeek && <option value="medium">中</option>}
                 <option value="high">高</option>
+                {deepSeek && <option value="max">最高</option>}
               </select>
             </div>
           </div>

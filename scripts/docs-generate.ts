@@ -294,6 +294,7 @@ export function renderEventsDoc(): string {
 const SETTING_DESCRIPTIONS: Record<string, string> = {
   'workflow.activeLimit': '全应用活动运行名额上限；固定为 1，等待/暂停/恢复中的运行也占名额',
   'workflow.workspaceMode': '工作区写入模式；`shared` 表示执行者直接写入已绑定的 Git 根目录',
+  'run.limits': '新运行默认限制，maxTopics 按每次议程计数，maxSubAgents 按整次运行累计的不同执行者计数',
   'discussion.maxRounds': '每个议题默认最大讨论轮数；启动前可调整，按题计数',
   'discussion.allowInterruption': '是否允许用户主动打断常规讨论；固定为 `false`，仅主持人提交裁决',
   'scheduler.maxWorkers': '执行阶段默认并发槽上限；实际并发还受依赖、负责人与写入范围冲突约束',
@@ -304,7 +305,7 @@ const SETTING_DESCRIPTIONS: Record<string, string> = {
   'model.provider': '默认模型供应商 ID',
   'model.protocol': '默认模型协议（`chat_completions` 或 `responses`）',
   'model.id': '默认模型 ID',
-  'model.effort': '默认推理强度（`low` / `medium` / `high`）',
+  'model.effort': '旧版全局默认推理强度，新运行优先使用所选模型的档位（DeepSeek 为 low / high / max）',
   'context.triggerRatio': '触发摘要压缩的上下文预算占比',
   'context.retainRatio': '压缩时保留的近端上下文预算占比（必须小于触发比例）',
   'logging.level': '诊断日志级别；`debug` 仍需脱敏',

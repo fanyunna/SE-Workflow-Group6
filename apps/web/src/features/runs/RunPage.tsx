@@ -4,6 +4,7 @@ import { Link } from '../../app/router.js'
 import { SidebarToggle } from '../../app/shell.js'
 import { ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
+import { RunDivider } from './RunDivider.js'
 import { FlowCanvas } from '../flow/FlowCanvas.js'
 import { useRunSelection } from '../flow/useSelection.js'
 import { InteractionDock, HistoryInteractionDock } from '../discussion/InteractionDock.js'
@@ -223,6 +224,7 @@ export function RunPage({ runId }: RunPageProps) {
             autoFocus={!pinned}
           />
         ) : null}
+        {!narrowPane && <RunDivider />}
         <NodeDetailPanel
           onSelectNode={onSelectNode}
           runId={runId}

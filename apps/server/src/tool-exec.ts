@@ -943,6 +943,8 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前有待处理的用户表单；请等待用户处理后再继续。')
   const roleRefs = args.roleRefs as string[]
   const agenda = args.agenda as Array<{ title: string; goal?: string; question?: string }>
+  const maxTopics = runtime.store.getRun(env.runId)!.config.maxTopics ?? 10
+  if (agenda.length > maxTopics) fail('INVALID_OPTION', `本次议程最多 ${maxTopics} 个议题，请合并议题后重新提交。`)
   const issueRefs = (args.issueRefs as string[] | undefined) ?? []
   const resolvedList = roleRefs.map((ref) => ({ ref, resolved: resolveRoleRef(runtime, env.runId, ref) }))
   const bad = resolvedList.find((r) => !r.resolved)
@@ -1453,7 +1455,7 @@ function validateTaskOwners(runtime: Runtime, runId: string, owners: string[]): 
       return `任务负责人 ${owner} 当前岗位为 ${agent.role}，不能承担执行任务；请使用编排器或独立执行者 Agent`
     }
   }
-  return null
+  return runtime.executorLimitError(runId, owners)
 }
 
 function doSubmitTaskPlan(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome | ToolResult {
@@ -1586,6 +1588,8 @@ function doSpawnAgent(runtime: Runtime, env: ToolExecEnv, args: Record<string, u
   }
   const existing = runtime.store.getAgent(env.runId, agentId)
   if (existing) return ok(`执行 Agent ${agentId} 已存在（${existing.name}）。`, { agentId, name: existing.name, sessionId: existing.sessionId, role: existing.role })
+  const error = runtime.executorLimitError(env.runId, [agentId])
+  if (error) fail('INVALID_OPTION', error)
   const agent = runtime.ensureExecutor(env.runId, agentId, String(args.name ?? `执行者 ${agentId}`))
   return ok(`已创建执行 Agent ${agentId}（${agent.name}）。`, { agentId, name: agent.name, role: agent.role, sessionId: agent.sessionId })
 }

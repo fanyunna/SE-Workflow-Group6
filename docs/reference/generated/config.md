@@ -18,7 +18,7 @@ generated: true
 
 ## 设置默认值
 
-共 23 项，按设置键排序。
+共 24 项，按设置键排序。
 
 | 设置项 | 默认值 | 说明 |
 |---|---|---|
@@ -33,10 +33,11 @@ generated: true
 | `history.timelinePageSize` | `50` | 时间线按事件序号分页大小（上限 100） |
 | `logging.level` | `"info"` | 诊断日志级别；`debug` 仍需脱敏 |
 | `logging.retentionDays` | `14` | 诊断日志默认保留天数（与运行历史分开） |
-| `model.effort` | `"high"` | 默认推理强度（`low` / `medium` / `high`） |
+| `model.effort` | `"high"` | 旧版全局默认推理强度，新运行优先使用所选模型的档位（DeepSeek 为 low / high / max） |
 | `model.id` | `"deepseek-flash"` | 默认模型 ID |
 | `model.protocol` | `"chat_completions"` | 默认模型协议（`chat_completions` 或 `responses`） |
 | `model.provider` | `"deepseek"` | 默认模型供应商 ID |
+| `run.limits` | `{"maxTopics":10,"maxSubAgents":3}` | 新运行默认限制，maxTopics 按每次议程计数，maxSubAgents 按整次运行累计的不同执行者计数 |
 | `scheduler.maxWorkers` | `3` | 执行阶段默认并发槽上限；实际并发还受依赖、负责人与写入范围冲突约束 |
 | `scheduler.replyReminderSec` | `90` | 等待回复的提醒秒数；超时只提示协调者，不自动授权 |
 | `shell.policy` | `"ask"` | Shell 命令审批策略；默认 `ask` 逐条审批，`allow_all` 仅当前运行有效，重启/取消/结束复位 |
@@ -63,12 +64,13 @@ generated: true
 
 ## 与手写配置文档的覆盖对照
 
-`docs/reference/configuration.md` 的配置表共解析出 26 个配置键：23 个由 `settings` 默认值覆盖，3 个为固定行为/由请求决定的约定（未持久化为 `settings` 表项）。
+`docs/reference/configuration.md` 的配置表共解析出 27 个配置键：24 个由 `settings` 默认值覆盖，3 个为固定行为/由请求决定的约定（未持久化为 `settings` 表项）。
 
 | 配置键 | 文档默认 | 是否在 `settings` 中 | 说明 |
 |---|---|---|---|
 | `workflow.activeLimit` | 1 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：1 |
 | `workflow.workspaceMode` | shared | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：shared |
+| `run.limits` | {"maxTopics":10,"maxSubAgents":3} | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：{"maxTopics":10,"maxSubAgents":3} |
 | `discussion.maxRounds` | 3 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：3 |
 | `discussion.allowInterruption` | false | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：false |
 | `proposals.count` | 1～3 | 否 | 每批 1～3 个方案，由主持人按批决定，不作为持久化设置项 |
