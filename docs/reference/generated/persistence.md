@@ -20,6 +20,7 @@ generated: true
 |---|---|
 | 1 | initial schema |
 | 2 | cycles member ids and proposals recommendation |
+| 3 | scope decision interaction uniqueness to run |
 
 `schema_migrations` 表由 `applyMigrations` 创建（不在 `MIGRATIONS` 的建表 SQL 内），记录已应用迁移：
 
@@ -373,9 +374,9 @@ _无显式索引_
 
 ### `decisions`
 
-用途：业务问题一次消费，决定按引用替代
+用途：表单按运行和表单编号唯一消费，决定按引用替代
 
-表级约束：`UNIQUE (run_id, decision_id)`；`UNIQUE (interaction_id)`
+表级约束：`UNIQUE (run_id, decision_id)`；`UNIQUE (run_id, interaction_id)`
 
 | 列名 | 类型 | 约束 | 默认值 | 引用 |
 |---|---|---|---|---|
@@ -508,7 +509,7 @@ _无显式索引_
 
 ### `interactions`
 
-用途：业务问题一次消费，决定按引用替代
+用途：表单按运行和表单编号唯一消费，决定按引用替代
 
 表级约束：`UNIQUE (run_id, interaction_id)`
 

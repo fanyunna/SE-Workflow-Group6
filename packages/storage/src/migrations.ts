@@ -790,6 +790,32 @@ ALTER TABLE cycles ADD COLUMN member_ids_json TEXT;
 ALTER TABLE proposals ADD COLUMN recommendation TEXT;
 `,
   },
+  {
+    version: 3,
+    name: 'scope decision interaction uniqueness to run',
+    sql: `
+CREATE TABLE decisions_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  decision_id TEXT NOT NULL,
+  interaction_id TEXT NOT NULL,
+  topic_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  option_id TEXT,
+  text TEXT NOT NULL,
+  supersedes_json TEXT,
+  at_seq INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (run_id, decision_id),
+  UNIQUE (run_id, interaction_id)
+);
+INSERT INTO decisions_new (id, run_id, decision_id, interaction_id, topic_id, kind, option_id, text, supersedes_json, at_seq, created_at)
+SELECT id, run_id, decision_id, interaction_id, topic_id, kind, option_id, text, supersedes_json, at_seq, created_at
+FROM decisions;
+DROP TABLE decisions;
+ALTER TABLE decisions_new RENAME TO decisions;
+`,
+  },
 ]
 
 export interface MigrationResult {

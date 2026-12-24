@@ -88,7 +88,44 @@ function backupsOf(dataDir: string): { sqlite: string[]; manifests: string[] } {
 }
 
 describe('迁移备份、失败恢复与 checksum 校验', () => {
-  it('v1→v2：迁移前生成一致性备份与对象清单，迁移后保留旧数据并启用新列', () => {
+  it('v2→v3：保留历史裁决，允许不同运行回答同编号表单', () => {
+    const dataDir = tempDir()
+    const raw = new Database(join(dataDir, 'workflow.sqlite'))
+    try {
+      applyMigrations(raw, undefined, MIGRATIONS.slice(0, 2))
+      seedV1Run(raw)
+      seedV1Run(raw, 'W-3', 'ws-3')
+      raw.prepare(
+        `INSERT INTO decisions (id, run_id, decision_id, interaction_id, topic_id, kind, option_id, text, supersedes_json, at_seq, created_at)
+         VALUES (7, 'W-1', 'DEC-02', 'INT-3', 'T-1', 'topic', 'O-1', '旧裁决', '["DEC-01"]', 19, ?)`,
+      ).run(NOW)
+    } finally {
+      raw.close()
+    }
+
+    const store = trackStore(openStore({ dataDir }))
+    const historicalRows = store.db.prepare('SELECT * FROM decisions').all()
+    const nextDecision = { runId: 'W-3', decisionId: 'DEC-01', interactionId: 'INT-3', topicId: 'T-1', kind: 'topic', text: '本次裁决', atSeq: 20 }
+    store.insertDecision(nextDecision)
+
+    const { sqlite } = backupsOf(dataDir)
+    expect(sqlite).toHaveLength(1)
+    const backup = new Database(join(dataDir, 'backups', sqlite[0]!), { readonly: true })
+    try {
+      expect(currentSchemaVersion(backup)).toBe(2)
+      expect(historicalRows).toEqual(backup.prepare('SELECT * FROM decisions').all())
+    } finally {
+      backup.close()
+    }
+
+    expect(store.listDecisions('W-1')).toEqual([expect.objectContaining({ decisionId: 'DEC-02', text: '旧裁决' })])
+    expect(store.listDecisions('W-3')).toEqual([expect.objectContaining({ decisionId: 'DEC-01', text: '本次裁决' })])
+    expect(() => store.insertDecision({ ...nextDecision, decisionId: 'DEC-02' })).toThrow(/UNIQUE constraint failed: decisions.run_id, decisions.interaction_id/)
+    expect(() => store.insertDecision({ ...nextDecision, interactionId: 'INT-4' })).toThrow(/UNIQUE constraint failed: decisions.run_id, decisions.decision_id/)
+    expect(currentSchemaVersion(store.db)).toBe(3)
+  })
+
+  it('v1→v3：迁移前生成一致性备份与对象清单，迁移后保留旧数据并启用新列', () => {
     const { dataDir, objectHash, objectSize } = createV1Fixture()
 
     const store = trackStore(openStore({ dataDir }))
@@ -106,7 +143,7 @@ describe('迁移备份、失败恢复与 checksum 校验', () => {
     expect(manifest.manifestVersion).toBe(1)
     expect(manifest.version).toBe(1)
     expect(manifest.fromVersion).toBe(1)
-    expect(manifest.toVersion).toBe(2)
+    expect(manifest.toVersion).toBe(3)
     expect(manifest.backupTime).toBe(manifest.createdAt)
     expect(Number.isNaN(Date.parse(manifest.backupTime))).toBe(false)
     const backupBuf = readFileSync(join(dataDir, 'backups', sqliteFile))
@@ -136,8 +173,8 @@ describe('迁移备份、失败恢复与 checksum 校验', () => {
       backupDb.close()
     }
 
-    // 已迁移到 v2，旧数据保留
-    expect(currentSchemaVersion(store.db)).toBe(2)
+    // 已迁移到 v3，旧数据保留
+    expect(currentSchemaVersion(store.db)).toBe(3)
     expect(store.getLatestCycle('W-1')).toEqual({
       threadId: 'H-1',
       cycleNo: 1,
@@ -240,7 +277,7 @@ CREATE TABLE broken_v2 (id INTEGER PRIMARY KEY, ;
     // 失败后连接应已关闭，数据库文件仍可正常打开
     const check = new Database(join(dataDir, 'workflow.sqlite'), { readonly: true })
     try {
-      expect(currentSchemaVersion(check)).toBe(2)
+      expect(currentSchemaVersion(check)).toBe(3)
     } finally {
       check.close()
     }

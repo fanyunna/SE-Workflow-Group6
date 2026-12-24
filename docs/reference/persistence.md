@@ -31,7 +31,7 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | checkpoints / usage | session_id、from_seq、to_seq、summary_ref、budget、request_id | 用量按实际模型请求计数，摘要也计费 |
 | batches / proposals | run_id、batch_no、proposal_id、block_refs、feedback、recommendation | 仅开放批次接受确认；推荐理由随方案保存并标记 recommended |
 | threads / cycles / topics / rounds / seats | thread_id、cycle_no、topic_id、round_no、position、agent_id、member_ids_json | 复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进 |
-| interactions / decisions | subject_id、kind、state、version、answer、supersedes | 业务问题一次消费，决定按引用替代 |
+| interactions / decisions | run_id、interaction_id、subject_id、kind、state、version、answer、supersedes | 表单按运行和表单编号唯一消费，决定按引用替代 |
 | artifacts / artifact_versions | kind、number、source_version、hash、body_ref、path、publish_state | 单一产物版本号唯一，公开文件可核对 |
 | reviews / issues / resolutions | subject_version、scope、issue_id、location、origin、decision | 绑定实际受审版本，保留用户补充 |
 | tasks / task_revisions / dependencies | owner、revision、scope、graph_version、from_id、to_id | 依赖在同一运行，任务修订不可变 |
@@ -67,7 +67,7 @@ CREATE UNIQUE INDEX runs_active_slot ON runs(slot)
 WHERE status IN ('active','waiting','pausing','paused','recovering','cancelling');
 CREATE UNIQUE INDEX events_sequence ON events(run_id, seq);
 CREATE UNIQUE INDEX inbox_order ON inbox(recipient, inbox_seq);
-CREATE UNIQUE INDEX answer_once ON decisions(interaction_id);
+CREATE UNIQUE INDEX answer_once ON decisions(run_id, interaction_id);
 ```
 
 slot 定义为 INTEGER NOT NULL DEFAULT 1 CHECK(slot = 1)，status 有完整枚举检查。不能用 workspace_id 做唯一键。启动前展示的 Git 请求应在全局已占用且会造成第二次启动时延后。实例使用统一数据根和单实例锁，其他进程只连接已运行服务，禁止各进程独立调度。
@@ -85,7 +85,9 @@ slot 定义为 INTEGER NOT NULL DEFAULT 1 CHECK(slot = 1)，status 有完整枚�
 | 命令已启动后崩溃 | 无可信结束证据 | 标记 unknown 并暂停运行，保留差异现场，禁用自动重跑 |
 | 审查结束后文件变化 | 变更集摘要不同 | 重新计算并审查，保留过期版本 |
 
-启用外键、WAL 与有界忙等待。当前迁移定义：`v1 initial schema`；`v2` 为 `cycles.member_ids_json` 与 `proposals.recommendation`（`ALTER TABLE ADD COLUMN`）。启动时先校验 `schema_migrations` 中已应用迁移的 checksum：与当前 `MIGRATIONS` 定义不一致（迁移被篡改或定义漂移）时拒绝启动。需要升级旧库时停止派工，先写入 `backups/pre-migration-v{from}-{ts}.sqlite`（`VACUUM INTO`）与 `.manifest.json`（对象 hash/size 清单）；任一备份失败都中止启动、不执行迁移。迁移逐版本在事务内执行，失败时关闭连接、用备份恢复原库并清理 `-wal`/`-shm` 后抛错——拒绝启动、不继续写入，修复迁移或数据后重启。禁止通过删除数据库解决版本冲突。
+启用外键、WAL 与有界忙等待。v1 创建初始结构。v2 添加 `cycles.member_ids_json` 和 `proposals.recommendation`。v3 重建裁决表，将表单唯一约束改为 `(run_id, interaction_id)`，保留已有裁决及其编号。
+
+启动时先校验 `schema_migrations` 中已应用迁移的 checksum。发现定义不一致时拒绝启动。升级旧库前停止派工，用 `VACUUM INTO` 写入 `backups/pre-migration-v{from}-{ts}.sqlite` 并生成同名 `.manifest.json` 对象清单。任一备份失败都中止启动。迁移逐版本在事务内执行，失败时关闭连接、用备份恢复原库、清理 `-wal`/`-shm` 并拒绝启动。修复迁移或数据后重启。禁止通过删除数据库解决版本冲突。
 
 ## tslog 与留存
 

@@ -736,13 +736,34 @@ function parseCreateIndex(stmt: string): IndexDef | null {
 /** 解析迁移 SQL 列表为表/索引/版本目录（按表名、索引名排序，输出稳定）。 */
 export function parseMigrations(migrations: ReadonlyArray<{ version: number; name: string; sql: string }> = MIGRATIONS): MigrationCatalog {
   const tableMap = new Map<string, TableDef>()
-  const indexes: IndexDef[] = []
+  let indexes: IndexDef[] = []
   for (const migration of migrations) {
     for (const stmt of splitSqlStatements(migration.sql)) {
       const table = parseCreateTable(stmt)
       if (table) {
         if (tableMap.has(table.name)) throw new Error(`迁移中出现重复表定义：${table.name}`)
         tableMap.set(table.name, table)
+        continue
+      }
+      const drop = /^DROP\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)$/i.exec(stmt)
+      if (drop) {
+        const name = drop[1]!
+        if (!tableMap.delete(name)) throw new Error(`迁移中 DROP TABLE 引用了未知表：${name}`)
+        indexes = indexes.filter((index) => index.table !== name)
+        continue
+      }
+      const rename = /^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+RENAME\s+TO\s+([A-Za-z_][A-Za-z0-9_]*)$/i.exec(stmt)
+      if (rename) {
+        const from = rename[1]!
+        const to = rename[2]!
+        const table = tableMap.get(from)
+        if (!table) throw new Error(`迁移中 ALTER TABLE 引用了未知表：${from}`)
+        if (tableMap.has(to)) throw new Error(`迁移中表重命名的目标已存在：${to}`)
+        tableMap.delete(from)
+        tableMap.set(to, { ...table, name: to })
+        for (const index of indexes) {
+          if (index.table === from) index.table = to
+        }
         continue
       }
       const alter = /^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+(?:COLUMN\s+)?(.+)$/is.exec(stmt)
