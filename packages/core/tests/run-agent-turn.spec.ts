@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelMessage, ToolResult } from '@se-workflow/contracts'
-import { CORE_ERROR_CODES, CORE_TURN_DEFAULTS, runAgentTurn } from '@se-workflow/core'
+import { CORE_ERROR_CODES, runAgentTurn } from '@se-workflow/core'
 import type { FakeStep } from '@se-workflow/test-support'
 import {
   DEFAULT_MESSAGES,
@@ -651,68 +651,26 @@ describe('runAgentTurn：重复调用保护（TOOL_STALLED）', () => {
   })
 })
 
-describe('runAgentTurn：maxSteps 与取消', () => {
-  it('maxSteps：每次模型请求算一步；超出返回 failed STEP_LIMIT（不再执行下一轮工具）', async () => {
-    const steps: FakeStep[] = [1, 2, 3, 4, 5].map((index) => ({
+describe('runAgentTurn：长回合与取消', () => {
+  it('25 次工具调用后仍可重试暂时错误，并统计完整回合的请求次数', async () => {
+    const steps: FakeStep[] = Array.from({ length: 25 }, (_, index) => ({
       response: { text: '', toolCalls: [{ name: 'read', arguments: { path: `f${index}` }, id: `call_${index}` }] },
     }))
-    const harness = makeHarness({
-      steps,
-      maxSteps: 3,
-      executor: async () => ({ status: 'result', result: { ok: true, summary: '完成' } }),
+    steps.push({
+      fail: { code: 'MODEL_RATE_LIMITED', retryable: true, times: 1 },
+      response: { text: '重试成功' },
     })
-    const result = await harness.run()
-    expect(result.status).toBe('failed')
-    expect(result.errorCode).toBe('STEP_LIMIT')
-    expect(result.steps).toBe(3)
-    expect(result.reason).toContain('最大模型步数（3）')
-    expect(harness.adapter?.requests).toHaveLength(3)
-    expect(harness.executed).toHaveLength(3)
-    expect(harness.toolResults).toHaveLength(3)
-    expect(harness.assistantMessages).toHaveLength(3)
-    // 第 3 次工具照常执行并保存；回合在准备第 4 次模型请求时停止
-    expect(eventsOfKind(harness.emitted, 'tool.finished')).toHaveLength(3)
-  })
-
-  it('默认 maxSteps 为 16', async () => {
-    expect(CORE_TURN_DEFAULTS.maxSteps).toBe(16)
-    const steps: FakeStep[] = Array.from({ length: 17 }, (_, index) => ({
-      response: { text: '', toolCalls: [{ name: 'read', arguments: { path: `f${index}` }, id: `call_${index}` }] },
-    }))
     const harness = makeHarness({
       steps,
       executor: async () => ({ status: 'result', result: { ok: true, summary: '完成' } }),
     })
     const result = await harness.run()
-    expect(result.status).toBe('failed')
-    expect(result.errorCode).toBe('STEP_LIMIT')
-    expect(result.steps).toBe(16)
-    expect(harness.adapter?.requests).toHaveLength(16)
-    expect(harness.executed).toHaveLength(16)
-  })
-
-  it('重试也占步：maxSteps=2 时 429 后仍可重试一次成功；maxSteps=1 时无预算重试，返回真实错误', async () => {
-    const steps: FakeStep[] = [
-      { when: { index: 0 }, fail: { code: 'MODEL_RATE_LIMITED', retryable: true, times: 1 } },
-      { when: { index: 1 }, response: { text: '重试成功' } },
-    ]
-    const okHarness = makeHarness({ steps, maxSteps: 2 })
-    const okResult = await okHarness.run()
-    expect(okResult).toEqual({ status: 'completed', finalText: '重试成功', steps: 2 })
-    expect(okHarness.sleepCalls).toEqual([200])
-    expect(okHarness.adapter?.requests).toHaveLength(2)
-
-    const tightHarness = makeHarness({
-      steps: [{ when: { index: 0 }, fail: { code: 'MODEL_RATE_LIMITED', retryable: true, times: 1 } }],
-      maxSteps: 1,
-    })
-    const tightResult = await tightHarness.run()
-    // 步数预算不足以发起重试请求：返回最后一次真实错误（而不是 STEP_LIMIT）
-    expect(tightResult.status).toBe('failed')
-    expect(tightResult.errorCode).toBe('MODEL_RATE_LIMITED')
-    expect(tightResult.steps).toBe(1)
-    expect(tightHarness.sleepCalls).toEqual([])
-    expect(tightHarness.adapter?.requests).toHaveLength(1)
+    expect(result).toEqual({ status: 'completed', finalText: '重试成功', steps: 27 })
+    expect(harness.sleepCalls).toEqual([200])
+    expect(harness.adapter?.requests).toHaveLength(27)
+    expect(harness.executed).toHaveLength(25)
+    expect(harness.toolResults).toHaveLength(25)
+    expect(eventsOfKind(harness.emitted, 'tool.finished')).toHaveLength(25)
   })
 
   it('signal 开始前已中止：直接 cancelled，不发请求、不保存消息', async () => {

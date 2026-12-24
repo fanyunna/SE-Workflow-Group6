@@ -37,7 +37,6 @@ import { clipPreview, makeArgumentsPreview, sanitizePreview } from './preview.js
  * 不负责业务权限、状态转换、arguments 解析/Schema 校验（由 server 的 toolExecutor 负责）。
  */
 
-const DEFAULT_MAX_STEPS = 16
 const DEFAULT_MAX_RETRIES = 2
 const DEFAULT_RETRY_DELAY_MS = 200
 
@@ -62,9 +61,8 @@ export const CORE_ERROR_CODES = {
 
 /** 回合默认保护参数（导出便于 server 展示与测试对齐）。 */
 export const CORE_TURN_DEFAULTS = {
-  maxSteps: 16,
-  maxRetries: 2,
-  retryDelayMs: 200,
+  maxRetries: DEFAULT_MAX_RETRIES,
+  retryDelayMs: DEFAULT_RETRY_DELAY_MS,
 } as const
 
 /** 即使适配器误标 retryable=true，这些错误也不重试。 */
@@ -181,7 +179,6 @@ class TurnRunner {
   private readonly input: AgentTurnInput
   private readonly state: TurnState
   private readonly working: ModelMessage[]
-  private readonly maxSteps: number
   private readonly maxRetries: number
   private readonly retryDelayMs: number
   private readonly sleep: (ms: number) => Promise<void>
@@ -196,7 +193,6 @@ class TurnRunner {
     this.input = input
     this.state = state
     this.working = [...input.messages]
-    this.maxSteps = normalizeCount(input.maxSteps, DEFAULT_MAX_STEPS)
     this.maxRetries = normalizeCount(input.maxRetries, DEFAULT_MAX_RETRIES)
     this.retryDelayMs = normalizeDelay(input.retryDelayMs)
     this.sleep = input.sleep ?? defaultSleep
@@ -238,14 +234,6 @@ class TurnRunner {
   private async modelLoop(): Promise<AgentTurnResult> {
     for (;;) {
       if (this.signal?.aborted) return { status: 'cancelled', reason: 'aborted', steps: this.state.steps }
-      if (this.state.steps >= this.maxSteps) {
-        return {
-          status: 'failed',
-          errorCode: 'STEP_LIMIT',
-          reason: `达到最大模型步数（${this.maxSteps}）`,
-          steps: this.state.steps,
-        }
-      }
       const step = await this.runModelStep()
       if (step.kind === 'cancelled') return { status: 'cancelled', reason: 'aborted', steps: this.state.steps }
       if (step.kind === 'failure') {
@@ -295,10 +283,6 @@ class TurnRunner {
       const failure = outcome.failure
       const retryable = failure.retryable && !NON_RETRYABLE_CODES.has(failure.code)
       if (retryable && attempt < this.maxRetries) {
-        // steps 已按实际请求计数：预算不足以再发一次请求时，直接返回最后一次真实错误（不再空等退避）
-        if (this.state.steps >= this.maxSteps) {
-          return { kind: 'failure', errorCode: failure.code, reason: failure.message }
-        }
         const delay = this.retryDelayMs * 2 ** attempt
         attempt += 1
         const slept = await this.sleepOrAbort(delay)

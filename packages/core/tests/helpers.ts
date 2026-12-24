@@ -76,7 +76,6 @@ export interface HarnessOptions {
   llm?: LlmAdapter
   messages?: ModelMessage[]
   tools?: ToolDef[]
-  maxSteps?: number
   maxRetries?: number
   retryDelayMs?: number
   /** 自定义 sleep 行为；harness 会先记录 ms 再调用它（缺省立即返回，不真实等待）。 */
@@ -178,7 +177,6 @@ export function makeHarness(options: HarnessOptions = {}): Harness {
     messages: options.messages ?? DEFAULT_MESSAGES,
     toolExecutor,
     hooks,
-    ...(options.maxSteps !== undefined ? { maxSteps: options.maxSteps } : {}),
     ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
     ...(options.retryDelayMs !== undefined ? { retryDelayMs: options.retryDelayMs } : {}),
     sleep,

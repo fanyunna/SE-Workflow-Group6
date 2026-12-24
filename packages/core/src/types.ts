@@ -90,8 +90,6 @@ export interface AgentTurnInput {
   /** 由 server 负责 arguments 的 JSON 解析与 Schema 校验；core 原样传字符串。 */
   toolExecutor: (call: { callId: string; name: string; arguments: string }) => Promise<ToolOutcome>
   hooks: AgentTurnHooks
-  /** 最大模型请求次数（含重试，每次 llm.stream 调用算一步）；默认 16。恢复执行工具不计步。 */
-  maxSteps?: number
   /** retryable 错误的 Extra 重试次数；默认 2（共 1+2 次尝试）。 */
   maxRetries?: number
   /** 退避基数（毫秒）；第 n 次重试前等待 retryDelayMs * 2^n；默认 200。 */

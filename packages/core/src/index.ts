@@ -14,7 +14,7 @@
  * - terminate：保存结果后返回 completed（reason:'tool_terminate'）；
  * - 恢复：末尾 assistant 未配对调用先执行；findExistingToolResult 命中时纯复用（不执行/不保存/不发事件）；
  * - 连续相同 (name+arguments)：第 3 次返回 TOOL_STALLED 工具错误并继续；第 4 次保存错误结果后 failed TOOL_STALLED；
- * - maxSteps 按实际 llm.stream 请求次数计（重试占步）；默认 16；
+ * - steps 统计 llm.stream 调用次数，包含重试；
  * - 失败/截断/取消都会 saveAssistantMessage（complete:false，content 可为空串，errorCode 说明原因）；
  * - hooks 抛异常 → failed errorCode=INTERNAL，不重试；
  * - reasoning.delta 只收进 assistant 的 private.reasoningContent，不进入任何公开事件。

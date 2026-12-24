@@ -27,6 +27,30 @@ const CLARIFY_STEPS: FakeStep[] = [
 ]
 
 describe('运行保护：预算不足、供应商路由冻结与命令越界', () => {
+  it('同一主持人回合可完成 25 次读取，然后进入等待澄清', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-long-turn-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const files = Object.fromEntries(Array.from({ length: 25 }, (_, index) => [`file-${index}.txt`, `内容 ${index}\n`]))
+    const repo = await makeTempGitRepo({ files })
+    cleanups.push(() => removeTempDir(repo))
+    const steps: FakeStep[] = Object.keys(files).map((path) => ({
+      when: { role: 'host', phase: 'clarify' },
+      response: { text: '', toolCalls: [{ name: 'read', arguments: { path } }] },
+    }))
+    const { test, handle, fake } = await startTestApp([...steps, ...CLARIFY_STEPS], { dataDir })
+    cleanups.push(() => handle.close())
+    const ws = await bindWorkspace(test, repo, 'long-turn')
+    const runId = await createRun(test, ws, '读取项目文件后询问范围')
+
+    const snap = await test.waitFor(runId, (s) => s.status === 'waiting' || s.status === 'paused', { label: 'long turn waits for clarification' })
+    expect(snap.status, snap.stopReason ?? undefined).toBe('waiting')
+    expect(snap.interactions).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'clarification', state: 'open' })]))
+    expect(fake.requests).toHaveLength(26)
+    const reads = handle.store.listToolCallsByRun(runId).filter((tool) => tool.name === 'read')
+    expect(reads).toHaveLength(25)
+    expect(reads.map((tool) => tool.status)).toEqual(Array<string>(25).fill('ok'))
+  })
+
   it('上下文预算 B ≤ 0：不发送任何模型请求，暂停并提示 MODEL_OVERFLOW', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sew-budget-'))
     cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))

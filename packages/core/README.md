@@ -14,7 +14,7 @@ createSession 初始化身份快照，runTurn 接收有序消息并生成文本�
 ## 实现位置与公开出口
 
 - 实现：`packages/core/src/run.ts`（回合循环）、`types.ts`（`AgentTurnInput`/`AgentTurnResult`/`AgentTurnHooks`/`ToolOutcome`）、`preview.ts`（脱敏与限长预览）、`index.ts`（公开出口）。
-- 公开出口：`@se-workflow/core`；主要导出 `runAgentTurn`、`CORE_TURN_DEFAULTS`（`maxSteps:16`、`maxRetries:2`、`retryDelayMs:200`）、`CORE_ERROR_CODES`、预览辅助 `clipPreview`/`redactSensitiveText`/`sanitizePreview`/`redactArguments`/`makeArgumentsPreview`。
+- 公开出口包括 `runAgentTurn`、`CORE_TURN_DEFAULTS`（`maxRetries:2`、`retryDelayMs:200`）、`CORE_ERROR_CODES`，以及预览辅助 `clipPreview`、`redactSensitiveText`、`sanitizePreview`、`redactArguments`、`makeArgumentsPreview`。
 - 设计契约映射：设计中的 `createSession`/`runTurn`/`cancel` 由 `runAgentTurn` 加 `AgentTurnHooks` 实现——会话与身份由 server 持久化并注入 `messages`/`hooks`，取消通过 `AbortSignal` 传入；`hooks` 负责保存消息/结果、记用量与发 `message.delta`/`tool.requested`/`tool.finished`。
 - 调用方：`apps/server/src/runtime.ts`（`runAgentTurnFor`）、`packages/llm` 只在 `createLlmAdapter` 注入的适配器层被调用（core 不直接导入 llm/context）。
 
@@ -24,11 +24,13 @@ createSession 初始化身份快照，runTurn 接收有序消息并生成文本�
 
 ## 失败与限制
 
-流式中断保留部分文字而不推进发言游标，调用已执行时从持久化结果恢复。实现细节：失败/截断/取消保存 `complete:false` 的 assistant 消息且不进入后续上下文；`pending` 结束回合（`waiting`）并把同消息后续调用记为 `SKIPPED_PENDING`；`terminate` 保存结果后 `completed`；连续 3 次相同调用返回 `TOOL_STALLED` 工具错误、第 4 次 `failed`；`maxSteps` 按实际 `llm.stream` 调用次数计（重试占步）；适配器错误重试默认 2 次、退避 `retryDelayMs * 2^attempt`，`MODEL_AUTH`/`MODEL_OVERFLOW`/`MODEL_INVALID_RESPONSE`/`MODEL_CONTENT_FILTER`/`CANCELLED` 不重试；`hooks` 抛错返回 `INTERNAL` 不重试。工具按顺序执行（不并行）。
+流式中断保留部分文字而不推进发言游标，调用已执行时从持久化结果恢复。失败、截断或取消时保存 `complete:false` 的 assistant 消息，后续上下文跳过该消息。工具按顺序执行。`pending` 使回合进入 `waiting`，同消息后续调用记为 `SKIPPED_PENDING`。`terminate` 保存结果后进入 `completed`。连续 3 次相同调用返回 `TOOL_STALLED` 工具错误，第 4 次进入 `failed`。
+
+`steps` 统计 `llm.stream` 调用次数，包含重试。适配器错误默认最多重试 2 次，按 `retryDelayMs * 2^attempt` 退避。`MODEL_AUTH`、`MODEL_OVERFLOW`、`MODEL_INVALID_RESPONSE`、`MODEL_CONTENT_FILTER`、`CANCELLED` 直接结束当前步骤。`hooks` 抛错时以 `INTERNAL` 结束回合。
 
 ## 测试入口
 
-- `packages/core/tests/run-agent-turn.spec.ts`（正文流、工具调用、terminate/pending、恢复与 `findExistingToolResult` 复用、重复调用保护、`maxSteps`、取消、callId 生成）。
+- `packages/core/tests/run-agent-turn.spec.ts`（正文流、工具调用、terminate/pending、恢复与 `findExistingToolResult` 复用、重复调用保护、长回合及重试统计、取消、callId 生成）。
 - `packages/core/tests/run-agent-turn-errors.spec.ts`（断流/429/截断/内容过滤/未闭合调用、重试耗尽、hooks 与执行器异常）。
 - `packages/core/tests/integration-adapters.spec.ts`（真实 `ChatCompletionsAdapter`/`ResponsesAdapter` + core 本地 SSE 联合回放）。
 - 运行：`./node_modules/.bin/vitest run packages/core`；验收映射：A05、A14、A16、A17、A18、A20。

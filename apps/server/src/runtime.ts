@@ -1259,12 +1259,6 @@ export class Runtime {
     }
   }
 
-  private maxStepsFor(phase: Phase, role: AgentRole): number {
-    if (phase === 'requirements' || phase === 'design') return 24
-    if (role === 'executor') return 24
-    return 16
-  }
-
   private async compactSession(
     runId: string,
     agent: AgentRow,
@@ -1767,7 +1761,6 @@ export class Runtime {
           messages: contextMessages,
           toolExecutor,
           hooks,
-          maxSteps: this.maxStepsFor(phase, role),
           maxRetries: 2,
           retryDelayMs: this.retryDelayMs,
           signal: controller.signal,
@@ -1803,7 +1796,6 @@ export class Runtime {
               messages: msgs,
               toolExecutor,
               hooks,
-              maxSteps: this.maxStepsFor(phase, role),
               maxRetries: 2,
               retryDelayMs: this.retryDelayMs,
               signal: controller.signal,
