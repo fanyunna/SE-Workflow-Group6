@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-环境要求：Node.js `^24.22.3` 或 `>=26.13.1`、pnpm 11、Git；Python 3.10+ 只在运行旧版归档 `legacy/` 时需要。依赖版本以 `package.json`、`pnpm-lock.yaml` 与 `packageManager` 为准。
+环境要求：Node.js `^24.22.3` 或 `>=26.13.1`、pnpm 11、Git；Python 3.10+ 只在运行旧版归档 `legacy/` 时需要；Chromium 只在运行浏览器 E2E 时需要（首次 `pnpm exec playwright install chromium`）。依赖版本以 `package.json`、`pnpm-lock.yaml` 与 `packageManager` 为准。
 
 ```bash
 pnpm install
@@ -12,6 +12,8 @@ pnpm dev                 # 本机服务 127.0.0.1:3088 + Vite 127.0.0.1:5173
 pnpm typecheck
 pnpm check:boundaries    # 包边界、深路径导入与循环依赖
 pnpm test                # 全部 Vitest；test:unit 只跑各包，test:integration 跑 tests/{integration,e2e,recovery}
+pnpm run test:browser    # Playwright 浏览器 E2E（先构建 Web，再运行 tests/e2e/browser；需 Chromium）
+pnpm run test:browser:headed  # 有界面模式
 pnpm docs:generate       # 变更工具/事件/配置/迁移声明后重新生成 docs/reference/generated/
 pnpm docs:check          # 文档门禁（见下文“文档联动规则”）
 pnpm run verify          # typecheck → build（含边界检查）→ test → docs:check
@@ -20,6 +22,7 @@ pnpm run verify          # typecheck → build（含边界检查）→ test → 
 - 开发时不要提交 `.env`、`.data/`、`*.sqlite`、`*.log`、`node_modules/`、`.pnpm-store/`、`.tmp-*` 或任何真实用户目录内容；这些已在 `.gitignore` 中排除。
 - 测试不访问外网、不使用真实用户目录，也不使用真实模型密钥。临时目录建在 `os.tmpdir()` 或仓库内 `.tmp-*`，用例结束清理；需要模型时使用 `packages/test-support` 的假适配器。
 - 真实模型冒烟测试只作为单独、显式标注的检查执行，需自备密钥并明确可能产生费用；不得作为未配置密钥时的替代结果，也不进入默认 CI。
+- 浏览器 E2E 使用 Playwright + Chromium 与确定性假模型，不发起真实模型请求；`tests/e2e/browser/**` 在 `vitest.config.ts` 中排除，因此与 `pnpm test` 分离。首次运行前执行 `pnpm exec playwright install chromium`；产物写入 `.agent/e2e-artifacts/`（gitignored），并行运行时可用 `SEW_E2E_OUTPUT_DIR`/`SEW_E2E_REPORT` 隔离。`_` 开头的 `*.spec.ts` 是本地临时审计脚本，不纳入套件、不要作为证据引用。
 - `pnpm dev` 的 Vite 会把 `/api` 代理到 `127.0.0.1:3088`；构建后由本机服务同时提供页面与接口。服务始终只绑定回环地址，不提供多用户访问。
 
 ## 分层与包边界
@@ -79,8 +82,8 @@ type(scope) : subject
 - 规范分册页首使用 front matter：`title`、`kind`、`status`、`summary` 且非空；导航型 README 可省略。`decided` 表示已定设计；`implemented` 必须有对应验收证据；历史材料使用 `archived`，放在 `docs/archive/` 下且不参与活动文档检查。`apps/<app>/README.md`、`packages/<pkg>/README.md` 与带 front matter 的生成文件同样校验。
 - 需求编号只在 `docs/requirements.md` 定义（R01～R28 各一次），决策编号在 `docs/decisions/README.md`，验收场景 A01～A30 与追踪在 `docs/development/acceptance.md`，实施任务 T01～T18 在 `task.md`；其他页面用相对链接解释，不复制维护大段枚举。
 - 从源码声明派生的工具、事件、配置与表目录用 `pnpm docs:generate` 生成到 `docs/reference/generated/`（`tools.md`、`events.md`、`config.md`、`persistence.md`）；不要手改生成文件，也不要在源码声明缺失时伪造生成结果。`--check` 只比较不写。
-- `pnpm docs:check` 依次校验：front matter；活动文档相对链接与锚点（排除 `docs/archive/**` 与 `legacy/**` 旧文）；索引覆盖（docs 页、apps/packages README）；R/A/T 编号与追踪；生成目录漂移；持久化表覆盖（迁移 ↔ 生成目录 ↔ `docs/reference/persistence.md`）；JSON 合法性与 README 声明的测试路径；包/应用 README 最低要求。CI 必须通过。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息、示例目标版本、真实浏览器 E2E、生成内容之外的“设计是否已实现”等不在自动检查范围，发布前人工核对；也不要把验收页未列出的检查写成已通过。
-- 验收证据维护规则：`docs/development/acceptance.md` 的矩阵固定 5 列「用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据」；每个 A 行必须引用 ≥1 个 R 与 ≥1 个 T，R01～R28 与 T01～T18 全部被覆盖；证据列只写**现有**测试文件/用例主题或“缺口：…”，不写不存在的测试文件，不写未实际运行的结果数字（已运行的可写入验收页“当前已运行记录”）。补齐用例后同步更新 `task.md` 的“状态与完成证据”和验收页证据列，再运行 `pnpm docs:check`。证据与缺口须如实：例如 A22/A30 只写文档夹具实际覆盖的项，T02 兼容、迁移备份/恢复/checksum、审批授权、运行保护（预算/路由冻结/越界/`DOC_DRIFT`/关闭全部批准）、A21 的 503 语义由对应新增用例覆盖；`relocated/versioned`、真实浏览器、截图检查、检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node 等未自动化项保持“缺口/限制”措辞。
+- `pnpm docs:check` 依次校验：front matter；活动文档相对链接与锚点（排除 `docs/archive/**` 与 `legacy/**` 旧文）；索引覆盖（docs 页、apps/packages README）；R/A/T 编号与追踪；生成目录漂移；持久化表覆盖（迁移 ↔ 生成目录 ↔ `docs/reference/persistence.md`）；JSON 合法性与 README 声明的测试路径；包/应用 README 最低要求。CI 必须通过。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息、示例目标版本、浏览器 E2E 运行结果、生成内容之外的“设计是否已实现”等不在自动检查范围，发布前人工核对；也不要把验收页未列出的检查写成已通过。浏览器 E2E 由 `pnpm run test:browser` 与 CI 的 `browser-e2e` job 独立执行。
+- 验收证据维护规则：`docs/development/acceptance.md` 的矩阵固定 5 列「用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据」；每个 A 行必须引用 ≥1 个 R 与 ≥1 个 T，R01～R28 与 T01～T18 全部被覆盖；证据列只写**现有**测试文件/用例主题或“缺口：…”，不写不存在的测试文件，不写未实际运行的结果数字（已运行的可写入验收页“当前已运行记录”）。补齐用例后同步更新 `task.md` 的“状态与完成证据”和验收页证据列，再运行 `pnpm docs:check`。证据与缺口须如实：例如 A22/A30 只写文档夹具实际覆盖的项，T02 兼容、迁移备份/恢复/checksum、审批授权、运行保护（预算/路由冻结/越界/`DOC_DRIFT`/关闭全部批准）、A21 的 503 语义由对应新增用例覆盖；`relocated/versioned`、真实浏览器人工目测/截图敏感检查、真实浏览器断网重连、检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签/`ui.autoFollow` 等未自动化或未实现项保持“缺口/限制”措辞。
 - 新增页面/README 后同步更新所在目录的 README 或 `docs/README.md` / `apps/README.md` / `packages/README.md` 索引；相对链接与锚点必须可达（锚点 slug 规则见 `scripts/check-links.ts` 文件头）。
 - 中文是初版权威正文。`docs/archive/legacy/` 只读，不修改旧编号、标题与正文；归档说明与新增历史入口写到 [归档索引](docs/archive/legacy/README.md)。
 
@@ -91,6 +94,7 @@ type(scope) : subject
 | 全部单元与集成 | `pnpm test` | Vitest；默认 CI 门禁（含 `packages/*/tests`、`apps/*/tests`、`tests/**`） |
 | 各包单元 | `pnpm test:unit` | `packages/*/tests/*.spec.ts` |
 | 跨包集成/恢复 | `pnpm test:integration` | `tests/integration`、`tests/e2e`、`tests/recovery` |
+| 浏览器 E2E | `pnpm run test:browser` / `test:browser:headed` | Playwright + Chromium，`tests/e2e/browser/`；先构建 Web；独立于 `pnpm test` 与 `pnpm verify`；CI 有独立 `browser-e2e` job |
 | 类型与构建 | `pnpm typecheck`、`pnpm build` | `build` 先跑边界检查，再构建 Web 与服务端 |
 | 文档 | `pnpm docs:check`、`pnpm docs:generate`、`pnpm docs:links` | 生成目录漂移、断链、缺索引/编号/README 即失败 |
 | 边界 | `pnpm check:boundaries`（`pnpm lint`） | 静态检查 import 与包级循环依赖；`build` 与 CI 都执行 |
@@ -98,13 +102,13 @@ type(scope) : subject
 
 目录约定（截至 2026-12-24，全量复跑通过）：
 
-- `packages/<pkg>/tests/*.spec.ts`：包级单元测试，通过 `@se-workflow/<pkg>` 公开出口导入；测试辅助文件放同目录（如 `helpers.ts`）。当前 28 个文件 / 407 用例；`packages/observability/tests/logger.spec.ts` 覆盖日志/脱敏/按日文件/清理/降级，`packages/storage/tests/migration-recovery.spec.ts` 覆盖迁移备份、失败恢复、checksum 与备份失败中止，`contracts` 无独立测试由下游覆盖。
-- `apps/web/tests/*.spec.ts(x)`：React 组件与交互、SSE/查询纯函数；测试环境为 jsdom（见 `vitest.config.ts`）。当前 20 个 spec / 64 用例（含 `commands` 停止命令、`approvals-raw` 待批原文、`delivery`、`discussion`、`history-fixes`、`history-proposal`、`run-fixes`、`markdown-preview` 等；）。`apps/server/tests/` 目前为空，HTTP/安全场景写在 `tests/integration`、`tests/e2e`。
-- `tests/integration/*.spec.ts`：跨包 HTTP/SSE 集成场景（复用 `tests/integration/helpers.ts` 的 `startTestApp`），含 golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci；`tests/recovery/*.spec.ts`：崩溃恢复、重启与 SSE 续读（restart）；`tests/e2e/smoke.spec.ts`：真实监听端口冒烟（静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头），不依赖浏览器。当前 `tests/integration` 10 文件 / 41 用例、`tests/recovery` 2、`tests/e2e` 1；全量 60 文件 / 515 用例通过（截至 2026-12-24；`vitest run tests/integration tests/recovery tests/e2e` 的路径过滤还会匹配 `packages/core/tests/integration-adapters.spec.ts`，该 2 用例已计入 `packages`，以全量去重数字为准）。
+- `packages/<pkg>/tests/*.spec.ts`：包级单元测试，通过 `@se-workflow/<pkg>` 公开出口导入；测试辅助文件放同目录（如 `helpers.ts`）。当前 28 个文件 / 412 用例；`packages/observability/tests/logger.spec.ts` 覆盖日志/脱敏/按日文件/清理/降级，`packages/storage/tests/migration-recovery.spec.ts` 覆盖迁移备份、失败恢复、checksum 与备份失败中止，`packages/history/tests/history.spec.ts` 覆盖时间线 `beforeSeq` 分页与审批投影去重，`contracts` 无独立测试由下游覆盖。
+- `apps/web/tests/*.spec.ts(x)`：React 组件与交互、SSE/查询纯函数；测试环境为 jsdom（见 `vitest.config.ts`）。当前 20 个 spec / 65 用例（含 `commands` 停止命令/被拒审批兜底记录、`approvals-raw` 待批原文、`delivery`、`discussion`、`history-fixes`、`history-proposal`、`run-fixes`、`markdown-preview` 等）。`apps/server/tests/` 目前为空，HTTP/安全场景写在 `tests/integration`、`tests/e2e`。
+- `tests/integration/*.spec.ts`：跨包 HTTP/SSE 集成场景（复用 `tests/integration/helpers.ts` 的 `startTestApp`），含 golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci；`tests/recovery/*.spec.ts`：崩溃恢复、重启与 SSE 续读（restart）；`tests/e2e/smoke.spec.ts`：真实监听端口冒烟（静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头），不依赖浏览器；`tests/e2e/browser/*.spec.ts`：Playwright 浏览器 E2E（`layout`、`main-flow`、`home-git`、`approval-lifecycle`、`review-decision`、`history`、`settings`、`accessibility` 共 8 个 spec / 24 条用例；辅助模块 `harness.ts`、`audit.ts`、`ui.ts`；`playwright.config.ts` 与 `tsconfig.browser.json` 独立配置；`_` 开头临时脚本不纳入套件）。当前 `tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例、浏览器 E2E 8 文件 / 24 用例；全量 Vitest 60 文件 / 521 用例通过（截至 2026-12-24；`vitest run tests/integration tests/recovery tests/e2e` 的路径过滤还会匹配 `packages/core/tests/integration-adapters.spec.ts`，该 2 用例已计入 `packages`，以全量去重数字为准）。
 - 测试用确定性假模型、真实 SQLite、受控临时 Git 仓库和可记录调用的命令执行器；e2e 冒烟使用真实监听端口；不访问外网、不使用真实用户目录、不指向用户正在工作的真实目录；临时目录建在 `os.tmpdir()` 或仓库内 `.tmp-*`，用例结束清理。
 - 验收用例在文件名或用例名中标注 `A01`～`A30`，并按 [验收矩阵与故障演练](docs/development/acceptance.md) 记录证据位置与已运行结果；没有证据就不要在文档里把对应能力写成已验收或 `implemented`。
-- 当前 `tests/integration`、`tests/recovery`、`tests/e2e`、`packages/observability/tests`、`packages/storage/tests` 与 `apps/web/tests` 已覆盖 A01～A30 的自动化场景（含 T02 兼容夹具、迁移恢复、审批授权、运行保护、A21 的 503/幂等作用域/脱敏、停止命令 UI）；新增/调整用例后同步 `docs/development/acceptance.md` 的“自动化证据”列与缺口说明、`task.md` 完成证据，并运行 `pnpm docs:check`。验收缺口只保留真实未自动化项（真实浏览器目测/窄屏键盘 E2E、真实模型请求、截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node，以及验收页逐条列出的少量细节）。
-- 真实浏览器目测/窄屏键盘 E2E 依赖本机浏览器环境，尚未自动化；`tests/e2e/smoke.spec.ts` 不依赖浏览器，覆盖真实监听端口的静态页/会话/幂等/404。环境不具备时以自动化用例与验收页记录为准，不要用假通过代替。
+- 当前 `tests/integration`、`tests/recovery`、`tests/e2e`、`tests/e2e/browser`、`packages/observability/tests`、`packages/storage/tests` 与 `apps/web/tests` 已覆盖 A01～A30 的自动化场景（含 T02 兼容夹具、迁移恢复、审批授权、运行保护、A21 的 503/幂等作用域/脱敏、停止命令 UI、浏览器级布局与主流程、历史只读/筛选/分页、设置与可访问性）；新增/调整用例后同步 `docs/development/acceptance.md` 的“自动化证据”列与缺口说明、`task.md` 完成证据，并运行 `pnpm docs:check`。验收缺口只保留真实未自动化/未实现项（真实浏览器人工目测/截图敏感检查、断网重连的真实浏览器复现、真实模型请求、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签/`ui.autoFollow`，以及验收页逐条列出的少量细节）。
+- 浏览器 E2E 由 Chromium 自动化覆盖主要布局、窄屏/键盘/焦点与主流程（`pnpm run test:browser`）；真实浏览器人工目测、截图敏感检查与断网重连的真实浏览器复现仍未自动化。`tests/e2e/smoke.spec.ts` 不依赖浏览器，覆盖真实监听端口的静态页/会话/幂等/404。环境不具备时以自动化用例与验收页记录为准，不要用假通过代替。新增/调整浏览器用例后同步 `docs/development/frontend-e2e.md` 的覆盖表与验收页证据列。
 - 改行为时同时补测试与验收记录；修缺陷时补回归用例，并把旧版评测结论仅作为历史参考，不直接当作新系统证据。
 
 ## 旧版归档（legacy/）
@@ -117,6 +121,7 @@ type(scope) : subject
 ## 提交前检查
 
 - [ ] `pnpm typecheck`、`pnpm run check:boundaries`、`pnpm build`、`pnpm test`、`pnpm docs:check` 通过（或说明未执行的环境原因）。
+- [ ] 涉及前端布局、交互或可访问性的改动已运行 `pnpm run test:browser`（需已安装 Chromium）；新增/调整浏览器用例已同步 `docs/development/frontend-e2e.md` 与验收页证据，未把临时审计脚本当作永久套件。
 - [ ] 改了工具/事件/配置默认值/迁移后已运行 `pnpm docs:generate`，生成目录与源码声明一致；README 声明的测试文件真实存在。
 - [ ] 涉及迁移/备份/恢复、审批与命令授权、幂等、SSE、预算/越界/规格漂移的改动已跑对应 `tests/integration`、`tests/recovery` 或 `packages/storage/tests`，并同步 `docs/reference/{api,tools,persistence,configuration}.md` 与验收证据；未把未实现能力（如从检查点折叠、`read_image` 像素、relocated 自动化）写成已通过。
 - [ ] 行为变化有对应测试与验收场景记录；`docs/development/acceptance.md` 证据列与 `task.md` 完成证据已同步，未把缺口写成通过。

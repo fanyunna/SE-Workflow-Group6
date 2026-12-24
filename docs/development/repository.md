@@ -22,8 +22,8 @@ SE-Workflow-Group6/
 ├── task.md                           平台重构实施任务（T01～T18 状态与证据）
 ├── workflow-ui.html                  单文件交互设计稿（脱机演示）
 ├── package.json / pnpm-workspace.yaml / pnpm-lock.yaml
-├── tsconfig.json / tsconfig.base.json / tsconfig.client.json / tsconfig.host.json
-├── vitest.config.ts / tsup.config.ts
+├── tsconfig.json / tsconfig.base.json / tsconfig.client.json / tsconfig.host.json / tsconfig.browser.json
+├── vitest.config.ts / playwright.config.ts / tsup.config.ts
 ├── apps/
 │   ├── README.md                      应用索引
 │   ├── web/
@@ -31,7 +31,7 @@ SE-Workflow-Group6/
 │   │   ├── index.html / vite.config.ts
 │   │   ├── src/app/                   路由、布局、主题、会话
 │   │   ├── src/features/              workspaces、history、flow、timeline、
-│   │   │                              discussion、execution、approvals、artifacts、runs、settings、commands、delivery、files
+│   │   │                              discussion、execution、approvals、artifacts、runs、reviews、settings、commands、delivery、files
 │   │   ├── src/components/            通用控件
 │   │   ├── src/transport/             请求、SSE 续读和缓存更新
 │   │   └── tests/                     组件与交互（Vitest + Testing Library）
@@ -71,7 +71,7 @@ SE-Workflow-Group6/
 │   ├── subsystems/                     工作流、讨论、历史与执行
 │   ├── reference/                      手写接口说明；generated/ 为生成目录
 │   │   └── generated/                  tools.md、events.md、config.md、persistence.md
-│   ├── development/                    结构、迁移、文档维护和验收
+│   ├── development/                    结构、迁移、文档维护、验收与前端浏览器 E2E
 │   ├── cookbook/                       扩展与排障操作
 │   ├── decisions/                      决策编号和替代关系
 │   ├── templates/                      维护和产物模板
@@ -87,9 +87,9 @@ SE-Workflow-Group6/
 ├── tests/
 │   ├── integration/                    跨包集成（golden-path、审批、审批授权、历史、复议返工、任务、运行保护、安全、文档夹具等）
 │   ├── recovery/                       崩溃恢复与 SSE 续读（restart.spec.ts）
-│   └── e2e/                            真实监听端口冒烟（smoke.spec.ts：静态页/会话/幂等/404；浏览器目测未自动化）
+│   └── e2e/                            真实监听端口冒烟（smoke.spec.ts）与浏览器 E2E（browser/*.spec.ts：8 个 spec / 24 条用例 + 辅助模块）
 ├── legacy/                             旧 Python 原型的只读归档
-└── .github/workflows/ci.yml            自动检查（verify + legacy quick tests）
+└── .github/workflows/ci.yml            自动检查（verify + browser-e2e + legacy quick tests）
 ```
 
 花括号是同级文件的简写。apps 只有可运行入口。每个能力组对应一个 workspace 包并自带 README.md，在 `src` 内按职责拆文件；只有存在独立消费者、可替换实现或依赖隔离需求时再拆成叶子包。pnpm 匹配 `apps/*` 与 `packages/*`。包的公开出口是各包 `src/index.ts`，`package.json` 的 `exports` 指向 `./src/index.ts`。
@@ -146,28 +146,30 @@ packages/team/
 | `pnpm dev:server` / `pnpm dev:web` | 只启动服务端入口或 Vite |
 | `pnpm build` | 先 `check:boundaries`，再 `build:web`（Vite）与 `build:server`（tsup） |
 | `pnpm start` | 运行 `apps/server/dist/index.js`，由服务端统一提供页面与接口 |
-| `pnpm typecheck` | `tsc -p tsconfig.host.json --noEmit && tsc -p tsconfig.client.json --noEmit` |
+| `pnpm typecheck` | `tsc -p tsconfig.host.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.browser.json --noEmit`（host + client + browser 三段） |
 | `pnpm lint` / `pnpm check:boundaries` | `scripts/check-boundaries.ts`（同义） |
 | `pnpm test` | 全部 Vitest 测试（`packages/*/tests`、`apps/*/tests`、`tests/**`） |
 | `pnpm test:unit` / `test:integration` | 只跑各包 / 跑 `tests/integration`、`tests/e2e`、`tests/recovery` |
+| `pnpm test:browser` / `test:browser:headed` | 先 `build:web`，再用 Playwright + Chromium 运行 `tests/e2e/browser/`（8 个 spec / 24 条用例）；`headed` 为有界面模式；首次需 `pnpm exec playwright install chromium`；与 `pnpm test` 分离 |
 | `pnpm docs:generate` / `docs:check` / `docs:links` | 生成参考目录 / 文档总检查 / 仅链接与锚点检查 |
 | `pnpm check:legacy` | `cd legacy` 语义下运行旧 Python 快速测试（`python3 legacy/run_tests.py --quick`） |
 | `pnpm verify` | `typecheck → build → test → docs:check`（`build` 内含边界检查） |
 
-版本通过 `packageManager`（`pnpm@11.28.5`）、`engines`（Node `^24.22.3 || >=26.13.1`）与锁文件固定。CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck`、`check:boundaries`、`build`、`test`、生成目录无漂移检查与 `docs:check`，并单独运行 legacy 快速测试。
+版本通过 `packageManager`（`pnpm@11.28.5`）、`engines`（Node `^24.22.3 || >=26.13.1`）与锁文件固定。CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck`、`check:boundaries`、`build`、`test`、生成目录无漂移检查与 `docs:check`；独立 `browser-e2e` job（Node 24）安装 Chromium 并执行 `pnpm run test:browser`；另单独运行 legacy 快速测试。`pnpm verify` 不包含浏览器 E2E 运行。
 
 ### 测试分层与目录
 
 | 目录 | 内容 | 运行 |
 |---|---|---|
-| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（当前 28 个文件、407 用例；含 `observability/tests/logger.spec.ts`、`storage/tests/migration-recovery.spec.ts`、`history/tests/history.spec.ts` 的 T02 兼容夹具；`contracts` 无独立测试由下游覆盖；全量 `test` 为 60 文件 / 515 用例） | `pnpm test:unit` / `vitest run packages` |
-| `apps/web/tests/*.spec.ts(x)` | 组件、交互、SSE/查询纯函数（当前 20 个文件、64 用例；jsdom） | `vitest run apps/web` |
+| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（当前 28 个文件、412 用例；含 `observability/tests/logger.spec.ts`、`storage/tests/migration-recovery.spec.ts`、`history/tests/history.spec.ts` 的 T02 兼容夹具、时间线 `beforeSeq` 分页与审批投影去重；`contracts` 无独立测试由下游覆盖；全量 Vitest 为 60 文件 / 521 用例） | `pnpm test:unit` / `vitest run packages` |
+| `apps/web/tests/*.spec.ts(x)` | 组件、交互、SSE/查询纯函数（当前 20 个文件、65 用例；jsdom） | `vitest run apps/web` |
 | `tests/integration/*.spec.ts` | 跨包 HTTP/SSE 集成（golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci） | `pnpm test:integration` |
 | `tests/recovery/*.spec.ts` | 崩溃恢复、重启、SSE 续读（restart） | 同上 |
-| `tests/e2e/*.spec.ts` | 真实监听端口冒烟（smoke：静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头）；真实浏览器目测/窄屏键盘 E2E 未自动化 | 同上 |
+| `tests/e2e/*.spec.ts` | 真实监听端口冒烟（smoke：静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头） | 同上 |
+| `tests/e2e/browser/*.spec.ts` | Playwright 浏览器 E2E：`layout`、`main-flow`、`home-git`、`approval-lifecycle`、`review-decision`、`history`、`settings`、`accessibility` 共 8 个 spec / 24 条用例；辅助模块 `harness.ts`、`audit.ts`、`ui.ts`；`_` 开头临时脚本不纳入套件；配置 `playwright.config.ts`、`tsconfig.browser.json` | `pnpm test:browser`（先构建 Web） |
 | `apps/server/tests/` | 当前为空；HTTP/安全场景由 `tests/integration`、`tests/recovery`、`tests/e2e` 覆盖 | — |
 
-测试用确定性假模型、真实 SQLite、受控临时 Git 仓库与真实监听端口（仅 e2e 冒烟）；不访问外网、不使用真实用户目录、不指向用户真实项目目录。验收证据与缺口见 [验收矩阵](acceptance.md)。
+测试用确定性假模型、真实 SQLite、受控临时 Git 仓库与真实监听端口（e2e 冒烟与浏览器 E2E 均由真实本机服务提供页面/接口）；浏览器 E2E 用 Chromium headless 与构建后的前端，不访问外网、不使用真实用户目录、不指向用户真实项目目录。`tests/e2e/browser/**` 在 `vitest.config.ts` 中排除，浏览器套件与 `pnpm test` 分离。验收证据与缺口见 [验收矩阵](acceptance.md)；浏览器 E2E 规划、覆盖与运行见[前端浏览器 E2E 与设计清理](frontend-e2e.md)。
 
 ---
 

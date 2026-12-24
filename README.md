@@ -32,6 +32,7 @@
 | Node.js | `^24.22.3` 或 `>=26.13.1`（见 `package.json` 的 `engines`） |
 | pnpm | 11（`packageManager` 固定为 `pnpm@11.28.5`） |
 | Git | 已安装，用于工作区绑定、初始化与变更对照 |
+| Chromium（Playwright） | **仅浏览器 E2E 需要**：首次运行 `pnpm exec playwright install chromium`；`pnpm test` 与 `pnpm verify` 不依赖浏览器 |
 | Python | **仅旧版归档需要**：Python 3.10+，用于 `legacy/` 下的原型与测试；新系统不依赖 Python |
 
 ## 快速开始
@@ -73,9 +74,10 @@ pnpm start
 | `pnpm build` | 先执行边界检查（`check:boundaries`），再 `build:web`（Vite）与 `build:server`（tsup） |
 | `pnpm build:web` / `pnpm build:server` | 只构建 Web 产物（`apps/web/dist`）或服务端入口（`apps/server/dist`） |
 | `pnpm start` | 运行构建后的本机服务（`apps/server/dist/index.js`，默认 `http://127.0.0.1:3088`） |
-| `pnpm typecheck` | 对服务端（host）与浏览器（client）两套 tsconfig 做 `tsc --noEmit` |
+| `pnpm typecheck` | 对服务端（host）、浏览器（client）与浏览器 E2E（browser）三套 tsconfig 做 `tsc --noEmit` |
 | `pnpm lint` / `pnpm check:boundaries` | 静态检查包边界、公开出口/深路径导入与循环依赖；支持 `--root <dir>` 夹具 |
 | `pnpm test` | 运行全部 Vitest 测试（`packages/*/tests`、`apps/*/tests`、`tests/**`）；`test:unit` 只跑各包，`test:integration` 跑 `tests/integration`、`tests/e2e`、`tests/recovery`；`test:watch` 为监听模式 |
+| `pnpm test:browser` / `test:browser:headed` | Playwright 浏览器 E2E（Chromium）：先构建 Web 再运行 `tests/e2e/browser/` 的 8 个 spec / 24 条用例；`headed` 为有界面模式；与 `pnpm test` 分离，首次需安装 Chromium；详见[前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md) |
 | `pnpm docs:generate` | 从可信源码声明生成 `docs/reference/generated/` 的 `tools.md`、`events.md`、`config.md`、`persistence.md`（`--check` 只比较不写） |
 | `pnpm docs:check` | 依次检查 front matter、相对链接与锚点、索引覆盖、R/A/T 编号与追踪、生成目录漂移、持久化表覆盖、JSON 与 README 测试路径、包/应用 README 最低要求 |
 | `pnpm docs:links` | 只检查活动文档的相对链接与锚点 |
@@ -84,7 +86,7 @@ pnpm start
 
 验收场景 A01～A30、R/T/A 追踪与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)。本仓库不把旧 Python 原型的测试结论当作新系统的验收证据。
 
-当前本机已运行并记录的结果（2026-12-24 全量复跑结果）：`pnpm run typecheck`（host + client）0 错误、`pnpm run check:boundaries`（156 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 全量 60 文件 / 515 用例全部通过（`packages` 28 文件 / 407 用例、`apps/web` 20 文件 / 64 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 2 用例、`tests/e2e` 1 用例；含 `approval-auth`、`runtime-guards`、`migration-recovery`、`security` 5 例、`commands` 等前端用例）、`pnpm start` 以构建产物与临时数据目录在 3199 端口复核（`/api/v1/health` 200、`/` 200 且返回 `<title>序流 · SE Workflow</title>`、`/api/v1/session` 设置 HttpOnly/SameSite=Strict 的 `sew_session` Cookie、SIGTERM 干净退出码 0）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与真实缺口见验收页；真实模型付费请求、真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感检查、历史检查点折叠、`read_image` 像素与部分前端展示项不在自动化范围。以上为 2026-12-24 全量复跑结果。
+当前本机已运行并记录的结果（2026-12-24 全量复跑结果）：`pnpm run typecheck`（host + client + browser）0 错误、`pnpm run check:boundaries`（156 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 全量 60 文件 / 521 用例全部通过（`packages` 28 文件 / 412 用例、`apps/web` 20 文件 / 65 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例；含 `approval-auth`、`runtime-guards`、`migration-recovery`、`security` 5 例、`commands` 等前端用例）；`pnpm run test:browser` 浏览器 E2E **8 文件 / 24 条用例全部通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 5、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）；`pnpm start` 以构建产物与临时数据目录在 3199 端口复核（`/api/v1/health` 200、`/` 200 且返回 `<title>序流 · SE Workflow</title>`、`/api/v1/session` 设置 HttpOnly/SameSite=Strict 的 `sew_session` Cookie、SIGTERM 干净退出码 0）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与真实缺口见验收页；真实模型付费请求、真实浏览器人工目测/截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等不在自动化范围或尚未实现。以上为 2026-12-24 全量复跑结果。
 
 ## 目录结构
 
@@ -103,9 +105,12 @@ docs/                需求、设计、用户指南、接口、开发、模板�
 examples/            脱敏输入与产物样例（测试/演示用，非真实数据）
 scripts/             开发、边界检查、文档生成与检查等仓库脚本
 tests/               integration / e2e / recovery 跨包场景（e2e 为真实监听端口冒烟）
+  e2e/browser/       Playwright 浏览器 E2E（8 个 spec / 24 条用例；真实服务 + 假模型 + Chromium）
 legacy/              旧 Python 原型的只读归档（含旧测试、基准、脚本与启动文件）
 workflow-ui.html     单文件交互设计稿（静态离线演示，不连接模型或改写文件）
 task.md              平台重构实施任务（T01～T18 状态与证据；非运行时产物）
+playwright.config.ts 浏览器 E2E 配置（testDir、产物目录、Chromium/zh-CN、单 worker）
+tsconfig.browser.json 浏览器 E2E 与 playwright.config.ts 的类型检查配置
 ```
 
 ## 文档入口
@@ -122,6 +127,7 @@ task.md              平台重构实施任务（T01～T18 状态与证据；非�
 | 工具/事件/配置/表目录（由源码生成） | [docs/reference/generated/](docs/reference/README.md#生成目录) |
 | 状态机、讨论、执行、运行历史 | [docs/subsystems/README.md](docs/subsystems/README.md) |
 | 验收矩阵、故障演练与证据 | [验收矩阵与故障演练](docs/development/acceptance.md) |
+| 浏览器 E2E、设计清理与修复清单 | [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md) |
 | 旧原型迁移对照与数据分界 | [旧项目与文档迁移对照](docs/development/migration.md) |
 | 目录、包边界与文档维护规则 | [仓库目录与包边界](docs/development/repository.md)、[文档系统与维护规则](docs/development/documentation.md) |
 | 参与开发 | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -147,5 +153,5 @@ task.md              平台重构实施任务（T01～T18 状态与证据；非�
 - **共享目录直接写入**：执行者的文件修改立即生效，取消运行或拒绝后续命令**不会回滚已写文件**；平台不提供执行副本、自动提交、合并、发布或整目录覆盖。重要工作请提前自行保存版本。
 - **Shell 不是沙箱**：命令以当前系统用户权限运行，可访问宿主允许的其他路径与网络；应用层路径校验和审批不能替代操作系统隔离。“全部批准”只影响当前运行，重启、取消或结束即复位。
 - **初版不覆盖**：多用户远程协同、同时多个运行、在线任意编辑规格、拖动节点改业务顺序、固定技术栈脚手架、强制验收批次，以及把模拟模型当作正式执行结果。
-- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、审批授权、运行保护、历史、复议返工、任务、安全、会话与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404。真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感信息检查尚未自动化，未纳入默认 CI；A03/A06/A09/A10/A12/A14/A16/A19/A20/A23 另有少量未自动化细节，且历史检查点折叠、`read_image` 像素传输、任务 revision 图展开/阶段 group node 等前端展示项尚未实现（见验收页“缺口”与“已知限制”）。
+- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、审批授权、运行保护、历史、复议返工、任务、安全、会话与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404；`tests/e2e/browser/` 以 Playwright + Chromium 覆盖布局/视觉审计、真实 UI 主流程、审批生命周期、历史只读与分页、设置、键盘与焦点（8 文件 / 24 用例，独立命令 `pnpm run test:browser`，CI 有独立 `browser-e2e` job）。真实浏览器人工目测与截图敏感信息检查仍未自动化；A03/A06/A09/A10/A12/A14/A16/A23 另有少量未自动化细节，断网/重连的真实浏览器复现仍由接口/单测覆盖；历史检查点折叠、`read_image` 像素传输、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow` 等尚未实现（见验收页“缺口”与“已知限制”）。
 - **旧原型仅归档**：`legacy/` 依赖 Python 3.10+ 与 Selenium/Pytest/Behave 等旧测试依赖，只保证归档可查阅与旧测试可尝试运行，不再随新系统演进；其旧测试结论不代表新系统状态。

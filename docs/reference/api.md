@@ -42,12 +42,14 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | GET /runs/:r/files/preview?path=&startLine=&endLine=&maxBytes= | 活动运行的工作区文件预览 | 只读；受保护/越界路径拒绝；历史运行不读取当前文件（409）；默认 128 KiB 上限 |
 | GET /approvals，POST /approvals/:a/decisions | 审批、初始化及拒绝 | `?runId=&state=` 过滤；`state=pending` 的待批返回原始 `command`（仅当次审批核对），已处理/历史审批返回脱敏 `command`；决定 `once`/`deny`/`all_for_run`，初始化只允许前两项 |
 | PUT /runs/:r/shell-policy | 设置运行级策略 | `ask` 或 `allow_all`，返回受影响的审批 ID；关闭 `allow_all` 时未启动的自动批准退回待审、已启动的自动批准命令被请求停止（见下） |
-| GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新修订不影响进行中运行；角色 `modelRef` 在讨论者实例化时解析 |
-| GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | 配置及密钥引用状态；运行中修改不影响既有运行 |
+| GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新增可选 `modelRef` 覆盖；`PATCH /roles/:id` 的 `modelRef` 传 `null` 表示清除覆盖，缺省表示保持不变；新修订不影响进行中运行；角色 `modelRef` 在讨论者实例化时解析 |
+| GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | `credentialRef` 仅接受 `env:[A-Za-z_][A-Za-z0-9_]*`（创建/更新均校验，其他形式 422）；历史遗留的非 `env:` 引用在 provider 视图显示“（已隐藏：仅支持 env: 引用）”；配置及密钥引用状态；运行中修改不影响既有运行 |
 | POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 连接检查：文本 ping；模型 `tools=true` 时追加一次无副作用工具回合（只提供 `noop_ping` 定义，服务端不执行），返回 `toolRound`；未返回工具调用则 `ok=false`/`MODEL_UNAVAILABLE`。会发起真实模型请求、可能计费 |
 | GET /settings，GET /openapi | 设置与接口描述 | 只读（设置变更由专门的供应商/模型/角色接口完成） |
 
 不提供任意写文件、执行任意工具、注入旁听消息、直接修改规格或按运行导出事件的浏览器接口。父子通信在运行时内部路由，前端仅查询。凭据只以引用（`env:VAR`）保存；普通配置 API 不返回明文，也不提供写入密钥明文的接口。
+
+**状态枚举与原因文案**：`status`、`phase` 等枚举字段仍返回英文代码（如 `waiting`、`paused`）；面向界面的等待/停止原因使用中文文案。等待表单时 `stopReason` 形如 `等待用户处理：需求澄清`（还可能是方案选择、议题裁决、需求审查、代码审查），等待审批时为 `等待用户审批命令`；成功交付会写入 `交付完成`，但运行页与历史列表/详情对成功交付不展示结束原因，仅暂停、取消、失败等状态展示暂停原因/停止原因。
 
 ## 审批、命令与原文可见性
 
@@ -103,7 +105,7 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 
 ## 失败响应
 
-统一 envelope 为 code、message、requestId、retryable、details。400 为无效格式（含非法 JSON、非法查询参数、缺少幂等键），401 为缺少/伪造会话，403 为角色、本机身份、CSRF、来源（Host/Origin）或路径不符，404 为未知对象，409 为冲突（`RUN_BUSY`、`STALE_INTERACTION`、`STALE_TASK`、`GIT_NOT_READY`、`IDEMPOTENCY_CONFLICT`、已失效/已处理审批等），413 为请求体过大（上限 2 MiB），422 为非法计划或无效选项，503 为存储暂不可用（`UNAVAILABLE`，数据库只读/满/忙/IO 错误）。RUN_BUSY 返回当前运行定位信息，切换页面不取消现有工作。输入冲突后重新读取对象，禁止自动把旧回答重发给新问题。
+统一 envelope 为 code、message、requestId、retryable、details。400 为无效格式（含非法 JSON、非法查询参数、缺少幂等键），401 为缺少/伪造会话，403 为角色、本机身份、CSRF、来源（Host/Origin）或路径不符，404 为未知对象，409 为冲突（`RUN_BUSY`、`STALE_INTERACTION`、`STALE_TASK`、`GIT_NOT_READY`、`IDEMPOTENCY_CONFLICT`、已失效/已处理审批等），413 为请求体过大（上限 2 MiB），422 为非法计划、无效选项、非法凭据引用或无效角色模型覆盖等，503 为存储暂不可用（`UNAVAILABLE`，数据库只读/满/忙/IO 错误）。RUN_BUSY 返回当前运行定位信息，切换页面不取消现有工作。输入冲突后重新读取对象，禁止自动把旧回答重发给新问题。
 
 ```json
 {
@@ -123,13 +125,20 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 |---|---|---|
 | GET /runs | workspaceId、q、status、startedFrom、startedBefore、cursor、limit | items、nextCursor。省略工作区返回全部 |
 | GET /runs/:r/history | 可选 atSeq | 运行摘要、状态、节点、各次尝试、当时待办的只读说明、asOfSeq、lastSeq、完整性 |
-| GET /runs/:r/history/timeline | throughSeq、afterSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore；摘要/命令/审批已脱敏 |
+| GET /runs/:r/history/timeline | throughSeq、afterSeq、beforeSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore、asOfSeq；`beforeSeq` 模式另返回 `hasMoreBefore`、`nextBeforeSeq`；摘要/命令/审批已脱敏 |
 | GET /runs/:r/nodes/:n | attemptId、atSeq、messageLimit | 当前运行内指定实例截至该序号的消息与工具；`messageLimit` 取最近 N 条公开消息（1～200） |
 | GET /runs/:r/artifacts/:a/versions/:v | atSeq、下载选项 | 当时已发布且归属当前运行的版本 |
 | GET /runs/:r/changes/:c | atSeq、fileId | 目标变更集内已记录的差异或缺失原因 |
 | GET /runs/:r/commands | — | 活动运行的命令读模型（与快照 `commands` 一致；历史回放以快照/事件中的脱敏记录为准） |
 
 q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字符。状态使用生命周期枚举。前端将本地日期转换为 UTC 左闭右开区间。列表默认 20 条，时间线默认 50 条，均最多 100 条。列表游标编码上一页最后一条的 startedAt 和 runId 并绑定筛选条件。筛选变化重置游标。翻页期间有新运行时不会挤掉已读取的记录，状态变化在刷新后反映。
+
+时间线分页与默认过滤：
+
+- **`afterSeq`（向后/更新事件）**：返回 `seq > afterSeq` 且不超过 `throughSeq` 的窗口中最早的 `limit` 条，按 `seq` 升序；`hasMore` 表示是否还有更新的命中事件，`nextAfterSeq` 为本页最后一条序号（无结果时回显 `afterSeq`）。首次请求不带 `afterSeq` 时从窗口最早处开始。
+- **`beforeSeq`（向前/加载更早事件）**：只返回 `seq < beforeSeq` 的最近 `limit` 条（取窗口尾部，按 `seq` 升序），用于“加载更早事件”。`beforeSeq` 模式 `hasMore` 恒为 `false`；`hasMoreBefore` 表示是否还有更早命中事件，`nextBeforeSeq` 为本页最早事件序号（仅当还有更早事件时返回）。`beforeSeq` 可与 `afterSeq` 同时使用，作为 `afterSeq < seq < beforeSeq` 的上下界；`beforeSeq` 大于 `throughSeq` 时按 `throughSeq` 上界截断，不报错。`beforeSeq` 必须为正整数，非正整数返回 422 `INVALID_OPTION`（`details.historyCode` 为 `AT_SEQ_OUT_OF_RANGE`）；`throughSeq` 超过 `lastSeq` 或 `afterSeq` 非法同样返回 422。
+- **默认排除流式增量与零值用量**：时间线面向用户回看，默认排除逐块流式增量 `message.delta` 与零值 `usage.updated`（`inputTokens + outputTokens + cachedTokens = 0`）以免刷屏；显式按 `kind=message.delta` 或 `kind=usage.updated` 查询时仍返回。按事件族筛选（如 `kind=message`、`kind=usage`）不会带出被默认排除的 `message.delta` 与零值 `usage.updated`；事件仍完整保存在事件流中，SSE 与快照不受影响。
+- **前端默认窗口策略**：历史详情以目标序号（`atSeq`，缺省为最新 `asOfSeq`）为锚点回看 40 个序号，即 `afterSeq = max(0, 目标序号 - 40)`，首次最多 50 条，保证目标事件落在首批内并可前后步进；再通过 `beforeSeq` 按需向前加载更早事件（每页 50 条，按 `nextBeforeSeq` 续取）。“加载更早事件”默认不预取，避免把目标事件挤出首屏。存在节点/Agent/类型筛选时改为从最早事件开始向后检索（不带初始 `afterSeq`），通过 `hasMore`/`nextAfterSeq` 续取，不再向前分页。
 
 省略 atSeq 时选择已提交最大序号。所有从属资源都校验运行和时间边界，不得仅按文件 ID 读取。越界序号返回 422，资源不属于该运行或当时尚未生成返回 404。事件 `schema` 高于当前支持版本或出现未知事件族时，投影停止在最后可信位置并返回 `integrity=partial` 与 `missingRanges`（不猜测未来字段）；对象缺失、超限或脱敏同样给出原因。无法完整回放时返回 integrity=partial 和已知缺口。断线续读的 SSE 接口与这里的分页 JSON 读取分开。
 

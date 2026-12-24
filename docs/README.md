@@ -43,11 +43,12 @@
 - [仓库目录与包边界](development/repository.md)　参考 DeepSeek Harness 的 apps、packages 能力分组、包内契约和独立脚本。这里描述当前仓库布局，并提供开发入口与 `scripts/check-boundaries.ts` 的边界规则。
 - [旧项目与文档迁移对照](development/migration.md)　依据 SE-Workflow-Group6 的 2450af5 版本梳理的迁移对照、迁移结果与回退步骤：旧代码在 `legacy/`，旧文档在 `docs/archive/legacy/`。
 - [文档系统与维护规则](development/documentation.md)　按读者与信息归属组织文档。中文是初版权威正文。新增语言时维护术语表与对应页，当前不创建空翻译文件。生成目录、8 项检查、CI 步骤、发布快照与人工检查项见该页。
+- [前端浏览器 E2E 与设计清理](development/frontend-e2e.md)　Playwright 浏览器 E2E 规划与 8 个 spec / 24 条用例，前端降噪与控件分组范围，P0/P1/P2 修复、验证数字与剩余缺口。
 - [能力包索引](../packages/README.md)　本索引列出 14 个能力包的职责与公开出口；公开出口为各包 `src/index.ts`，具体命名以 TypeScript 契约为准。
 - [team · 任务调度与信箱](../packages/team/README.md)　本包管理单次运行的任务图、收件箱与改派。编排器与执行者通过它分配工作和确认范围。
 - [扩展角色、工具和供应商](cookbook/extend.md)　三个开发示例说明从修改位置到验证结果的最短路径；目录与命令按当前仓库实际结构给出。
 - [平台重构实施任务](../task.md)　T01～T18 的完成状态与实际证据；与产品运行时为目标项目生成的 `task.md` 分开。
-- [验收矩阵与故障演练](development/acceptance.md)　A01～A30 验收场景、R/T/A 追踪、自动化证据与真实缺口索引；截至 2026-12-24 后端/存储/流程加固证据已更新，真实浏览器 E2E/真实模型请求等为人工或未自动化项。
+- [验收矩阵与故障演练](development/acceptance.md)　A01～A30 验收场景、R/T/A 追踪、自动化证据与真实缺口索引；截至 2026-12-24 已补充 Playwright 浏览器 E2E（8 文件 / 24 用例）与前端设计清理证据，真实模型请求、人工目测与截图敏感检查等为人工或未自动化项。
 - [1.0.0 发布快照](releases/1.0.0.md)　固定 1.0.0 交付时的能力范围、迁移 v2 与备份/恢复、验证记录、已知限制与回退入口。
 - [旧版资料归档索引](archive/legacy/README.md)　旧 Python 原型的旧文档、课程交接、评测证据与旧截图；只读归档，不作为当前操作指南或验收证据。
 

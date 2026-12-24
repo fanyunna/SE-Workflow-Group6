@@ -13,7 +13,12 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 
 ## 配置归属
 
-供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。运行开始时把默认供应商/模型的路由与能力冻结进 `RunConfig.routeSnapshot`（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage），运行中修改供应商或模型配置不影响既有运行；新建运行使用新配置。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。凭据以引用保存，当前实现只解析环境变量引用 `env:VAR`（从服务端进程环境读取；系统凭据库条目未实现）；UI 只显示引用与“已配置”状态，不显示明文。
+供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。运行开始时把默认供应商/模型的路由与能力冻结进 `RunConfig.routeSnapshot`（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage），运行中修改供应商或模型配置不影响既有运行；新建运行使用新配置。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
+
+**凭据引用与角色模型覆盖**：
+
+- 凭据只允许 `env:VAR` 形式的环境变量引用：`credentialRefSchema` 在创建/更新供应商时校验 `^env:[A-Za-z_][A-Za-z0-9_]*$`，明文密钥或其他形式返回 422；前端表单同样校验并即时提示。当前实现只解析 `env:VAR`（从服务端进程环境读取；系统凭据库条目未实现）。UI 只显示引用与“已配置”状态，不显示明文；历史数据中若混入非 `env:` 引用，provider 视图显示“（已隐藏：仅支持 env: 引用）”，避免经接口/界面泄露明文。
+- 设置-角色模板已可配置“模型覆盖（可选）”：选择供应商、模型与思考强度（低/中/高）后，卡片显示 `模型：provider/model · 思考强度 ...`；清空供应商即清除覆盖（`PATCH /roles/:id` 传 `modelRef: null`），缺省表示保持不变。覆盖只影响该角色在讨论者实例化时的模型路由，不改变运行默认/冻结快照；运行中保存新修订不影响既有运行。思考强度在界面统一以中文展示（缺省“默认”），接口与配置仍使用 `low/medium/high`。
 
 连接检查 `POST /providers/:id/check` 会：先做一次文本 ping；若该供应商首个模型 `tools=true`，再发起一次无副作用工具回合（只提供 `noop_ping` 工具定义，服务端**不执行**任何工具），返回 `toolRound`；模型未返回工具调用则检查失败（`ok=false`、`MODEL_UNAVAILABLE`）。两次检查都是真实模型请求，可能产生费用；凭据未配置时不发请求并返回 `MODEL_AUTH`，供应商下没有模型时返回 `INVALID_OPTION`。
 

@@ -3,6 +3,42 @@
 按交付批次记录每次增量。`1.0.0` 之前为旧 Python 原型的交付批次记录（原对应 `docs/CHECKLIST.md`，该文件已归档到 [`docs/archive/legacy/`](docs/archive/legacy/README.md)）；`1.0.0` 起为 TypeScript 重构版。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-24 · 前端浏览器 E2E、设计清理与时间线分页
+
+以同源设计资料（requirements/frontend/workflow-ui/acceptance/user/history/subsystems/history）与本仓库文档为基线，完成浏览器级验证、前端降噪与一批功能/安全修复。规划、套件覆盖、清理范围与缺口见 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)，验收证据见 [验收矩阵与故障演练](docs/development/acceptance.md)。
+
+### 新增
+
+- **Playwright 浏览器 E2E**：新增 `tests/e2e/browser/`（8 个永久 spec / 24 条用例）与 `playwright.config.ts`、`tsconfig.browser.json`、`scripts` 中的 `test:browser`/`test:browser:headed`、devDependency `playwright@1.66.1`。套件用真实 Fastify + SQLite + 构建后的 React 应用 + Chromium headless 运行，`FakeLlmAdapter` 只做确定性回放，不发起真实模型请求；覆盖五档视口布局审计、真实 UI 主流程、Git 初始化与互斥、审批生命周期、议题裁决与审查、历史只读/筛选/分页、设置、键盘与焦点。`tests/e2e/browser/**` 继续从 Vitest 排除，`pnpm test` 不受影响；`typecheck` 追加浏览器测试类型检查；CI 新增独立 `browser-e2e` job（Node 24，安装 Chromium 后运行），原 `verify` 与 `legacy-tests` 保留。
+- **时间线向前分页与默认窗口**：`GET /runs/:r/history/timeline` 新增 `beforeSeq`（返回 `seq < beforeSeq` 的最近 `limit` 条，可与 `afterSeq` 同时作为上下界），响应新增可选 `hasMoreBefore`/`nextBeforeSeq`，`beforeSeq` 模式 `hasMore` 恒为 `false`；默认排除逐块流式增量 `message.delta` 与零值 `usage.updated`（显式按 `kind` 查询仍可读）。前端以目标序号（`atSeq` 或最新 `asOfSeq`）回看 40 个序号作为首批窗口，历史详情提供“加载更早事件”，目标事件始终高亮并滚入可视区；存在筛选条件时从最早事件开始检索，避免“默认最新窗口 + 筛选”误报空态。
+- **设置与角色模型覆盖**：角色模板表单新增“模型覆盖（可选）”（供应商/模型/思考强度），保存后卡片显示 `模型：provider/model · 思考强度 ...`，清空供应商即清除覆盖（`PATCH /roles/:id` 的 `modelRef: null`）；思考强度在界面统一中文展示（低/中/高，缺省“默认”）。
+
+### 设计清理与降噪
+
+- **首页**：空态头部、活动运行卡片、新运行表单、工作区卡与解绑确认压缩冗余说明；删除整块“使用提示”长列表。
+- **运行页**：顶栏去掉阶段小字与成功后黄色“运行结束原因”横幅；画布底部只留状态图例（补充“已中断”）；底部状态条精简为阶段 + 模型·强度 + 用量 + 已用时；工具行折叠态不显示原始工具名；审批卡去掉重复 Agent 行与请求时间；交付/命令/审查去掉开发字段名与实现说明；方案正文在待确认期间去重；无问题审查与空审批分区不再渲染占位。
+- **历史**：列表提示改为“默认跟随活动运行的工作区；无活动运行时为全部。同名记录看短 ID 与开始时间。”并删除冗长解释；详情顶部只读说明压缩为一句；成功交付不显示结束原因；三栏比例调整（≥1280 详情列加宽、≥1700 时间线 300px 与 42/58），≤1270 时间线上置并保证列表可浏览高度；窄屏列表右列移到标题下方；详情默认按选中节点选标签（交付节点且有交付→“交付”，其余→“对话”），手动切换后不再自动切。
+- **设置与全局**：设置说明压缩为一行；角色卡去原始 ID/重复“内置只读”/description 行并改为宽屏两列；供应商卡去重复标签与凭据状态小字；模型去掉未开放“设为默认”按钮；表单输入即时清除校验错误；侧栏合并重复子项与底部两行；顶栏去掉装饰性 tag；toast 限宽上移并在路由切换时清空；待办 Dock 表单操作栏吸底，输入聚焦时滚到操作栏上方。
+
+### 修复
+
+- **P0**：≤1050 或收起侧栏时整页空白（`.main` 补 `grid-column: 2`）；画布节点无法点击（`.flow-node { pointer-events: all }`）；窄屏顶栏控件被挤出视口（操作组换行/右对齐，360～1440 多宽度扫描）；历史默认最新视图定位不到当前事件与 ≤1050 时间线不可见（回看窗口 + `beforeSeq` 向前分页 + ≤1270 上置 + 目标滚入 + 高度保证）；跨断点 resize 后侧栏切换语义错乱（订阅 `matchMedia`）。
+- **布局/文档对照 P1**：反馈后新批次不滚回顶部；长命令审批操作按钮在 390 首屏外；≤480 顶栏只靠图标+颜色（恢复文字标签）；审查/裁决/方案按钮被长表单埋没；审查/裁决表单窄屏溢出；历史详情宽屏阅读列过窄；历史列表窄屏右列挤压。
+- **功能/安全审计 P1**：时间线“默认最新窗口 + 筛选假空”；暂停中开启“本次全部批准”恢复后仍待逐条审批（`resumeRun` 在 `allow_all` 下自动放行待审 Shell 审批并执行）；快照 `approvals` 重复 `approvalId`（投影按 `approvalId` 去重）；供应商凭据引用此前可写入明文（`credentialRefSchema` 现仅接受 `env:[A-Za-z_][A-Za-z0-9_]*`，创建/更新均校验，前端表单同样校验，历史非 `env:` 引用在 provider 视图隐藏）。
+- **P2**：弹窗焦点陷阱/初始焦点/Esc 归还与 `onClose` 监听重建；抽屉焦点循环与点击当前导航关闭；历史窄屏点击事件自动切详情；目录浏览错误态保留“关闭浏览”；被拒/失效审批进入命令记录与交付兜底（`commandsFromApprovals`，`consumed` 仍需真实 `commandId`）；暂停中保留表单输入但提交按钮禁用（服务端仍 409）；图例补充“已中断”；设置/新建运行表单即时清错；等待原因由内部 kind 改为中文（如 `等待用户处理：需求澄清`），成功交付运行页不再显示黄色横幅。
+
+### 测试与验证
+
+- `pnpm run test`：**60 文件 / 521 用例全部通过**（`packages` 28 文件 / 412 用例、`apps/web` 20 文件 / 65 用例、`tests/integration` 10 文件 / 41 用例、`tests/recovery` 1 文件 / 2 用例、`tests/e2e` 1 文件 / 1 用例）。
+- `pnpm run test:browser`：**8 文件 / 24 条用例通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 5、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）。
+- `pnpm run verify`：typecheck（host + client + browser）0 错误、边界检查 156 文件 0 错误、Vite + tsup 构建成功、Vitest 521 用例通过、`docs:check` 8/8 PASS；`docs:generate --check` 一致；`check-links` 0 错误；`tests/integration/docs-ci.spec.ts` 9 用例通过；`legacy --quick` 732 条通过（仅旧归档回归参照）。
+- 布局审计：1440/1280/1040/760/390 五档 × 12 个状态（≤760 另加画布态）无横向溢出/控件越界裁切遮挡/文本裁切/<12px 字号；顶栏 360～1440 共 16 档 × 5 页面无溢出；历史时间线列表高度 >110px；画布 390↔1440 缩放后当前节点仍在视口内。
+
+### 文档
+
+- 新增 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)；同步更新 [验收矩阵与故障演练](docs/development/acceptance.md)（A 行浏览器证据、计数与收窄后的缺口）、[本机 API 与 SSE 事件目录](docs/reference/api.md)（`beforeSeq`/默认过滤/窗口策略、凭据与角色覆盖、等待原因）、[运行历史与只读回放](docs/subsystems/history.md)、[查看历史](docs/user/history.md)、[供应商、模型与协议兼容](docs/reference/providers.md)、[仓库目录与包边界](docs/development/repository.md)、[文档系统与维护规则](docs/development/documentation.md)、[Web 应用入口](apps/web/README.md)、[本机服务入口](apps/server/README.md)、[README](README.md)、[CONTRIBUTING](CONTRIBUTING.md)、[task.md](task.md)、[1.0.0 发布快照](docs/releases/1.0.0.md)、[开发文档索引](docs/development/README.md)、[文档目录](docs/README.md) 与 `.github/workflows/ci.yml`。
+- 剩余缺口如实保留：真实模型付费请求、真实浏览器人工目测/截图敏感检查、断网重连的真实浏览器复现、A03 0/4 方案与选旧版批次、A06 `maxRounds=1`、A09 无效任务图工具通道、A10 重启未读信件、A12 汇总节点轨迹、A14 任意目标路径发布、A16 granted 未启动审批重启回退、A23 `versioned` 分支；历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node、设置“偏好”页签与 `ui.autoFollow`、`scheduler.replyReminderSec` 超时提醒等未实现；关闭全部批准→未启动自动批准退回待审仅集成覆盖，UI 未独立覆盖。
+
 ## 1.0.0 - 2026-12-23
 
 重构为 TypeScript 模块化单体 + React 前端，展示名“序流 · SE Workflow”。旧 Python 原型（基线 `2450af5`）整体移入 `legacy/` 只读归档。本版验收场景与证据位置见 [docs/development/acceptance.md](docs/development/acceptance.md)。
@@ -51,7 +87,7 @@
 
 - 新增 [文档目录](docs/README.md)、[需求规格](docs/requirements.md)、[设计规格](docs/design.md)、[前端规范](docs/frontend.md)、[用户指南](docs/user/guide.md)、[贯穿示例](docs/user/example.md)、[运行历史](docs/user/history.md)、[子系统分册](docs/subsystems/README.md)、[接口参考](docs/reference/README.md)、[开发规范](docs/development/README.md)、[决策记录](docs/decisions/README.md)、[模板](docs/templates/README.md) 与 [旧版归档索引](docs/archive/legacy/README.md)。
 - **文档系统**：`scripts/docs-generate.ts` 从可信源码声明生成 `docs/reference/generated/` 下的 `tools.md`（工具注册表/参数 Schema）、`events.md`（事件声明）、`config.md`（临时数据目录的种子默认设置/供应商/模型）与 `persistence.md`（迁移 SQL 与表/索引目录），固定排序、无时间戳与绝对路径，末尾标注来源与再生成命令；`scripts/docs-check.ts` 依次检查 front matter、活动文档相对链接与锚点、索引覆盖、R/A/T 编号与追踪、生成目录漂移、持久化表覆盖、JSON 合法性与包/应用 README 最低要求；`scripts/check-links.ts` 可单独检查链接与锚点；`scripts/check-boundaries.ts` 静态检查分层/公开出口/循环依赖；A30 夹具见 `tests/integration/docs-ci.spec.ts`。`docs/archive/legacy/` 与 `legacy/` 旧文不参与活动文档检查。
-- **验收证据**：A01～A30 的 R/T/A 追踪、自动化证据与真实缺口记录在 [验收矩阵与故障演练](docs/development/acceptance.md)（矩阵含“关联任务/自动化证据/缺口”列）；T01～T18 的状态与证据见 [task.md](task.md)。自动化覆盖：`tests/integration`（golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci）、`tests/recovery/restart.spec.ts`、`tests/e2e/smoke.spec.ts`（真实监听端口）、`packages/observability/tests/logger.spec.ts`、`packages/storage/tests/migration-recovery.spec.ts`、`packages/history/tests/history.spec.ts`（T02 兼容夹具）与 `apps/web/tests`。截至 2026-12-24 本次验证：`typecheck`（host + client）0 错误、`check:boundaries` 156 文件 0 错误、`build` 成功、全量 `test` 60 文件 / 515 用例全部通过（`packages` 28/407、`apps/web` 20/64、`tests/integration` 10 文件/41、`tests/recovery` 2、`tests/e2e` 1）；`legacy --quick` 732 条通过（旧归档回归参照）；`docs:check` 8 项 PASS。真实模型付费请求、真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node 与 A03/A06/A09/A10/A12/A14/A16/A19/A20/A23 的缺口如实列在验收页。
+- **验收证据**：A01～A30 的 R/T/A 追踪、自动化证据与真实缺口记录在 [验收矩阵与故障演练](docs/development/acceptance.md)（矩阵含“关联任务/自动化证据/缺口”列）；T01～T18 的状态与证据见 [task.md](task.md)。自动化覆盖：`tests/integration`（golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci）、`tests/recovery/restart.spec.ts`、`tests/e2e/smoke.spec.ts`（真实监听端口）、`packages/observability/tests/logger.spec.ts`、`packages/storage/tests/migration-recovery.spec.ts`、`packages/history/tests/history.spec.ts`（T02 兼容夹具）与 `apps/web/tests`。截至 2026-12-24 本次验证：`typecheck`（host + client）0 错误、`check:boundaries` 156 文件 0 错误、`build` 成功、全量 `test` 60 文件 / 515 用例全部通过（`packages` 28/412、`apps/web` 20/64、`tests/integration` 10 文件/41、`tests/recovery` 2、`tests/e2e` 1）；`legacy --quick` 732 条通过（旧归档回归参照）；`docs:check` 8 项 PASS。真实模型付费请求、真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感检查、历史检查点折叠、`read_image` 像素、任务 revision 图展开/阶段 group node 与 A03/A06/A09/A10/A12/A14/A16/A19/A20/A23 的缺口如实列在验收页。
 - **发布快照**：新增 [1.0.0 发布快照](docs/releases/1.0.0.md)（功能范围、迁移、验证记录、已知限制与回退入口），从 [文档目录](docs/README.md) 与 [README](README.md) 进入。
 - **CI**：`.github/workflows/ci.yml` 的 `verify`（Node 24/26、pnpm 11.28.5）依次执行 `typecheck`、`check:boundaries`、`build`、`test`、`docs:generate` 后的生成目录无漂移检查（`git diff --exit-code` + 工作区状态）、`docs:check`；`legacy-tests` job 保留旧 Python 归档的 `--quick` 离线快速测试。
 - 旧 CHANGELOG 条目原样保留在下方。

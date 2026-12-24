@@ -61,7 +61,7 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
   8. 包/应用 README 最低要求：存在、非空、带 front matter、含 `## ` 小节，并包含“失败/限制”与“测试/验证”说明（导航页 `apps/README.md`、`packages/README.md` 豁免 front matter）。
 - 归档与排除：`docs/archive/**` 与 `legacy/**` 旧文不参与活动文档检查（旧相对链接可能失效，已在归档 README 注明）；`CHANGELOG.md` 历史长文不在链接扫描范围内（其当前版本段仍由维护者同步）。
 
-上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息检查、示例目标版本、真实浏览器 E2E、设计/实现一致性判断不在自动检查范围，属发布前人工项。
+上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息检查、示例目标版本、浏览器 E2E 运行结果、设计/实现一致性判断不在自动检查范围，属发布前人工项。浏览器 E2E 由 `pnpm run test:browser`（Playwright + Chromium）与 CI `browser-e2e` job 独立执行，其规划、覆盖与缺口见[前端浏览器 E2E 与设计清理](frontend-e2e.md)。
 
 ## 包与子系统说明
 
@@ -76,10 +76,10 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
 | 新供应商 | 能力矩阵、协议适配、配置目录（`config.md` 会随种子默认值变化）、流式夹具、凭据说明 |
 | 表结构变化 | 迁移、数据目录、升级与备份说明、旧库恢复测试；重生成 `persistence.md` 并同步持久化文档的逻辑表目录/补充说明 |
 | 审批、命令、幂等或 SSE 语义变化 | 接口/持久化/安全说明、恢复步骤、用户指南与验收证据（`approval-auth`、`runtime-guards`、`security`、`recovery`）；待批原文与脱敏边界保持一致 |
-| UI 行为变化 | 状态规范、交互用例、当前截图或草图标注 |
+| UI 行为变化 | 状态规范、交互用例、当前截图或草图标注；前端布局/交互/可访问性变化同步 `tests/e2e/browser/` 与[前端浏览器 E2E 与设计清理](frontend-e2e.md) |
 | 破坏性决定 | 决策记录、迁移步骤、变更日志、过期文档跳转 |
 
-CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck → check:boundaries → build → test`，随后重新生成参考目录并校验工作区无漂移（`docs:generate` + `git diff --exit-code` + 工作区状态），最后执行 `docs:check`；另单独运行 legacy 快速测试。`build` 内部也会先执行边界检查。发布前检查的自动化部分由 `pnpm docs:check` 覆盖；浏览器截图敏感信息检查、示例目标版本、真实浏览器 E2E 尚未自动化，发布时人工核对。文档示例注明目标版本，开发计划与已完成事实分开。将一次性的修复经过放入可复现的故障记录，常设资料只保留仍然有效的行为。
+CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck → check:boundaries → build → test`，随后重新生成参考目录并校验工作区无漂移（`docs:generate` + `git diff --exit-code` + 工作区状态），最后执行 `docs:check`；独立 `browser-e2e` job（Node 24）安装 Chromium 并运行 `pnpm run test:browser`；另单独运行 legacy 快速测试。`build` 内部也会先执行边界检查；`pnpm verify` 本身不含浏览器 E2E。发布前检查的自动化部分由 `pnpm docs:check` 与浏览器 E2E 覆盖；浏览器截图敏感信息检查、示例目标版本与真实浏览器人工目测尚未自动化，发布时人工核对。文档示例注明目标版本，开发计划与已完成事实分开。将一次性的修复经过放入可复现的故障记录，常设资料只保留仍然有效的行为。
 
 ## 本地参考定位
 
