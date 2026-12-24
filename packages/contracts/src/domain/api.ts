@@ -9,6 +9,17 @@ import { modelRefSchema } from './common.js'
 
 const nonEmpty = z.string().trim().min(1)
 
+/**
+ * 凭据只保存环境变量引用（env:VAR）；拒绝明文密钥或其他引用形式。
+ * 服务端仅解析 env 引用，明文密钥不进入数据库/接口/界面。
+ */
+export const credentialRefSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, '凭据引用需为 env:变量名 形式（例如 env:DEEPSEEK_API_KEY）；不接受明文密钥')
+
 export const API_PREFIX = '/api/v1'
 
 // ── 工作区 ──
@@ -107,7 +118,8 @@ export const roleUpdateRequestSchema = z.object({
   responsibility: nonEmpty.max(500).optional(),
   focus: z.array(nonEmpty.max(120)).max(8).optional(),
   prompt: z.string().max(8000).optional(),
-  modelRef: modelRefSchema.optional(),
+  /** null 表示清除角色模型覆盖，回到运行默认；缺省表示保持不变。 */
+  modelRef: modelRefSchema.nullable().optional(),
 })
 export type RoleUpdateRequest = z.infer<typeof roleUpdateRequestSchema>
 
@@ -117,7 +129,7 @@ export const providerCreateRequestSchema = z.object({
   name: nonEmpty.max(80),
   baseUrl: nonEmpty.max(500).url(),
   protocol: z.enum(['chat_completions', 'responses']),
-  credentialRef: nonEmpty.max(200),
+  credentialRef: credentialRefSchema,
   timeoutSec: z.number().int().min(1).max(600).optional(),
   enabled: z.boolean().optional(),
 })
@@ -127,7 +139,7 @@ export const providerUpdateRequestSchema = z.object({
   name: nonEmpty.max(80).optional(),
   baseUrl: nonEmpty.max(500).url().optional(),
   protocol: z.enum(['chat_completions', 'responses']).optional(),
-  credentialRef: nonEmpty.max(200).optional(),
+  credentialRef: credentialRefSchema.optional(),
   timeoutSec: z.number().int().min(1).max(600).optional(),
   enabled: z.boolean().optional(),
 })
@@ -170,6 +182,8 @@ export type RunListQuery = z.infer<typeof runListQuerySchema>
 export const timelineQuerySchema = z.object({
   throughSeq: z.coerce.number().int().min(0).optional(),
   afterSeq: z.coerce.number().int().min(0).optional(),
+  /** 向前翻页（加载更早事件）：只返回 seq < beforeSeq 的最近 limit 条（与 afterSeq 可同时作为上下界）。 */
+  beforeSeq: z.coerce.number().int().min(1).optional(),
   nodeId: z.string().optional(),
   agentId: z.string().optional(),
   kind: z.string().optional(),

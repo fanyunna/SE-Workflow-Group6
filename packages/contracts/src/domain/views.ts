@@ -478,8 +478,13 @@ export type TimelineEntry = z.infer<typeof timelineEntrySchema>
 export const timelineResponseSchema = z.object({
   items: z.array(timelineEntrySchema),
   nextAfterSeq: z.number().int().min(0),
+  /** 向后（更新事件）是否还有更多；beforeSeq 向前翻页时恒为 false。 */
   hasMore: z.boolean(),
   asOfSeq: z.number().int().min(0),
+  /** 向前（更早事件）是否还有更多；仅在 beforeSeq 窗口返回。 */
+  hasMoreBefore: z.boolean().optional(),
+  /** 下一次向前翻页应传入的 beforeSeq（本页最早事件的序号）。 */
+  nextBeforeSeq: z.number().int().min(1).optional(),
 })
 export type TimelineResponse = z.infer<typeof timelineResponseSchema>
 
