@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
  * 扫描范围（相对仓库根，`--root <dir>` 可换根）：
  * - 根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`task.md`、`AGENTS.md`
  * - `docs/**`（**排除 `docs/archive/**`**；`docs/reference/generated/**` 的生成文件一并检查）
- * - `.agents/notes/{proposed,implemented,rejected}/**`（Agent Notes 活跃笔记；**排除 `archived/`** 冻结归档）
+ * - `.agents/notes/**`（Agent Notes 活跃笔记与 `README.md`；**排除 `archived/`** 冻结归档）
  * - `.agents/skills/**`（随仓库交付的技能说明与 `PROVENANCE.md`；行内代码/代码块中的示例链接不检查）
  * - `apps/<app>/README.md`、`packages/<pkg>/README.md`（任意层级 README，排除 node_modules/dist）
  * - `examples/<dir>/*.md`、`legacy/README.md`（若存在）

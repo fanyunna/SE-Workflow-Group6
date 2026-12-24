@@ -16,7 +16,7 @@ Status: implemented
 - 新增 [文档治理方案](../../../../docs/development/documentation-governance.md)：文档分层与唯一归属、产品决策与工程笔记双轨、Agent Notes 规则摘要、写作标准、门禁与 CI、维护责任、落地状态与未采用项。目录/生成目录/8 项检查的机制细节仍由 [文档系统与维护规则](../../../../docs/development/documentation.md) 负责，两页互链、不双写。
 - `package.json` 接入 `verify-notes`、`archive-note`、`notes:board`、`notes:anchors`，并把 `verify-notes` 加入 `pnpm run verify`；CI 的 `verify` job 增加 `verify-notes`、`fetch-depth: 0` 与 `AGENT_NOTE_ARCHIVE_BASE_REF`（PR base 或 push 前尖端；全零时降级为哈希自校验）。
 - [check-links.ts](../../../../scripts/check-links.ts) 与 `docs:check` 的链接扫描纳入 `AGENTS.md`、`.agents/notes/**`（排除 `archived/**`）与 `.agents/skills/**`（行内代码/代码块示例不检查）；[docs-ci.spec.ts](../../../../tests/integration/docs-ci.spec.ts) 增加夹具，验证 `AGENTS.md`/活跃笔记/技能断链被拦截、归档笔记断链被豁免、关键文件存在性守卫，以及笔记门禁拒绝坏输入、归档写入封印并拒绝被篡改的归档正文。
-- 产品基线（[决策记录](../../../../docs/decisions/README.md)）维持单轨：D 编号只定义产品/设计决定；工程取舍、备选、代价与验证缺口写 Agent Notes，两者互链（本轮在 D09/D12/D15/D17 行补了指向相关笔记或治理页的链接）。
+- 产品基线（[决策记录](../../../../docs/decisions/README.md)）维持单轨：D 编号只定义产品/设计决定；工程取舍、备选、代价与验证缺口写 Agent Notes，两者互链（本轮在 D09/D12/D15/D17/D18 行补了指向相关笔记或治理页的链接）。
 - 为已落地的非平凡改动补记笔记（首次提出日按 2026-12-24 记录），见本笔记的 [Playwright 浏览器 E2E](../testing/2026-12-24-playwright-browser-e2e.md)、[前端设计清理](../simplification/2026-12-24-frontend-design-cleanup.md)、[时间线向前分页](../bug-fix/2026-12-24-history-timeline-forward-paging.md)、[角色模型覆盖](../feature/2026-12-24-role-model-override.md)、[审批恢复与凭据视图修复](../bug-fix/2026-12-24-approval-recovery-and-credential-view.md)。
 - 当前验证结果与测试计数以 [验收矩阵与故障演练](../../../../docs/development/acceptance.md) 的“当前已运行记录”为事实来源；复跑后先更新该表，再同步摘要页；`CHANGELOG.md` 既有批次不回溯改写。摘要页逐项计数的进一步收敛列为治理方案阶段 2，本轮不做全量搬迁。
 - 暂不采用 DSH 的双语配对、文档字数预算、段落换行门禁、文档内 TypeScript 编译、JSDoc 覆盖、子树 `AGENTS.md` 拆分与责任归属门禁；原因与重新评估条件写在治理方案阶段 3（§8.4），避免把没有对应内容的规则硬搬进来。
@@ -38,6 +38,6 @@ Status: implemented
 ## Verification
 
 - `pnpm run verify-notes`：笔记树、格式与归档封印三线校验通过（当前含本篇共 6 篇 implemented 笔记）。
-- `pnpm run docs:check`：8 项全 PASS，链接扫描覆盖 `AGENTS.md` 与 `.agents/notes/**`；`pnpm run docs:generate --check` 一致。
+- `pnpm run docs:check`：8 项全 PASS，链接扫描覆盖 `AGENTS.md`、`.agents/notes/**` 与 `.agents/skills/**`；`pnpm run docs:generate --check` 一致。
 - `vitest run tests/integration/docs-ci.spec.ts`：覆盖 `AGENTS.md`/活跃笔记/技能断链拦截、归档笔记断链豁免、关键文件存在性守卫、Agent Notes 门禁反例以及归档封印/篡改检测。
 - `pnpm run verify`：typecheck、build、test、docs:check、verify-notes 整体通过；CI 的 `verify` job 同样执行 `verify-notes`。

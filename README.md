@@ -82,6 +82,7 @@ pnpm start
 | `pnpm docs:check` | 依次检查 front matter、相对链接与锚点（含 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`）、索引覆盖、R/A/T 编号与追踪、生成目录漂移、持久化表覆盖、JSON 与 README 测试路径、包/应用 README 最低要求 |
 | `pnpm docs:links` | 只检查活动文档的相对链接与锚点 |
 | `pnpm run verify-notes` | 校验 `.agents/notes/` 的目录/命名/互链、头块/骨架/备选与归档封印；规则与阶段见[文档治理方案](docs/development/documentation-governance.md) |
+| `pnpm run archive-note` / `notes:board` / `notes:anchors` | 归档笔记并更新封印 / 生成 `.agent/notes-board.html` 决策看板 / 软检查代码中的 `// Note:` 锚点；用法见 [Agent Notes 说明](.agents/notes/README.md) |
 | `pnpm check:legacy` | 运行旧 Python 原型归档的快速测试（`python3 legacy/run_tests.py --quick`，离线） |
 | `pnpm verify` | 依次执行 `typecheck`、`build`（含边界检查）、`test`、`docs:check`、`verify-notes` |
 
@@ -105,6 +106,10 @@ packages/
 docs/                需求、设计、用户指南、接口、开发、模板、决策、发布快照与归档
 examples/            脱敏输入与产物样例（测试/演示用，非真实数据）
 scripts/             开发、边界检查、文档生成与检查等仓库脚本
+AGENTS.md / CLAUDE.md  Agent 与协作者常驻规则（CLAUDE.md 为链接；治理方案见 docs/development/documentation-governance.md）
+.agents/             跟踪的治理目录：notes/（决策笔记）与 skills/（write-notes-like-deepseek）
+.claude/skills       指向 .agents/skills 的兼容链接
+.github/             CI（verify / browser-e2e / legacy）与 PR 检查清单模板
 tests/               integration / e2e / recovery 跨包场景（e2e 为真实监听端口冒烟）
   e2e/browser/       Playwright 浏览器 E2E（8 个 spec / 25 条用例；真实服务 + 假模型 + Chromium）
 legacy/              旧 Python 原型的只读归档（含旧测试、基准、脚本与启动文件）

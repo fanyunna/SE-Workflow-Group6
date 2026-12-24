@@ -92,8 +92,7 @@ SE-Workflow-Group6/
 │   ├── integration/                    跨包集成（golden-path、审批、审批授权、历史、复议返工、任务、运行保护、安全、文档夹具等）
 │   ├── recovery/                       崩溃恢复与 SSE 续读（restart.spec.ts）
 │   └── e2e/                            真实监听端口冒烟（smoke.spec.ts）与浏览器 E2E（browser/*.spec.ts：8 个 spec / 25 条用例 + 辅助模块）
-├── legacy/                             旧 Python 原型的只读归档
-└── .github/workflows/ci.yml            自动检查（verify + browser-e2e + legacy quick tests）
+└── legacy/                             旧 Python 原型的只读归档
 ```
 
 花括号是同级文件的简写。apps 只有可运行入口。每个能力组对应一个 workspace 包并自带 README.md，在 `src` 内按职责拆文件；只有存在独立消费者、可替换实现或依赖隔离需求时再拆成叶子包。pnpm 匹配 `apps/*` 与 `packages/*`。包的公开出口是各包 `src/index.ts`，`package.json` 的 `exports` 指向 `./src/index.ts`。

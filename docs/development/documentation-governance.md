@@ -226,7 +226,7 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 ### 8.5 已知边界与缺口
 
 - 门禁只验证结构、链接、编号、生成漂移与归档封印；是否写的是真实原因、备选是否真实、文档是否与实现语义一致，靠评审与验收证据。
-- `verify-notes` 的归档只增校验依赖 git 历史：本地默认对照 `HEAD`（未提交的归档改动可发现，提交后等同自校验）；CI 通过 `fetch-depth: 0` 与 `AGENT_NOTE_ARCHIVE_BASE_REF` 提供变更前基线；新分支全零 `before`、基线无 manifest 或首次归档时只做磁盘哈希校验，无 git/基线不可解析时才降级为哈希自校验。
+- `verify-notes` 的归档只增校验依赖 git 历史：本地默认对照 `HEAD`（未提交的归档改动可发现，提交后等同自校验）；CI 通过 `fetch-depth: 0` 与 `AGENT_NOTE_ARCHIVE_BASE_REF` 提供变更前基线；无 git、基线 ref 不可读取、新分支全零 `before` 或基线尚无 `manifest.json`（含首次归档）时跳过 append-only，仍做磁盘哈希与头布局校验；基线 manifest 内容不是合法 JSON 时会报错而不是降级。
 - `D` 编号唯一性与“D 只出现在决策记录”目前靠评审：`docs:check` 第 4 项只校验 R/A/T；归档流程与归档正文篡改由 `docs-ci` 夹具覆盖（篡改报 `seal mismatch`），但相对 git 基线“删除已归档条目”的反例仍依赖 CI 的 append-only 校验与人工演练。`.agents/skills/**` 已纳入链接扫描，但行内代码/代码块中的示例链接不检查；`notes:anchors` 是软报告，列出无代码锚点的笔记只是提示，不阻断 CI。
 - 0 篇笔记时 `verify-notes` 仍通过；`AGENTS.md`、`.agents/notes/README.md` 与技能文件的存在/可达由 `docs-ci` 夹具守卫；若全部笔记被删除且引用也被清除，目前没有最小数量门禁，需评审把关或后续在仓库脚本补最小数量检查。
 - `docs:check` 不检查 `.agents/notes/` 的格式与 `archived/` 封印，`verify-notes` 不检查 `docs/` 页面；两套门禁必须都运行（`pnpm run verify` 已包含二者）。

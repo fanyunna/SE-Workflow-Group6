@@ -39,7 +39,7 @@ import {
  *
  * 所有检查只读；任何一项失败则 CLI 非零退出。输出逐项 PASS/FAIL、文件:行与修复提示，最后汇总。
  * Agent Notes 的目录/头部/骨架/归档封印由 `pnpm run verify-notes` 单独检查（见 docs/development/documentation-governance.md），
- * 不属于本脚本的 8 项规则。
+ * 不属于本脚本的 8 项规则；但活跃笔记、AGENTS.md 与 .agents/skills/** 的相对链接仍在第 2 项 links 中统一检查。
  */
 
 export interface CheckIssue {

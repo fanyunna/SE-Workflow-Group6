@@ -64,7 +64,7 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
   8. 包/应用 README 最低要求：存在、非空、带 front matter、含 `## ` 小节，并包含“失败/限制”与“测试/验证”说明（导航页 `apps/README.md`、`packages/README.md` 豁免 front matter）。
 - 归档与排除：`docs/archive/**`、`.agents/notes/archived/**` 与 `legacy/**` 旧文不参与活动文档链接/索引检查（旧相对链接可能失效，已在归档 README 注明；归档笔记由 `verify-notes` 单独校验封印）；`CHANGELOG.md` 历史长文不在链接扫描范围内（其当前版本段仍由维护者同步）。
 
-上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息检查、示例目标版本、浏览器 E2E 运行结果、设计/实现一致性判断不在自动检查范围，属发布前人工项。浏览器 E2E 由 `pnpm run test:browser`（Playwright + Chromium）与 CI `browser-e2e` job 独立执行，其规划、覆盖与缺口见[前端浏览器 E2E 与设计清理](frontend-e2e.md)。**Agent Notes 不属于上述 8 项**：其目录/命名/互链、头块/骨架/备选与归档封印由 `pnpm run verify-notes` 单独检查（脚本在 `.agents/skills/write-notes-like-deepseek/scripts/`），`pnpm run verify` 在 `docs:check` 之后执行该步骤；CI 的 `verify` job 以 `fetch-depth: 0` 检出并设置 `AGENT_NOTE_ARCHIVE_BASE_REF`。治理分工与阶段路线见[文档治理方案](documentation-governance.md)。
+上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息检查、示例目标版本、浏览器 E2E 运行结果、设计/实现一致性判断不在自动检查范围，属发布前人工项。浏览器 E2E 由 `pnpm run test:browser`（Playwright + Chromium）与 CI `browser-e2e` job 独立执行，其规划、覆盖与缺口见[前端浏览器 E2E 与设计清理](frontend-e2e.md)。**Agent Notes 的目录/命名、头块/骨架/备选与归档封印不属于上述 8 项**，由 `pnpm run verify-notes` 单独检查（脚本在 `.agents/skills/write-notes-like-deepseek/scripts/`）；活跃笔记的链接仍在第 2 项统一检查，笔记树内互链两套门禁都会检查。`pnpm run verify` 在 `docs:check` 之后执行 `verify-notes`；CI 的 `verify` job 以 `fetch-depth: 0` 检出并设置 `AGENT_NOTE_ARCHIVE_BASE_REF`。治理分工与阶段路线见[文档治理方案](documentation-governance.md)。
 
 ## 包与子系统说明
 
@@ -88,7 +88,7 @@ CI（`.github/workflows/ci.yml`）在 Node 24/26 上以完整历史检出（`fet
 
 ## 本地参考定位
 
-本次设计比对参考 DeepSeek Harness 提交 `9e7a095561`；文档治理部分另比对提交 `e018ed8b99` 的 `docs/AGENTS.md`、`.agents/notes/README.md` 与 `.agents/notes/implemented/AGENTS.md`，详见[文档治理方案](documentation-governance.md)。上游仓库为 `https://github.com/deepseek-ai/deepseek-harness`；本地只读参考目录不随仓库交付。
+设计比对参考 DeepSeek Harness 提交 `9e7a095561`；文档治理部分另参考提交 `e018ed8b99` 的 `docs/AGENTS.md`、`.agents/notes/README.md` 与 `.agents/notes/implemented/AGENTS.md`，详见[文档治理方案](documentation-governance.md)。上游仓库为 `https://github.com/deepseek-ai/deepseek-harness`；本地只读参考目录不随仓库交付。
 
 | 相对路径 | 借鉴内容 | 本项目的适配 |
 |---|---|---|

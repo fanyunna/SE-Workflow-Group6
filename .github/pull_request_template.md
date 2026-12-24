@@ -12,4 +12,4 @@
 - [ ] 文档联动已同步：`docs/development/documentation.md` 的变更联动表、`docs/development/acceptance.md` 的“当前已运行记录”、`task.md` 与生成目录（改动声明后已运行 `pnpm docs:generate`；涉及文档规范时已运行 `pnpm run verify-notes`）
 - [ ] 未手改 `docs/reference/generated/`、`docs/archive/legacy/`、`legacy/` 或 `.agents/notes/archived/`；归档走 `pnpm run archive-note`
 - [ ] 未夹带 `.agent/`、截图、数据库、日志、密钥或真实用户数据
-- [ ] 已核对 `git status` 与 `git diff --cached`，只包含本次改动
+- [ ] `git diff --check` 无空白错误；已核对 `git status` 与 `git diff --cached`，只包含本次改动

@@ -11,7 +11,7 @@ summary: "Playwright 浏览器 E2E 的规划矩阵、8 文件 25 用例套件与
 
 本页记录 2026-12-24 一轮以同源设计资料（`requirements.md`、`frontend.md`、`workflow-ui.html`、`acceptance.md`、`user/history.md`、`subsystems/history.md`；设计资料由用户在本机提供，不随仓库交付）与本仓库现有文档为基线的前端验证工作：Playwright 浏览器 E2E 的规划与套件、界面信息架构清理、缺陷修复、验证数字与剩余缺口。验收场景 A01～A30 的追踪与证据索引仍以[验收矩阵与故障演练](acceptance.md)为准；接口与历史实现口径分别见[本机 API 与 SSE 事件目录](../reference/api.md)与[运行历史与只读回放](../subsystems/history.md)。
 
-本轮结论：新增 8 个永久 spec / 25 条浏览器用例（Chromium headless），覆盖布局审计、真实 UI 主流程、Git 初始化与互斥、审批生命周期、议题裁决与审查、历史只读回放、设置、键盘与焦点；同时完成首页/运行/历史/设置/全局的降噪与控件分组，修复 5 项 P0、布局/文档对照 P1 7 项、功能/安全审计 P1 4 项、独立验证发现的去重/390 toast/窄屏画布控制台错误及一批 P2，后端/契约补充 `beforeSeq` 时间线向前分页、等待原因中文化、凭据引用仅 `env:VAR` 与角色模型覆盖可清除。`pnpm test` 为 60 文件 / 522 用例，浏览器套件独立运行。
+本轮结论：累计 8 个永久 spec / 25 条浏览器用例（Chromium headless；前批 24 条，本批新增 390 长命令审批第 25 条），覆盖布局审计、真实 UI 主流程、Git 初始化与互斥、审批生命周期、议题裁决与审查、历史只读回放、设置、键盘与焦点；同时完成首页/运行/历史/设置/全局的降噪与控件分组，修复 5 项 P0、布局/文档对照 P1 7 项、功能/安全审计 P1 4 项、独立验证发现的去重/390 toast/窄屏画布控制台错误及一批 P2，后端/契约补充 `beforeSeq` 时间线向前分页、等待原因中文化、凭据引用仅 `env:VAR` 与角色模型覆盖可清除。`pnpm test` 为 60 文件 / 522 用例，浏览器套件独立运行。
 
 ## 一　测试规划
 
@@ -198,8 +198,8 @@ pnpm exec playwright test tests/e2e/browser/history.spec.ts
 | `pnpm run verify` | 通过：`typecheck`（host + client + browser）0 错误、边界检查 156 文件 0 错误、Vite + tsup 构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 通过（6 篇 implemented 笔记） |
 | `tsx scripts/docs-generate.ts --check` | 生成目录一致（4 个生成文件；本轮未改事件/工具/持久化结构） |
 | `tsx scripts/docs-check.ts` | 8 项检查全部 PASS（含新增页面索引覆盖、R/T/A 追踪、README 测试路径） |
-| `tsx scripts/check-links.ts` | 90 个活动文档、610 个相对链接、0 错误（含 `AGENTS.md`、`.agents/notes/**` 与 `.agents/skills/**` 的 Markdown；行内代码/代码块中的示例链接不检查） |
-| `npx vitest run tests/integration/docs-ci.spec.ts` | 9 个用例通过（A30 文档夹具与边界夹具；不修改测试） |
+| `tsx scripts/check-links.ts` | 90 个活动文档、611 个相对链接、0 错误（含 `AGENTS.md`、`.agents/notes/**` 与 `.agents/skills/**` 的 Markdown；行内代码/代码块中的示例链接不检查） |
+| `npx vitest run tests/integration/docs-ci.spec.ts` | 9 个用例通过（A30 文档夹具与边界夹具；夹具只写 `os.tmpdir()`，不改真实仓库） |
 | 布局审计 | 1440/1280/1040/760/390 五档 × 12 个状态（≤760 另加画布态，共 13 个）无文档横向溢出、交互控件横向越界/裁切/遮挡/重叠、非可滚动容器文本横向裁切与 `<12px` 字号；顶栏 360～1440 共 16 档 × 5 页面无溢出；历史时间线列表高度 >110px（`layout.spec.ts`）且 390 下 >120px（`history.spec.ts`）；≥1280 历史时间线 260px + 画布/详情 40/60、详情列宽于画布列；≤760 历史列表状态行下移；画布 390↔1440 缩放后当前节点仍在视口内；390 裁决/审查表单与弹窗审计、toast 显示期间审计、390 长命令审批操作区审计无阻塞问题 |
 | `legacy/run_tests.py --quick` | 732 条通过（仅旧归档回归参照） |
 

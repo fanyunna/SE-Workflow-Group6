@@ -25,7 +25,7 @@
 
 - `pnpm run test`：**60 文件 / 522 用例全部通过**（`packages` 28/412、`apps/web` 20/66、`tests/integration` 10/41、`tests/recovery` 1/2、`tests/e2e` 1/1）。
 - `pnpm run test:browser`：**8 文件 / 25 条用例全部通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 6、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）。
-- `pnpm run verify`：typecheck（host + client + browser）0 错误、边界检查 156 文件 0 错误、构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 6 篇 implemented 笔记通过；`docs:generate --check` 一致；`check-links` 90 个活动文档 / 610 个相对链接 / 0 错误；`tests/integration/docs-ci.spec.ts` 9 用例通过；`legacy --quick` 732 条通过（仅旧归档回归参照）。
+- `pnpm run verify`：typecheck（host + client + browser）0 错误、边界检查 156 文件 0 错误、构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 6 篇 implemented 笔记通过；`docs:generate --check` 一致；`check-links` 90 个活动文档 / 611 个相对链接 / 0 错误；`tests/integration/docs-ci.spec.ts` 9 用例通过；`legacy --quick` 732 条通过（仅旧归档回归参照）。
 - 审计规则边界与未自动化项如实保留：对齐/错位、交互控件纵向越出视口、非交互重叠、纵向文本裁切、主色/语义色一致、弹窗居中、真实浏览器人工目测/截图敏感检查、断网重连真实浏览器复现等，见 `docs/development/frontend-e2e.md` 与验收页。
 
 ### 文档

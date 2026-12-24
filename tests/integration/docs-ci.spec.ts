@@ -203,7 +203,7 @@ describe('A30：活动文档夹具与 docs:check', () => {
     expectDocsFailure(missingAgents, 'links', 'AGENTS.md')
     writeFileSync(agentsPath, agentsOriginal, 'utf8')
 
-    // 本项目维护的 PROVENANCE.md 纳入链接检查（上游 SKILL/references 排除）
+    // 本项目维护的 PROVENANCE.md 与技能 Markdown 均纳入链接检查（行内代码/代码块中的示例链接不检查）
     const provenanceRel = '.agents/skills/write-notes-like-deepseek/PROVENANCE.md'
     const provenancePath = join(root, provenanceRel)
     const provenanceOriginal = readFileSync(provenancePath, 'utf8')
