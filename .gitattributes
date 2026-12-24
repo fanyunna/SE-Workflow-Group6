@@ -1,2 +1,14 @@
-*.bat text eol=crlf
-*.cmd text eol=crlf
+# 默认统一 LF（含 Markdown、TypeScript、JSON 与 YAML）
+* text=auto eol=lf
+
+# 二进制文件不做行尾转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.sqlite binary
+*.sqlite-wal binary
+*.sqlite-shm binary

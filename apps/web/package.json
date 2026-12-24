@@ -1,0 +1,10 @@
+{
+  "name": "@se-workflow/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@se-workflow/contracts": "workspace:*",
+    "lucide-react": "1.96.0"
+  }
+}

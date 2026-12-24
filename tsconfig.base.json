@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "forceConsistentCasingInFileNames": true,
+    "useDefineForClassFields": true,
+    "baseUrl": ".",
+    "paths": {
+      "@se-workflow/contracts": ["packages/contracts/src/index.ts"],
+      "@se-workflow/core": ["packages/core/src/index.ts"],
+      "@se-workflow/llm": ["packages/llm/src/index.ts"],
+      "@se-workflow/context": ["packages/context/src/index.ts"],
+      "@se-workflow/agents": ["packages/agents/src/index.ts"],
+      "@se-workflow/workflow": ["packages/workflow/src/index.ts"],
+      "@se-workflow/team": ["packages/team/src/index.ts"],
+      "@se-workflow/history": ["packages/history/src/index.ts"],
+      "@se-workflow/interaction": ["packages/interaction/src/index.ts"],
+      "@se-workflow/workspace": ["packages/workspace/src/index.ts"],
+      "@se-workflow/tools": ["packages/tools/src/index.ts"],
+      "@se-workflow/storage": ["packages/storage/src/index.ts"],
+      "@se-workflow/observability": ["packages/observability/src/index.ts"],
+      "@se-workflow/test-support": ["packages/test-support/src/index.ts"]
+    }
+  }
+}

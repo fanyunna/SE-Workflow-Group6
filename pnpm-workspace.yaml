@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+storeDir: .pnpm-store
+cacheDir: .pnpm-cache
+packageImportMethod: copy
+
+allowBuilds:
+  esbuild: false

@@ -1,0 +1,13 @@
+{
+  "name": "@se-workflow/llm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "dependencies": { "@se-workflow/contracts": "workspace:*" }
+}
