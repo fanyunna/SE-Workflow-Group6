@@ -7,7 +7,7 @@ import type { FakeStep } from '@se-workflow/test-support'
 import type { ApprovalView, ModelRoute } from '@se-workflow/contracts'
 import { makeTempGitRepo, removeTempDir } from '@se-workflow/test-support'
 import { answer, bindWorkspace, createRun, startTestApp } from './helpers.js'
-import { FLOW_DESIGN_MD, FLOW_REQ_MD, singleTaskShellSteps } from './flows.js'
+import { FLOW_DESIGN_MD, FLOW_REQ_MD, driveToShellApproval, singleTaskShellSteps } from './flows.js'
 
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
@@ -322,5 +322,97 @@ describe('运行保护：预算不足、供应商路由冻结与命令越界', (
     if (!['completed', 'cancelled', 'failed'].includes(latest.status)) {
       await test.request('POST', `/api/v1/runs/${runId}/cancel`, { expectedVersion: latest.version, reason: '清理' })
     }
+  })
+
+  it('A23：目标已有同名用户文件时发布保留原文，改用运行专属目录并在界面标明', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-relocate-'))
+    cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
+    const repo = await makeTempGitRepo({
+      files: {
+        'README.md': '# relocate\n',
+        'docs/requirements.md': '# 用户自己的需求笔记\n不覆盖\n',
+        'task.md': '# 用户自己的任务清单\n',
+      },
+    })
+    cleanups.push(async () => removeTempDir(repo))
+    const steps = singleTaskShellSteps({
+      command: 'mkdir -p src && echo run >> src/run.log',
+      purpose: 'A23 relocated 发布场景',
+      afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
+      reviewSubject: 'CS-2',
+      writePaths: ['src/'],
+    })
+    const { test, handle } = await startTestApp(steps, { dataDir })
+    cleanups.push(async () => handle.close())
+    const ws = await bindWorkspace(test, repo, 'relocws')
+    const runId = await createRun(test, ws, '验证同名文件安全发布')
+    const { approvalId } = await driveToShellApproval(test, runId, answer)
+    await test.post(`/api/v1/approvals/${approvalId}/decisions`, { decision: 'once' })
+    const done = await test.waitFor(runId, (s) => s.status === 'completed' || s.status === 'paused', { label: 'completed', timeoutMs: 15000 })
+    expect(done.status).toBe('completed')
+    // 原用户文件保持原文（不覆盖、不删除）
+    expect(readFileSync(join(repo, 'docs/requirements.md'), 'utf8')).toContain('用户自己的需求笔记')
+    expect(readFileSync(join(repo, 'task.md'), 'utf8')).toContain('用户自己的任务清单')
+    // 需求与任务文件改用运行专属目录
+    const req = done.artifacts.requirements[0]!
+    expect(req.publishState).toBe('relocated')
+    expect(req.path).toBe(`docs/workflow/${runId}/requirements.md`)
+    expect(existsSync(join(repo, req.path))).toBe(true)
+    const tasks = done.artifacts.tasks[0]!
+    expect(tasks.publishState).toBe('relocated')
+    expect(tasks.path).toBe(`docs/workflow/${runId}/task.md`)
+    expect(existsSync(join(repo, tasks.path))).toBe(true)
+    // 未占用固定路径的设计文档仍发布到 docs/design.md
+    const design = done.artifacts.design[0]!
+    expect(design.publishState).toBe('published')
+    expect(design.path).toBe('docs/design.md')
+    expect(existsSync(join(repo, 'docs/design.md'))).toBe(true)
+  })
+
+  it('重启时仍待批的审批保留：重启后可正常批准并完成交付', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-restart-pending-'))
+    cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
+    const repo = await makeTempGitRepo({ files: { 'README.md': '# restart-pending\n' } })
+    cleanups.push(async () => removeTempDir(repo))
+    const steps = singleTaskShellSteps({
+      command: 'mkdir -p src && echo run >> src/run.log',
+      purpose: '重启待批审批保留验证',
+      afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
+      reviewSubject: 'CS-2',
+      writePaths: ['src/'],
+    })
+    const first = await startTestApp(steps, { dataDir })
+    const ws = await bindWorkspace(first.test, repo, 'restartpending')
+    const runId = await createRun(first.test, ws, '重启后继续待批审批')
+    const { approvalId, snap: pending } = await driveToShellApproval(first.test, runId, answer)
+    expect(pending.status).toBe('waiting')
+    await first.handle.close()
+    cleanups.push(async () => {
+      try {
+        await first.handle.close()
+      } catch {
+        // ignore
+      }
+    })
+    // 重启：等待中的运行与待批审批保留，不会自动执行未知命令
+    // 重启后的假模型只需覆盖“命令结果返回后的继续回合”（首个 ack/shell 步骤已在原进程消耗）
+    const resumeSteps: FakeStep[] = [
+      { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute', includes: '命令执行成功' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'src/after.ts', content: 'export const after = 1\n' } }] } },
+      { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute', lastToolName: 'write' }, response: { text: '命令已执行，产出文件已写入。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/after.ts'], summary: '重启后继续执行命令并写入产出文件' } }] } },
+      { when: { role: 'orchestrator', phase: 'summarize_execution' }, response: { text: '执行总结：T-01 完成；命令在重启后经批准执行；未执行测试。' } },
+      { when: { role: 'reviewer_code', phase: 'review_code' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'CS-2', issues: [] } }] } },
+    ]
+    const second = await startTestApp(resumeSteps, { dataDir })
+    cleanups.push(async () => second.handle.close())
+    const afterRestart = await second.test.waitFor(runId, (s) => s.status === 'waiting' && s.approvals.some((a) => a.approvalId === approvalId && a.state === 'pending'), { label: 'pending preserved after restart' })
+    expect(afterRestart.approvals.find((a) => a.approvalId === approvalId)?.state).toBe('pending')
+    expect(second.handle.store.listCommands(runId)).toHaveLength(0)
+    // 重启后批准一次：命令执行、任务继续并交付
+    const decided = await second.test.post(`/api/v1/approvals/${approvalId}/decisions`, { decision: 'once' })
+    expect(decided.status).toBe(200)
+    const done = await second.test.waitFor(runId, (s) => s.status === 'completed' || s.status === 'paused', { label: 'completed after restart', timeoutMs: 15000 })
+    expect(done.status).toBe('completed')
+    expect(existsSync(join(repo, 'src/after.ts'))).toBe(true)
+    expect(done.deliveries).toHaveLength(1)
   })
 })
