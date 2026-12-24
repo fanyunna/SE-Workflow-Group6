@@ -386,3 +386,117 @@ describe('T02 兼容版本夹具：协议版本不支持/未知事件族时停�
     expect(projected.snapshot.phase).toBe('preflight')
   })
 })
+
+describe('时间线分页：afterSeq 向后、beforeSeq 向前（加载更早事件）', () => {
+  function setup(): { reader: HistoryReader; runId: string } {
+    const b = builder('W-TL')
+    b.emit('run.created', {
+      title: '时间线分页',
+      workspaceId: 'ws-1',
+      workspaceLabel: 'lab',
+      idea: '分页测试',
+      maxRounds: 3,
+      modelRef: MODEL,
+      config: CONFIG,
+    })
+    for (let i = 0; i < 79; i += 1) b.emit('run.status', { from: 'active', to: 'active', reason: `心跳 ${i + 1}` }, i % 2 === 0 ? { nodeId: 'N-1' } : {})
+    b.finalize()
+    return { reader: new HistoryReader(b.src, { now: () => new Date('2026-12-21T08:00:00.000Z') }), runId: b.runId }
+  }
+
+  it('afterSeq 向后翻页：返回最早 limit 条并给出 nextAfterSeq', () => {
+    const { reader, runId } = setup()
+    const first = reader.getTimeline(runId, { limit: 50 })
+    expect(first.items.map((i) => i.seq)).toEqual(Array.from({ length: 50 }, (_, i) => i + 1))
+    expect(first.hasMore).toBe(true)
+    expect(first.nextAfterSeq).toBe(50)
+    const second = reader.getTimeline(runId, { afterSeq: first.nextAfterSeq, limit: 50 })
+    expect(second.items.map((i) => i.seq)).toEqual(Array.from({ length: 30 }, (_, i) => i + 51))
+    expect(second.hasMore).toBe(false)
+  })
+
+  it('beforeSeq 向前翻页：返回窗口内最近 limit 条，hasMoreBefore/nextBeforeSeq 可一路取到最早事件', () => {
+    const { reader, runId } = setup()
+    const page1 = reader.getTimeline(runId, { beforeSeq: 81, limit: 20 })
+    expect(page1.items.map((i) => i.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 61))
+    expect(page1.hasMoreBefore).toBe(true)
+    expect(page1.hasMore).toBe(false)
+    expect(page1.nextBeforeSeq).toBe(61)
+    const page2 = reader.getTimeline(runId, { beforeSeq: page1.nextBeforeSeq, limit: 20 })
+    expect(page2.items.map((i) => i.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 41))
+    expect(page2.nextBeforeSeq).toBe(41)
+    const page3 = reader.getTimeline(runId, { beforeSeq: page2.nextBeforeSeq, limit: 20 })
+    expect(page3.items.map((i) => i.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 21))
+    const page4 = reader.getTimeline(runId, { beforeSeq: page3.nextBeforeSeq, limit: 20 })
+    expect(page4.items.map((i) => i.seq)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1))
+    expect(page4.hasMoreBefore).toBe(false)
+    expect(page4.nextBeforeSeq).toBeUndefined()
+  })
+
+  it('beforeSeq 与筛选组合：只统计命中筛选的条数；非法 beforeSeq 返回 AT_SEQ_OUT_OF_RANGE', () => {
+    const { reader, runId } = setup()
+    const filtered = reader.getTimeline(runId, { beforeSeq: 81, nodeId: 'N-1', limit: 10 })
+    expect(filtered.items.every((i) => i.nodeId === 'N-1')).toBe(true)
+    expect(filtered.items.length).toBe(10)
+    expect(filtered.hasMoreBefore).toBe(true)
+    // 事件 2,4,…,80 带 nodeId N-1；筛选命中 40 条，向前取最近 10 条，末尾为 #80
+    expect(filtered.items.at(-1)?.seq).toBe(80)
+    expect(() => reader.getTimeline(runId, { beforeSeq: 0 })).toThrow(/beforeSeq/)
+  })
+
+  it('末尾窗口（默认最新视图）：beforeSeq=throughSeq+1 返回最近事件，目标序号落在窗口内', () => {
+    const { reader, runId } = setup()
+    const latest = reader.getTimeline(runId, { throughSeq: 80, beforeSeq: 81, limit: 50 })
+    expect(latest.items.map((i) => i.seq)).toEqual(Array.from({ length: 50 }, (_, i) => i + 31))
+    expect(latest.hasMoreBefore).toBe(true)
+    expect(latest.nextBeforeSeq).toBe(31)
+  })
+})
+
+describe('审批事件投影：同一审批重复 requested（暂停中全部批准退回待审/重发）不产生重复条目', () => {
+  it('重复 approval.requested 覆盖视图但不重复登记顺序；快照 approvals 每个 approvalId 仅一条', () => {
+    const b = builder('W-AP')
+    b.emit('run.created', {
+      title: '审批去重',
+      workspaceId: 'ws-1',
+      workspaceLabel: 'lab',
+      idea: '审批去重',
+      maxRounds: 3,
+      modelRef: MODEL,
+      config: CONFIG,
+    })
+    b.emit('approval.requested', {
+      approvalId: 'AP-1',
+      kind: 'shell',
+      runId: 'W-AP',
+      agentId: 'worker-dev',
+      taskId: 'T-01',
+      taskRevision: 1,
+      command: 'echo hi',
+      cwd: '.',
+      purpose: '测试',
+      timeoutSec: 120,
+    })
+    // 开启全部批准 → granted；暂停中命令未启动被退回 pending 并重发 requested
+    b.emit('approval.resolved', { approvalId: 'AP-1', state: 'granted', decision: 'auto', actor: 'system' })
+    b.emit('approval.resolved', { approvalId: 'AP-1', state: 'stale', actor: 'system', reason: '本次全部批准已关闭，命令退回待审' })
+    b.emit('approval.requested', {
+      approvalId: 'AP-1',
+      kind: 'shell',
+      runId: 'W-AP',
+      agentId: 'worker-dev',
+      taskId: 'T-01',
+      taskRevision: 1,
+      command: 'echo hi',
+      cwd: '.',
+      purpose: '测试',
+      timeoutSec: 120,
+    })
+    b.finalize({ status: 'waiting', stopReason: '等待用户审批命令' })
+    const reader = new HistoryReader(b.src, { now: () => new Date('2026-12-21T08:00:00.000Z') })
+    const snap = reader.getHistorySnapshot('W-AP')
+    expect(snap.approvals).toHaveLength(1)
+    expect(snap.approvals[0]).toMatchObject({ approvalId: 'AP-1', state: 'pending' })
+    expect(snap.approvals[0]?.decision).toBeUndefined()
+  })
+})

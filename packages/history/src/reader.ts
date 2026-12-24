@@ -350,11 +350,26 @@ export class HistoryReader {
     }
     const afterSeq = query.afterSeq ?? 0
     if (!Number.isInteger(afterSeq) || afterSeq < 0) throw new HistoryError('AT_SEQ_OUT_OF_RANGE', 'afterSeq 必须是非负整数')
+    const beforeSeq = query.beforeSeq
+    if (beforeSeq != null && (!Number.isInteger(beforeSeq) || beforeSeq < 1)) {
+      throw new HistoryError('AT_SEQ_OUT_OF_RANGE', 'beforeSeq 必须是正整数')
+    }
     const limit = Math.min(100, Math.max(1, query.limit ?? 50))
     const kind = query.kind?.trim()
     const all = this.source
       .listEvents(runId)
-      .filter((e) => e.seq > afterSeq && e.seq <= throughSeq)
+      // 时间线是给用户回看的业务事件序列：默认排除逐块流式增量（message.delta）与零值用量占位
+      // （usage.updated 且 input/output/cached 均为 0），避免刷屏；显式按 kind 查询时仍可读取。
+      .filter((e) => {
+        if (e.kind === 'message.delta' && kind !== 'message.delta') return false
+        if (e.kind === 'usage.updated' && kind !== 'usage.updated') {
+          const p = e.payload as { inputTokens?: unknown; outputTokens?: unknown; cachedTokens?: unknown }
+          const total = Number(p.inputTokens ?? 0) + Number(p.outputTokens ?? 0) + Number(p.cachedTokens ?? 0)
+          if (total === 0) return false
+        }
+        return true
+      })
+      .filter((e) => e.seq > afterSeq && e.seq <= throughSeq && (beforeSeq == null || e.seq < beforeSeq))
       .filter((e) => !query.nodeId || e.nodeId === query.nodeId)
       .filter((e) => !query.agentId || e.agentId === query.agentId)
       .filter((e) => {
@@ -362,8 +377,11 @@ export class HistoryReader {
         return e.kind === kind || eventFamilyOf(e.kind) === kind || e.kind.startsWith(`${kind}.`)
       })
       .sort((a, b) => a.seq - b.seq)
-    const page = all.slice(0, limit)
-    const hasMore = all.length > limit
+    // beforeSeq：向前翻页，取窗口内“最近”的 limit 条（尾部），并报告是否还有更早事件；
+    // afterSeq：向后翻页，取窗口内最早的 limit 条（头部）。
+    const backward = beforeSeq != null
+    const page = backward ? all.slice(-limit) : all.slice(0, limit)
+    const hasMore = backward ? false : all.length > limit
     const items: TimelineEntry[] = page.map((e) => ({
       seq: e.seq,
       kind: e.kind,
@@ -376,11 +394,18 @@ export class HistoryReader {
       payload: e.payload,
     }))
     const last = page[page.length - 1]
+    const first = page[0]
     return {
       items,
       nextAfterSeq: last ? last.seq : afterSeq,
       hasMore,
       asOfSeq: throughSeq,
+      ...(backward
+        ? {
+            hasMoreBefore: all.length > limit,
+            ...(first && all.length > limit ? { nextBeforeSeq: first.seq } : {}),
+          }
+        : {}),
     }
   }
 

@@ -784,8 +784,10 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
           state: 'pending',
           createdAt: ev.at,
         }
+        // 同一审批可能被重新发出（如暂停中“全部批准”被退回待审后恢复/重发 requested）：
+        // 覆盖视图但不要重复登记顺序，避免快照/待办计数出现重复 approvalId。
         approvals.set(view.approvalId, view)
-        approvalOrder.push(view.approvalId)
+        if (!approvalOrder.includes(view.approvalId)) approvalOrder.push(view.approvalId)
         break
       }
       case 'approval.resolved': {
