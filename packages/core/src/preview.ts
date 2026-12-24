@@ -25,6 +25,8 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
     /\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret|password|passwd|authorization|credential)\b(\s*["']?\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]{6,}/gi,
     '$1$2***',
   ],
+  // 通用大写环境变量/键值（如 TOKEN=...、API_KEY=...、PASSWORD=...）
+  [/\b((?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)[A-Z0-9_]*)\s*([=:])\s*([^\s'"]+)/gi, '$1$2***'],
   [/\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, '$1_***'],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, 'xox-***'],
 ]
