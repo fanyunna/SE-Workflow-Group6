@@ -59,6 +59,15 @@ export function defaultDataDir(): string {
 
 const DEFAULT_WEB_DIST = fileURLToPath(new URL('../../web/dist', import.meta.url))
 
+/** 识别 SQLite 只读/磁盘满/忙等“暂时不可用”错误，映射为 503 UNAVAILABLE，而非 500 代码缺陷。 */
+function isStorageUnavailable(err: unknown): boolean {
+  const fe = err as { code?: string; message?: string } | null
+  const code = typeof fe?.code === 'string' ? fe.code : ''
+  if (/^SQLITE_(READONLY|FULL|BUSY|LOCKED|IOERR|CANTOPEN|CORRUPT|PROTOCOL|NOTADB)/.test(code)) return true
+  const msg = typeof fe?.message === 'string' ? fe.message : err instanceof Error ? err.message : ''
+  return /readonly database|database is locked|database table is locked|disk I\/O error|database disk image is malformed|unable to open database file/i.test(msg)
+}
+
 export async function createApp(options: CreateAppOptions = {}): Promise<AppHandle> {
   const dataDir = resolve(options.dataDir ?? defaultDataDir())
   const clock = options.clock ?? systemClock
@@ -73,7 +82,15 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
     lock?.release()
     throw err
   }
-  const logger = options.logger ?? (options.silent ? silentLogger() : createAppLogger({ logsDir: join(dataDir, 'logs'), now: () => clock.now() }))
+  const logLevelRaw = String(store.getSetting<string>('logging.level') ?? 'info')
+  const logLevel = (['debug', 'info', 'warn', 'error'] as const).includes(logLevelRaw as never) ? (logLevelRaw as 'debug' | 'info' | 'warn' | 'error') : 'info'
+  const retentionRaw = Number(store.getSetting<number>('logging.retentionDays') ?? 14)
+  const retentionDays = Number.isFinite(retentionRaw) && retentionRaw >= 1 ? Math.floor(retentionRaw) : 14
+  const logger =
+    options.logger ??
+    (options.silent
+      ? silentLogger()
+      : createAppLogger({ logsDir: join(dataDir, 'logs'), now: () => clock.now(), level: logLevel, retentionDays }))
   const hub = new EventHub()
   const reader = new HistoryReader(createHistorySource(store), { now: () => clock.now() })
   const security = new SecurityManager({ allowedOrigins: options.allowedOrigins, now: () => clock.now() })
@@ -120,6 +137,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
     }
     if (fe.statusCode === 413) {
       return reply.code(413).send(errorBody(new ApiError('PAYLOAD_TOO_LARGE', '请求体过大（上限 2 MiB）'), requestId))
+    }
+    if (isStorageUnavailable(err)) {
+      const e = new ApiError('UNAVAILABLE', '存储暂不可写或不可用（只读、磁盘空间不足或数据库忙）；请检查数据目录与磁盘空间后重试', { sqliteCode: fe.code ?? null }, 503)
+      logger.error('存储不可用', { path: req.url, sqliteCode: fe.code ?? null, errorMessage: fe.message ?? String(err) }, { requestId })
+      return reply.code(503).send(errorBody(e, requestId))
     }
     logger.error('未处理的服务异常', { path: req.url, errorMessage: fe.message ?? String(err), stack: err instanceof Error ? err.stack?.split('\n').slice(0, 8).join(' | ') : undefined }, { requestId })
     return reply.code(500).send(errorBody(new ApiError('INTERNAL', '服务内部错误；请携带 requestId 查看诊断日志'), requestId))
@@ -168,6 +190,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
     async listen(port?: number, host?: string): Promise<{ url: string; port: number }> {
       const listenPort = port ?? (process.env.SE_WORKFLOW_PORT ? Number(process.env.SE_WORKFLOW_PORT) : 3088)
       const listenHost = host ?? '127.0.0.1'
+      // 先完成启动恢复（核对中断现场/重置 outbox/清理旧授权）再开放可写入口
+      await runtime.whenReady()
       await app.listen({ port: listenPort, host: listenHost })
       const address = app.server.address()
       const actualPort = typeof address === 'object' && address ? address.port : listenPort

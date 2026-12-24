@@ -118,12 +118,17 @@ function answerClarification(runtime: Runtime, run: RunRecord, interaction: Inte
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('、') : v}`)
     .join('；')}`
 
+  const phaseBefore = store.getRun(runId)!.phase
   store.tx(() => {
     const tool = store.getToolCallByInteraction(runId, interaction.interactionId)
     store.resolveInteraction(runId, interaction.interactionId, { state: 'resolved', answer })
     runtime.appendEvent(runId, 'interaction.resolved', { interactionId: interaction.interactionId, kind: 'clarification', state: 'resolved', answer, resolvedBy: 'user' })
-    if (tool) runtime.resolvePendingTool(runId, tool, { ok: true, summary: `${summary}。请基于答复提出 1～3 个备选方案（先输出方案正文块，再调用 present_proposals）。`, data: { answers: normalizedByQid, phase: 'propose' } }, 'ok')
-    if (store.getRun(runId)!.phase === 'clarify') {
+    const followUp =
+      phaseBefore === 'clarify'
+        ? '请基于答复提出 1～3 个备选方案（先输出方案正文块，再调用 present_proposals）；如仍有影响方案的关键歧义，也可先再次调用 ask_user 追问。'
+        : '这是方案提出前的补充澄清。如仍有影响方案的关键歧义，可再次调用 ask_user 追问；否则请基于全部答复提出 1～3 个备选方案（先输出方案正文块，再调用 present_proposals）。'
+    if (tool) runtime.resolvePendingTool(runId, tool, { ok: true, summary: `${summary}。${followUp}`, data: { answers: normalizedByQid, phase: phaseBefore === 'clarify' ? 'propose' : phaseBefore } }, 'ok')
+    if (phaseBefore === 'clarify') {
       runtime.setPhaseTx(runId, 'propose', { finishNodes: true, summary: '已收到澄清答复，进入方案提出' })
     }
     runtime.setRunActiveIfWaitingTx(runId)
@@ -220,7 +225,7 @@ function answerTopicDecision(runtime: Runtime, run: RunRecord, interaction: Inte
     const tool = store.getToolCallByInteraction(runId, interaction.interactionId)
     decisionId = `DEC-${String(store.nextDecisionNo(runId)).padStart(2, '0')}`
     store.resolveInteraction(runId, interaction.interactionId, { state: 'resolved', answer, decisionId })
-    const decision = store.insertDecision({ runId, decisionId, interactionId: interaction.interactionId, topicId, kind: 'topic', ...(optionId ? { optionId } : {}), text, ...(supersedes ? { supersedes } : {}), atSeq: store.getLastSeq(runId) + 1 })
+    store.insertDecision({ runId, decisionId, interactionId: interaction.interactionId, topicId, kind: 'topic', ...(optionId ? { optionId } : {}), text, ...(supersedes ? { supersedes } : {}), atSeq: store.getLastSeq(runId) + 1 })
     runtime.appendEvent(runId, 'decision.made', { decisionId, interactionId: interaction.interactionId, topicId, ...(optionId ? { optionId } : {}), text, ...(supersedes ? { supersedes } : {}) })
     runtime.appendEvent(runId, 'interaction.resolved', { interactionId: interaction.interactionId, kind: 'topic_decision', state: 'resolved', answer, decisionId, resolvedBy: 'user' })
     if (tool) {
@@ -234,7 +239,6 @@ function answerTopicDecision(runtime: Runtime, run: RunRecord, interaction: Inte
     runtime.appendEvent(runId, 'topic.closed', { topicId, outcome: 'decided', decisionId })
     runtime.setPhaseTx(runId, 'next_topic', { topicId, finishNodes: true, summary: `用户裁决 ${decisionId}：${text}` })
     runtime.setRunActiveIfWaitingTx(runId)
-    void decision
   })
   runtime.resumeAfterInteractionTool(runId, interaction.interactionId)
   runtime.maybeSetWaiting(runId)

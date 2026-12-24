@@ -119,7 +119,9 @@ function optionalTask(runtime: Runtime, env: ToolExecEnv): TaskRow | null {
   const tasks = runtime.store.listTasks(env.runId)
   if (env.taskId) {
     const t = tasks.find((x) => x.taskId === env.taskId)
-    if (t) return t
+    // 只允许当前任务负责人操作；任务改派后旧 owner 的回合即使仍带 taskId 也不能继续写入/执行命令
+    if (t && t.ownerAgentId === env.agent.agentId) return t
+    return null
   }
   const mine = tasks.filter((t) => t.ownerAgentId === env.agent.agentId && !['done', 'failed', 'cancelled'].includes(t.status))
   if (mine.length === 0) return null
@@ -127,6 +129,17 @@ function optionalTask(runtime: Runtime, env: ToolExecEnv): TaskRow | null {
 }
 
 function requireTask(runtime: Runtime, env: ToolExecEnv): TaskRow {
+  if (env.taskId) {
+    const task = runtime.store.getTask(env.runId, env.taskId)
+    if (task && task.ownerAgentId !== env.agent.agentId) {
+      fail(
+        'TASK_REVISION_CHANGED',
+        `任务 ${task.taskId} 已改派给 ${task.ownerAgentId}（原负责人 ${env.agent.agentId}）；旧版本授权已失效，请等待新版派工并重新确认。`,
+        { taskId: task.taskId, currentRevision: task.revision, ownerAgentId: task.ownerAgentId },
+      )
+    }
+    if (!task) fail('NOT_FOUND', `任务不存在：${env.taskId}`)
+  }
   const task = optionalTask(runtime, env)
   if (!task) {
     fail(
@@ -275,7 +288,7 @@ function publishArtifactInTx(
   run: RunRecord,
   kind: 'requirements' | 'design' | 'tasks',
   content: string,
-  opts: { title: string; explanationRef?: string; sourceVersion?: string; parentVersionId?: string; env: ToolExecEnv },
+  opts: { title: string; explanationRef?: string; sourceVersion?: string; parentVersionId?: string; sourceRefs?: string[]; env: ToolExecEnv },
 ): { versionId: string; versionLabel: string; versionNo: number; path: string; publishState: string; seq: number } {
   const runId = run.runId
   const versionNo = runtime.store.countArtifactVersions(runId, kind) + 1
@@ -297,6 +310,7 @@ function publishArtifactInTx(
       publishState,
       ...(opts.sourceVersion ? { sourceVersion: opts.sourceVersion } : {}),
       ...(opts.parentVersionId ? { parentVersionId: opts.parentVersionId } : {}),
+      ...(opts.sourceRefs && opts.sourceRefs.length > 0 ? { sourceRefs: opts.sourceRefs } : {}),
       bodyRef: hash,
       ...(opts.explanationRef ? { explanationRef: opts.explanationRef } : {}),
       title: opts.title,
@@ -712,9 +726,18 @@ function requirePhase(runtime: Runtime, env: ToolExecEnv, expected: RunRecord['p
 }
 
 function doAskUser(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome {
-  const run = requirePhase(runtime, env, 'clarify', 'ask_user')
+  const run = runtime.store.getRun(env.runId)!
+  if (run.phase !== 'clarify' && run.phase !== 'propose') {
+    fail('TOOL_FORBIDDEN', `ask_user 只能在 clarify 阶段（或 propose 阶段发布首批方案前继续追问）调用，当前阶段为 ${run.phase}`)
+  }
+  if (run.phase === 'propose' && runtime.store.getBatches(env.runId).length > 0) {
+    fail('TOOL_FORBIDDEN', '首批方案已发布，不能继续追加澄清问题；请基于用户答复修订方案或等待用户反馈。')
+  }
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前已有待处理的用户表单；请等待用户回答后再继续。')
-  const questions = (args.questions as Array<{ key: string; prompt: string; kind: 'single' | 'multi' | 'text'; options?: Array<{ id: string; label: string; description?: string }>; required?: boolean }>).map((q, i) => ({
+  const rawQuestions = args.questions as Array<{ key: string; prompt: string; kind: 'single' | 'multi' | 'text'; options?: Array<{ id: string; label: string; description?: string }>; required?: boolean }>
+  const keys = rawQuestions.map((q) => q.key)
+  if (new Set(keys).size !== keys.length) fail('INVALID_OPTION', 'ask_user 的 questions 中 key 必须唯一（同一问题不能重复）')
+  const questions = rawQuestions.map((q, i) => ({
     questionId: `q${i + 1}`,
     key: q.key,
     prompt: q.prompt,
@@ -732,12 +755,11 @@ function doAskUser(runtime: Runtime, env: ToolExecEnv, args: Record<string, unkn
     agentId: env.agent.agentId,
   })
   runtime.store.linkToolCall(env.runId, env.sessionId, env.callId, { interactionId: interaction.interactionId, status: 'awaiting_interaction' })
-  void run
   return { status: 'pending', reason: 'interaction' }
 }
 
 function doPresentProposals(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome {
-  const run = requirePhase(runtime, env, 'propose', 'present_proposals')
+  requirePhase(runtime, env, 'propose', 'present_proposals')
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前已有待处理的用户表单；请等待用户处理后再继续。')
   const items = args.items as Array<{ id: string; title: string; blockId: string; recommendation?: string }>
   const validation = validatePresentProposals(items, (ref) => resolveBlockRef(runtime.store, env.sessionId, ref)?.content ?? null)
@@ -748,15 +770,21 @@ function doPresentProposals(runtime: Runtime, env: ToolExecEnv, args: Record<str
     })
   }
   const batchNo = runtime.store.nextBatchNo(env.runId)
-  const prepared = validation.items.map((item) => ({
-    proposalId: item.id,
-    title: item.title,
-    contentRef: runtime.store.putObject(item.content, { reason: 'proposal' }),
-    preview: item.content.slice(0, 240),
-    recommended: false,
-  }))
+  const recommendationById = new Map(
+    (args.items as Array<{ id: string; recommendation?: string }>).map((item) => [item.id, item.recommendation?.trim() ?? '']),
+  )
+  const prepared = validation.items.map((item) => {
+    const recommendation = recommendationById.get(item.id) ?? ''
+    return {
+      proposalId: item.id,
+      title: item.title,
+      contentRef: runtime.store.putObject(item.content, { reason: 'proposal' }),
+      preview: item.content.slice(0, 240),
+      recommended: recommendation.length > 0,
+      ...(recommendation ? { recommendation } : {}),
+    }
+  })
   const interaction = runtime.store.tx(() => {
-    const currentRun = runtime.store.getRun(env.runId)!
     runtime.store.createBatch(env.runId, batchNo, prepared)
     // 若节点 ID 与批次不一致（例如恢复后重试），沿用当前回合节点
     runtime.appendEvent(
@@ -770,16 +798,16 @@ function doPresentProposals(runtime: Runtime, env: ToolExecEnv, args: Record<str
           contentRef: p.contentRef,
           preview: p.preview,
           ...(p.recommended ? { recommended: true } : {}),
+          ...(p.recommendation ? { recommendation: p.recommendation } : {}),
         })),
       },
       { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId },
     )
-    void currentRun
     const interaction = runtime.openInteraction(env.runId, {
       kind: 'proposal',
       subjectId: `proposal-batch-${batchNo}`,
       subjectVersion: 1,
-      payload: { batchNo, items: prepared.map((p) => ({ proposalId: p.proposalId, title: p.title, preview: p.preview, recommended: p.recommended })) },
+      payload: { batchNo, items: prepared.map((p) => ({ proposalId: p.proposalId, title: p.title, preview: p.preview, recommended: p.recommended, ...(p.recommendation ? { recommendation: p.recommendation } : {}) })) },
       nodeId: env.nodeId,
       attemptId: env.attemptId,
       agentId: env.agent.agentId,
@@ -789,11 +817,10 @@ function doPresentProposals(runtime: Runtime, env: ToolExecEnv, args: Record<str
     return interaction
   })
   runtime.store.linkToolCall(env.runId, env.sessionId, env.callId, { interactionId: interaction.interactionId, status: 'awaiting_interaction' })
-  void run
   return { status: 'pending', reason: 'interaction' }
 }
 
-function resolveRoleRef(runtime: Runtime, runId: string, ref: string): { agentId: string; name: string; responsibility: string; focus: string[]; prompt: string; templateId?: string; templateRevision?: number; temporary?: boolean; existing?: boolean } | null {
+function resolveRoleRef(runtime: Runtime, runId: string, ref: string): { agentId: string; name: string; responsibility: string; focus: string[]; prompt: string; templateId?: string; templateRevision?: number; temporary?: boolean; existing?: boolean; modelRef?: import('@se-workflow/contracts').ModelRef } | null {
   const builtin = getBuiltinRoleTemplate(ref)
   if (builtin) {
     return {
@@ -816,6 +843,7 @@ function resolveRoleRef(runtime: Runtime, runId: string, ref: string): { agentId
       prompt: user.prompt ?? '',
       templateId: user.templateId,
       templateRevision: user.revision,
+      ...(user.modelRef ? { modelRef: user.modelRef } : {}),
     }
   }
   const agent = runtime.store.getAgent(runId, ref)
@@ -828,6 +856,7 @@ function resolveRoleRef(runtime: Runtime, runId: string, ref: string): { agentId
       prompt: agent.prompt ?? '',
       ...(agent.templateId ? { templateId: agent.templateId } : {}),
       ...(agent.templateRevision != null ? { templateRevision: agent.templateRevision } : {}),
+      ...(agent.modelRef ? { modelRef: agent.modelRef } : {}),
       temporary: agent.temporary,
       existing: true,
     }
@@ -910,7 +939,7 @@ function doCreateDiscussionRole(runtime: Runtime, env: ToolExecEnv, args: Record
 }
 
 function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome {
-  const run = requirePhase(runtime, env, 'roster', 'select_participants')
+  requirePhase(runtime, env, 'roster', 'select_participants')
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前有待处理的用户表单；请等待用户处理后再继续。')
   const roleRefs = args.roleRefs as string[]
   const agenda = args.agenda as Array<{ title: string; goal?: string; question?: string }>
@@ -942,6 +971,7 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
           focus: r.focus,
           prompt: r.prompt,
           temporary: r.temporary ?? false,
+          ...(r.modelRef ? { modelRef: r.modelRef } : {}),
         })
         createdAgents.push(r.agentId)
       }
@@ -961,21 +991,24 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
       const a = runtime.store.getAgent(env.runId, agentId)!
       runtime.appendEvent(env.runId, 'agent.created', { agentId: a.agentId, role: 'discussant', name: a.name, sessionId: a.sessionId, ...(a.templateId ? { templateId: a.templateId } : {}), ...(a.templateRevision != null ? { templateRevision: a.templateRevision } : {}), ...(a.temporary ? { temporary: true } : {}) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: a.agentId })
     }
+    const memberIds = members.map((m) => m.agentId)
     if (!latestCycle) {
       runtime.store.createThread(env.runId, threadId)
       runtime.appendEvent(env.runId, 'thread.created', { threadId }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
-      runtime.store.createCycle(env.runId, threadId, cycleNo, { ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) })
-      runtime.appendEvent(env.runId, 'cycle.started', { threadId, cycleNo, ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
+      runtime.store.createCycle(env.runId, threadId, cycleNo, { ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}), memberIds })
+      runtime.appendEvent(env.runId, 'cycle.started', { threadId, cycleNo, memberIds, ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
     } else if (!reuseCycle) {
-      runtime.store.createCycle(env.runId, threadId, cycleNo, { ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) })
-      runtime.appendEvent(env.runId, 'cycle.started', { threadId, cycleNo, ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
+      runtime.store.createCycle(env.runId, threadId, cycleNo, { ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}), memberIds })
+      runtime.appendEvent(env.runId, 'cycle.started', { threadId, cycleNo, memberIds, ...(issueRefs.length > 0 ? { issueRefs } : {}), ...(previousVersion ? { previousVersion } : {}) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
+    } else {
+      // 同一 cycle 再次选人（如重试）：更新本届成员集合
+      runtime.store.updateCycleMembers(env.runId, cycleNo, memberIds)
     }
     const created = runtime.store.createTopics(env.runId, threadId, cycleNo, agenda.map((a) => ({ title: a.title, ...(a.goal ? { goal: a.goal } : {}), ...(a.question ? { question: a.question } : {}) })))
     runtime.appendEvent(env.runId, 'agenda.set', { threadId, cycleNo, topics: created.map((t) => ({ topicId: t.topicId, title: t.title, ...(t.question ? { question: t.question } : {}) })) }, { nodeId: env.nodeId, attemptId: env.attemptId, agentId: env.agent.agentId })
     runtime.setPhaseTx(env.runId, 'open_topic', { threadId, cycleNo, topicId: created[0]?.topicId, roundNo: 1 })
     return created
   })
-  void run
   return result(
     ok(`已选定 ${members.length} 位参会者并创建 ${topics.length} 个议题（线程 ${threadId}，cycle ${cycleNo}）。接下来将开启第一个议题。`, {
       threadId,
@@ -989,7 +1022,7 @@ function doSelectParticipants(runtime: Runtime, env: ToolExecEnv, args: Record<s
 }
 
 function doOpenTopic(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome {
-  const run = requirePhase(runtime, env, 'open_topic', 'open_topic')
+  requirePhase(runtime, env, 'open_topic', 'open_topic')
   const latestCycle = runtime.store.getLatestCycle(env.runId)
   const cycleNo = latestCycle?.cycleNo ?? 1
   const topics = runtime.store.getTopics(env.runId, cycleNo)
@@ -1002,7 +1035,11 @@ function doOpenTopic(runtime: Runtime, env: ToolExecEnv, args: Record<string, un
     fail('INVALID_OPTION', `agendaIndex 不匹配：下一个待开启议题是 ${next.topicId}（agendaIndex=${next.agendaIndex}）。`)
   }
   const orderedAgentIds = args.orderedAgentIds as string[]
-  const memberIds = runtime.store.listAgents(env.runId).filter((a) => a.role === 'discussant').map((a) => a.agentId)
+  const cycleMembers = latestCycle?.memberIds ?? []
+  const memberIds =
+    cycleMembers.length > 0
+      ? cycleMembers
+      : runtime.store.listAgents(env.runId).filter((a) => a.role === 'discussant').map((a) => a.agentId)
   const validation = validateOpenTopic({ orderedAgentIds, question: String(args.question) }, memberIds)
   if (!validation.ok) fail('INVALID_OPTION', validation.errors.map((e) => e.message).join('；'), { errors: validation.errors, memberIds })
   const order = orderedAgentIds.map((id) => {
@@ -1029,7 +1066,6 @@ function doOpenTopic(runtime: Runtime, env: ToolExecEnv, args: Record<string, un
     runtime.setPhaseTx(env.runId, 'speak', { topicId: next.topicId, cycleNo, roundNo: 1, finishNodes: false })
     return { topicId: next.topicId, title: next.title, question, order }
   })
-  void run
   return result(ok(`议题 ${next.topicId}「${next.title}」已开启，第 1 轮将按顺序由 ${order.length} 位成员发言。`, snapshot), true)
 }
 
@@ -1043,7 +1079,11 @@ function doFinishRound(runtime: Runtime, env: ToolExecEnv, args: Record<string, 
     fail('INVALID_OPTION', `本轮仍有未完成的席位（${unfinished.map((s) => `${s.position + 1}:${s.name}`).join('、')}），不能结束轮次。`)
   }
   const round = runtime.store.getRoundOrder(env.runId, cur.topicId, cur.roundNo)
-  const memberIds = runtime.store.listAgents(env.runId).filter((a) => a.role === 'discussant').map((a) => a.agentId)
+  const cycleMembers = runtime.store.getLatestCycle(env.runId)?.memberIds ?? []
+  const memberIds =
+    cycleMembers.length > 0
+      ? cycleMembers
+      : runtime.store.listAgents(env.runId).filter((a) => a.role === 'discussant').map((a) => a.agentId)
   const evaluated: FinishRoundResult = evaluateFinishRound({
     consensus: args.consensus as string[],
     openIssues: args.openIssues as string[],
@@ -1114,7 +1154,7 @@ function doFinishRound(runtime: Runtime, env: ToolExecEnv, args: Record<string, 
 }
 
 function doRequestDecision(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome {
-  const run = requirePhase(runtime, env, 'decide', 'request_decision')
+  requirePhase(runtime, env, 'decide', 'request_decision')
   if (runtime.store.getOpenInteraction(env.runId)) fail('TOOL_FORBIDDEN', '当前已有待处理的用户表单；请等待用户处理。')
   const cur = runtime.currentTopicRound(env.runId)
   if (!cur) fail('TOOL_FORBIDDEN', '当前没有待裁决的议题')
@@ -1135,6 +1175,7 @@ function doRequestDecision(runtime: Runtime, env: ToolExecEnv, args: Record<stri
         question: String(args.question),
         options,
         recommendation: args.recommendation ?? null,
+        ...(Array.isArray(args.evidenceRefs) && args.evidenceRefs.length > 0 ? { evidenceRefs: args.evidenceRefs as string[] } : {}),
         openIssues: lastRound?.openIssues ?? [],
         roundNo: cur.roundNo,
       },
@@ -1144,7 +1185,6 @@ function doRequestDecision(runtime: Runtime, env: ToolExecEnv, args: Record<stri
     })
   })
   runtime.store.linkToolCall(env.runId, env.sessionId, env.callId, { interactionId: interaction.interactionId, status: 'awaiting_interaction' })
-  void run
   return { status: 'pending', reason: 'interaction' }
 }
 
@@ -1168,6 +1208,21 @@ async function doPublishArtifact(runtime: Runtime, env: ToolExecEnv, args: Recor
   }
   const content = resolved.map((r) => r.block!.content.trim()).join('\n\n')
   const run = runtime.store.getRun(env.runId)!
+  // 来源校验：sourceRefs 可选；若提供，每个引用必须能解析为正文块、当前运行产物版本或任务消息
+  const sourceRefs = (args.sourceRefs as string[] | undefined) ?? []
+  const validArtifacts = [
+    ...runtime.store.listArtifactVersions(env.runId),
+  ]
+  const badSource = sourceRefs.find((ref) => {
+    if (resolveBlockRef(runtime.store, env.sessionId, ref)) return false
+    if (validArtifacts.some((a) => a.versionId === ref || a.versionLabel === ref)) return false
+    if (runtime.store.listInboxAll(env.runId).some((m) => m.messageId === ref)) return false
+    if (runtime.store.listDecisions(env.runId).some((d) => d.decisionId === ref)) return false
+    return true
+  })
+  if (badSource) {
+    fail('INVALID_ARTIFACT', `sourceRefs 中的引用无法解析：${badSource}（可用值：本轮已完成的正文块 b1、b2…、产物版本 ID/标签、任务消息 ID 或用户决定 DEC-xx）`, { sourceRefs })
+  }
   const latest = runtime.store.getLatestArtifactVersion(env.runId, kind)
   let sourceVersion: string | undefined
   let parentVersionId: string | undefined
@@ -1207,6 +1262,7 @@ async function doPublishArtifact(runtime: Runtime, env: ToolExecEnv, args: Recor
       title,
       ...(sourceVersion ? { sourceVersion } : {}),
       ...(parentVersionId ? { parentVersionId } : {}),
+      ...(sourceRefs.length > 0 ? { sourceRefs } : {}),
       env,
     })
     if (kind === 'requirements') {
@@ -1384,6 +1440,22 @@ async function doSubmitReview(runtime: Runtime, env: ToolExecEnv, args: Record<s
 
 // ───────────────────────── 编排与任务 ─────────────────────────
 
+/** 校验任务负责人：只允许编排器自身或执行者角色（host/designer/reviewer/discussant 等系统岗位不能被派任务）。 */
+function validateTaskOwners(runtime: Runtime, runId: string, owners: string[]): string | null {
+  const reserved = new Set(['host', 'designer'])
+  for (const owner of [...new Set(owners)]) {
+    if (owner === 'orchestrator') continue
+    if (reserved.has(owner) || owner.startsWith('reviewer-') || owner.startsWith('role-')) {
+      return `任务负责人 ${owner} 是系统/会议岗位，不能被派发交付任务；请使用编排器或独立执行者 Agent`
+    }
+    const agent = runtime.store.getAgent(runId, owner)
+    if (agent && agent.role !== 'executor') {
+      return `任务负责人 ${owner} 当前岗位为 ${agent.role}，不能承担执行任务；请使用编排器或独立执行者 Agent`
+    }
+  }
+  return null
+}
+
 function doSubmitTaskPlan(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome | ToolResult {
   if (env.role !== 'orchestrator' || !(env.phase === 'plan' || env.phase === 'resolve_code')) {
     fail('TOOL_FORBIDDEN', '只有编排器在 plan 或 resolve_code 阶段可以提交任务计划')
@@ -1402,6 +1474,8 @@ function doSubmitTaskPlan(runtime: Runtime, env: ToolExecEnv, args: Record<strin
     return err('INVALID_PLAN', `任务计划无效：${validation.errors.map((e) => e.message).join('；')}`, { errors: validation.errors })
   }
   const normalizedNew = validation.tasks
+  const ownerErr = validateTaskOwners(runtime, env.runId, normalizedNew.map((t) => t.ownerAgentId))
+  if (ownerErr) return err('INVALID_PLAN', ownerErr, { tasks: normalizedNew.map((t) => ({ taskId: t.taskId, ownerAgentId: t.ownerAgentId })) })
   const newIds = validation.newTaskIds
   if (mode === 'fix' && newIds.length === 0) {
     return err('INVALID_PLAN', '修复轮必须追加至少一个新任务（新 taskId）；已完成任务不应改写。')
@@ -1595,6 +1669,8 @@ async function doReviseTask(runtime: Runtime, env: ToolExecEnv, args: Record<str
   const newRevision = revised.revision
   const newOwner = revised.ownerAgentId
   const oldOwner = task.ownerAgentId
+  const ownerError = validateTaskOwners(runtime, env.runId, [newOwner])
+  if (ownerError) return err('INVALID_PLAN', ownerError, { ownerAgentId: newOwner })
   const graphVersion = Math.max(...existing.map((t) => t.graphVersion), 0) + 1
   // 先停止旧负责人的进行中回合（改派须等待已启动写操作结束；当前写操作是原子的，等待回合收尾即可）
   runtime.abortAgentTurn(env.runId, oldOwner)
@@ -1621,6 +1697,8 @@ async function doReviseTask(runtime: Runtime, env: ToolExecEnv, args: Record<str
       nodeId: null,
     })
     runtime.store.releaseLeases(env.runId, taskId)
+    // 修订/改派使该任务旧的待批/已批未消费命令授权全部失效（旧版本不得再执行）
+    runtime.invalidateApprovalsForTask(env.runId, taskId, `任务 ${taskId} 修订为 v${newRevision}${oldOwner !== newOwner ? `并改派给 ${newOwner}` : ''}，原授权失效`)
     runtime.store.insertTaskRevision(env.runId, taskId, newRevision, { ...revised }, graphVersion)
     runtime.finishNode(env.runId, task.nodeId ?? `N-task-${taskId}`, `任务修订为 v${newRevision}`, 'interrupted')
     const updatedRow = runtime.store.getTask(env.runId, taskId)!
@@ -1673,7 +1751,6 @@ async function doReviseTask(runtime: Runtime, env: ToolExecEnv, args: Record<str
     runtime.appendEvent(env.runId, 'task.changed', { taskId, revision: newRevision, status: 'offered', ownerAgentId: newOwner, nodeId: node.nodeId, reason: `修订：${reason}` }, { agentId: newOwner })
   })
   runtime.enqueueTurn(env.runId, { agentId: newOwner, nodeId: node.nodeId, attemptId: node.attemptId, taskId, turnKind: newOwner === 'orchestrator' ? 'orchestrator-msg' : 'worker', reason: 'revise' })
-  void merged
   return result(
     ok(`任务 ${taskId} 已修订为 v${newRevision}（负责人 ${newOwner}，${merged.mergedTasks.length} 个任务，task.md ${merged.doc.versionLabel}）；旧确认与旧写入授权失效，已通知相关执行者并重新派工。`, {
       taskId,
@@ -1698,6 +1775,14 @@ function doSendMessage(runtime: Runtime, env: ToolExecEnv, args: Record<string, 
   const kind = args.kind as TaskMessageKind
   const requiresReply = Boolean(args.requiresReply)
   const task = optionalTask(runtime, env)
+  if (args.taskId) {
+    const requested = runtime.store.getTask(env.runId, String(args.taskId))
+    if (!requested) fail('NOT_FOUND', `任务不存在：${String(args.taskId)}`)
+    // 执行者只能把消息挂到自己负责的任务上，不能借 taskId 冻结/干扰他人任务
+    if (env.role === 'executor' && requested.ownerAgentId !== env.agent.agentId) {
+      fail('TOOL_FORBIDDEN', `只能为当前负责的任务发送消息：任务 ${requested.taskId} 的负责人是 ${requested.ownerAgentId}`)
+    }
+  }
   const taskRef = args.taskId ? runtime.store.getTask(env.runId, String(args.taskId)) : task
   if (args.taskId && !taskRef) fail('NOT_FOUND', `任务不存在：${String(args.taskId)}`)
   const check = validateMessageTransition({
@@ -1808,7 +1893,7 @@ function doReadInbox(runtime: Runtime, env: ToolExecEnv, args: Record<string, un
 }
 
 function doAckAssignment(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolResult {
-  if (env.role !== 'executor') fail('TOOL_FORBIDDEN', '只有任务负责人可以调用 ack_assignment')
+  if (env.role !== 'executor' && env.role !== 'orchestrator') fail('TOOL_FORBIDDEN', '只有任务负责人（执行者或编排器）可以调用 ack_assignment')
   const messageId = String(args.assignmentMessageId)
   const message = runtime.store.getInboxMessage(env.runId, messageId)
   if (!message || message.recipient !== env.agent.agentId) fail('NOT_FOUND', `派工消息不存在或不属于你：${messageId}`)
@@ -1901,7 +1986,7 @@ function doReportBlocked(runtime: Runtime, env: ToolExecEnv, args: Record<string
 }
 
 function doHandoff(runtime: Runtime, env: ToolExecEnv, args: Record<string, unknown>): ToolExecOutcome | ToolResult {
-  if (env.role !== 'executor') fail('TOOL_FORBIDDEN', '只有任务负责人可以交接任务')
+  if (env.role !== 'executor' && env.role !== 'orchestrator') fail('TOOL_FORBIDDEN', '只有任务负责人（执行者或编排器）可以交接任务')
   const task = optionalTask(runtime, env)
   if (!task) fail('TOOL_FORBIDDEN', '当前没有可交接的活动任务')
   if (task.status === 'offered') fail('TASK_BLOCKED', `任务 ${task.taskId} v${task.revision} 尚未确认；不能跳过确认直接交接，请先 ack_assignment。`)

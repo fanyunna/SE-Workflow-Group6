@@ -302,9 +302,11 @@ export function buildTurnContext(input: {
       const topics = store.listTopics(runId)
       const latestCycle = store.getLatestCycle(runId)
       const next = topics.find((t) => t.cycleNo === (latestCycle?.cycleNo ?? 0) && t.status === 'planned')
+      const cycleMembers = latestCycle?.memberIds ?? []
       const members = store
         .listAgents(runId)
         .filter((a) => a.role === 'discussant')
+        .filter((a) => cycleMembers.length === 0 || cycleMembers.includes(a.agentId))
         .map((a) => `- ${a.agentId}：${a.name}（${a.responsibility ?? ''}）`)
       if (next) {
         push('待开启议题', `- 议题 ID：${next.topicId}\n- 标题：${next.title}\n- 目的/问题：${next.goal ?? next.question ?? '（由你拟定具体讨论问题）'}`)
@@ -321,7 +323,8 @@ export function buildTurnContext(input: {
         push('议题与当前轮次', `议题 ${topicId}，第 ${roundNo} 轮；你是第 ${seatPosition + 1} 位发言者。`)
         push('已完成并公开的发言（只包含完整发言，不含他人私有工具记录）', topicTranscript(store, runId, topicId, { currentRoundNo: roundNo, upToSeat: seatPosition }))
       }
-      push('已确认方案与用户决定', `${selected ? `方案 ${selected.proposalId}「${selected.title}」` : '（尚未确认）'}\n${decisions}`)
+      const sel = proposalSummary(store, runId)
+      push('已确认方案与用户决定', `${sel.summary}\n\n${sel.content || '（方案正文缺失）'}\n\n${decisions}`)
       push('行动要求', '本轮不能调用会议/提交类工具。可先读取工作区文件或产物作为依据；最终输出你的公开 Markdown 发言正文（结论、理由、依据、未决点）。发言将按完成顺序公开给后续席位。')
       break
     }
@@ -465,12 +468,17 @@ export function buildTurnContext(input: {
       const req = store.getLatestArtifactVersion(runId, 'requirements')
       const des = store.getLatestArtifactVersion(runId, 'design')
       const tasks = store.listTasks(runId)
-      const summaryMsgs = snapshot?.interactions ?? []
-      void summaryMsgs
+      const summaryEvent = [...store.getAllEvents(runId)]
+        .reverse()
+        .find((e) => e.kind === 'message.completed' && (e.payload as Record<string, unknown>).kind === 'execution_summary')
+      const executionSummary = summaryEvent
+        ? store.getObjectText(String((summaryEvent.payload as Record<string, unknown>).contentRef ?? '')) ?? ''
+        : ''
       push('受审变更集', latestChange ? `- 变更集 ID：${latestChange.changeSetId}（subjectVersion 填此值）\n- 文件：\n${latestChange.files.map((f) => `  - ${f.changeType} ${f.path}${f.oldPath ? `（原 ${f.oldPath}）` : ''}${f.binary ? ' [二进制]' : ''}${f.truncated ? ' [截断]' : ''}`).join('\n') || '  （无文件改动）'}` : '（尚无变更集）')
       push('上游版本', `- 需求：${req?.versionLabel ?? '（无）'}；设计：${des?.versionLabel ?? '（无）'}`)
       push('任务状态', tasks.map(taskSummaryLine).join('\n') || '（无任务）')
-      push('行动要求', '用 get_diff(changeSetId, path) 查看差异、read 查看相邻源码、read_artifact 查看需求/设计；检查功能偏差、异常路径、回归与无关变更。用 submit_review 提交 issues（location 写文件与行区间或需求编号）；没有问题也显式提交空数组。不修改文件、不执行命令、不重跑任务。')
+      push('执行总结（编排器汇总的任务结果、改动、遗留事项与验证证据）', executionSummary.trim() || '（尚未生成执行总结；请直接依据变更集、需求、设计与任务状态审查）')
+      push('行动要求', '用 get_diff(changeSetId, path) 查看差异、read 查看相邻源码、read_artifact 查看需求/设计；对照执行总结检查功能偏差、异常路径、回归与无关变更。用 submit_review 提交 issues（location 写文件或行区间或需求编号）；没有问题也显式提交空数组。不修改文件、不执行命令、不重跑任务。')
       break
     }
     case 'resolve_code':
@@ -485,11 +493,6 @@ export function buildTurnContext(input: {
   if (['propose', 'roster', 'open_topic', 'requirements', 'design', 'plan', 'review_req', 'review_code'].includes(phase)) {
     push('用户决定（所有阶段均不可推翻）', decisions)
   }
-  if (['clarify', 'propose', 'requirements', 'design', 'plan'].includes(phase)) {
-    // 正文块已在上面列出；这里是第二处引用说明，确保模型始终知道可用块
-    void blocks
-  }
-
   return {
     systemPrompt,
     injection: parts.join('\n\n'),

@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
   API_PREFIX,
@@ -34,11 +34,14 @@ import {
 } from '@se-workflow/context'
 import { runAgentTurn, type AgentTurnHooks, type AgentTurnInput, type AgentTurnResult, type ToolOutcome } from '@se-workflow/core'
 import { createLlmAdapter } from '@se-workflow/llm'
+import { approvalFingerprint as interactionApprovalFingerprint } from '@se-workflow/interaction'
 import type { AppLogger } from '@se-workflow/observability'
 import type { Clock, Store } from '@se-workflow/storage'
 import {
   captureBaseline,
   inspectGit,
+  isSpecPath,
+  pathsOverlap,
   runShellCommand,
   scanChanges,
   type BaselineSnapshot,
@@ -212,6 +215,7 @@ export class Runtime {
   private readonly commandControllers = new Map<string, AbortController>()
   private readonly commandPromises = new Map<string, Promise<void>>()
   private readonly pendingRecovery = new Set<string>()
+  private recoveryPromise: Promise<void> | null = null
 
   constructor(options: RuntimeOptions) {
     this.store = options.store
@@ -284,7 +288,13 @@ export class Runtime {
     this.started = true
     this.timer = setInterval(() => this.kick(), this.pollIntervalMs)
     this.timer.unref?.()
-    void this.bootRecovery()
+    this.recoveryPromise = this.bootRecovery()
+    void this.recoveryPromise
+  }
+
+  /** 等待启动恢复（核对中断现场/重置 outbox/清理旧授权）完成；服务开始监听前应等待。 */
+  async whenReady(): Promise<void> {
+    if (this.recoveryPromise) await this.recoveryPromise
   }
 
   kick(): void {
@@ -355,7 +365,7 @@ export class Runtime {
         return
       }
       case 'command.run':
-        await this.runApprovedCommand(row.runId, row.payload as { approvalId: string; commandId: string }, row.id)
+        await this.runApprovedCommand(row.runId, row.payload as { approvalId: string; commandId: string })
         return
       case 'schedule':
         await this.scheduleRun(row.runId, { excludeOutboxId: row.id })
@@ -409,7 +419,7 @@ export class Runtime {
     }
 
     // 1. 命令与授权核对
-    const runningCommands = this.store.listCommands(runId).filter((c) => c.state === 'running' || c.state === 'pending')
+    const runningCommands = this.store.listCommands(runId).filter((c) => c.state === 'running')
     let unknownCommand = false
     for (const cmd of runningCommands) {
       const now = this.nowIso()
@@ -426,7 +436,12 @@ export class Runtime {
     this.cleanupApprovalsOnRecovery(runId)
 
     if (unknownCommand) {
-      // 有结果未知的命令：暂停运行，人工核对后恢复
+      // 有结果未知的命令：先采集当前工作树差异（可能留下部分写入），再暂停等待人工核对
+      try {
+        await this.captureAndStoreChangeSet(runId, '命令结果未知时差异（含运行前已有改动）')
+      } catch (err) {
+        this.logger.warn('恢复时差异扫描失败', { message: (err as Error).message }, { runId })
+      }
       this.store.tx(() => {
         this.finishRunningNodes(runId, 'interrupted')
         this.store.releaseLeases(runId)
@@ -436,6 +451,11 @@ export class Runtime {
     }
 
     if (run0.status === 'pausing') {
+      try {
+        await this.captureAndStoreChangeSet(runId, '暂停时差异（含运行前已有改动）')
+      } catch (err) {
+        this.logger.warn('恢复暂停时差异扫描失败', { message: (err as Error).message }, { runId })
+      }
       this.store.tx(() => {
         this.finishRunningNodes(runId, 'interrupted')
         this.store.releaseLeases(runId)
@@ -474,25 +494,35 @@ export class Runtime {
     const run = this.store.getRun(runId)
     if (!run) return
     this.store.tx(() => {
+      const affected: string[] = []
       // allow_all 仅当前运行、重启复位
       if (run.config.shellPolicy === 'allow_all') {
         const cfg = { ...run.config, shellPolicy: 'ask' as const }
         this.store.updateRunConfig(runId, cfg)
-        this.store.appendEvent(runId, { kind: 'shell.policy.changed', payload: { policy: 'ask' } })
+        this.store.appendEvent(runId, { kind: 'shell.policy.changed', payload: { policy: 'ask', affectedApprovalIds: [] } })
       }
-      // 已批准未消费的授权清除；未启动的命令取消
+      // 已批准但未启动的授权：取消命令/outbox，退回待审（保留原 pending 审批）；已启动命令由 recoverRun 单独标 unknown
       for (const ap of this.store.listApprovals({ runId })) {
-        if (ap.state === 'granted' && ap.kind === 'shell') {
-          this.store.updateApproval(ap.approvalId, { state: 'stale', resolvedAt: this.nowIso(), reason: '服务重启，未消费授权失效' })
-          this.store.appendEvent(runId, {
-            kind: 'approval.resolved',
-            payload: { approvalId: ap.approvalId, state: 'stale', actor: 'system', reason: '服务重启，未消费授权失效' },
-          })
-          if (ap.commandId) {
-            const cmd = this.store.getCommand(ap.commandId)
-            if (cmd && cmd.state === 'pending') this.store.updateCommand(ap.commandId, { state: 'cancelled', endedAt: this.nowIso() })
-          }
+        if (!(ap.state === 'granted' && ap.kind === 'shell')) continue
+        const cmd = ap.commandId ? this.store.getCommand(ap.commandId) : null
+        const started = cmd ? ['running', 'exited', 'failed', 'timed_out', 'unknown'].includes(cmd.state) : false
+        if (started) continue
+        if (cmd && cmd.state === 'pending') this.store.updateCommand(cmd.commandId, { state: 'cancelled', endedAt: this.nowIso() })
+        try {
+          this.store.cancelOutboxForApproval?.(runId, ap.approvalId)
+        } catch {
+          // ignore
         }
+        this.store.updateApproval(ap.approvalId, { state: 'pending', decision: null, auto: false, commandId: null, resolvedAt: null, reason: null })
+        this.appendEvent(runId, {
+          kind: 'approval.resolved',
+          payload: { approvalId: ap.approvalId, state: 'stale', actor: 'system', reason: '服务重启，未消费授权失效，需重新审批' },
+        })
+        this.appendEvent(runId, {
+          kind: 'approval.requested',
+          payload: approvalRequestedPayload(ap),
+        })
+        affected.push(ap.approvalId)
       }
     })
   }
@@ -529,17 +559,40 @@ export class Runtime {
     payload?: Record<string, unknown>,
     meta: { nodeId?: string; attemptId?: string; agentId?: string; operationId?: string } = {},
   ) {
-    if (typeof kindOrInput === 'string') {
-      return this.store.appendEvent(runId, { kind: kindOrInput, payload: payload ?? {}, ...meta })
+    const event =
+      typeof kindOrInput === 'string'
+        ? this.store.appendEvent(runId, { kind: kindOrInput, payload: payload ?? {}, ...meta })
+        : this.store.appendEvent(runId, {
+            kind: kindOrInput.kind,
+            payload: kindOrInput.payload,
+            ...(kindOrInput.nodeId ? { nodeId: kindOrInput.nodeId } : {}),
+            ...(kindOrInput.attemptId ? { attemptId: kindOrInput.attemptId } : {}),
+            ...(kindOrInput.agentId ? { agentId: kindOrInput.agentId } : {}),
+            ...(kindOrInput.operationId ? { operationId: kindOrInput.operationId } : {}),
+          })
+    try {
+      const interval = Number(this.store.getSetting<number>('history.checkpointInterval') ?? 200)
+      if (Number.isInteger(interval) && interval > 0 && event.seq > 0 && event.seq % interval === 0) {
+        this.recordHistoryCheckpoint(runId, event.seq)
+      }
+    } catch {
+      // 检查点写入失败不影响业务事件
     }
-    return this.store.appendEvent(runId, {
-      kind: kindOrInput.kind,
-      payload: kindOrInput.payload,
-      ...(kindOrInput.nodeId ? { nodeId: kindOrInput.nodeId } : {}),
-      ...(kindOrInput.attemptId ? { attemptId: kindOrInput.attemptId } : {}),
-      ...(kindOrInput.agentId ? { agentId: kindOrInput.agentId } : {}),
-      ...(kindOrInput.operationId ? { operationId: kindOrInput.operationId } : {}),
-    })
+    return event
+  }
+
+  /** 记录历史视图轻量检查点（按事件序号；hash 为截至该序号的确定性事件摘要）。 */
+  private recordHistoryCheckpoint(runId: string, throughSeq: number): void {
+    try {
+      const events = this.store.listEvents(runId).filter((e) => e.seq <= throughSeq)
+      const hash = createHash('sha256')
+        .update(events.map((e) => `${e.seq}:${e.kind}:${JSON.stringify(e.payload)}`).join('\n'))
+        .digest('hex')
+        .slice(0, 32)
+      this.store.recordHistoryCheckpoint(runId, throughSeq, hash)
+    } catch {
+      // 检查点失败不阻塞
+    }
   }
 
   /** 状态转换（事务内）：写 run.status/终态事件、关闭/开启状态区间、累计 active 时长、递增 version。 */
@@ -577,8 +630,6 @@ export class Runtime {
       ...(terminal ? { endedAt: at, finalSeq, ...(reason ? { stopReason: reason } : {}) } : {}),
       activeMs,
     })
-    // updateRun 不处理 updatedAt 字段（直接写库），这里补 updated_at 由 updateRun 内部设置
-    void finalSeq
   }
 
   /** 阶段转换（事务内）：校验合法性、写 run.phase、关闭当前阶段节点。 */
@@ -601,7 +652,11 @@ export class Runtime {
     })
     this.store.updateRun(runId, { phase: to, version: run.version + 1 })
     if (opts.finishNodes !== false) this.finishPhaseNodes(runId, from, 'done', opts.summary)
-    void ev
+    try {
+      this.recordHistoryCheckpoint(runId, ev.seq)
+    } catch {
+      // ignore
+    }
   }
 
   setPhase(runId: string, to: Phase, opts: { topicId?: string; threadId?: string; cycleNo?: number; roundNo?: number; finishNodes?: boolean; summary?: string } = {}): void {
@@ -880,9 +935,24 @@ export class Runtime {
 
   private buildRunConfig(maxRounds: number, modelRef: ModelRef): RunConfig {
     const model = this.store.getModel(modelRef.modelId)!
+    const provider = this.store.getProvider(modelRef.providerId)!
+    const routeSnapshot = {
+      providerId: provider.providerId,
+      modelId: model.modelId,
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+      credentialRef: provider.credentialRef,
+      timeoutSec: provider.timeoutSec,
+      ...(model.thinking ? { thinking: true } : {}),
+      effort: modelRef.effort ?? model.effort,
+      tools: model.tools,
+      images: model.images,
+      cacheUsage: model.cacheUsage,
+    }
     return {
       maxRounds,
       modelRef,
+      routeSnapshot,
       shellPolicy: 'ask',
       workspaceMode: 'shared',
       scheduler: {
@@ -1126,10 +1196,25 @@ export class Runtime {
 
   private routeForAgent(run: RunRecord, agent: AgentRow): ModelRoute {
     const ref = agent.modelRef ?? run.modelRef
+    const snap = run.config.routeSnapshot
+    // 运行默认模型使用启动时冻结的路由与能力快照，运行中供应商/模型配置变化不静默替换活动运行依赖
+    if (snap && ref.providerId === snap.providerId && ref.modelId === snap.modelId) {
+      return {
+        providerId: snap.providerId,
+        modelId: snap.modelId,
+        protocol: snap.protocol,
+        baseUrl: snap.baseUrl,
+        credentialRef: snap.credentialRef,
+        timeoutSec: snap.timeoutSec,
+        ...(snap.thinking ? { thinking: true } : {}),
+        ...(ref.effort ?? snap.effort ? { effort: ref.effort ?? snap.effort } : {}),
+      }
+    }
     const provider = this.store.getProvider(ref.providerId)
     const model = this.store.getModel(ref.modelId)
     if (!provider || !provider.enabled) throw new ApiError('MODEL_UNAVAILABLE', `模型供应商不可用：${ref.providerId}`)
     if (!model) throw new ApiError('MODEL_UNAVAILABLE', `模型不存在：${ref.modelId}`)
+    if (!model.tools) throw new ApiError('MODEL_UNAVAILABLE', `模型 ${ref.modelId} 不支持工具调用，无法承担 ${agent.role}`)
     return {
       providerId: provider.providerId,
       modelId: model.modelId,
@@ -1411,7 +1496,18 @@ export class Runtime {
                 }
               }
             } else {
-              self.logger.warn('上下文预算不足（B ≤ 0），按原样请求并提示调整模型或按章节拆分', { window: cfg.window }, { runId, agentId: agent.agentId })
+              // 预算 B ≤ 0：不发送请求（避免供应商溢出或强行删除裁决），以模型错误暂停并提示调整模型/窗口或按章节拆分
+              self.logger.warn('上下文预算不足（B ≤ 0），已停止本次模型请求', { window: cfg.window, agentId: agent.agentId }, { runId, agentId: agent.agentId })
+              yield {
+                type: 'error',
+                error: {
+                  code: 'MODEL_OVERFLOW',
+                  message: '上下文预算不足（B ≤ 0）：模型窗口过小或必需前缀过长，请调整模型/上下文窗口设置或按章节拆分；本次请求未发送',
+                  retryable: false,
+                  status: 413,
+                },
+              }
+              return
             }
             const nextRequest: import('@se-workflow/contracts').ModelRequest = { ...request, messages }
             for await (const ev of rawLlm.stream(nextRequest, signal)) yield ev
@@ -1419,7 +1515,6 @@ export class Runtime {
         }
         // 事件元信息
         const messageMeta = { nodeId, attemptId, agentId: agent.agentId, sessionId: agent.sessionId, role, phase, ...(turn.taskId ? { taskId: turn.taskId } : {}) }
-        let assistantSeq = 0
         const emit = async (event: { kind: string; payload: Record<string, unknown> }): Promise<void> => {
           const kind = event.kind as EventKind
           if (kind === 'message.delta') {
@@ -1427,8 +1522,7 @@ export class Runtime {
             return
           }
           if (kind === 'tool.requested') {
-            const ev = this.store.appendEvent(runId, { kind, payload: event.payload, nodeId, attemptId, agentId: agent.agentId })
-            void ev
+            this.store.appendEvent(runId, { kind, payload: event.payload, nodeId, attemptId, agentId: agent.agentId })
             return
           }
           if (kind === 'tool.finished') {
@@ -1479,7 +1573,8 @@ export class Runtime {
                   agentId: agent.agentId,
                   role,
                   kind: isSpeaker ? 'speech' : 'analysis',
-                  visibility: 'private',
+                  // 非发言者助手正文属于公开过程摘要（协议推理 reasoning 不进入事件）；完整发言仍由 afterTurn 单独写公开 speech
+                  visibility: isSpeaker ? 'private' : 'public',
                   complete,
                   ordinal,
                   contentRef,
@@ -1498,8 +1593,8 @@ export class Runtime {
               sessionId: agent.sessionId,
               agentId: agent.agentId,
               role: 'assistant',
-              visibility: 'private',
-              type: 'assistant',
+              visibility: isSpeaker ? 'private' : 'public',
+              type: isSpeaker ? 'assistant' : 'analysis',
               contentRef,
               preview,
               toolCalls: msg.toolCalls,
@@ -1514,8 +1609,6 @@ export class Runtime {
               ...(turn.roundNo != null ? { roundNo: turn.roundNo } : {}),
               ...(turn.seatPosition != null ? { seatPosition: turn.seatPosition } : {}),
             })
-            assistantSeq = seq
-            void assistantSeq
           },
           saveToolResult: async (msg) => {
             const parsed = this.tryParseToolResult(msg.content)
@@ -2146,9 +2239,7 @@ export class Runtime {
       case 'review_req': {
         const latest = this.store.getLatestArtifactVersion(runId, 'requirements')
         if (!latest) return null
-        const reviewNo = this.nextReviewId(runId, 'requirements')
         const reviewId = this.nextReviewId(runId, 'requirements')
-        void reviewNo
         const n = Number(reviewId.split('-').at(-1) ?? 1)
         const reviewer = this.ensureReviewer(runId, 'requirements', n)
         return this.ensureNode(runId, {
@@ -2483,6 +2574,12 @@ export class Runtime {
     // 等待正在运行中的命令到安全边界（不中途截断）
     const running = [...this.commandPromises.entries()].filter(([cid]) => this.store.getCommand(cid)?.runId === runId)
     if (running.length > 0) await Promise.race([Promise.allSettled(running.map(([, p]) => p)), this.sleep(3000)])
+    // 暂停前采集差异：中断时可能已有部分写入，用户需能看到“可能留下的文件”
+    try {
+      await this.captureAndStoreChangeSet(runId, '暂停时差异（含运行前已有改动）')
+    } catch (err) {
+      this.logger.warn('暂停时差异扫描失败', { message: (err as Error).message }, { runId })
+    }
     this.store.tx(() => {
       this.finishRunningNodes(runId, 'interrupted')
       // 被中断的未确认任务回到 planned，恢复后重新派工；等待审批的任务保留待批
@@ -2698,7 +2795,7 @@ export class Runtime {
       if (holders.some((h) => scopesConflict(h, task))) continue
       if (task.frozenByMessageId) continue
       // 派工（事务）：租约、节点、assign 信件、任务状态
-      const owner = this.ensureExecutor(runId, task.ownerAgentId)
+      this.ensureExecutor(runId, task.ownerAgentId)
       const dispatched = this.store.tx(() => {
         const current = this.store.getTask(runId, task.taskId)
         if (!current || current.status !== 'planned') return null
@@ -2732,7 +2829,6 @@ export class Runtime {
           requiresReply: false,
           refs: [...current.readPaths, ...current.writePaths].slice(0, 20),
         })
-        void owner
         return { node, messageId: msg.messageId }
       })
       if (!dispatched) continue
@@ -2902,7 +2998,101 @@ export class Runtime {
   }
 
   approvalFingerprint(input: { command: string; cwd: string; workspaceId?: string; agentId?: string; taskRevision?: number; timeoutSec?: number; envDigest?: string }): string {
-    return createFingerprint(input)
+    // 与 interaction 审批状态机共用同一指纹算法；timeoutSec 变化不使审批失效（审批前已展示实际值）。
+    return interactionApprovalFingerprint({
+      command: input.command,
+      cwd: input.cwd,
+      workspaceId: input.workspaceId ?? '',
+      taskRevision: input.taskRevision ?? 0,
+      agentId: input.agentId ?? 'system',
+      ...(input.envDigest ? { envDigest: input.envDigest } : {}),
+    })
+  }
+
+  /**
+   * 校验一条 shell 审批是否仍然有效：任务未被修订/改派/结束、工作区未解绑、指纹一致。
+   * 审批授权与任务版本及调用上下文绑定；任一变化原授权作废。
+   */
+  approvalIsCurrent(approval: ApprovalRow, run: RunRecord): { ok: boolean; reason?: string } {
+    if (approval.kind !== 'shell') return { ok: true }
+    if (!approval.taskId || !approval.agentId || approval.taskRevision == null) {
+      return { ok: false, reason: '审批缺少任务版本或发起者信息，来源不可验证' }
+    }
+    const ws = approval.workspaceId ? this.store.getWorkspace(approval.workspaceId) : null
+    if (!ws || ws.unboundAt) return { ok: false, reason: '工作区已解绑或不可用' }
+    const task = this.store.getTask(run.runId, approval.taskId)
+    if (!task) return { ok: false, reason: `关联任务 ${approval.taskId} 不存在` }
+    if (task.ownerAgentId !== approval.agentId) {
+      return { ok: false, reason: `任务 ${task.taskId} 已改派给 ${task.ownerAgentId}（原发起者 ${approval.agentId}）` }
+    }
+    if (task.revision !== approval.taskRevision) {
+      return { ok: false, reason: `任务 ${task.taskId} 已修订为 v${task.revision}（审批基于 v${approval.taskRevision}）` }
+    }
+    if (['done', 'failed', 'cancelled'].includes(task.status)) {
+      return { ok: false, reason: `任务 ${task.taskId} 已结束（${task.status}）` }
+    }
+    const current = this.approvalFingerprint({
+      command: approval.command,
+      cwd: approval.cwd,
+      workspaceId: approval.workspaceId ?? run.workspaceId,
+      agentId: approval.agentId,
+      taskRevision: approval.taskRevision,
+    })
+    if (!approval.fingerprint || approval.fingerprint !== current) {
+      return { ok: false, reason: '命令、目录、工作区或任务版本已变化，原授权失效' }
+    }
+    return { ok: true }
+  }
+
+  /** 将一条审批置为失效（事务内）：清理未启动命令与 outbox，回传待处理工具结果，记录事件。 */
+  private staleApprovalTx(runId: string, approval: ApprovalRow, reason: string, opts: { resolveTool?: boolean; errorCode?: string } = {}): void {
+    const now = this.nowIso()
+    if (approval.commandId) {
+      const cmd = this.store.getCommand(approval.commandId)
+      if (cmd && cmd.state === 'pending') {
+        this.store.updateCommand(cmd.commandId, { state: 'cancelled', endedAt: now })
+      }
+      try {
+        this.store.cancelOutboxForApproval?.(runId, approval.approvalId)
+      } catch {
+        // 清理失败不影响失效结论
+      }
+    }
+    this.store.updateApproval(approval.approvalId, { state: 'stale', decision: null, auto: false, commandId: null, reason, resolvedAt: now })
+    this.appendEvent(runId, {
+      kind: 'approval.resolved',
+      payload: { approvalId: approval.approvalId, state: 'stale', actor: 'system', reason },
+    })
+    if (opts.resolveTool !== false) {
+      const tool = this.store.getToolCallByApproval(runId, approval.approvalId)
+      if (tool) {
+        this.resolvePendingTool(
+          runId,
+          tool,
+          {
+            ok: false,
+            errorCode: (opts.errorCode as ToolResult['errorCode']) ?? 'TASK_REVISION_CHANGED',
+            errorMessage: `命令审批 ${approval.approvalId} 已失效：${reason}。命令未执行；如需继续，请按最新任务版本重新发起 shell 请求。`,
+          },
+          'error',
+        )
+      }
+    }
+  }
+
+  /** 任务修订/改派时：使该任务下所有未消费审核失效，避免旧审批在旧版本/旧负责人下执行。 */
+  invalidateApprovalsForTask(runId: string, taskId: string, reason: string): void {
+    const run = this.store.getRun(runId)
+    if (!run) return
+    const affected = this.store
+      .listApprovals({ runId })
+      .filter((a) => a.kind === 'shell' && a.taskId === taskId && (a.state === 'pending' || a.state === 'granted'))
+    if (affected.length === 0) return
+    this.store.tx(() => {
+      for (const ap of affected) {
+        this.staleApprovalTx(runId, ap, reason, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' })
+      }
+    })
   }
 
   /** GET /approvals 使用：返回原始命令与最新状态。 */
@@ -2949,12 +3139,18 @@ export class Runtime {
     if ((TERMINAL_RUN_STATUSES as readonly string[]).includes(run.status)) {
       throw new ApiError('CONFLICT', '运行已结束，审批请求已失效')
     }
+    const current = this.approvalIsCurrent(approval, run)
+    if (!current.ok) {
+      const reason = `审批已失效：${current.reason ?? '上下文已变化'}`
+      this.store.tx(() => this.staleApprovalTx(run.runId!, approval, reason, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' }))
+      throw new ApiError('CONFLICT', `${reason}；未执行该命令，请刷新后查看最新任务版本与待批请求`, { approvalId, state: 'stale', reason: current.reason })
+    }
     const affected: string[] = []
     if (input.decision === 'deny') {
       const result: ToolResult = {
         ok: false,
         errorCode: 'APPROVAL_DENIED',
-        errorMessage: `用户拒绝了命令：${approval.command}\n理由：${input.reason ?? '（未提供）'}`,
+        errorMessage: `用户拒绝了命令：${redactSecrets(approval.command)}\n理由：${input.reason ?? '（未提供）'}`,
         data: { approvalId, decision: 'deny' },
       }
       this.store.tx(() => {
@@ -2999,6 +3195,13 @@ export class Runtime {
       const pending = this.store.listApprovals({ runId: run.runId, state: 'pending' }).filter((a) => a.kind === 'shell')
       const ids: string[] = []
       for (const ap of pending) {
+        if (ap.approvalId !== approval.approvalId) {
+          const valid = this.approvalIsCurrent(ap, currentRun)
+          if (!valid.ok) {
+            this.staleApprovalTx(run.runId, ap, `审批已失效：${valid.reason ?? '上下文已变化'}`, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' })
+            continue
+          }
+        }
         const decision = ap.approvalId === approval.approvalId ? 'all_for_run' : 'auto'
         this.store.updateApproval(ap.approvalId, { state: 'granted', decision, auto: true, resolvedAt: now })
         this.appendEvent(run.runId, {
@@ -3021,6 +3224,16 @@ export class Runtime {
   private async decideInitApproval(approval: ApprovalRow, input: { decision: 'once' | 'deny' | 'all_for_run'; reason?: string }): Promise<{ approval: ApprovalView; affectedApprovalIds: string[] }> {
     if (input.decision === 'all_for_run') throw new ApiError('INVALID_OPTION', '初始化审批只允许“批准一次”或“拒绝”')
     if (approval.state !== 'pending') throw new ApiError('CONFLICT', `审批请求已处理（当前状态 ${approval.state}）`, { state: approval.state })
+    const wsForCheck = approval.workspaceId ? this.store.getWorkspace(approval.workspaceId) : null
+    if (!wsForCheck || wsForCheck.unboundAt) {
+      this.store.updateApproval(approval.approvalId, { state: 'stale', reason: '工作区已解绑或不存在', resolvedAt: this.nowIso() })
+      throw new ApiError('CONFLICT', '初始化审批已失效：工作区已解绑或不存在', { approvalId: approval.approvalId, state: 'stale' })
+    }
+    const expectedFp = this.approvalFingerprint({ command: 'git init', cwd: wsForCheck.realRoot, workspaceId: wsForCheck.workspaceId, agentId: 'system', taskRevision: 0 })
+    if (approval.fingerprint && approval.fingerprint !== expectedFp) {
+      this.store.updateApproval(approval.approvalId, { state: 'stale', reason: '工作区路径或命令上下文已变化', resolvedAt: this.nowIso() })
+      throw new ApiError('CONFLICT', '初始化审批已失效：工作区路径或命令上下文已变化', { approvalId: approval.approvalId, state: 'stale' })
+    }
     if (input.decision === 'deny') {
       this.store.updateApproval(approval.approvalId, { state: 'denied', decision: 'deny', reason: input.reason, resolvedAt: this.nowIso() })
       return { approval: this.approvalViewOf(this.store.getApproval(approval.approvalId)!), affectedApprovalIds: [approval.approvalId] }
@@ -3057,10 +3270,45 @@ export class Runtime {
     if (!tool.taskId) return
     const task = this.store.getTask(runId, tool.taskId)
     if (!task) return
+    // 仅任务当前负责人可被恢复；改派后旧 owner 的审批/工具结果不得把任务重新置为 running
+    if (task.ownerAgentId !== tool.agentId) return
     if (task.status === 'waiting_approval' || task.status === 'offered' || task.status === 'running') {
       this.store.updateTask(runId, task.taskId, { status: 'running' })
       this.appendEvent(runId, 'task.changed', { taskId: task.taskId, revision: task.revision, status: 'running', reason: '命令已处置，继续任务' })
     }
+  }
+
+  /** 变更文件签名：用于比较命令前后工作树变化。 */
+  private changeFileSig(f: { changeType: string; oldHash?: string | null; newHash?: string | null; oldPath?: string }): string {
+    return `${f.changeType}:${f.oldHash ?? ''}:${f.newHash ?? ''}:${f.oldPath ?? ''}`
+  }
+
+  /** 判断命令本次改动是否落在任务写入范围内（writePaths 为空视为未声明、不限制）。 */
+  private outOfScopeChanges(task: TaskRow, changedByCommand: Array<{ path: string; oldPath?: string }>): string[] {
+    if (task.writePaths.length === 0) return []
+    const out: string[] = []
+    for (const f of changedByCommand) {
+      const paths = [f.path, ...(f.oldPath ? [f.oldPath] : [])]
+      const inScope = paths.some((p) => task.writePaths.some((scope) => pathsOverlap(scope, p)))
+      if (!inScope) out.push(f.path)
+    }
+    return [...new Set(out)]
+  }
+
+  /** 命令执行前的工作树签名快照（不落库、不产生变更集），用于精确归因命令改动。 */
+  private async scanTreeSignatures(runId: string, root: string): Promise<Map<string, string>> {
+    const baseline = await this.baselineSnapshotForRun(runId, root)
+    const scanned = await scanChanges({
+      root,
+      baseline,
+      putObject: () => 'pre-command',
+      sources: this.sourceResolver(runId),
+      readBaselineText: (file) => (file.contentRef ? this.store.getObjectText(file.contentRef) : null),
+      now: () => this.clock.now(),
+    })
+    const map = new Map<string, string>()
+    for (const f of scanned.files) map.set(f.path, this.changeFileSig({ changeType: f.changeType, oldHash: f.oldHash ?? null, newHash: f.newHash ?? null, ...(f.oldPath ? { oldPath: f.oldPath } : {}) }))
+    return map
   }
 
   /** 为已批准的 shell 审批创建命令并排队执行。 */
@@ -3087,7 +3335,7 @@ export class Runtime {
     this.kick()
   }
 
-  private async runApprovedCommand(runId: string, payload: { approvalId: string; commandId: string }, outboxId: number): Promise<void> {
+  private async runApprovedCommand(runId: string, payload: { approvalId: string; commandId: string }): Promise<void> {
     const run = this.store.getRun(runId)
     if (!run) return
     const approval = this.store.getApproval(payload.approvalId)
@@ -3097,11 +3345,22 @@ export class Runtime {
       if (command.state === 'pending') this.store.updateCommand(payload.commandId, { state: 'cancelled', endedAt: this.nowIso() })
       return
     }
+    // 临执行复核：审批必须仍匹配当前任务版本/负责人/指纹；否则不得执行
+    const stillCurrent = this.approvalIsCurrent(approval, run)
+    if (!stillCurrent.ok) {
+      const reason = `审批已失效：${stillCurrent.reason ?? '上下文已变化'}`
+      this.store.tx(() => {
+        if (command.state === 'pending') this.store.updateCommand(payload.commandId, { state: 'cancelled', endedAt: this.nowIso() })
+        this.staleApprovalTx(runId, approval, reason, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' })
+      })
+      this.kick()
+      return
+    }
     if (run.status === 'paused' || run.status === 'pausing' || (TERMINAL_RUN_STATUSES as readonly string[]).includes(run.status)) {
       // 暂停/取消期间不启动命令；恢复时由 resume 重新入队
       this.store.updateCommand(payload.commandId, { state: 'cancelled', endedAt: this.nowIso() })
       if (approval.state === 'granted') {
-        this.store.updateApproval(approval.approvalId, { state: 'pending', decision: undefined, resolvedAt: null, commandId: undefined })
+        this.store.updateApproval(approval.approvalId, { state: 'pending', decision: null, auto: false, resolvedAt: null, commandId: null, reason: null })
         this.appendEvent(runId, { kind: 'approval.requested', payload: approvalRequestedPayload(approval) })
       }
       return
@@ -3130,6 +3389,41 @@ export class Runtime {
       try {
         // 等待工作区独占执行权：期间其他任务文件操作排队
         await this.locks.withShellLock(runId, async () => {
+          // 等锁期间可能发生：全部批准关闭使审批退回待审、运行暂停/取消、任务修订使授权失效。
+          // 真正启动前必须再次复核（否则已排队命令会在锁释放后越过撤销的授权启动）。
+          const freshRun = this.store.getRun(runId)
+          const freshApproval = this.store.getApproval(approval.approvalId)
+          if (
+            !freshRun ||
+            !freshApproval ||
+            freshApproval.state !== 'granted' ||
+            freshRun.status === 'paused' ||
+            freshRun.status === 'pausing' ||
+            freshRun.status === 'cancelling' ||
+            (TERMINAL_RUN_STATUSES as readonly string[]).includes(freshRun.status)
+          ) {
+            this.store.tx(() => {
+              if (command.state === 'pending') this.store.updateCommand(payload.commandId, { state: 'cancelled', endedAt: this.nowIso() })
+            })
+            return
+          }
+          const stillValid = this.approvalIsCurrent(freshApproval, freshRun)
+          if (!stillValid.ok) {
+            const reason = `审批已失效：${stillValid.reason ?? '上下文已变化'}`
+            this.store.tx(() => {
+              if (command.state === 'pending') this.store.updateCommand(payload.commandId, { state: 'cancelled', endedAt: this.nowIso() })
+              this.staleApprovalTx(runId, freshApproval, reason, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' })
+            })
+            this.kick()
+            return
+          }
+          // 命令前工作树签名：用于准确判断本次命令改动了哪些文件（区分此前 Agent 写入的规格/源码）
+          let preCommandSigs: Map<string, string> | null = null
+          try {
+            preCommandSigs = await this.scanTreeSignatures(runId, root)
+          } catch (err) {
+            this.logger.warn('命令前工作树扫描失败，将回退到上一变更集归因', { message: (err as Error).message }, { runId })
+          }
           const startedAt = this.nowIso()
           this.store.tx(() => {
             this.store.updateCommand(payload.commandId, { state: 'running', startedAt })
@@ -3138,7 +3432,9 @@ export class Runtime {
               approvalId: approval.approvalId,
               ...(approval.agentId ? { agentId: approval.agentId } : {}),
               ...(approval.taskId ? { taskId: approval.taskId } : {}),
-              command: approval.command,
+              ...(approval.taskRevision != null ? { taskRevision: approval.taskRevision } : {}),
+              // 事件与历史只保留脱敏命令；完整原文仅通过待批审批接口提供给当次审批
+              command: redactSecrets(approval.command),
               cwd: command.cwd === '.' ? root : command.cwd,
             }, { ...(approval.agentId ? { agentId: approval.agentId } : {}) })
             this.finishApprovalConsumed(runId, approval, payload.commandId)
@@ -3153,7 +3449,7 @@ export class Runtime {
               try {
                 this.store.appendEvent(runId, {
                   kind: 'command.output',
-                  payload: { commandId: payload.commandId, stream, chunk: chunk.slice(0, 16_000), ...(meta.truncated ? { truncated: true } : {}) },
+                  payload: { commandId: payload.commandId, stream, chunk: redactSecrets(chunk.slice(0, 16_000)), ...(meta.truncated ? { truncated: true } : {}) },
                 })
               } catch {
                 // 输出事件写失败不中断命令
@@ -3221,26 +3517,63 @@ export class Runtime {
               outputPreview,
               durationMs: result.durationMs,
             }, { ...(approval.agentId ? { agentId: approval.agentId } : {}) })
-            // 命令结束后重新扫描工作树、记录来源并令读取凭据失效
-            for (const f of [] as string[]) void f
           })
           // 命令后扫描（独立于事务，失败不阻塞）
+          let outOfScope: string[] = []
+          let specDrift: string[] = []
           try {
             const before = this.store.listChangeSets(runId).at(-1)
             const created = await this.captureAndStoreChangeSet(runId, '命令后扫描')
             if (created) {
-              const prevPaths = new Set(before?.files.map((f) => f.path) ?? [])
-              for (const f of created.files) {
-                if (!prevPaths.has(f.path) || f.changeType !== 'deleted') this.store.recordWrite(runId, f.path, 'command')
-              }
+              const prevSigs =
+                preCommandSigs ?? new Map((before?.files ?? []).map((f) => [f.path, this.changeFileSig(f)]))
+              const changedByCommand = created.files.filter((f) => prevSigs.get(f.path) !== this.changeFileSig(f))
+              for (const f of changedByCommand) this.store.recordWrite(runId, f.path, 'command')
+              // Shell 改动已发布规格文档（或运行专属规格目录）：暂停核对，避免静默漂移
+              specDrift = [...new Set(changedByCommand.map((f) => f.path).filter((p) => isSpecPath(p)))]
+              const taskForScope = approval.taskId ? this.store.getTask(runId, approval.taskId) : null
+              if (taskForScope) outOfScope = this.outOfScopeChanges(taskForScope, changedByCommand)
             }
           } catch (err) {
             this.logger.warn('命令后扫描失败', { message: (err as Error).message }, { runId })
           }
+          if (outOfScope.length > 0) {
+            toolResult.data = { ...(toolResult.data ?? {}), outOfScope }
+            toolResult.summary = `${toolResult.summary ?? '命令已结束'}；注意：命令改动了任务写入范围外的文件（${outOfScope.join('、')}），已暂停该任务并通知编排器核对`
+          }
+          if (specDrift.length > 0) {
+            toolResult.data = { ...(toolResult.data ?? {}), specDrift }
+            toolResult.summary = `${toolResult.summary ?? '命令已结束'}；注意：命令修改了已发布规格文档（${specDrift.join('、')}），已暂停运行等待核对`
+          }
           this.store.bumpEpoch(runId)
           this.store.invalidateReadCredentials(runId)
+          let blockedTask = false
           this.store.tx(() => {
             const tool = this.store.getToolCallByApproval(runId, approval.approvalId)
+            if (outOfScope.length > 0 && approval.taskId && approval.agentId) {
+              const task = this.store.getTask(runId, approval.taskId)
+              if (task && !['done', 'failed', 'cancelled'].includes(task.status)) {
+                blockedTask = true
+                this.store.updateTask(runId, task.taskId, { status: 'blocked' })
+                this.appendEvent(runId, 'task.changed', {
+                  taskId: task.taskId,
+                  revision: task.revision,
+                  status: 'blocked',
+                  reason: `命令 ${payload.commandId} 改动了写入范围外的文件：${outOfScope.join('、')}；暂停任务，等待编排器核对`,
+                }, { agentId: approval.agentId })
+                this.store.releaseLeases(runId, task.taskId)
+                this.deliverInboxMessage(runId, {
+                  sender: approval.agentId,
+                  recipient: 'orchestrator',
+                  kind: 'blocked',
+                  taskId: task.taskId,
+                  taskRevision: task.revision,
+                  body: `命令 ${payload.commandId} 已结束，但改动了任务 ${task.taskId} v${task.revision} 写入范围（${task.writePaths.join('、')}）之外的文件：${outOfScope.join('、')}。命令结果与已生效变更已保留；本任务已冻结为 blocked，请核对后修订范围或重新安排。`,
+                  requiresReply: true,
+                  refs: outOfScope.slice(0, 20),
+                })
+              }
+            }
             if (tool) {
               this.resetTaskAfterApproval(runId, tool)
               this.resolvePendingTool(runId, tool, toolResult, toolResult.ok ? 'ok' : 'error')
@@ -3252,6 +3585,12 @@ export class Runtime {
               this.setRunActiveIfWaitingTx(runId)
             }
           })
+          if (blockedTask) this.wakeOrchestratorForUnread(runId)
+          if (specDrift.length > 0) {
+            // 规格文档漂移：暂停运行等待人工核对（恢复后可重新发布对应版本）
+            await this.pauseRunInternal(runId, `DOC_DRIFT：命令 ${payload.commandId} 修改了已发布规格文档（${specDrift.join('、')}），已暂停等待核对`)
+            return
+          }
           this.resumeAfterTool(runId, approval.approvalId)
         })
       } catch (err) {
@@ -3285,7 +3624,6 @@ export class Runtime {
       await promise
     } finally {
       this.commandPromises.delete(payload.commandId)
-      void outboxId
     }
   }
 
@@ -3309,7 +3647,7 @@ export class Runtime {
     }
     if (tool.taskId) {
       const task = this.store.getTask(runId, tool.taskId)
-      if (task && task.status === 'running') {
+      if (task && task.status === 'running' && task.ownerAgentId === tool.agentId) {
         const node = this.ensureNode(runId, {
           nodeId: task.nodeId ?? `N-task-${task.taskId}`,
           kind: 'task',
@@ -3354,12 +3692,19 @@ export class Runtime {
     if (run.config.shellPolicy === policy) return { runId, policy, affectedApprovalIds: [] }
     const affected: string[] = []
     const toRun: ApprovalRow[] = []
+    const toStop: string[] = []
     this.store.tx(() => {
       const cfg = { ...run.config, shellPolicy: policy }
       this.store.updateRunConfig(runId, cfg)
       if (policy === 'allow_all') {
         const pending = this.store.listApprovals({ runId, state: 'pending' }).filter((a) => a.kind === 'shell')
         for (const ap of pending) {
+          const valid = this.approvalIsCurrent(ap, run)
+          if (!valid.ok) {
+            // 待批请求已失效（任务修订/改派/上下文变化）：不随全部批准放行
+            this.staleApprovalTx(runId, ap, `审批已失效：${valid.reason ?? '上下文已变化'}`, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' })
+            continue
+          }
           this.store.updateApproval(ap.approvalId, { state: 'granted', decision: 'auto', auto: true, resolvedAt: this.nowIso() })
           this.appendEvent(runId, {
             kind: 'approval.resolved',
@@ -3371,30 +3716,41 @@ export class Runtime {
         this.appendEvent(runId, { kind: 'shell.policy.changed', payload: { policy, affectedApprovalIds: affected } })
         this.setRunActiveIfWaitingTx(runId)
       } else {
-        // 关闭全部批准：尚未启动的自动批准退回待审；已启动的进程不受影响
-        const granted = this.store.listApprovals({ runId, state: 'granted' }).filter((a) => a.kind === 'shell' && a.decision === 'auto')
+        // 关闭全部批准：本次运行中自动放行（auto / all_for_run）且尚未启动的审批退回待审；
+        // 已启动的命令单独请求停止，不误伤其他待批（用户逐条审批的 once 授权保持原样）。
+        const granted = this.store
+          .listApprovals({ runId, state: 'granted' })
+          .filter((a) => a.kind === 'shell' && (a.auto || a.decision === 'auto' || a.decision === 'all_for_run'))
         for (const ap of granted) {
           const cmd = ap.commandId ? this.store.getCommand(ap.commandId) : null
-          const started = cmd ? cmd.state !== 'pending' && cmd.state !== 'cancelled' : false
-          if (started) continue
-          if (ap.commandId) {
-            this.store.updateCommand(ap.commandId, { state: 'cancelled', endedAt: this.nowIso() })
-            for (const o of this.store.listOutboxByKind(runId, 'command.run')) {
-              if (o.payload.approvalId === ap.approvalId) this.store.cancelOutboxForRun(runId)
-            }
+          const started = cmd ? ['running', 'exited', 'failed', 'timed_out', 'unknown'].includes(cmd.state) : false
+          if (started) {
+            if (cmd && cmd.state === 'running') toStop.push(cmd.commandId)
+            continue
           }
-          this.store.updateApproval(ap.approvalId, { state: 'pending', decision: undefined, auto: false, resolvedAt: null, commandId: undefined })
+          if (cmd && cmd.state === 'pending') this.store.updateCommand(cmd.commandId, { state: 'cancelled', endedAt: this.nowIso() })
+          this.store.cancelOutboxForApproval(runId, ap.approvalId)
+          this.store.updateApproval(ap.approvalId, { state: 'pending', decision: null, auto: false, commandId: null, resolvedAt: null, reason: null })
           this.appendEvent(runId, {
             kind: 'approval.resolved',
             payload: { approvalId: ap.approvalId, state: 'stale', actor: 'system', reason: '本次全部批准已关闭，命令退回待审' },
           })
-          this.appendEvent(runId, { kind: 'approval.requested', payload: approvalRequestedPayload({ ...ap, command: ap.command, cwd: ap.cwd, purpose: ap.purpose, timeoutSec: ap.timeoutSec }) })
+          this.appendEvent(runId, { kind: 'approval.requested', payload: approvalRequestedPayload(ap) })
           affected.push(ap.approvalId)
+        }
+        // 已启动的自动批准命令：审批在启动时已 consumed（不再出现在 granted 列表），需按审批 auto 标记单独停止
+        for (const cmd of this.store.listCommands(runId)) {
+          if (cmd.state !== 'running') continue
+          const ap = this.store.getApproval(cmd.approvalId)
+          if (ap && (ap.auto || ap.decision === 'auto' || ap.decision === 'all_for_run') && !toStop.includes(cmd.commandId)) {
+            toStop.push(cmd.commandId)
+          }
         }
         this.appendEvent(runId, { kind: 'shell.policy.changed', payload: { policy, affectedApprovalIds: affected } })
       }
     })
     for (const ap of toRun) this.enqueueApprovedCommand(this.store.getRun(runId)!, ap)
+    for (const commandId of toStop) void this.stopCommand(runId, commandId)
     this.maybeSetWaiting(runId)
     return { runId, policy, affectedApprovalIds: affected }
   }
@@ -3408,6 +3764,35 @@ export class Runtime {
     if (ctrl && cmd.state === 'running') {
       ctrl.abort()
       return { commandId, state: 'stopping' }
+    }
+    if (cmd.state === 'pending') {
+      // 已批准但尚未启动（等锁/等 outbox）：取消命令、撤销 outbox，按取消回传工具结果
+      const result: ToolResult = {
+        ok: false,
+        errorCode: 'APPROVAL_DENIED',
+        errorMessage: `命令 ${commandId} 在启动前被用户停止；未执行任何操作。`,
+        data: { commandId, state: 'cancelled' },
+      }
+      this.store.tx(() => {
+        this.store.updateCommand(commandId, { state: 'cancelled', endedAt: this.nowIso() })
+        this.store.cancelOutboxForApproval(runId, cmd.approvalId)
+        const ap = this.store.getApproval(cmd.approvalId)
+        if (ap && ap.state === 'granted') {
+          this.store.updateApproval(ap.approvalId, { state: 'consumed', resolvedAt: this.nowIso(), reason: '用户停止命令（未启动）' })
+          this.appendEvent(runId, {
+            kind: 'approval.resolved',
+            payload: { approvalId: ap.approvalId, state: 'consumed', decision: ap.decision, actor: 'user', reason: '用户停止命令（未启动）' },
+          })
+        }
+        const tool = this.store.getToolCallByApproval(runId, cmd.approvalId)
+        if (tool) {
+          this.resetTaskAfterApproval(runId, tool)
+          this.resolvePendingTool(runId, tool, result, 'denied')
+        }
+        this.setRunActiveIfWaitingTx(runId)
+      })
+      this.resumeAfterTool(runId, cmd.approvalId)
+      return { commandId, state: 'cancelled' }
     }
     return { commandId, state: cmd.state }
   }
@@ -3552,12 +3937,10 @@ export class Runtime {
     if (latestChange) {
       const check = await this.changeSetStillCurrent(runId, latestChange)
       if (!check.current) {
-        const newChange = check.newChangeSet
         this.store.tx(() => {
           this.setPhaseTx(runId, 'review_code', { finishNodes: false })
           this.finishNode(runId, 'N-delivery', '交付前发现外部修改，重新审查', 'interrupted')
         })
-        void newChange
         await this.advance(runId)
         return
       }
@@ -3606,8 +3989,6 @@ export class Runtime {
 }
 
 // ───────────────────────── 纯辅助函数 ─────────────────────────
-
-import { createHash } from 'node:crypto'
 
 export function createFingerprint(input: { command: string; cwd: string; workspaceId?: string; agentId?: string; taskRevision?: number; timeoutSec?: number; envDigest?: string }): string {
   return createHash('sha256')

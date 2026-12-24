@@ -11,6 +11,7 @@ import {
   type ApprovalView,
   type ArtifactVersionView,
   type DirectoryListing,
+  type FilePreview,
   type ModelRoute,
   type NodeDetailView,
   type ProviderCheckResult,
@@ -31,6 +32,7 @@ import {
   changesQuerySchema,
   createRunRequestSchema,
   eventsQuerySchema,
+  filePreviewQuerySchema,
   historyAtSeqQuerySchema,
   initWorkspaceRequestSchema,
   lifecycleRequestSchema,
@@ -49,7 +51,7 @@ import { BUILTIN_ROLES, ROLE_CATEGORY_TITLES } from '@se-workflow/agents'
 import { HistoryError } from '@se-workflow/history'
 import { createLlmAdapter, resolveCredential } from '@se-workflow/llm'
 import { sliceSection } from '@se-workflow/workflow'
-import { inspectGit } from '@se-workflow/workspace'
+import { WorkspaceError, inspectGit, readTextFile } from '@se-workflow/workspace'
 import type { EventHub } from './sse.js'
 import type { SecurityManager } from './security.js'
 import { ApiError } from './errors.js'
@@ -131,7 +133,8 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     const requestId = (req as FastifyRequest & { requestId?: string }).requestId ?? `req_${randomUUID().slice(0, 12)}`
     const idemHeader = req.headers['idempotency-key']
     const key = Array.isArray(idemHeader) ? idemHeader[0]! : (idemHeader as string)
-    const scope = `${req.method} ${(req as FastifyRequest & { routeOptions?: { url?: string } }).routeOptions?.url ?? req.url.split('?')[0]}`
+    // 幂等作用域必须包含实际资源路径（如 /runs/W-1/pause），不能只按路由模板，否则同键同体会跨资源重放
+    const scope = `${req.method} ${req.url.split('?')[0]}`
     const body = ((req.body as Record<string, unknown> | undefined) ?? {}) as Record<string, unknown>
     const bodyHash = createHash('sha256').update(JSON.stringify(body)).digest('hex')
     const existing = store.getIdempotency(scope, key)
@@ -391,7 +394,10 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     if (!run) throw new ApiError('NOT_FOUND', `运行不存在：${r}`)
     const query = parseOrThrow(eventsQuerySchema, req.query ?? {})
     const headerAfter = req.headers['last-event-id']
-    const afterRaw = query.after ?? (typeof headerAfter === 'string' && headerAfter.trim() !== '' ? Number(headerAfter) : 0)
+    // 重连优先采用合法的 Last-Event-ID；无有效头时再回退 query.after
+    const headerNum = typeof headerAfter === 'string' && headerAfter.trim() !== '' ? Number(headerAfter) : NaN
+    const headerValid = Number.isFinite(headerNum) && headerNum > 0
+    const afterRaw = headerValid ? headerNum : (query.after ?? 0)
     const after = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.floor(afterRaw) : 0
     const raw = reply.raw
     raw.writeHead(200, {
@@ -468,6 +474,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       const detail = reader.getNodeDetail(r, n, {
         ...(query.attemptId ? { attemptId: query.attemptId } : {}),
         ...(query.atSeq != null ? { atSeq: query.atSeq } : {}),
+        ...(query.messageLimit != null ? { messageLimit: query.messageLimit } : {}),
         readOnly: snap.readOnly,
       })
       return detail
@@ -624,6 +631,61 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     }
   })
 
+  // 只读文件预览（工作区路径引用；仅活动/未终态运行可用，历史回放不读取当前工作区文件）
+  app.get(`${API_PREFIX}/runs/:r/files/preview`, async (req) => {
+    requireRead(req)
+    const { r } = params<{ r: string }>(req)
+    const query = parseOrThrow(filePreviewQuerySchema, req.query ?? {})
+    const run = store.getRun(r)
+    if (!run) throw new ApiError('NOT_FOUND', `运行不存在：${r}`)
+    if (run.status === 'completed' || run.status === 'cancelled' || run.status === 'failed') {
+      throw new ApiError('CONFLICT', '历史回放不读取当前工作区文件；请查看已记录的产物或差异', undefined, 409)
+    }
+    let root: string
+    try {
+      root = runtime.workspaceRootForRun(run)
+    } catch (e) {
+      throw new ApiError('WORKSPACE_CHANGED', `工作区不可用：${(e as Error).message}`)
+    }
+    try {
+      const info = readTextFile(root, query.path, {
+        ...(query.startLine != null ? { startLine: query.startLine } : {}),
+        ...(query.endLine != null ? { endLine: query.endLine } : {}),
+        maxBytes: query.maxBytes ?? 128 * 1024,
+      })
+      const preview: FilePreview = {
+        path: info.relativePath,
+        content: info.content,
+        lineCount: info.lineCount,
+        startLine: info.range?.startLine ?? 1,
+        endLine: info.range?.endLine ?? info.lineCount,
+        truncated: info.truncated,
+        hash: info.hash,
+      }
+      return preview
+    } catch (e) {
+      if (e instanceof WorkspaceError) {
+        const code = e.code === 'PATH_FORBIDDEN' || e.code === 'READ_REQUIRED' ? e.code : e.code === 'NOT_FOUND' ? 'NOT_FOUND' : e.code === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'TOOL_INVALID_ARGS'
+        throw new ApiError(code, e.message)
+      }
+      throw e
+    }
+  })
+
+  // 命令读模型（与快照 commands 一致，供运行页/审批页查看输出与停止命令）
+  app.get(`${API_PREFIX}/runs/:r/commands`, async (req) => {
+    requireRead(req)
+    const { r } = params<{ r: string }>(req)
+    try {
+      const snap = reader.getLiveSnapshot(r)
+      return { items: snap.commands ?? [] }
+    } catch (e) {
+      const mapped = mapHistoryError(e)
+      if (mapped) throw mapped
+      throw e
+    }
+  })
+
   // 变更集
   app.get(`${API_PREFIX}/runs/:r/changes`, async (req) => {
     requireRead(req)
@@ -692,7 +754,8 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       ...(q.state ? { state: q.state as ApprovalRow['state'] } : {}),
       ...(q.workspaceId ? { workspaceId: q.workspaceId } : {}),
     })
-    return { items: rows.map((row) => runtime.approvalViewOf(row)) }
+    // 待批请求向当次审批展示原始命令（用户必须核对真实命令）；已处理/历史记录一律脱敏
+    return { items: rows.map((row) => runtime.approvalViewOf(row, { redact: row.state !== 'pending' })) }
   })
 
   app.post(`${API_PREFIX}/approvals/:a/decisions`, async (req, reply) =>
@@ -928,14 +991,56 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
             break
           } else if (ev.type === 'done') break
         }
+        // 工具回合检查：验证模型能在工具定义下返回调用；不执行任何工具、不产生副作用
+        if (!errorCode && model.tools) {
+          let calledName = ''
+          let toolError: { code: string; message: string } | null = null
+          for await (const ev of adapter.stream(
+            {
+              meta: { runId: 'provider-check', agentId: 'system', sessionId: 'provider-check-tool', role: 'host', phase: 'preflight', requestId: `check-tool-${randomUUID().slice(0, 8)}` },
+              route,
+              messages: [
+                { role: 'system', content: 'You are a tool-call connectivity check. Call the provided noop_ping tool exactly once and do not write any other content.' },
+                { role: 'user', content: 'Call noop_ping now.' },
+              ],
+              tools: [
+                {
+                  name: 'noop_ping',
+                  description: '无副作用的连通性检查工具；仅用于验证模型能否返回工具调用，服务端不会执行任何操作。',
+                  parameters: { type: 'object', properties: {}, additionalProperties: false },
+                },
+              ],
+              maxOutputTokens: 64,
+              stream: true,
+            },
+            AbortSignal.timeout(Math.min(20_000, (provider.timeoutSec || 30) * 1000)),
+          )) {
+            if (ev.type === 'tool_call.done') calledName = ev.name
+            else if (ev.type === 'error') {
+              toolError = { code: ev.error.code, message: ev.error.message }
+              break
+            } else if (ev.type === 'done') break
+          }
+          if (toolError) {
+            result.toolRound = { ok: false, message: `工具回合失败：${toolError.code}：${toolError.message}` }
+          } else if (calledName === 'noop_ping') {
+            result.toolRound = { ok: true, message: '工具回合成功：模型返回 noop_ping 调用（未执行任何副作用）' }
+          } else {
+            result.toolRound = { ok: false, message: `工具回合未返回 noop_ping 调用${calledName ? `（收到 ${calledName}）` : '（模型只返回文本或空）'}` }
+          }
+        }
         result.latencyMs = Date.now() - started
         if (errorCode) {
           result.ok = false
           result.errorCode = errorCode
           result.message = message
+        } else if (model.tools && result.toolRound && !result.toolRound.ok) {
+          result.ok = false
+          result.errorCode = 'MODEL_UNAVAILABLE'
+          result.message = `连接成功但工具调用检查未通过：${result.toolRound.message}。该模型可能不支持工具调用，无法承担依赖工具的工作流角色。`
         } else {
           result.ok = true
-          result.message = `连接成功（模型 ${model.modelId}，返回文本 ${text.trim().slice(0, 40) || '（空）'}）`
+          result.message = `连接成功（模型 ${model.modelId}，返回文本 ${text.trim().slice(0, 40) || '（空）'}）${result.toolRound?.ok ? '；' + result.toolRound.message : ''}`
         }
       } catch (e) {
         result.latencyMs = Date.now() - started
