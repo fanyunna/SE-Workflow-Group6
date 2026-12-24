@@ -137,8 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="brand">
           <Logo />
           <div className="brand-text">
-            <b>序流</b>
-            <small>SE Workflow</small>
+            <b>SE-Workflow</b>
           </div>
           <button type="button" className="icon-btn sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="关闭导航">
             <Icon name="close" />

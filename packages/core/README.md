@@ -37,4 +37,4 @@ createSession 初始化身份快照，runTurn 接收有序消息并生成文本�
 
 A05、A17。重放中途断流的工具组，校验没有重复调用。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/runtime.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/runtime.md) · [设计规格](../../docs/design.md)

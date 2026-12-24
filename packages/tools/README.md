@@ -37,4 +37,4 @@ summary: "根据 Agent 身份与阶段暴露读取、编辑、Shell 和协作工
 
 A14～A16、A24。覆盖拒绝、改派、互斥和中断。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/tools.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/tools.md) · [设计规格](../../docs/design.md)

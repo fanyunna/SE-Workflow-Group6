@@ -1,6 +1,6 @@
 # Agent Notes
 
-本目录保存工程决策记录（Agent Note）：为什么这样改、放弃了什么、怎么证明、何时重评。产品与设计基线编号决策在 [重构决策记录](../../docs/decisions/README.md)；两类记录的分工、写作判据、门禁与维护流程见 [文档治理方案](../../docs/development/documentation-governance.md)。目录、格式与校验脚本来自项目级安装的 [write-notes-like-deepseek](../skills/write-notes-like-deepseek/SKILL.md)（来源与版本见 [PROVENANCE](../skills/write-notes-like-deepseek/PROVENANCE.md)），完整写法和分类判据以该 SKILL 及其 `references/` 为准。
+本目录保存工程决策记录（Agent Note）：为什么这样改、放弃了什么、怎么证明、何时重评。产品与设计基线编号决策在 [重构决策记录](../../docs/decisions/README.md)；两类记录的分工、写作判据、门禁与维护流程见 [AGENTS.md](../../AGENTS.md) 的常驻规则，原文档治理页已随后续文档精简移除（见[文档精简为当前设计文档](implemented/simplification/2026-12-24-slim-docs-to-current-design.md)）。目录、格式与校验脚本来自项目级安装的 [write-notes-like-deepseek](../skills/write-notes-like-deepseek/SKILL.md)（来源与版本见 [PROVENANCE](../skills/write-notes-like-deepseek/PROVENANCE.md)），完整写法和分类判据以该 SKILL 及其 `references/` 为准。
 
 ## 目录与命名
 

@@ -35,4 +35,4 @@ createQuestion 打开业务表单，resolve 消费一次性回答，requestAppro
 
 A02、A15、A29。双标签页竞争同一审批，历史界面不得消费请求。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/tools.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/tools.md) · [设计规格](../../docs/design.md)

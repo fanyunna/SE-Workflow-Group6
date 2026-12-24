@@ -1,15 +1,38 @@
-## 这次改动
+## 为什么改？
 
-- 为什么改（问题 / 触发）：
-- 改了什么（主要文件与实际行为变化）：
-- 怎么验证（实际运行的命令与结果；未运行的项与原因）：
+<!-- 描述遇到的问题或希望实现的效果。有相关 Issue 时，请附上链接。 -->
 
-## 检查
+## 改了什么？
 
-- [ ] 非平凡改动（行为、架构、跨文件契约、流程与工具链、测试策略、落盘/网络/配置格式）已写或更新 `.agents/notes/` 的 Agent Note；机械改动已说明为何免写
-- [ ] Agent Note 的 `Alternatives considered` 写了真实备选与其最强理由，`Consequences` 同时写代价与收益；D 台账与 Note 已互链且未双写
-- [ ] 已运行相关检查（`pnpm run verify`、涉及界面时 `pnpm run test:browser`、涉及迁移/审批/幂等/SSE/恢复时对应集成或恢复用例），未把未运行或未实现项写成通过
-- [ ] 文档联动已同步：`docs/development/documentation.md` 的变更联动表、`docs/development/acceptance.md` 的“当前已运行记录”、`task.md` 与生成目录（改动声明后已运行 `pnpm docs:generate`；涉及文档规范时已运行 `pnpm run verify-notes`）
-- [ ] 未手改 `docs/reference/generated/`、`docs/archive/`（若存在）或 `.agents/notes/archived/`；归档走 `pnpm run archive-note`
-- [ ] 未夹带 `test-results/`、截图、数据库、日志、密钥或真实用户数据
-- [ ] `git diff --check` 无空白错误；已核对 `git status` 与 `git diff --cached`，只包含本次改动
+<!-- 说明改动前后的区别，并指出值得重点审阅的文件。 -->
+
+## 如何验证？
+
+<!-- 列出实际运行的命令和结果。检查失败时说明现象，未运行时说明原因。 -->
+
+- 已运行：
+- 未运行：
+
+## 提交前检查
+
+<!-- 只勾选已完成的项目，不适用的项目可以删除。 -->
+
+### 代码与测试
+
+- [ ] 已为行为变化补充测试，修复缺陷时已添加回归用例。
+- [ ] `pnpm run verify` 已通过。
+- [ ] 涉及前端改动，已运行 `pnpm run test:browser`。
+- [ ] 涉及数据库迁移、审批、请求幂等性、SSE 或故障恢复，已运行对应的集成或恢复测试。
+
+### 文档与工程笔记
+
+- [ ] 已更新受影响的设计文档、README、AGENTS.md 和 CONTRIBUTING.md。
+- [ ] 修改了工具、事件、配置或数据库迁移声明，已运行 `pnpm docs:generate`，未手改生成文件。
+- [ ] 已按 AGENTS.md 的要求新增或更新工程笔记。若无需写笔记，已在上文简述原因。
+- [ ] 笔记说明了备选方案各自的优势，以及所选方案的收益和代价。相关设计决策与笔记相互链接，避免重复记录。
+- [ ] 改动工程笔记后，`pnpm run verify-notes` 已通过。归档笔记时使用了 `pnpm run archive-note`，未手改已归档的笔记或文档。
+
+### 提交内容
+
+- [ ] `git diff --check` 已通过。已核对 `git status` 和 `git diff --cached`，确认没有无关改动。
+- [ ] 未提交密钥、真实用户数据、数据库、日志、截图或 `test-results/` 中的文件。

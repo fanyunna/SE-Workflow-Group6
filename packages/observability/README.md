@@ -36,4 +36,4 @@ summary: "将 runId、nodeId、taskId 和调用 ID 注入 tslog，统一处理�
 
 A21、A28。轮转日志后仍能查看命令结果与旧产物。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/persistence.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/persistence.md) · [设计规格](../../docs/design.md)

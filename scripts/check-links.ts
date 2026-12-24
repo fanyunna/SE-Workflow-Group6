@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url'
  * 活动文档相对链接与锚点检查（`pnpm docs:links`；`docs:check` 复用同一逻辑）。
  *
  * 扫描范围（相对仓库根，`--root <dir>` 可换根）：
- * - 根 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`task.md`、`AGENTS.md`
+ * - 根 `README.md`、`CONTRIBUTING.md`、`AGENTS.md`
  * - `docs/**`（**排除 `docs/archive/**`**；`docs/reference/generated/**` 的生成文件一并检查）
  * - `.agents/notes/**`（Agent Notes 活跃笔记与 `README.md`；**排除 `archived/`** 冻结归档）
  * - `.agents/skills/**`（随仓库交付的技能说明与 `PROVENANCE.md`；行内代码/代码块中的示例链接不检查）
  * - `apps/<app>/README.md`、`packages/<pkg>/README.md`（任意层级 README，排除 node_modules/dist）
  * - `examples/<dir>/*.md`（若存在）
- * 不扫描 `docs/archive/**`、`.agents/notes/archived/**`、`CHANGELOG.md`（历史长文，见文档系统说明）。
+ * 不扫描 `docs/archive/**`、`.agents/notes/archived/**`。
  *
  * 解析：
  * - 行内链接 `[text](target)`、图片 `![alt](target)`；引用式链接定义 `[label]: target`（按定义行校验目标）。
@@ -55,7 +55,7 @@ export interface LinkCheckResult {
   files: string[]
 }
 
-const ACTIVE_ROOT_FILES = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'task.md', 'AGENTS.md']
+const ACTIVE_ROOT_FILES = ['README.md', 'CONTRIBUTING.md', 'AGENTS.md']
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage', '.git', '.pnpm-store', '.pnpm-cache', '.npmcache'])
 const EXTERNAL_PREFIXES = ['http://', 'https://', 'mailto:', 'tel:', 'data:', '//', 'javascript:']
 
@@ -138,7 +138,7 @@ export function collectActiveDocFiles(root: string): string[] {
   })
   for (const f of noteFiles) out.add(f)
   // 技能目录随仓库交付：SKILL/references 的示例链接位于行内代码中，会被 extractLinks 忽略；
-  // PROVENANCE 与模板中的真实链接同样受检查。上游副本保持原样，不静默改写。
+  // PROVENANCE 与模板中的真实链接同样受检查。上游副本的本地差异记录在 PROVENANCE。
   const skillFiles: string[] = []
   walkMarkdown(join(root, '.agents/skills'), root, skillFiles)
   for (const f of skillFiles) out.add(f)
@@ -510,7 +510,7 @@ function parseArgs(argv: string[]): { root?: string; help: boolean } {
 
 const USAGE = `用法：tsx scripts/check-links.ts [--root <dir>]
 
-检查活动文档（根 README/CONTRIBUTING/SECURITY/task.md/AGENTS.md、docs/ 非 archive、
+检查活动文档（根 README/CONTRIBUTING/AGENTS.md、docs/ 非 archive、
 .agents/notes 非 archived、.agents/skills/**、apps 与 packages 的 README、
 examples/**/*.md）的相对链接与锚点；
 忽略代码块、外部 URL 与纯锚点。

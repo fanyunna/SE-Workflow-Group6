@@ -114,8 +114,8 @@ sequenceDiagram
 
 运行视图分成实时投影和只读历史投影。工作流事务把运行、版本和事件一起提交。history 包根据 runId、目标序号和事件历史构建只读页面，server 只为它提供可读的对象与查询端口。web 区分实时节点和只读路由。运行结束不清除数据，日志轮转对历史没有影响。见[运行历史设计](subsystems/history.md)。
 
-平台文档属于重构后的仓库，由应用说明、能力包契约、专题分册、生成参考与维护流程共同构成。新包必须同时提供用途、公开行为、失败模式和测试说明。业务产物属于用户目标项目，运行证据属于本地数据目录。三者分别管理，见[文档系统](development/documentation.md)。
+平台文档聚焦当前项目设计，由需求、总体设计、前端规范、子系统、接口参考、产物模板与设计决策构成。新包必须同时提供用途、公开行为、失败模式和测试说明。业务产物属于用户目标项目，运行证据属于本地数据目录。三者分别管理，见[文档目录](README.md)。
 
 ---
 
-继续阅读　[状态机](../docs/subsystems/workflow.md)　·　[共享执行](../docs/subsystems/execution.md)　·　[代码目录](../docs/development/repository.md)
+继续阅读　[状态机](subsystems/workflow.md)　·　[共享执行](subsystems/execution.md)　·　[文档目录](README.md)

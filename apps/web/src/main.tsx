@@ -5,7 +5,7 @@ import './styles.css'
 
 const container = document.getElementById('root')
 if (!container) {
-  throw new Error('未找到 #root 挂载点，无法启动序流界面。')
+  throw new Error('未找到 #root 挂载点，无法启动 SE-Workflow 界面。')
 }
 
 createRoot(container).render(

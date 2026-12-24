@@ -26,6 +26,6 @@ summary: "本索引列出 14 个能力包的职责、公开出口与测试位置
 | [storage](storage/README.md) | SQLite 迁移 v1/v2、`VACUUM INTO` 备份与对象清单、checksum 校验、事务与事件、对象、outbox、单实例锁、设置默认值 | [持久化](../docs/reference/persistence.md)；`tests/{storage,migration-recovery}.spec.ts`；生成 `persistence.md`/`config.md` |
 | [history](history/README.md) | 只读事件投影、版本定位、时间线、列表筛选/分页、缺口与 T02 兼容（schema/未知事件族→partial） | [历史与回放](../docs/subsystems/history.md)；`tests/history.spec.ts`；集成 `tests/integration/history.spec.ts` |
 | [observability](observability/README.md) | tslog 上下文日志与按日文件、脱敏、级别过滤、保留天数清理、静默/最近日志读取；`degraded` 仅内部标记（UI 未展示） | [诊断](../docs/reference/persistence.md)；`tests/logger.spec.ts`；A21 集成见 `tests/integration/security.spec.ts` |
-| [test-support](test-support/README.md) | 假模型脚本回放、文档/临时 Git 仓库夹具、脱敏辅助 | [验收](../docs/development/acceptance.md)；`tests/{fake-adapter,fixtures}.spec.ts` |
+| [test-support](test-support/README.md) | 假模型脚本回放、文档/临时 Git 仓库夹具、脱敏辅助 | [设计规格](../docs/design.md)；`tests/{fake-adapter,fixtures}.spec.ts` |
 
-以服务端为唯一具体装配点。包通过公开出口依赖契约，不导入其他包的 `src/` 内部文件、`tests/` 或其他应用入口；分层、深路径导入与循环依赖由 `scripts/check-boundaries.ts` 检查。新增能力的包级说明使用[模板](../docs/templates/maintenance.md)。
+以服务端为唯一具体装配点。包通过公开出口依赖契约，不导入其他包的 `src/` 内部文件、`tests/` 或其他应用入口；分层、深路径导入与循环依赖由 `scripts/check-boundaries.ts` 检查。新增能力时，在对应包 README 补充职责、公开出口、依赖与测试入口。

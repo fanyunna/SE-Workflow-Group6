@@ -6,6 +6,5 @@ storeDir: .pnpm-store
 cacheDir: .pnpm-cache
 packageImportMethod: copy
 
-onlyBuiltDependencies:
-  - better-sqlite3
-  - esbuild
+allowBuilds:
+  esbuild: false

@@ -37,4 +37,4 @@ summary: "按运行冻结的路由把 Chat Completions 和 Responses 归一成�
 
 A17。用两组录制的脱敏流对照相同的工具调用和正文。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/providers.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/providers.md) · [设计规格](../../docs/design.md)

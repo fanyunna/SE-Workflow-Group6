@@ -35,4 +35,4 @@ bind 校验 Git 根，baseline 记录工作树，lockPaths 申请范围，scanCh
 
 A01、A11、A23、A28。检查空仓库、已有修改和移走后的历史。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/execution.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/execution.md) · [设计规格](../../docs/design.md)

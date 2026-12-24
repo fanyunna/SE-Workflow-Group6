@@ -35,4 +35,4 @@ summary: "内置主持、审查、设计、编排和执行策略，按模板修�
 
 A04、A14。创建缺失岗位并尝试越权，确认仍为只读。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/discussion.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/discussion.md) · [设计规格](../../docs/design.md)

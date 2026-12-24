@@ -7,7 +7,7 @@ import ts from 'typescript'
 /**
  * 包边界与循环依赖静态检查（`pnpm lint` / `pnpm check:boundaries`）。
  *
- * 规则来源：docs/development/repository.md「分层规则」与 task 的边界约定。
+ * 规则来源：CONTRIBUTING.md 的“分层与包边界”与 task 的边界约定。
  * - 只读取源码 import（含 `import type`、`export ... from`、动态 `import()`、`require()`），不执行源码。
  * - 支持 `--root <dir>`，便于测试夹具；默认当前工作目录。
  * - 输出 `文件:行` 与修复提示；有错误时非零退出。
@@ -256,7 +256,7 @@ function frameworkHint(lib: string): string {
   if (lib === 'fastify') return 'HTTP 框架只能出现在 apps/server；领域/能力包应通过端口与纯函数协作'
   if (lib === 'react' || lib === 'react-dom') return 'React 只能出现在 apps/web；能力包不得依赖浏览器渲染'
   if (DATABASE_DRIVERS.includes(lib)) return 'SQLite/Drizzle 只能出现在 packages/storage；其他包通过端口读取'
-  return '按 docs/development/repository.md 的分层规则改为从公开出口或注入端口调用'
+  return '按 CONTRIBUTING.md 的“分层与包边界”改为从公开出口或注入端口调用'
 }
 
 /**
@@ -659,7 +659,7 @@ function parseArgs(argv: string[]): { root?: string; help: boolean } {
 const USAGE = `用法：tsx scripts/check-boundaries.ts [--root <dir>]
 
 静态检查 packages/*/src 与 apps/*/src 的 import（含 import type / export-from / 动态 import / require），
-按 docs/development/repository.md 分层规则报告文件:行与修复提示，并检测包级循环依赖。
+按 CONTRIBUTING.md 的“分层与包边界”报告文件:行与修复提示，并检测包级循环依赖。
 默认以当前工作目录为仓库根；--root 用于测试夹具。`
 
 function main(): void {

@@ -280,7 +280,7 @@ describe('临时目录与临时 Git 仓库夹具', () => {
     const commits = await git.log({ fs, dir })
     expect(commits).toHaveLength(1)
     expect(commits[0].commit.message.trim()).toBe('initial commit')
-    expect(commits[0].commit.author.name).toBe('SE Workflow Test')
+    expect(commits[0].commit.author.name).toBe('SE-Workflow Test')
     // 工作区干净：所有文件已提交
     const status = await git.statusMatrix({ fs, dir })
     for (const [, head, workdir, stage] of status) {

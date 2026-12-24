@@ -38,4 +38,4 @@ summary: "提供事务、运行版本、事件排序、内容寻址、迁移及�
 
 A02、A16、A21、A25。并发创建、异常重启及缺对象时核对恢复行为。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/persistence.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/persistence.md) · [设计规格](../../docs/design.md)

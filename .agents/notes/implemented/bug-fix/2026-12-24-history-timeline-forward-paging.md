@@ -19,7 +19,7 @@ Status: implemented
 - **把首批 `limit` 调大或一次加载全部事件** — 改动最小、无需扩展接口；但长运行的事件量会放大首批载荷与渲染，且“最新视图”仍可能因筛选或窗口漂移找不到目标。选择目标锚定 + 向前分页。
 - **用偏移量（offset）分页** — 前端计算简单；但事件流只追加、序号是稳定游标，偏移量在长运行与筛选下需要服务端扫描后再切片，且无法表达“窗口尾部”语义。沿用序号边界，新增 `beforeSeq` 与 `nextBeforeSeq`。
 - **接口仍返回全部事件，由前端隐藏流式增量** — 兼容性最好；但会把大量流式增量与零值用量传给前端，浪费带宽与渲染，且“默认列表”与“显式按 kind 查询”的语义无法在服务端统一。选择服务端默认过滤、显式 kind 仍可读。
-- **从检查点折叠事件流** — 能进一步降低长历史读取成本；但当前回放仍从事件流重放，检查点只用于定位/诊断，实现折叠会扩大本次改动范围。保留为验收页缺口与后续独立决定。
+- **从检查点折叠事件流** — 能进一步降低长历史读取成本；但当前回放仍从事件流重放，检查点只用于定位/诊断，实现折叠会扩大本次改动范围。保留为原验收页缺口与后续独立决定（验收页随后续文档精简移除，见[文档精简为当前设计文档](../simplification/2026-12-24-slim-docs-to-current-design.md)）。
 
 ## Consequences
 
@@ -31,4 +31,4 @@ Status: implemented
 
 - `packages/history/tests/history.spec.ts`：覆盖 `beforeSeq` 向前分页、`hasMoreBefore`/`nextBeforeSeq`、非法 `beforeSeq`、默认过滤与显式 `kind`、筛选不误报空态、重复审批投影去重。
 - `tests/integration/history.spec.ts` 与 `tests/e2e/browser/history.spec.ts`：覆盖跨重启只读、41 条记录分页、`atSeq` 步进/刷新保持、加载更早事件、390 窄屏自动切详情与只读无动作。
-- `pnpm run test`（全量 Vitest）、`pnpm run test:browser` 通过；文档同步到 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md)、[运行历史与只读回放](../../../../docs/subsystems/history.md)、[查看历史](../../../../docs/user/history.md) 与验收页。
+- `pnpm run test`（全量 Vitest）、`pnpm run test:browser` 通过；文档同步到 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md) 与 [运行历史与只读回放](../../../../docs/subsystems/history.md)；原用户历史页与验收页随后续文档精简移除（见[文档精简为当前设计文档](../simplification/2026-12-24-slim-docs-to-current-design.md)）。

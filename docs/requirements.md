@@ -68,4 +68,4 @@ summary: "描述本地单用户 AI 开发工作流的初版范围。编号用于
 
 ---
 
-继续阅读　[总体设计](../docs/design.md)　·　[逐项验收](../docs/development/acceptance.md)
+继续阅读　[总体设计](design.md)　·　[前端规范](frontend.md)

@@ -44,4 +44,4 @@ summary: "本包管理单次运行的任务图、收件箱与改派。编排器�
 - `packages/team/tests/plan.spec.ts`（图校验、环、fix/revise、拓扑）、`schedule.spec.ts`（并行、写写/写读排队、owner 独占、确认、暂停、阻塞）、`messages.spec.ts`（信箱排序、路由、冻结/解冻、确认/改派/终止/交接、完整协作时序）、`scopes.spec.ts`（范围与租约）。
 - 运行：`./node_modules/.bin/vitest run packages/team`；验收映射：A09、A10、A11、A12、A24。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/execution.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/execution.md) · [设计规格](../../docs/design.md)

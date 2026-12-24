@@ -37,4 +37,4 @@ summary: "提供可控时钟、临时工作树、协议夹具和失败注入，�
 
 A16、A17、A26、A30。验证夹具可重复运行、时间确定和导入边界。
 
-[能力包索引](../README.md) · [相关规范](../../docs/development/acceptance.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [设计规格](../../docs/design.md)

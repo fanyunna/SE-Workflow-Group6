@@ -33,7 +33,7 @@ export interface MakeTempGitRepoOptions {
   dir?: string
   /** 初始分支名；默认 'main'。 */
   defaultBranch?: string
-  /** 提交作者/提交者；默认 'SE Workflow Test <test@example.invalid>'。 */
+  /** 提交作者/提交者；默认 'SE-Workflow Test <test@example.invalid>'。 */
   author?: { name: string; email: string }
   /** 初始提交信息；默认 'initial commit'。 */
   message?: string
@@ -64,7 +64,7 @@ export async function makeTempGitRepo(options: MakeTempGitRepoOptions = {}): Pro
     for (const relative of relativePaths) {
       await git.add({ fs, dir, filepath: relative })
     }
-    const author = options.author ?? { name: 'SE Workflow Test', email: 'test@example.invalid' }
+    const author = options.author ?? { name: 'SE-Workflow Test', email: 'test@example.invalid' }
     await git.commit({
       fs,
       dir,

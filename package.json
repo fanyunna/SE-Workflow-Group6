@@ -3,17 +3,17 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "序流 · SE Workflow —— 本地单用户 AI 开发工作流平台",
+  "description": "SE-Workflow —— 本地单用户 AI 开发工作流平台",
   "license": "MIT",
   "packageManager": "pnpm@11.28.5",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "dev": "tsx scripts/dev.ts",
-    "dev:server": "tsx apps/server/src/index.ts",
+    "dev": "tsx --env-file-if-exists=.env scripts/dev.ts",
+    "dev:server": "tsx --env-file-if-exists=.env apps/server/src/index.ts",
     "dev:web": "vite --config apps/web/vite.config.ts",
-    "start": "node apps/server/dist/index.js",
+    "start": "node --env-file-if-exists=.env apps/server/dist/index.js",
     "build": "pnpm run check:boundaries && pnpm run build:web && pnpm run build:server",
     "build:web": "vite build --config apps/web/vite.config.ts",
     "build:server": "tsup --config tsup.config.ts",
@@ -30,7 +30,7 @@
     "docs:links": "tsx scripts/check-links.ts",
     "verify-notes": "tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts && tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts && tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts",
     "archive-note": "tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts",
-    "notes:board": "node -e \"require('node:fs').mkdirSync('test-results',{recursive:true})\" && tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --init test-results/notes-board.html \"序流 · SE Workflow 决策看板\"",
+    "notes:board": "node -e \"require('node:fs').mkdirSync('test-results',{recursive:true})\" && tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --init test-results/notes-board.html \"SE-Workflow 决策看板\"",
     "notes:anchors": "tsx .agents/skills/write-notes-like-deepseek/scripts/check-note-anchors.ts",
     "check:boundaries": "tsx scripts/check-boundaries.ts",
     "verify": "pnpm run typecheck && pnpm run build && pnpm run test && pnpm run docs:check && pnpm run verify-notes"

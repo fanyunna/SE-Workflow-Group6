@@ -11,7 +11,7 @@ summary: "D01～D06、D12～D13 记录用户要求，其余为本版已定的设
 
 D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择。决定生效与代码实现进度分开记录。
 
-工程决策的动机、真实备选、代价与验证记在 [`.agents/notes/`](../../.agents/notes/README.md)（分工与阶段见[文档治理方案](../development/documentation-governance.md)）；有对应 Note 时本表保留 D 编号、结论与链接，不双写理由。D 编号只在本页定义，不因迁移或链接调整而重用。
+工程决策的动机、真实备选、代价与验证记在 [`.agents/notes/`](../../.agents/notes/README.md)（写作规则见 [AGENTS.md](../../AGENTS.md)，文档范围见 [docs/README.md](../README.md)）；有对应 Note 时本表保留 D 编号、结论与链接，不双写理由。D 编号只在本页定义，不因迁移或链接调整而重用。
 
 | 编号 | 决策 | 原因与后果 |
 |---|---|---|
@@ -26,13 +26,13 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D09 已定 | 全部批准范围为本运行，重启关闭 | 减少跨项目授权残留。Shell 仍可使用宿主权限，不能宣称沙箱隔离。恢复时按仍有效的全部批准策略放行待批 Shell 审批的取舍见[审批恢复与凭据视图修复](../../.agents/notes/implemented/bug-fix/2026-12-24-approval-recovery-and-credential-view.md) |
 | D10 已定 | 需求和代码有问题才请求处理，可显式忽略全部 | 记录用户放行风险，避免空勾选误通过。无问题直接前进 |
 | D11 已定 | 编排器与子 Agent 双向投递，跨子任务协调由编排器中转 | 单一任务分工来源。协调者繁忙时需要优先处理未回复信件 |
-| D12 已确认 | 完整文档系统随重构后的仓库交付 | 根入口、分册目录、应用与能力包 README、验收文件由本地门禁检查（仓库不提供托管 CI），文档与代码一起发布。文档治理与 Agent Notes 制度见[文档治理方案](../development/documentation-governance.md)与[采用 Agent Notes 与文档治理方案](../../.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md) |
+| D12 已确认 | 当前设计文档随仓库交付 | 根入口、设计分册、应用与能力包 README 由本地门禁检查（仓库不提供托管 CI），文档与代码一起发布。文档范围收敛为当前设计文档，见 [docs/README.md](../README.md) 与[将 docs 收敛为当前设计文档](../../.agents/notes/implemented/simplification/2026-12-24-slim-docs-to-current-design.md)；Agent Notes 制度见[采用 Agent Notes 与文档治理方案](../../.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md) |
 | D13 已确认 | 新版必须保存工作流运行历史 | 每次运行有唯一记录，历史入口可跨启动查阅，覆盖成功、取消、失败和活动状态 |
 | D14 已定 | 运行历史由 SQLite 和本地内容对象保存 | 运行内按序列号定位。默认长期保留，诊断日志轮转不影响记录。初版不做自动清除或一键永久删除 |
 | D15 已定 | 历史采用只读时间线与节点详情 | 查阅时不触发模型、工具、审批或真实目录读取。需要继续操作时返回唯一活动运行，终态不能恢复执行。时间线目标定位与向前分页的工程取舍见[历史时间线以目标序号锚定并支持向前分页](../../.agents/notes/implemented/bug-fix/2026-12-24-history-timeline-forward-paging.md) |
 | D16 已定 | 前后端同仓库、模块化单体、同源 HTTP 与 SSE | 采用总体设计列出的技术组合。工作区并行上限默认为 3 个执行者，命令独占执行 |
-| D17 已定 | 中文为权威正文，首版按目录登记文档与负责人 | 源码声明生成可枚举目录，设计与使用说明手工维护，本地门禁阻止缺少文档的结构变更。分层、写作与门禁见[文档治理方案](../development/documentation-governance.md)；Agent Notes 的目录/格式/归档由 `verify-notes` 校验 |
-| D18 已定 | 展示名为“序流 · SE Workflow” | 左侧工作区和历史，中间流程图，右侧节点详情。窄屏用切换方式显示图与详情。界面降噪、控件分组与窄屏修复见[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md) |
+| D17 已定 | 中文为权威正文，首版按目录登记文档与负责人 | 源码声明生成可枚举目录，设计与接口说明手工维护，本地门禁阻止缺少文档的结构变更。文档范围见 [docs/README.md](../README.md)；Agent Notes 的目录/格式/归档由 `verify-notes` 校验 |
+| D18 已定 | 展示名为 SE-Workflow | 左侧工作区和历史，中间流程图，右侧节点详情。窄屏用切换方式显示图与详情。界面降噪、控件分组与窄屏修复见[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)；旧展示名与旧兼容链接的移除见[移除冗余根入口与旧产品展示名](../../.agents/notes/implemented/simplification/2026-12-24-remove-redundant-root-entry-and-legacy-brand.md) |
 | D19 已定 | 旧运行资料只读归档 | 旧系统代码、文档与交互稿已移除（[清理记录](../../.agents/notes/implemented/simplification/2026-12-24-remove-pre-refactor-legacy-and-local-agent.md)）；旧运行数据保留原位置，不自动导入，也不将旧审批和命令重新排队。新版历史从首次实际创建运行起记录 |
 
 ## 重新评估条件

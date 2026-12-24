@@ -35,4 +35,4 @@ summary: "根据阶段、对象版本和输入计算下一状态、持久化事�
 
 A03、A06～A09、A13。模拟不收敛和两类返工，检查唯一运行身份。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/workflow.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/workflow.md) · [设计规格](../../docs/design.md)

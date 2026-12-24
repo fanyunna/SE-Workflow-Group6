@@ -1,52 +1,71 @@
-# AGENTS.md
+# 在 SE-Workflow 中协作
 
-本文件是面向 AI Agent 与协作者的常驻规则（standing orders）。项目背景与设计见 [README.md](README.md)、[docs/README.md](docs/README.md)；开发、提交、测试与验收约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；文档分层与决策记录治理见 [文档治理方案](docs/development/documentation-governance.md)。
+这份指南供 AI 助手和项目协作者使用。[项目首页](README.md)介绍了 SE-Workflow 的用途和启动方式，[贡献指南](CONTRIBUTING.md)说明了开发、测试和提交的具体做法。
 
-## 先读什么
+## 怎么向用户说明改动？
 
-- 改代码前：读 [仓库目录与包边界](docs/development/repository.md)、[设计规格](docs/design.md)、[需求规格](docs/requirements.md) 与目标应用/能力包的 README。
-- 改文档或做决策前：读 [文档系统与维护规则](docs/development/documentation.md)、[文档治理方案](docs/development/documentation-governance.md)，并检索 `.agents/notes/` 与 [决策记录](docs/decisions/README.md)。
-- 改前端或交互前：读 [前端交互与视觉规范](docs/frontend.md)、[前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)；界面变化同步 `tests/e2e/browser/` 与验收证据。
+先说用户关心的结果，再解释原因和影响。尽量用日常语言描述具体操作。需要用到技术术语时，说明它在当前场景里指什么。命令、路径和接口名保留原文，方便读者查找。
 
-## 常用命令
+例如，解释 Git 初始化审批时，直接告诉用户拒绝后会发生什么。
 
-```bash
-pnpm install
-pnpm dev
-pnpm typecheck
-pnpm test
-pnpm run test:browser
-pnpm run check:boundaries
-pnpm run docs:generate
-pnpm run docs:check
-pnpm run verify-notes
-pnpm run verify
-```
+> 如果你拒绝初始化 Git 仓库，工作流就不会启动。
 
-测试分层、验收证据与发布前人工项见 [CONTRIBUTING.md](CONTRIBUTING.md)；不要用假通过或未运行的检查结果代替真实验证。
+汇报验证结果时，写清实际运行了哪些检查、结果如何。检查失败或没有运行时，说明原因和哪些情况仍未验证。
 
-## 硬约束
+## 动手前先读什么？
 
-- 不提交密钥、真实用户数据、本机日志、数据库、`test-results/`、`.data/`、`*.sqlite` 内容；真实模型请求不属于默认测试。
-- 包间只经公开出口 `src/index.ts`；`check:boundaries` 与 `build` 都会检查，不要用忽略注释绕过。
-- 契约字段只追加可选字段或新增事件，不改已有字段名与语义；同步 API/事件文档、生成目录与夹具。
-- 中文是权威正文；`docs/reference/generated/` 由 `pnpm docs:generate` 生成，不手改；新文档页必须从目录 README 或 `docs/README.md` 可达。
-- 行为、接口、状态、审批、持久化、前端交互或文档结构变化时，同一提交更新对应文档、验收证据与测试；未覆盖的缺口如实保留，不写成已通过。
-- 时间线/历史只读、审批授权、凭据引用与运行保护的现有语义不要顺手改弱；安全、只读、不可逆后果的必要提示必须保留。
-- 不绕过门禁（`verify`、`verify-notes`、`docs:check`）；失败时修根因，不删断言、不改门禁来迁就实现。
-- 提交前核对 `git status` 与 `git diff --cached`：不夹带 `test-results/`、截图、数据库、日志或无关改动。
+- **修改代码**前，阅读[分层与包边界](CONTRIBUTING.md#分层与包边界)、[设计规格](docs/design.md)、[需求规格](docs/requirements.md)，以及相关应用或包的 README。
+- **修改文档或做设计决策**前，阅读[文档目录](docs/README.md)和[决策记录](docs/decisions/README.md)，并在 `.agents/notes/` 中查找相关笔记。
+- **修改前端或交互**前，还要阅读[前端交互与视觉规范](docs/frontend.md)。界面变化时，同步更新 `tests/e2e/browser/` 中的测试。
 
-## 重要改动必须留笔记
+## 什么时候需要写工程笔记？
 
-1. 非平凡改动（改了行为、架构、跨文件契约、流程与工具链、测试策略、落盘/网络/配置格式）前，遵循 [write-notes-like-deepseek](.agents/skills/write-notes-like-deepseek/SKILL.md) 写或更新 [`.agents/notes/`](.agents/notes/README.md) 中的笔记；纯机械或局部改动（样式、格式化、打标、不改行为的补丁、单模块内看 diff 即懂的修复）直接提交。
-2. 写之前先检索同主题旧笔记：有归属就地更新事实；新想法先放 `proposed/`，落地随同代码转 `implemented/`；新方案彻底取代旧决策时同批归档旧篇并标明被谁取代；被放弃的方案先写最强理由再写为何不用。
-3. 产品与设计基线（是什么、定了什么、重新评估条件）记在 [docs/decisions/README.md](docs/decisions/README.md)；工程决策的为什么、备选、代价与验证缺口记在 `.agents/notes/`。两者互链、不双写；D 编号只在 decisions 定义。
-4. 本地草稿、审计证据与截图放到 `test-results/` 等已忽略路径，不作为交付物；`.agents/` 是跟踪的治理目录（`notes/`、`skills/`），不要与本地产物混淆，不要把本地产物提交。
-5. 不新增 `.agents/notes/INDEX.md`，不改 `archived/` 笔记；归档用 `pnpm run archive-note`。
-6. 提交前运行 `pnpm run verify-notes`；红了先修再交。
+如果改动涉及功能行为、架构、跨文件接口、开发流程、工具链、测试策略、数据存储方式、网络行为或配置格式，请在动手前按[写作指南](.agents/skills/write-notes-like-deepseek/SKILL.md)新增或更新[工程笔记](.agents/notes/README.md)。
 
-## 提交
+只调整样式、格式或标记，或只做不影响行为的小修补，可以省略笔记。修复只涉及一个模块、从代码差异就能看清原因和做法的问题时，也可以省略。
 
-- 格式 `type(scope) : subject`（冒号前后空格、中文 subject、结尾不加句号），类型与 scope 示例见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-- 一个提交只做一件可独立审阅的事；行为变化与文档、生成目录、夹具、验收证据与 Agent Note 同提交。
-- 正文写清为什么、改了什么、怎么验证；涉及界面、状态或审批附验收场景编号与验证命令。
+1. 先查找同一主题的笔记。已有笔记就直接更新。新方案先写在 `proposed/`，实现后随代码一起移到 `implemented/`。
+2. 在笔记里解释为什么选这个方案、有哪些代价、还有什么没验证。对于放弃的方案，先说明它最吸引人的地方，再解释为什么最终没有采用。
+3. 在[决策记录](docs/decisions/README.md)中写明产品和设计上做了什么决定、什么情况下需要重新考虑。D 编号只在这里定义。决策记录和工程笔记互相链接，避免重复叙述。
+4. 新方案完全取代旧方案时，在同一次改动中用 `pnpm run archive-note` 归档旧笔记，并注明由哪篇新笔记取代。不要手改 `archived/` 中的笔记，也不要新建 `.agents/notes/INDEX.md`。
+
+## 修改时要注意什么？
+
+### 保留现有的安全保护
+
+时间线和历史记录只供查阅。不要放宽审批和授权条件，也不要削弱凭据引用和工作流运行时的保护措施。涉及安全风险、只读限制或不可逆操作时，保留相应提示，让用户在操作前了解后果。
+
+### 保持接口兼容
+
+跨包引用时，只使用对方通过 `src/index.ts` 公开的内容。`pnpm run check:boundaries` 和 `pnpm build` 都会检查包之间的依赖关系，不要用忽略注释绕过检查。
+
+扩展接口时，只能追加可选字段或新增事件。已有字段的名称和含义必须保持不变。同步更新 API 和事件文档、生成的参考文档及测试数据。
+
+### 让文档和测试跟上改动
+
+功能行为、接口、状态、审批、数据存储、前端交互或文档结构有变化时，在同一次提交中更新相关设计文档和测试。
+
+项目文档以中文为准。新增页面时，在所在目录的 README 或[文档首页](docs/README.md)添加链接。修改工具、事件、配置或数据库迁移声明后，运行 `pnpm docs:generate`，不要手改 `docs/reference/generated/` 中的文件。
+
+## 如何验证改动？
+
+| 要做的事 | 命令 |
+|---|---|
+| 安装依赖并启动开发环境 | 先运行 `pnpm install`，再运行 `pnpm dev` |
+| 检查类型和包之间的依赖 | `pnpm typecheck`、`pnpm run check:boundaries` |
+| 运行 Vitest 测试 | `pnpm test` |
+| 检查文档和工程笔记 | `pnpm run docs:check`、`pnpm run verify-notes` |
+| 提交前检查类型、构建、测试、文档和工程笔记 | `pnpm run verify` |
+| 验证前端改动 | 另行运行 `pnpm run test:browser`，它不包含在 `verify` 中 |
+
+默认测试不得调用真实模型。具体改动需要跑哪些测试，见[测试与验证](CONTRIBUTING.md#测试与验证)。
+
+提交前确认 `verify` 及其中的 `docs:check` 和 `verify-notes` 都已通过。检查失败时，先查明原因并修复问题。不得跳过检查、删除断言或放宽检查条件来让测试通过。
+
+## 如何提交？
+
+- 每个提交只做一件可以独立审阅的事。功能变化和相关文档、生成文件、测试数据、测试用例及工程笔记一起提交。
+- 用 `git status` 和 `git diff --cached` 核对提交内容，排除无关改动。不要提交密钥、真实用户数据、本机日志、数据库、`.data/` 或 `*.sqlite` 文件。
+- 本地草稿、审计材料和截图放在 Git 已忽略的 `test-results/` 等目录中，不要提交。`.agents/` 由 Git 跟踪，用来保存工程笔记和写作指南。
+- 标题采用 `type(scope) : subject` 格式，冒号前后各留一个空格。用中文概括改动，末尾不加句号。类型和范围示例见[提交规范](CONTRIBUTING.md#提交规范)。
+- 正文说明为什么改、改了什么、如何验证。涉及界面、状态或审批时，列出对应的测试用例和验证命令。

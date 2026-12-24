@@ -30,10 +30,10 @@ Status: implemented
 
 - **收益**：恢复后的 `allow_all` 行为与用户策略一致且授权失效时不会执行；等待原因在各读模型统一为中文，不再泄露内部枚举；明文凭据不再能写入或经接口回显；快照/待办不再出现重复审批。
 - **代价**：凭据引用只接受 `env:VAR`，用户必须配置环境变量，历史非法引用会被隐藏且 `credentialConfigured` 可能为 false；恢复时自动放行需依赖 `approvalIsCurrent` 的最终校验，不能跳过授权复核；等待原因映射需随新增交互类型同步。
-- **边界与缺口**：`allow_all` 仍限于当前运行并在重启时复位；已批准但未启动的审批在重启后回退 `pending` 的独立断言仍列为验收缺口（A16）；关闭全部批准→未启动自动批准退回待审的浏览器 UI 路径未独立覆盖（集成覆盖）；历史凭据行只隐藏不迁移；不提供系统凭据库或明文引用支持。
+- **边界与缺口**：`allow_all` 仍限于当前运行并在重启时复位；已批准但未启动的审批在重启后回退 `pending` 的独立断言仍列为验收缺口（原验收矩阵 A16，该页随后续文档精简移除，见[文档精简为当前设计文档](../simplification/2026-12-24-slim-docs-to-current-design.md)）；关闭全部批准→未启动自动批准退回待审的浏览器 UI 路径未独立覆盖（集成覆盖）；历史凭据行只隐藏不迁移；不提供系统凭据库或明文引用支持。
 
 ## Verification
 
 - `packages/history/tests/history.spec.ts`：重复 `approval.requested` 投影去重；`tests/integration/security.spec.ts`：明文/非 `env:` 凭据被拒、待批原文与历史脱敏、503 语义。
 - `tests/e2e/browser/approval-lifecycle.spec.ts`：暂停中开启“本次运行全部批准”后恢复，待批 Shell 审批自动放行并完成交付、快照审批不重复；拒绝/全部批准/停止命令路径。
-- `pnpm run test` 与 `pnpm run test:browser` 通过；文档同步到 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md)、[设置与默认行为](../../../../docs/reference/configuration.md)、[供应商、模型与协议兼容](../../../../docs/reference/providers.md) 与验收页。
+- `pnpm run test` 与 `pnpm run test:browser` 通过；文档同步到 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md)、[设置与默认行为](../../../../docs/reference/configuration.md) 与 [供应商、模型与协议兼容](../../../../docs/reference/providers.md)；原验收页随后续文档精简移除（见[文档精简为当前设计文档](../simplification/2026-12-24-slim-docs-to-current-design.md)）。

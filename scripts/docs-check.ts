@@ -24,10 +24,7 @@ import {
  *    .agents/skills/**；docs/archive/** 与 .agents/notes/archived/** 旧文不扫描）。
  * 3. index-coverage：docs 各页可被所在目录 README / docs/README 链接到达；顶层 docs/*.md 被 docs/README 列出；
  *    apps/<app>/README.md 与 packages/<pkg>/README.md 存在并被 apps/README.md / packages/README.md 列出。
- * 4. numbering-traceability：R01～R28 各定义一次；A01～A30 各定义一次，矩阵列固定为
- *    「用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据」；每个 A 的对应需求列含 ≥1 个 R、
- *    关联任务列含 ≥1 个 T、自动化证据非空；R01～R28 均被 A 覆盖；T01～T18 均被 A 覆盖且 task.md 各定义一次、
- *    完成证据列非空。此规则是对当前文档结构的显式约定（见 docs/development/acceptance.md 顶部说明）。
+ * 4. numbering-traceability：docs/requirements.md 中 R01～R28 各定义一次。
  * 5. generated-drift：重新生成 4 个参考文件并与 `<root>/docs/reference/generated/` 比较；缺文件/内容漂移/
  *    多余生成文件报错，修复命令 `pnpm docs:generate`。
  * 6. persistence-coverage：迁移 SQL 里的表全部出现在生成文件；生成文件里的表（含 schema_migrations）都在
@@ -38,7 +35,7 @@ import {
  *    （导航页 apps/README.md、packages/README.md 豁免）、含 ## 小节且包含“失败/限制/测试”之一。
  *
  * 所有检查只读；任何一项失败则 CLI 非零退出。输出逐项 PASS/FAIL、文件:行与修复提示，最后汇总。
- * Agent Notes 的目录/头部/骨架/归档封印由 `pnpm run verify-notes` 单独检查（见 docs/development/documentation-governance.md），
+ * Agent Notes 的目录/头部/骨架/归档封印由 `pnpm run verify-notes` 单独检查（规则见 AGENTS.md 与 .agents/notes/README.md），
  * 不属于本脚本的 8 项规则；但活跃笔记、AGENTS.md 与 .agents/skills/** 的相对链接仍在第 2 项 links 中统一检查。
  */
 
@@ -73,8 +70,6 @@ export interface DocsCheckOptions {
 }
 
 const EXPECTED_R = Array.from({ length: 28 }, (_, i) => `R${String(i + 1).padStart(2, '0')}`)
-const EXPECTED_A = Array.from({ length: 30 }, (_, i) => `A${String(i + 1).padStart(2, '0')}`)
-const EXPECTED_T = Array.from({ length: 18 }, (_, i) => `T${String(i + 1).padStart(2, '0')}`)
 const FRONT_MATTER_FIELDS = ['title', 'kind', 'status', 'summary']
 const ALLOWED_STATUS = ['decided', 'implemented', 'archived']
 
@@ -165,15 +160,6 @@ function fieldLine(content: string, field: string): number {
     if (new RegExp(`^${field}\\s*:`).test(lines[i]!.trim())) return i + 1
   }
   return 1
-}
-
-function tableCells(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split(/(?<!\\)\|/)
-    .map((c) => c.trim())
 }
 
 function listSubdirs(root: string, dirRel: string): string[] {
@@ -415,171 +401,7 @@ function checkNumbering(root: string): CheckItemResult {
   }
   notes.push(`requirements.md 定义 R 编号 ${definedR.size} 个（期望 28）。`)
 
-  // 2) 验收 A01～A30（矩阵列固定；R/T 追踪）
-  const accRel = 'docs/development/acceptance.md'
-  const definedA = new Map<string, number[]>()
-  const coveredR = new Set<string>()
-  const coveredT = new Set<string>()
-  if (isFile(join(root, accRel))) {
-    const lines = readFileSync(join(root, accRel), 'utf8').split(/\r?\n/)
-    lines.forEach((line, idx) => {
-      const m = /^\|\s*(A\d{2})\s*\|/.exec(line)
-      if (!m) return
-      const a = m[1]!
-      const lineNo = idx + 1
-      const list = definedA.get(a) ?? []
-      list.push(lineNo)
-      definedA.set(a, list)
-      const cells = tableCells(line)
-      if (cells.length < 5) {
-        issues.push({
-          file: accRel,
-          line: lineNo,
-          message: `验收矩阵 ${a} 行应为 5 列：用例 | 对应需求 | 关联任务 | 操作与预期结果 | 自动化证据（当前 ${cells.length} 列）`,
-          hint: '补齐“关联任务”与“自动化证据”列，见 docs/development/acceptance.md 顶部说明',
-        })
-        return
-      }
-      const reqCell = cells[1]!
-      const taskCell = cells[2]!
-      const evidenceCell = cells[4]!
-      const rRefs = [...reqCell.matchAll(/\bR\d{2}\b/g)].map((x) => x[0])
-      const tRefs = [...taskCell.matchAll(/\bT\d{2}\b/g)].map((x) => x[0])
-      if (rRefs.length === 0) {
-        issues.push({
-          file: accRel,
-          line: lineNo,
-          message: `${a} 的“对应需求”列未引用任何 R 编号`,
-          hint: '填写对应需求编号，例如 `R01` 或 `R03、R04`',
-        })
-      }
-      if (tRefs.length === 0) {
-        issues.push({
-          file: accRel,
-          line: lineNo,
-          message: `${a} 的“关联任务”列未引用任何 T 编号`,
-          hint: '填写对应实施任务编号，例如 `T04` 或 `T03、T09`',
-        })
-      }
-      for (const r of rRefs) {
-        if (!EXPECTED_R.includes(r)) {
-          issues.push({ file: accRel, line: lineNo, message: `${a} 引用了未定义的 R 编号：${r}`, hint: '只引用 docs/requirements.md 定义的 R01～R28' })
-        }
-        coveredR.add(r)
-      }
-      for (const t of tRefs) {
-        if (!EXPECTED_T.includes(t)) {
-          issues.push({ file: accRel, line: lineNo, message: `${a} 引用了未定义的 T 编号：${t}`, hint: '只引用 task.md 定义的 T01～T18' })
-        }
-        coveredT.add(t)
-      }
-      if (evidenceCell.length === 0 || evidenceCell === '—' || evidenceCell === '-' || /^(?:待补|待补充|TODO)/i.test(evidenceCell)) {
-        issues.push({
-          file: accRel,
-          line: lineNo,
-          message: `${a} 缺少自动化证据（“自动化证据”列为空或为占位符）`,
-          hint: '填写现有测试文件/用例主题或“缺口：…”说明；不要编造不存在的测试文件',
-        })
-      }
-    })
-  } else {
-    issues.push({ file: accRel, line: 1, message: '缺少验收矩阵文件', hint: '恢复 docs/development/acceptance.md 并定义 A01～A30' })
-  }
-  for (const [a, lines] of definedA) {
-    if (lines.length > 1) {
-      issues.push({
-        file: accRel,
-        line: lines[1]!,
-        message: `验收编号重复定义：${a}（出现于第 ${lines.join('、')} 行）`,
-        hint: '验收矩阵每个 A 编号只能出现一次；证据写在同一行或单独的非 A 行表格',
-      })
-    }
-  }
-  for (const a of EXPECTED_A) {
-    if (!definedA.has(a)) {
-      issues.push({
-        file: accRel,
-        line: 1,
-        message: `缺少验收编号 ${a}（应为 A01～A30 各一次）`,
-        hint: '在验收矩阵补回该行，并保留对应需求、关联任务与自动化证据',
-      })
-    }
-  }
-  for (const a of [...definedA.keys()].sort()) {
-    if (!EXPECTED_A.includes(a)) {
-      issues.push({
-        file: accRel,
-        line: definedA.get(a)![0]!,
-        message: `未知验收编号 ${a}（验收矩阵应为 A01～A30）`,
-        hint: '修正编号或更新验收矩阵范围与检查脚本',
-      })
-    }
-  }
-  for (const r of EXPECTED_R) {
-    if (!coveredR.has(r)) {
-      issues.push({
-        file: accRel,
-        line: 1,
-        message: `需求 ${r} 未被任何验收用例的“对应需求”列覆盖`,
-        hint: `在某个 A 行的“对应需求”列加入 ${r}，保证 R01～R28 全部有验收场景`,
-      })
-    }
-  }
-  for (const t of EXPECTED_T) {
-    if (!coveredT.has(t)) {
-      issues.push({
-        file: accRel,
-        line: 1,
-        message: `实施任务 ${t} 未被任何验收用例的“关联任务”列覆盖`,
-        hint: `在某个 A 行的“关联任务”列加入 ${t}，保证 T01～T18 全部有验收追踪`,
-      })
-    }
-  }
-  notes.push(`acceptance.md 定义 A 编号 ${definedA.size} 个（期望 30）；R 覆盖 ${coveredR.size}/28，T 覆盖 ${coveredT.size}/18。`)
-
-  // 3) task.md T01～T18 各一次，完成证据非空
-  const taskRel = 'task.md'
-  const definedT = new Map<string, number[]>()
-  if (isFile(join(root, taskRel))) {
-    const lines = readFileSync(join(root, taskRel), 'utf8').split(/\r?\n/)
-    lines.forEach((line, idx) => {
-      const m = /^\|\s*(T\d{2})(?:\s|\|)/.exec(line)
-      if (!m) return
-      const t = m[1]!
-      const list = definedT.get(t) ?? []
-      list.push(idx + 1)
-      definedT.set(t, list)
-      const cells = tableCells(line)
-      if (cells.length < 4 || cells[3]!.length === 0 || cells[3] === '—' || cells[3] === '-' || /^(?:待补|待补充|TODO)/i.test(cells[3]!)) {
-        issues.push({
-          file: taskRel,
-          line: idx + 1,
-          message: `${t} 缺少“状态与完成证据”内容`,
-          hint: '填写状态与实际证据（测试/文档/脚本位置）；未完成项明确写“待 lead 复核”或缺口',
-        })
-      }
-    })
-  } else {
-    issues.push({ file: taskRel, line: 1, message: '缺少 task.md', hint: '恢复平台重构实施任务表（T01～T18）' })
-  }
-  for (const [t, lines] of definedT) {
-    if (lines.length > 1) {
-      issues.push({ file: taskRel, line: lines[1]!, message: `任务编号重复：${t}（出现于第 ${lines.join('、')} 行）`, hint: 'T01～T18 各定义一次' })
-    }
-  }
-  for (const t of EXPECTED_T) {
-    if (!definedT.has(t)) {
-      issues.push({ file: taskRel, line: 1, message: `缺少实施任务 ${t}（应为 T01～T18 各一次）`, hint: '在 task.md 补回该任务行' })
-    }
-  }
-  for (const t of [...definedT.keys()].sort()) {
-    if (!EXPECTED_T.includes(t)) {
-      issues.push({ file: taskRel, line: definedT.get(t)![0]!, message: `未知任务编号 ${t}（应为 T01～T18）`, hint: '修正编号或同步检查脚本' })
-    }
-  }
-  notes.push(`task.md 定义 T 编号 ${definedT.size} 个（期望 18）。追踪规则：A 行“对应需求”覆盖 R，“关联任务”覆盖 T；task.md 完成证据非空。`)
-
-  return { id: 'numbering-traceability', name: '编号与 R/T/A 追踪（requirements / acceptance / task）', ok: issues.length === 0, issues, notes }
+  return { id: 'numbering-traceability', name: '需求编号（requirements）', ok: issues.length === 0, issues, notes }
 }
 
 function checkGeneratedDrift(root: string, sourceRoot: string): CheckItemResult {
@@ -878,7 +700,7 @@ function parseArgs(argv: string[]): { root?: string; sourceRoot?: string; help: 
 
 const USAGE = `用法：tsx scripts/docs-check.ts [--root <dir>]
 
-依次检查：front matter、活动文档相对链接与锚点、索引覆盖、R/A/T 编号与追踪、生成目录漂移、
+依次检查：front matter、活动文档相对链接与锚点、索引覆盖、需求编号、生成目录漂移、
 持久化表覆盖一致性、JSON 合法性与 README 测试路径、包/应用 README 最低要求。
 --root 指定检查根目录（测试夹具）；生成内容仍从当前仓库源码计算后与 <root>/docs/reference/generated 比较。
 默认检查当前工作目录；任一项 FAIL 时非零退出。`

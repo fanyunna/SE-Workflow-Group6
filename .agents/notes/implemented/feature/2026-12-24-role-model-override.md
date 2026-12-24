@@ -11,7 +11,7 @@ Status: implemented
 - 契约：`PATCH /roles/:id` 的 `modelRef` 改为 `modelRefSchema.nullable().optional()`——`null` 表示清除覆盖，缺省表示保持不变；创建角色时 `modelRef` 仍为可选。见 [api.ts](../../../../packages/contracts/src/domain/api.ts)。
 - 服务端：更新模板时 `input.modelRef` 为 `null` 则不写入 `modelRef`，缺省沿用 `latest.modelRef`；新修订不影响进行中运行，角色 `modelRef` 仍在讨论者实例化时解析。见 [routes.ts](../../../../apps/server/src/routes.ts) 与 [runtime.ts](../../../../apps/server/src/runtime.ts)。
 - 前端：角色模板表单新增“模型覆盖（可选）”（供应商、模型、思考强度；留空沿用运行默认/全局默认）；编辑时回填现有覆盖，保存时若供应商或模型任一为空则提交 `modelRef: null`；卡片显示覆盖的供应商/模型与中文思考强度（低/中/高，缺省“默认”）。见 [RolesSection.tsx](../../../../apps/web/src/features/settings/RolesSection.tsx)。
-- 文档与证据：更新 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md)、[设置与默认行为](../../../../docs/reference/configuration.md)、[Agent 运行时与上下文压缩](../../../../docs/subsystems/runtime.md) 与验收页；单元/组件测试 [settings.spec.tsx](../../../../apps/web/tests/settings.spec.tsx) 与浏览器用例 [settings.spec.ts](../../../../tests/e2e/browser/settings.spec.ts) 覆盖配置、清空与持久化。
+- 文档与证据：更新 [本机 API 与 SSE 事件目录](../../../../docs/reference/api.md)、[设置与默认行为](../../../../docs/reference/configuration.md) 与 [Agent 运行时与上下文压缩](../../../../docs/subsystems/runtime.md)；原验收页随后续文档精简移除（见[文档精简为当前设计文档](../simplification/2026-12-24-slim-docs-to-current-design.md)）；单元/组件测试 [settings.spec.tsx](../../../../apps/web/tests/settings.spec.tsx) 与浏览器用例 [settings.spec.ts](../../../../tests/e2e/browser/settings.spec.ts) 覆盖配置、清空与持久化。
 
 ## Alternatives considered
 

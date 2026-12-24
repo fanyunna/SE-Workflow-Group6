@@ -3,7 +3,7 @@ import type { Page } from 'playwright/test'
 /**
  * 前端布局/视觉审计（在浏览器内执行）。
  *
- * 检查项（对应 docs/development/frontend-e2e.md 的 V 系列）：
+ * 检查项（对应 docs/frontend.md 的 V 系列）：
  * - 文档级横向溢出；
  * - 交互控件（按钮/链接/输入/下拉/文本域/标签页等）越出视口、被祖先裁切、被其他控件或浮层遮挡；
  * - 非可滚动容器内被裁切的文本（无省略号提示）；

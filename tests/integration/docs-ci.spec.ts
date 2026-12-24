@@ -11,9 +11,9 @@ import { GENERATED_DIR, checkGeneratedDocs, writeGeneratedDocs } from '../../scr
 
 /**
  * A30 文档与 CI 夹具：
- * 1) 活动文档/包 README 夹具通过 `docs:check`（front matter、链接、索引、R/A/T、生成目录、表覆盖、JSON、README）；
+ * 1) 活动文档/包 README 夹具通过 `docs:check`（front matter、链接、索引、需求编号、生成目录、表覆盖、JSON、README）；
  *    链接扫描覆盖 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`，排除归档笔记；
- * 2) 删除包 README、制造断链/坏锚点、改写生成文件、删除 R 编号、删除 A 编号时逐项失败并给出文件/错误，恢复后通过；
+ * 2) 删除包 README、制造断链/坏锚点、改写生成文件、删除 R 编号时逐项失败并给出文件/错误，恢复后通过；
  *    AGENTS.md/活跃笔记/技能断链被拦截；archived 笔记中的断链豁免；
  * 3) `check-boundaries` 对跨层导入、深路径导入、测试资源导入与循环依赖报错，修正后通过；
  * 4) `docs-check --root <dir>` / `docs-generate --check --root <dir>` CLI 以夹具根运行；
@@ -57,9 +57,7 @@ function makeDocsFixture(): string {
     'README.md',
     'AGENTS.md',
     'CONTRIBUTING.md',
-    'SECURITY.md',
-    'CHANGELOG.md',
-    'task.md',
+    '.env.example',
     'package.json',
     'tsconfig.base.json',
     'tsconfig.client.json',
@@ -109,7 +107,7 @@ function expectDocsFailure(result: DocsCheckResult, itemId: string, needle: stri
 }
 
 describe('A30：活动文档夹具与 docs:check', () => {
-  it('当前仓库活动文档夹具通过 docs:check（front matter、链接、索引、R/A/T、生成目录、表覆盖、JSON、README）', () => {
+  it('当前仓库活动文档夹具通过 docs:check（front matter、链接、索引、需求编号、生成目录、表覆盖、JSON、README）', () => {
     const root = makeDocsFixture()
     const result = runDocsCheck({ root })
     expect(result.ok, formatDocsCheckResult(result)).toBe(true)
@@ -140,7 +138,7 @@ describe('A30：活动文档夹具与 docs:check', () => {
     expect(existsSync(join(REPO_ROOT, '.agents/notes/README.md'))).toBe(true)
     expect(existsSync(join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/SKILL.md'))).toBe(true)
     expect(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).toContain('AGENTS.md')
-    expect(readFileSync(join(REPO_ROOT, 'docs/README.md'), 'utf8')).toContain('documentation-governance.md')
+    expect(readFileSync(join(REPO_ROOT, 'docs/README.md'), 'utf8')).toContain('requirements.md')
   })
 
   it('删除一个能力包 README → 索引覆盖与 README 最低要求报错；恢复后通过', () => {
@@ -163,12 +161,12 @@ describe('A30：活动文档夹具与 docs:check', () => {
     const root = makeDocsFixture()
     const rel = 'docs/README.md'
     const original = readFileSync(join(root, rel), 'utf8')
-    const marker = '\n\n[断链测试](missing-page-for-a30.md)\n[坏锚点测试](user/guide.md#不存在的标题)\n'
+    const marker = '\n\n[断链测试](missing-page-for-a30.md)\n[坏锚点测试](design.md#不存在的标题)\n'
     writeFileSync(join(root, rel), original + marker, 'utf8')
 
     const broken = runDocsCheck({ root })
     expectDocsFailure(broken, 'links', 'missing-page-for-a30.md')
-    expectDocsFailure(broken, 'links', 'user/guide.md#不存在的标题')
+    expectDocsFailure(broken, 'links', 'design.md#不存在的标题')
     const linkItem = broken.items.find((i) => i.id === 'links')!
     const missing = linkItem.issues.find((i) => i.message.includes('missing-page-for-a30.md'))!
     expect(missing.file).toBe('docs/README.md')
@@ -290,25 +288,7 @@ describe('A30：活动文档夹具与 docs:check', () => {
 
     const broken = runDocsCheck({ root })
     expectDocsFailure(broken, 'numbering-traceability', '缺少需求编号 R20')
-    // A 行引用 R20 不会因此变成未知 R（R20 仍在验收矩阵中），但 R20 的覆盖由 requirements 缺失触发
     expect(allIssueText(broken)).toContain('缺少需求编号 R20')
-
-    writeFileSync(join(root, rel), original, 'utf8')
-    const fixed = runDocsCheck({ root })
-    expect(fixed.ok, formatDocsCheckResult(fixed)).toBe(true)
-  })
-
-  it('删除 docs/development/acceptance.md 中一条 A 编号 → numbering-traceability 报错；恢复后通过', () => {
-    const root = makeDocsFixture()
-    const rel = 'docs/development/acceptance.md'
-    const original = readFileSync(join(root, rel), 'utf8')
-    const lines = original.split('\n')
-    const kept = lines.filter((line) => !/^\|\s*A15\s*\|/.test(line))
-    expect(kept.length).toBe(lines.length - 1)
-    writeFileSync(join(root, rel), kept.join('\n'), 'utf8')
-
-    const broken = runDocsCheck({ root })
-    expectDocsFailure(broken, 'numbering-traceability', '缺少验收编号 A15')
 
     writeFileSync(join(root, rel), original, 'utf8')
     const fixed = runDocsCheck({ root })

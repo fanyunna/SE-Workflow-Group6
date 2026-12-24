@@ -58,4 +58,4 @@ summary: "每次成功创建的工作流都是一条独立记录。用户可以�
 
 W-17 的需求 v1 在序号 83 发布，序号 96 选择 Q-12 复议，v2 在序号 128 发布。选中 96 时可看到问题和 v1，不能看到 v2。W-18 随后修改了同一目录的需求文件。打开 W-17 的序号 128 仍应显示 W-17 的 v2。即使 W-18 此时正在审批，W-17 的任何按钮都不能批准 W-18 的命令。
 
-相关分册　[接口与分页](../reference/api.md) · [持久化](../reference/persistence.md) · [查看历史](../user/history.md)
+相关分册　[接口与分页](../reference/api.md) · [持久化](../reference/persistence.md) · [前端规范](../frontend.md)

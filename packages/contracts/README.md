@@ -36,4 +36,4 @@ Command、Event 和查询返回值统一带运行标识和版本，公开结构�
 
 A03、A22；T02 兼容夹具（`packages/history/tests/history.spec.ts`）验证旧版本事件/未知事件族停在最后可信位置并报缺口；字段错误由下游单测断言不会生成业务请求。
 
-[能力包索引](../README.md) · [相关规范](../../docs/reference/api.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/reference/api.md) · [设计规格](../../docs/design.md)

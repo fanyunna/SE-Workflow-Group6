@@ -72,8 +72,7 @@ function BootScreen({ error, onRetry }: { error?: unknown; onRetry?: () => void 
         <div className="boot-brand">
           <Logo size={38} />
           <div>
-            <b>序流</b>
-            <small>SE Workflow</small>
+            <b>SE-Workflow</b>
           </div>
         </div>
         {error ? (

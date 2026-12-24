@@ -37,4 +37,4 @@ listRuns 按工作区与时间分页，readAt 在目标序号构建只读视图�
 
 A25～A29。回放旧运行前后对比 outbox 和工具执行计数，应完全相同。
 
-[能力包索引](../README.md) · [相关规范](../../docs/subsystems/history.md) · [验收矩阵](../../docs/development/acceptance.md)
+[能力包索引](../README.md) · [相关规范](../../docs/subsystems/history.md) · [设计规格](../../docs/design.md)
