@@ -160,7 +160,7 @@ packages/team/
 
 | 目录 | 内容 | 运行 |
 |---|---|---|
-| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（当前 28 个文件、407 用例；含 `observability/tests/logger.spec.ts`、`storage/tests/migration-recovery.spec.ts`、`history/tests/history.spec.ts` 的 T02 兼容夹具；`contracts` 无独立测试由下游覆盖；全量 `test` 为 60 文件 / 513 用例） | `pnpm test:unit` / `vitest run packages` |
+| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（当前 28 个文件、407 用例；含 `observability/tests/logger.spec.ts`、`storage/tests/migration-recovery.spec.ts`、`history/tests/history.spec.ts` 的 T02 兼容夹具；`contracts` 无独立测试由下游覆盖；全量 `test` 为 60 文件 / 515 用例） | `pnpm test:unit` / `vitest run packages` |
 | `apps/web/tests/*.spec.ts(x)` | 组件、交互、SSE/查询纯函数（当前 20 个文件、64 用例；jsdom） | `vitest run apps/web` |
 | `tests/integration/*.spec.ts` | 跨包 HTTP/SSE 集成（golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci） | `pnpm test:integration` |
 | `tests/recovery/*.spec.ts` | 崩溃恢复、重启、SSE 续读（restart） | 同上 |
