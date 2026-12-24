@@ -187,6 +187,14 @@ export const nodeQuerySchema = z.object({
   messageLimit: z.coerce.number().int().min(1).max(200).optional(),
 })
 
+export const filePreviewQuerySchema = z.object({
+  path: z.string().min(1).max(500),
+  startLine: z.coerce.number().int().min(1).optional(),
+  endLine: z.coerce.number().int().min(1).optional(),
+  maxBytes: z.coerce.number().int().min(1024).max(512 * 1024).optional(),
+})
+export type FilePreviewQuery = z.infer<typeof filePreviewQuerySchema>
+
 export const artifactQuerySchema = z.object({
   atSeq: z.coerce.number().int().min(0).optional(),
   download: z.union([z.literal('1'), z.literal('true'), z.literal('0'), z.literal('false')]).optional(),

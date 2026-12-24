@@ -15,9 +15,26 @@ export const modelRefSchema = z.object({
 })
 export type ModelRef = z.infer<typeof modelRefSchema>
 
+export const routeSnapshotSchema = z.object({
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  protocol: z.enum(['chat_completions', 'responses']),
+  baseUrl: z.string().min(1),
+  credentialRef: z.string().min(1),
+  timeoutSec: z.number().int().min(1),
+  thinking: z.boolean().optional(),
+  effort: z.enum(['low', 'medium', 'high']).optional(),
+  tools: z.boolean().optional(),
+  images: z.boolean().optional(),
+  cacheUsage: z.boolean().optional(),
+})
+export type RouteSnapshot = z.infer<typeof routeSnapshotSchema>
+
 export const runConfigSchema = z.object({
   maxRounds: z.number().int().min(1),
   modelRef: modelRefSchema,
+  /** 运行开始时冻结的模型路由与能力快照；运行期间供应商/模型配置变化不影响本运行。 */
+  routeSnapshot: routeSnapshotSchema.optional(),
   shellPolicy: z.enum(['ask', 'allow_all']),
   workspaceMode: z.literal('shared'),
   scheduler: z.object({

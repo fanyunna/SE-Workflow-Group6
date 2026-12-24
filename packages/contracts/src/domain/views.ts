@@ -69,6 +69,7 @@ export const proposalItemViewSchema = z.object({
   contentRef: z.string(),
   preview: z.string(),
   recommended: z.boolean().optional(),
+  recommendation: z.string().optional(),
 })
 export type ProposalItemView = z.infer<typeof proposalItemViewSchema>
 
@@ -298,6 +299,37 @@ export const usageViewSchema = usageSchema.extend({
 })
 export type UsageView = z.infer<typeof usageViewSchema>
 
+export const commandViewSchema = z.object({
+  commandId: z.string(),
+  approvalId: z.string(),
+  agentId: z.string().optional(),
+  taskId: z.string().optional(),
+  taskRevision: z.number().int().optional(),
+  command: z.string(),
+  cwd: z.string(),
+  state: z.enum(['running', 'exited', 'failed', 'timed_out', 'cancelled', 'unknown']),
+  exitCode: z.number().int().nullable().optional(),
+  signal: z.string().nullable().optional(),
+  outputPreview: z.string().optional(),
+  outputTruncated: z.boolean().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  reason: z.string().optional(),
+})
+export type CommandView = z.infer<typeof commandViewSchema>
+
+export const filePreviewSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+  lineCount: z.number().int().nonnegative(),
+  startLine: z.number().int().min(1),
+  endLine: z.number().int().min(0),
+  truncated: z.boolean(),
+  hash: z.string(),
+})
+export type FilePreview = z.infer<typeof filePreviewSchema>
+
 export const runSnapshotSchema = z.object({
   runId: z.string(),
   title: z.string(),
@@ -329,6 +361,7 @@ export const runSnapshotSchema = z.object({
   thread: threadViewSchema.nullable().default(null),
   interactions: z.array(interactionViewSchema).default([]),
   approvals: z.array(approvalViewSchema).default([]),
+  commands: z.array(commandViewSchema).default([]),
   nodes: z.array(nodeViewSchema).default([]),
   artifacts: z.object({
     requirements: z.array(artifactVersionViewSchema).default([]),
@@ -513,6 +546,8 @@ export const providerCheckResultSchema = z.object({
   latencyMs: z.number().int().min(0).optional(),
   message: z.string().optional(),
   errorCode: z.string().optional(),
+  /** 是否完成一次无副作用的工具回合检查（仅 model.tools=true 时执行）。 */
+  toolRound: z.object({ ok: z.boolean(), message: z.string().optional() }).optional(),
 })
 export type ProviderCheckResult = z.infer<typeof providerCheckResultSchema>
 

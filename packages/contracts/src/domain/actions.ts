@@ -146,7 +146,7 @@ export const decisionOptionSchema = z.object({
 
 export const requestDecisionInputSchema = z.object({
   question: nonEmpty.max(1000),
-  options: z.array(decisionOptionSchema).min(1).max(8),
+  options: z.array(decisionOptionSchema).min(2).max(4),
   recommendation: z.string().max(1000).optional(),
   evidenceRefs: z.array(nonEmpty).max(20).optional(),
 })
