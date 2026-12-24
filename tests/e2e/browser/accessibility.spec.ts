@@ -45,7 +45,8 @@ test('键盘与焦点：弹窗焦点陷阱/Esc 关闭并归还；抽屉 Esc 关�
     // 状态标签始终含图标 + 文字
     const statusTag = page.locator('.run-status-tag')
     await expect(statusTag).toContainText('等待用户')
-    await expect(statusTag.locator('svg')).toHaveCount(1)
+    await expect(statusTag.locator('svg.ico')).toHaveAttribute('aria-hidden', 'true')
+    await expect(statusTag.getByText('等待用户', { exact: true })).toBeVisible()
 
     // 键盘完成澄清：聚焦输入框，输入文字，聚焦提交按钮后按 Enter
     const textarea = form.locator('textarea').first()
@@ -61,6 +62,10 @@ test('键盘与焦点：弹窗焦点陷阱/Esc 关闭并归还；抽屉 Esc 关�
     // 弹窗焦点陷阱与归还：打开“取消运行”确认框 → 焦点在弹窗内；Tab 循环不逃逸；Esc 关闭后归还触发按钮
     await form.waitFor({ state: 'detached' }).catch(() => {})
     const cancelButton = page.getByRole('button', { name: '取消运行' })
+    const cancelIcon = cancelButton.locator('svg.ico')
+    await expect(cancelIcon).toHaveAttribute('aria-hidden', 'true')
+    await expect(cancelIcon).toHaveAttribute('focusable', 'false')
+    await expect(cancelIcon).toHaveCSS('stroke-width', '1.7px')
     await cancelButton.focus()
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog')
@@ -121,6 +126,7 @@ test('窄屏（1040 抽屉）：打开后焦点进入抽屉并循环、Esc 关�
     await expect(page.getByRole('heading', { name: '开始一次新的工作流' })).toBeVisible()
     expect(await page.locator('aside.sidebar').isVisible()).toBe(false)
     const toggle = page.getByRole('button', { name: '展开导航侧栏' })
+    await expect(toggle.locator('svg.ico')).toHaveAttribute('aria-hidden', 'true')
     await toggle.focus()
     await page.keyboard.press('Enter')
     await expect(page.locator('aside.sidebar')).toBeVisible()
@@ -150,6 +156,12 @@ test('窄屏（1040 抽屉）：打开后焦点进入抽屉并循环、Esc 关�
     const res = await app.api<{ runId: string }>('POST', '/api/v1/runs', { workspaceId: ws, idea: '窄屏文字验证' })
     await page.goto(`${app.url}/runs/${res.runId}`, { waitUntil: 'networkidle' })
     await page.locator('.flow-canvas').waitFor()
+    const narrowToggle = page.getByRole('button', { name: '展开导航侧栏' })
+    await narrowToggle.focus()
+    await page.keyboard.press('Space')
+    await expect(page.getByRole('button', { name: '关闭导航', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(narrowToggle).toBeFocused()
     const todo = page.locator('button.todo-pill')
     await expect(todo).toBeVisible()
     await expect(todo).toContainText('待办')

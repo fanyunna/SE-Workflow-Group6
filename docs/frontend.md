@@ -27,6 +27,10 @@ summary: "正式产品采用 Vite、React、TypeScript 和 React Flow；定义�
 
 React Flow 使用受控 nodes 与 edges，采用稳定 ID。固定阶段为 group node，讨论按 thread、topic 和 round 展开，任务节点按 taskId 与 revision 展开。selectedNode 与 activeNodes 分离。禁止节点拖动改变业务顺序，支持缩放、定位当前、键盘聚焦与列表替代视图。选中旧节点时不抢焦点，新的待办可从顶栏返回。任务节点默认打开当前尝试，其他节点优先显示最近完成的尝试。用户手选版本优先。
 
+## 图标
+
+通用图标通过 `Icon` 的语义名称使用 Lucide React，随应用本地打包，离线可用。`.ico` 默认尺寸为 17 px，随组件样式调整，线宽为 1.7，颜色继承 `currentColor`。状态保留可见文字。装饰图标通过 `aria-hidden` 隐藏，纯图标按钮由按钮提供可访问名称。独立传入 `title` 的图标作为图片读取。品牌 Logo、加载指示器和 React Flow 自带控件各自渲染。选型见[决策记录](decisions/README.md)。
+
 ## DSH 风格的输出阅读
 
 - 任务编排和并行执行的对话顶部显示编排器与执行者。按任务计划排列，尚未派发的任务只显示状态。点击切换会同步选中画布和列表，手选后不会被其他节点抢走。历史回放使用当时的快照。

@@ -15,7 +15,8 @@ summary: "承载工作区、实时运行、历史回放、审批、文档阅读�
 
 - 实现位于 `apps/web/src/`：`main.tsx`（挂载 React 应用）、`app/`（`App.tsx` 路由/布局、`router.tsx`、`shell.tsx`、`format.ts`）、`transport/`（`api.ts` 请求与 CSRF/幂等头、`sse.ts` 续读与去重、`queries.ts`、`mutations.ts`、`store.ts`、`queryParams.ts`）、`features/`（`workspaces`、`runs`、`flow`、`timeline`、`discussion`、`execution`、`approvals`、`artifacts`、`settings`、`history`、`commands`、`delivery`、`files`、`reviews`）、`components/`（通用控件）、`styles.css`。
 - 构建入口：`apps/web/index.html` → `src/main.tsx`；Vite 配置 `apps/web/vite.config.ts`（开发端口 `5173`，`/api` 默认代理到 `http://127.0.0.1:3088`，使用 `SE_WORKFLOW_PORT` 可修改后端端口。联合启动 `pnpm dev` 会读取项目根目录的 `.env`，单独启动 `pnpm dev:web` 时请在终端设置该变量；构建输出 `apps/web/dist`，由本机服务托管）。
-- 依赖边界：只导入 `@se-workflow/contracts`、`react`/`react-dom`、`@xyflow/react`、`@tanstack/react-query`、`zustand`、`react-markdown`、`remark-gfm` 与 `src` 内相对路径；不导入 Node 内置、其他 `@se-workflow/*` 或 `packages/*/src`（`scripts/check-boundaries.ts` 强制）。
+- 依赖边界：只导入 `@se-workflow/contracts`、`react`/`react-dom`、`@xyflow/react`、`@tanstack/react-query`、`zustand`、`react-markdown`、`remark-gfm`、`lucide-react` 与 `src` 内相对路径；不导入 Node 内置、其他 `@se-workflow/*` 或 `packages/*/src`（`scripts/check-boundaries.ts` 强制）。
+- 通用图标由 `src/components/icons.tsx` 静态命名导入并映射。Web 构建会将安装包的完整 Lucide（ISC）和 Feather（MIT）授权及版权声明复制到 `dist/licenses/lucide-react.txt`。新增图标时维护映射和[图标规范](../../docs/frontend.md#图标)。
 - 调用方：浏览器用户；本机服务在 `pnpm build` 后托管 `apps/web/dist`；开发模式由 `pnpm dev` 同时启动服务端与 Vite。
 
 ## 页面状态

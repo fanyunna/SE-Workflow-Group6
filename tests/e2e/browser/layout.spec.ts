@@ -95,6 +95,18 @@ for (const vp of VIEWPORTS) {
       await page.locator('.flow-canvas').waitFor()
       await page.reload({ waitUntil: 'networkidle' })
       await page.locator('.flow-canvas').waitFor()
+      const clarifyNode = page.locator('.flow-node[data-node-kind="clarify"]').first()
+      const nodeIcon = clarifyNode.locator('.fn-icon svg.ico')
+      await expect(nodeIcon).toHaveAttribute('aria-hidden', 'true')
+      await expect(clarifyNode.locator('.fn-status')).toHaveText(/\S/)
+      const iconFits = await clarifyNode.evaluate((node) => {
+        const icon = node.querySelector('.fn-icon svg')!.getBoundingClientRect()
+        const title = node.querySelector('.fn-title')!.getBoundingClientRect()
+        const bounds = node.getBoundingClientRect()
+        return icon.width > 0 && icon.height > 0 && icon.left >= bounds.left
+          && icon.right <= title.left && icon.top >= bounds.top && icon.bottom <= bounds.bottom
+      })
+      expect(iconFits, '节点图标应留在卡片内并与标题分开').toBe(true)
       if (narrow) {
         await audit('run-clarify-map')
         await page.getByRole('button', { name: '切换到详情' }).click()
@@ -125,7 +137,11 @@ for (const vp of VIEWPORTS) {
       await page.waitForTimeout(350)
       const todoPill = page.locator('button.todo-pill')
       if (await todoPill.isVisible()) await todoPill.click()
-      await page.locator(`[data-approval-id="${approvalId}"]`).waitFor({ timeout: 15_000 })
+      const approval = page.locator(`[data-approval-id="${approvalId}"]`)
+      const approveOnce = approval.getByRole('button', { name: `批准一次 ${approvalId}` })
+      await expect(approveOnce).toBeVisible()
+      await expect(approveOnce.locator('svg.ico')).toHaveAttribute('aria-hidden', 'true')
+      await expect(approveOnce).toBeInViewport()
       await audit('run-approval')
 
       // 7) 批准 → 交付
@@ -250,7 +266,10 @@ test('侧栏收起/展开与 ≤1050 抽屉：主区域不被压成 0 宽，导�
 
     // 桌面：收起侧栏后主区域占满整宽、内容仍可见
     expect(await mainBox()).toMatchObject({ x: 218, width: 1222 })
-    await page.getByRole('button', { name: '收起导航侧栏' }).click()
+    const desktopToggle = page.getByRole('button', { name: '收起导航侧栏' })
+    await expect(desktopToggle.locator('svg.ico')).toHaveAttribute('aria-hidden', 'true')
+    await desktopToggle.focus()
+    await page.keyboard.press('Enter')
     await page.waitForTimeout(300)
     expect(await page.locator('aside.sidebar').isVisible()).toBe(false)
     expect(await mainBox()).toMatchObject({ x: 0, width: 1440 })

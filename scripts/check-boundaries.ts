@@ -16,7 +16,7 @@ import ts from 'typescript'
  * 1. `packages/contracts/src/**`：仅允许相对导入（包内）与 `zod`；禁止 Node 内置、react、fastify、
  *    better-sqlite3、drizzle-orm 及其他 `@se-workflow/*`。
  * 2. `apps/web/src/**`：仅允许 `@se-workflow/contracts`、react/react-dom、@xyflow/react、
- *    @tanstack/react-query、zustand、react-markdown、remark-gfm 与 `apps/web/src` 内的相对路径；
+ *    @tanstack/react-query、zustand、react-markdown、remark-gfm、lucide-react 与 `apps/web/src` 内的相对路径；
  *    禁止 Node 内置、其他 `@se-workflow/<pkg>`、任何 `packages/<pkg>/src` 相对路径。
  * 3. `core` / `context` / `llm` / `agents`：只允许依赖 `@se-workflow/contracts`（含 core/context 互导禁止）。
  * 4. `workflow` / `team` / `interaction` / `history`：不得导入 fastify、react、react-dom、better-sqlite3、
@@ -67,6 +67,7 @@ const WEB_ALLOWED_EXTERNALS = [
   'zustand',
   'react-markdown',
   'remark-gfm',
+  'lucide-react',
 ]
 const OBSERVABILITY_ALLOWED_EXTERNALS = ['tslog']
 
@@ -493,7 +494,7 @@ export function checkBoundaries(options: BoundaryCheckOptions = {}): BoundaryChe
               line,
               'web-boundary',
               message,
-              '浏览器允许清单：@se-workflow/contracts、react/react-dom、@xyflow/react、@tanstack/react-query、zustand、react-markdown、remark-gfm；Node 内置与其他 @se-workflow/* 一律禁止',
+              '浏览器允许清单：@se-workflow/contracts、react/react-dom、@xyflow/react、@tanstack/react-query、zustand、react-markdown、remark-gfm、lucide-react；Node 内置与其他 @se-workflow/* 一律禁止',
             )
           }
           continue

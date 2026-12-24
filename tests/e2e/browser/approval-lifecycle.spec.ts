@@ -350,12 +350,18 @@ test('R19/390：窄屏长命令审批操作区吸底可见，批准后正常交�
       card.getByRole('button', { name: /批准一次/ }),
       card.getByRole('button', { name: /本次全部批准/ }),
     ]
-    for (const button of buttons) await expect(button).toBeInViewport()
+    for (const button of buttons) {
+      await expect(button).toBeInViewport()
+      await expect(button.locator('svg.ico')).toHaveAttribute('aria-hidden', 'true')
+    }
     await page.waitForTimeout(200)
     const audit = await auditLayout(page)
     expect(audit.issues.filter((i) => i.kind !== 'small-target').map((i) => `[${i.kind}] ${i.detail}`)).toEqual([])
     await page.screenshot({ path: join(SHOT_DIR, '08-long-command-390.png') })
-    await card.getByRole('button', { name: /批准一次/ }).click()
+    const approveOnce = card.getByRole('button', { name: /批准一次/ })
+    await approveOnce.focus()
+    await expect(approveOnce).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(page.locator('.run-status-tag')).toContainText('已交付', { timeout: 25_000 })
     const done = await waitForRunStatus(app, runId, ['completed'], 20_000)
     expect(done.status).toBe('completed')

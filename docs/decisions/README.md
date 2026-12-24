@@ -46,6 +46,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D29 已定 | 需求复议只处理用户勾选和补充的问题，每项只归入一个议题。发言优先补充新信息，保留必要依据 | 若需要把同一问题拆成多个独立裁决，重新评估分配规则。见[复议范围](../../.agents/notes/implemented/bug-fix/2026-12-24-review-scope.md) |
 | D30 已定 | 每次运行的同一表单最多产生一条裁决 | 不同运行可复用表单编号。若支持跨运行转移待答表单，重新评估裁决引用。见[议题裁决编号](../../.agents/notes/implemented/bug-fix/2026-12-24-run-scoped-decisions.md) |
 | D31 已定 | Agent 回合按完成、等待、失败或中止结束，取消固定的模型请求次数上限 | 若长回合出现持续无进展或用量异常，重新评估基于实际进展或用量的终止条件。见[模型请求次数](../../.agents/notes/implemented/bug-fix/2026-12-24-remove-model-step-limit.md) |
+| D32 已定 | 通用界面图标通过 `Icon` 引入 Lucide React，由 Web 构建本地打包并附完整许可证 | 若图标的许可证、离线打包能力或可访问性要求变化，则重新评估。见[通用图标选型](../../.agents/notes/implemented/architecture/2026-12-24-lucide-react-icons.md) |
 
 ## 重新评估条件
 
