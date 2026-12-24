@@ -2812,7 +2812,7 @@ fieldset {
   min-width: 0;
 }
 .dir-bar input {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 .dir-body {
@@ -2848,7 +2848,7 @@ fieldset {
   color: var(--t);
   min-width: 0;
 }
-.dir-item:hover {
+button.dir-item:hover {
   background: #eef2fd;
 }
 .dir-item .ico {

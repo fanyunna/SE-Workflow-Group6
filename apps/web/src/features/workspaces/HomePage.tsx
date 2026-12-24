@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { RunListItem, WorkspaceView } from '@se-workflow/contracts'
+import { normalizeWorkspaceInput, type RunListItem, type WorkspaceView } from '@se-workflow/contracts'
 import { Link } from '../../app/router.js'
 import { SidebarToggle } from '../../app/shell.js'
 import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
@@ -8,7 +8,7 @@ import { Icon } from '../../components/icons.js'
 import { ConfirmDialog } from '../../components/Modal.js'
 import { RunStatusTag, StatusIcon } from '../../components/Status.js'
 import { formatDateTime, formatElapsed, phaseTitle } from '../../app/format.js'
-import { useBindWorkspace, useInitWorkspace, useUnbindWorkspace } from '../../transport/mutations.js'
+import { useBindWorkspace, useInitWorkspace, usePickDirectory, useUnbindWorkspace } from '../../transport/mutations.js'
 import { useActiveRun, useWorkspaces } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 import { GlobalPendingApprovals } from '../approvals/GlobalPendingApprovals.js'
@@ -96,12 +96,13 @@ function BindForm({ onBound }: BindFormProps) {
   const [browserOpen, setBrowserOpen] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [validation, setValidation] = useState<string | null>(null)
-  const busy = bindMutation.isPending
+  const picker = usePickDirectory()
+  const busy = bindMutation.isPending || picker.isPending
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busy) return
-    const trimmed = path.trim()
+    const trimmed = normalizeWorkspaceInput(path)
     if (!trimmed) {
       setValidation('请填写工作区路径（真实项目根目录）。')
       return
@@ -133,11 +134,12 @@ function BindForm({ onBound }: BindFormProps) {
           value={path}
           maxLength={1000}
           disabled={busy}
-          placeholder="例如 /home/you/projects/my-app"
+          placeholder="输入项目路径，或在下方浏览本机目录"
           autoComplete="off"
           aria-describedby="ws-path-hint"
           onChange={(event) => {
             setPath(event.target.value)
+            setError(null)
             if (validation) setValidation(null)
           }}
         />
@@ -165,13 +167,17 @@ function BindForm({ onBound }: BindFormProps) {
       {error ? <ErrorBanner error={error} title="绑定工作区失败" /> : null}
       <div className="row wrap">
         <button type="submit" className="btn primary" disabled={busy}>
-          {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="plus" />}
-          <span>{busy ? '正在绑定…' : '绑定工作区'}</span>
+          {bindMutation.isPending ? <span className="spinner" aria-hidden="true" /> : <Icon name="plus" />}
+          <span>{bindMutation.isPending ? '正在绑定…' : '绑定工作区'}</span>
         </button>
         <button
           type="button"
           className="btn"
-          onClick={() => setBrowserOpen((v) => !v)}
+          disabled={busy}
+          onClick={() => {
+            picker.reset()
+            setBrowserOpen((v) => !v)
+          }}
           aria-expanded={browserOpen}
           aria-controls="dir-browser-panel"
         >
@@ -183,8 +189,11 @@ function BindForm({ onBound }: BindFormProps) {
         <div id="dir-browser-panel">
           <DirectoryBrowser
             initialPath={path}
+            picker={picker}
+            busy={busy}
             onPick={(picked) => {
               setPath(picked)
+              setError(null)
               setBrowserOpen(false)
               if (validation) setValidation(null)
             }}

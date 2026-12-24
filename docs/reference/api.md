@@ -17,12 +17,13 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 
 - **幂等作用域**：按 `METHOD + 实际请求路径`（含 `:r`、`:i` 等资源 ID）与请求体哈希记录。同一键 + 同一请求体重放返回原状态码与响应；同键异体返回 409 `IDEMPOTENCY_CONFLICT`；不同键同体重新执行；同一键同体用于不同资源（例如两个运行的 `/pause`）不会跨资源重放。失败的请求不缓存幂等结果，修正后可重试。
 - **版本校验**：回答表单、暂停/恢复/取消、修订任务、审批决定等校验 `expectedVersion` 或对象版本；旧页面/重复提交返回 409（`STALE_INTERACTION`、`STALE_TASK`、`CONFLICT` 等）。
-- **目录浏览**：`GET /directories?path=` 只接受服务端白名单内的真实目录（当前用户主目录、临时目录、当前工作目录与已绑定工作区）；`path` 缺省时从用户主目录开始。它不是 `parentId` 或目录令牌接口，越界路径返回 403 `PATH_FORBIDDEN`。
+- **目录浏览**：`GET /directories?path=` 只接受服务端白名单内的真实目录（当前用户主目录、临时目录、当前工作目录与已绑定工作区）。`path` 缺省时从用户主目录开始。Windows 与其他平台均按本机路径层级校验目录和链接目标，越界路径返回 403 `PATH_FORBIDDEN`。越界的上一级返回 `null`。列表先列子目录，再列普通文件，最多 300 项，过滤隐藏条目、敏感文件和指向白名单外的目录链接。
 
 | 方法与路径 | 用途 | 关键输入或结果 |
 |---|---|---|
 | GET /health，GET /session | 公开健康检查与会话引导 | `/health` 返回服务名与版本；`/session` 设置同源会话 Cookie（`sew_session`）并返回 CSRF 令牌 |
-| GET /workspaces，GET /directories?path= | 工作区列表与本机目录浏览 | 目录浏览仅限白名单根（见上）；返回目录项 |
+| GET /workspaces，GET /directories?path= | 工作区列表与本机目录浏览 | 目录浏览返回当前路径、可访问的上一级、目录和文件条目的名称与路径 |
+| POST /directories/pick | 在本机 Windows 桌面打开选择窗口 | 工作台只发送 `mode: "directory"`，返回所选文件夹的真实路径。旧客户端仍可使用 `file` 取得文件所在目录。响应含 `requestId` 和 `path`，取消时路径为 `null`。窗口已打开返回 409，平台不支持返回 400，超时或系统窗口不可用返回 503。绑定仍需单独提交 |
 | POST /workspaces | 绑定与检查 | path、真实根、gitReady、dirty、head |
 | POST /workspaces/:id/unbind，POST /workspaces/:id/init-requests | 解绑、请求初始化 | 解绑只写 `unbound_at`、保留历史；初始化创建一次 Git 命令审批，未批不执行 |
 | GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |

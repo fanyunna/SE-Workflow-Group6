@@ -14,8 +14,10 @@ import { SecurityManager } from './security.js'
 import { EventHub } from './sse.js'
 import { Runtime } from './runtime.js'
 import { registerRoutes } from './routes.js'
+import { showWindowsPicker } from './directory-picker.js'
 
 export interface CreateAppOptions {
+  showPicker?: typeof showWindowsPicker
   /** 数据目录；缺省 SE_WORKFLOW_DATA_DIR 或系统应用数据目录下的 se-workflow。 */
   dataDir?: string
   /** 浏览器静态产物目录；缺省 apps/web/dist（存在时启用）。传 null 禁用静态服务。 */
@@ -171,6 +173,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppHand
   })
 
   registerRoutes(app, {
+    showPicker: options.showPicker ?? showWindowsPicker,
     store,
     runtime,
     reader,

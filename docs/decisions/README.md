@@ -47,6 +47,8 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D30 已定 | 每次运行的同一表单最多产生一条裁决 | 不同运行可复用表单编号。若支持跨运行转移待答表单，重新评估裁决引用。见[议题裁决编号](../../.agents/notes/implemented/bug-fix/2026-12-24-run-scoped-decisions.md) |
 | D31 已定 | Agent 回合按完成、等待、失败或中止结束，取消固定的模型请求次数上限 | 若长回合出现持续无进展或用量异常，重新评估基于实际进展或用量的终止条件。见[模型请求次数](../../.agents/notes/implemented/bug-fix/2026-12-24-remove-model-step-limit.md) |
 | D32 已定 | 通用界面图标通过 `Icon` 引入 Lucide React，由 Web 构建本地打包并附完整许可证 | 若图标的许可证、离线打包能力或可访问性要求变化，则重新评估。见[通用图标选型](../../.agents/notes/implemented/architecture/2026-12-24-lucide-react-icons.md) |
+| D33 已定 | 工作台通过现有白名单浏览子目录和普通文件名，选择目录后由用户确认绑定 | 真实路径按宿主平台的路径层级校验。若大目录难以定位，再评估分页。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
+| D34 已定 | 工作台通过 Windows 系统窗口跨盘符选择项目文件夹，回填选中的这一层 | 网页目录列表仍按白名单读取。若增加远程部署或其他桌面平台，再评估窗口归属和系统适配。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
 
 ## 重新评估条件
 
