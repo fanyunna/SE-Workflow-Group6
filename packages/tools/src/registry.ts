@@ -201,7 +201,7 @@ export const TOOL_REGISTRY: Record<ToolName, ToolMeta> = {
   },
   read_artifact: { name: 'read_artifact', title: TOOL_TITLES.read_artifact, category: 'read', roles: '*', phases: '*', ...desc('read_artifact') },
 
-  ask_user: { name: 'ask_user', title: TOOL_TITLES.ask_user, category: 'meeting', roles: ['host'], phases: ['clarify'], ...desc('ask_user') },
+  ask_user: { name: 'ask_user', title: TOOL_TITLES.ask_user, category: 'meeting', roles: ['host'], phases: ['clarify', 'propose'], ...desc('ask_user') },
   present_proposals: {
     name: 'present_proposals',
     title: TOOL_TITLES.present_proposals,
@@ -264,9 +264,9 @@ export const TOOL_REGISTRY: Record<ToolName, ToolMeta> = {
 
   send_message: { name: 'send_message', title: TOOL_TITLES.send_message, category: 'comm', roles: EXECUTION_ROLES, phases: ['execute'], ...desc('send_message') },
   read_inbox: { name: 'read_inbox', title: TOOL_TITLES.read_inbox, category: 'comm', roles: EXECUTION_ROLES, phases: ['execute'], ...desc('read_inbox') },
-  ack_assignment: { name: 'ack_assignment', title: TOOL_TITLES.ack_assignment, category: 'comm', roles: ['executor'], phases: ['execute'], ...desc('ack_assignment') },
+  ack_assignment: { name: 'ack_assignment', title: TOOL_TITLES.ack_assignment, category: 'comm', roles: ['orchestrator', 'executor'], phases: ['execute'], ...desc('ack_assignment') },
   report_blocked: { name: 'report_blocked', title: TOOL_TITLES.report_blocked, category: 'comm', roles: ['executor'], phases: ['execute'], ...desc('report_blocked') },
-  handoff: { name: 'handoff', title: TOOL_TITLES.handoff, category: 'comm', roles: ['executor'], phases: ['execute'], ...desc('handoff') },
+  handoff: { name: 'handoff', title: TOOL_TITLES.handoff, category: 'comm', roles: ['orchestrator', 'executor'], phases: ['execute'], ...desc('handoff') },
 
   write: { name: 'write', title: TOOL_TITLES.write, category: 'edit', roles: EXECUTION_ROLES, phases: ['execute'], ...desc('write') },
   edit: { name: 'edit', title: TOOL_TITLES.edit, category: 'edit', roles: EXECUTION_ROLES, phases: ['execute'], ...desc('edit') },

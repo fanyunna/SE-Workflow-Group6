@@ -43,7 +43,9 @@ describe('工具注册表与权限矩阵', () => {
     expect(checkToolPermission('shell', 'design_author', 'design').errorCode).toBe('TOOL_FORBIDDEN')
     expect(checkToolPermission('publish_artifact', 'host', 'requirements').ok).toBe(true)
     expect(checkToolPermission('publish_artifact', 'host', 'design').ok).toBe(false)
-    expect(checkToolPermission('ask_user', 'host', 'propose').errorCode).toBe('TOOL_FORBIDDEN')
+    // ask_user 允许在 clarify 或 propose（发布首批方案前继续追问）；发布后由执行器校验拒绝
+    expect(checkToolPermission('ask_user', 'host', 'propose').ok).toBe(true)
+    expect(checkToolPermission('ask_user', 'host', 'execute').errorCode).toBe('TOOL_FORBIDDEN')
     expect(checkToolPermission('nope', 'host', 'clarify').errorCode).toBe('TOOL_NOT_FOUND')
   })
 
