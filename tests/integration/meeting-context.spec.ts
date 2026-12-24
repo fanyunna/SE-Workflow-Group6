@@ -181,12 +181,13 @@ describe('A04/A05/A14：临时角色、断流重试与权限边界', () => {
     // A05：A 断流保留 incomplete 记录但不作为公开历史；同席位重试后只公开完整发言
     const architectMsgs = handle.store.listMessagesByNode(runId, 'N-discussion-TP-1-1-r1', { publicOnly: false }).filter((m) => m.agentId === 'role-architect')
     expect(architectMsgs.some((m) => !m.complete && (handle.store.getObjectText(m.contentRef) ?? '').includes('半截发言'))).toBe(true)
-    const publicSpeeches = snap.nodes.find((n) => n.nodeId === 'N-discussion-TP-1-1-r1')!
-    expect(publicSpeeches).toBeTruthy()
-    const detail = await test.get<{ messages: Array<{ speakerName?: string; content: string }>; tools: Array<{ name: string }> }>(`/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1`)
-    expect(detail.messages.map((m) => m.speakerName)).toEqual(['架构师', '实验设备管理员'])
-    expect(detail.messages[0]!.content).toContain('架构师完整发言')
-    expect(detail.messages[0]!.content).not.toContain('半截发言')
+    const discussionNode = snap.nodes.find((n) => n.nodeId === 'N-discussion-TP-1-1-r1')!
+    expect(discussionNode).toBeTruthy()
+    const detail = await test.get<{ messages: Array<{ speakerName?: string; content: string; kind: string }>; tools: Array<{ name: string }> }>(`/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1`)
+    const publicSpeeches = detail.messages.filter((m) => m.kind === 'speech')
+    expect(publicSpeeches.map((m) => m.speakerName)).toEqual(['架构师', '实验设备管理员'])
+    expect(publicSpeeches[0]!.content).toContain('架构师完整发言')
+    expect(publicSpeeches[0]!.content).not.toContain('半截发言')
     // B 的可见上下文：只含 A 的完整公开发言，不含 A 的私有工具读取内容/半截文本
     const bReq = fake.requests.find((r) => r.meta.agentId === 'role-temp-1' && r.meta.phase === 'speak')!
     const bContext = bReq.lastUserContent + '\n' + bReq.messages.map((m) => m.content).join('\n')
@@ -270,8 +271,6 @@ describe('A18：上下文预算、长工具输出裁剪与摘要压缩', () => {
     expect(cpPayload.afterTokens).toBeLessThan(cpPayload.beforeTokens)
     expect(cpPayload.toOrdinal).toBeGreaterThan(cpPayload.fromOrdinal)
     const workerRequests = fake.requests.filter((r) => r.meta.agentId === 'worker-dev')
-    console.error('COMPACT_EVENTS:', JSON.stringify(compactEvents.map((e) => ({ agent: (e.payload as any).agentId, from: (e.payload as any).fromOrdinal, to: (e.payload as any).toOrdinal, before: (e.payload as any).beforeTokens, after: (e.payload as any).afterTokens }))))
-    console.error('WORKER_REQS:', JSON.stringify(workerRequests.map((r) => ({ idx: r.index, last: r.lastToolName ?? '-', msgs: r.messageCount, toolLens: r.messages.filter((m) => m.role === 'tool').map((m) => m.content.length), sum: r.messages.reduce((n, m) => n + m.content.length, 0) }))))
     const cp = handle.store.getLatestCheckpoint(`sess-${runId}-worker-dev`)
     expect(cp).not.toBeNull()
     expect(cp!.summary).toContain('上下文摘要')

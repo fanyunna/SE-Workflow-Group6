@@ -268,11 +268,24 @@ describe('端到端主线：从想法到交付（A01/A03/A05/A07/A08/A09/A10/A12
     expect(snap.approvals).toEqual([])
 
     // 节点详情：发言与工具轨迹可回看，且无特权信息泄漏
-    const speechDetail = await test.get<{ messages: Array<{ speakerName?: string; content: string }>; tools: Array<{ name: string; status: string }> }>(
+    const speechDetail = await test.get<{ messages: Array<{ speakerName?: string; content: string; kind: string }>; tools: Array<{ name: string; status: string }> }>(
       `/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1?attemptId=N-discussion-TP-1-1-r1-a1`,
     )
-    expect(speechDetail.messages.map((m) => m.speakerName)).toEqual(['架构师', '后端工程师'])
-    expect(speechDetail.messages[0]!.content).toContain('单表建模')
+    const speeches = speechDetail.messages.filter((m) => m.kind === 'speech')
+    expect(speeches.map((m) => m.speakerName)).toEqual(['架构师', '后端工程师'])
+    expect(speeches[0]!.content).toContain('单表建模')
+    // 公开过程摘要（主持人/编排器分析文本）也进入节点详情；协议私有推理不进入事件
+    expect(speechDetail.messages.some((m) => m.kind === 'analysis')).toBe(true)
+    // 节点消息分页：messageLimit 取最近 N 条
+    const limitedDetail = await test.get<{ messages: Array<{ kind: string }> }>(
+      `/api/v1/runs/${runId}/nodes/N-discussion-TP-1-1-r1?attemptId=N-discussion-TP-1-1-r1-a1&messageLimit=2`,
+    )
+    expect(limitedDetail.messages).toHaveLength(2)
+    // 最近两条：最后一位讨论者公开演讲 + 主持人轮次总结（analysis）
+    expect(limitedDetail.messages.map((m) => m.kind)).toEqual(['speech', 'analysis'])
+    // 历史视图检查点：阶段切换时写入 history_checkpoints（供回放定位）
+    const checkpointCount = (handle.store.db.prepare('SELECT COUNT(*) AS n FROM history_checkpoints WHERE run_id = ?').get(runId) as { n: number }).n
+    expect(checkpointCount).toBeGreaterThan(0)
 
     // 验证历史只读视图：终态运行可通过 history 接口回放，且不产生新 outbox/工具调用
     const outboxBefore = handle.store.listOutbox(runId).length

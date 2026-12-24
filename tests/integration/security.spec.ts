@@ -1,11 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CSRF_HEADER, IDEMPOTENCY_HEADER, SESSION_COOKIE } from '@se-workflow/contracts'
 import type { FakeStep } from '@se-workflow/test-support'
 import { makeTempGitRepo, removeTempDir } from '@se-workflow/test-support'
-import { bindWorkspace, createRun, startTestApp, type TestApp } from './helpers.js'
+import { answer, bindWorkspace, createRun, startTestApp, type TestApp } from './helpers.js'
+import { driveToShellApproval, singleTaskShellSteps } from './flows.js'
 
 async function startSecApp(steps: FakeStep[] = [], options: Parameters<typeof startTestApp>[1] = {}): Promise<Awaited<ReturnType<typeof startTestApp>>> {
   const dataDir = mkdtempSync(join(tmpdir(), 'sew-sec-data-'))
@@ -68,7 +69,7 @@ async function raw(test: TestApp, method: string, url: string, opts: RawOpts = {
 }
 
 const CLARIFY_STEPS: FakeStep[] = [
-  { when: { role: 'host', phase: 'clarify' }, response: { text: '', toolCalls: [{ name: 'ask_user', arguments: { questions: [{ key: 'scope', prompt: '范围确认？', kind: 'text', required: true }] } }] } },
+  { when: { role: 'host', phase: 'clarify' }, times: 4, response: { text: '', toolCalls: [{ name: 'ask_user', arguments: { questions: [{ key: 'scope', prompt: '范围确认？', kind: 'text', required: true }] } }] } },
   { when: { role: 'host', phase: 'propose', includes: '用户已回答澄清' }, response: { text: '## 方案 A：安全与故障演练\n\n- 目标：验证写失败不假成功。\n- 推荐理由：覆盖 A21。' } },
   { when: { role: 'host', phase: 'propose' }, response: { text: '', toolCalls: [{ name: 'present_proposals', arguments: { items: [{ id: 'A', title: '方案 A', blockId: 'b1' }] } }] } },
 ]
@@ -169,7 +170,75 @@ describe('A21：本机会话边界、幂等重放与数据库写失败', () => {
     expect((await test.get<{ items: unknown[] }>('/api/v1/workspaces')).items).toHaveLength(1)
   })
 
-  it('SQLite 写入失败（query_only）时不假成功：变更返回 500 envelope、状态不变；调度保留 pending 并在恢复后继续', async () => {
+  it('幂等作用域包含实际资源路径：同一幂等键 + 同体用于不同运行不会跨资源重放', async () => {
+    const { test } = await startSecApp(CLARIFY_STEPS)
+    const repoA = await makeRepo()
+    const repoB = await makeRepo()
+    cleanups.push(async () => removeTempDir(repoA))
+    cleanups.push(async () => removeTempDir(repoB))
+    const wsA = await bindWorkspace(test, repoA, 'idem-scope-a')
+    const runA = await createRun(test, wsA, '幂等作用域 A')
+    let snapA = await test.waitFor(runA, (s) => s.interactions.some((i) => i.kind === 'clarification' && i.state === 'open'), { label: 'runA clarify' })
+    const pauseBody = { expectedVersion: snapA.version, reason: '同体同键验证' }
+    const pausedA = await test.request('POST', `/api/v1/runs/${runA}/pause`, pauseBody, { idempotencyKey: 'cross-resource-key' })
+    expect(pausedA.status).toBe(202)
+    expect((pausedA.json as { runId: string }).runId).toBe(runA)
+    // 取消 runA 释放名额后创建另一个运行
+    snapA = await test.snapshot(runA)
+    await test.post(`/api/v1/runs/${runA}/cancel`, { expectedVersion: snapA.version, reason: '释放名额' })
+    const wsB = await bindWorkspace(test, repoB, 'idem-scope-b')
+    const runB = await createRun(test, wsB, '幂等作用域 B')
+    const snapB = await test.waitFor(runB, (s) => s.interactions.some((i) => i.kind === 'clarification' && i.state === 'open'), { label: 'runB clarify' })
+    // 同一幂等键 + 相同请求体：若作用域只按路由模板会错误重放 runA 的结果；必须作用于 runB
+    expect(snapB.version).toBe(pauseBody.expectedVersion)
+    const pausedB = await test.request('POST', `/api/v1/runs/${runB}/pause`, pauseBody, { idempotencyKey: 'cross-resource-key' })
+    expect(pausedB.status).toBe(202)
+    expect((pausedB.json as { runId: string }).runId).toBe(runB)
+    const afterB = await test.snapshot(runB)
+    expect(afterB.status).toBe('paused')
+    await test.post(`/api/v1/runs/${runB}/cancel`, { expectedVersion: afterB.version, reason: '清理' })
+  })
+
+  it('审批原文仅待批可见：运行页/历史只保留脱敏命令与输出，事件与时间线不含明文密钥', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-redact-'))
+    cleanups.push(async () => rmSync(dataDir, { recursive: true, force: true }))
+    const repo = await makeRepo({ 'README.md': '# redact\n' })
+    const steps = singleTaskShellSteps({
+      command: "mkdir -p src && printf 'TOKEN=super-secret-123\\n' >> src/secret.log && echo TOKEN=super-secret-123",
+      purpose: '验证审批原文与历史脱敏',
+      afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
+      reviewSubject: 'CS-2',
+      writePaths: ['src/'],
+    })
+    const { test, handle } = await startSecApp(steps, { dataDir })
+    const ws = await bindWorkspace(test, repo, 'redactws')
+    const runId = await createRun(test, ws, '验证审批原文与脱敏')
+    const driven = await driveToShellApproval(test, runId, answer)
+    // 待批：快照命令脱敏；/approvals 待批返回原始命令（仅当次审批对话框可见）
+    const pendingSnapshot = driven.snap.approvals.find((a) => a.approvalId === driven.approvalId)!
+    expect(pendingSnapshot.command).not.toContain('super-secret-123')
+    expect(pendingSnapshot.command).toContain('[REDACTED]')
+    const pendingApi = await test.get<{ items: Array<{ approvalId: string; command: string }> }>(`/api/v1/approvals?runId=${runId}&state=pending`)
+    expect(pendingApi.items.find((a) => a.approvalId === driven.approvalId)?.command).toContain('super-secret-123')
+    // 批准并等待交付
+    await test.post(`/api/v1/approvals/${driven.approvalId}/decisions`, { decision: 'once' })
+    const done = await test.waitFor(runId, (s) => s.status === 'completed' || s.status === 'paused', { label: 'completed', timeoutMs: 12000 })
+    expect(done.status).toBe('completed')
+    // 命令真实执行，项目文件含真实内容（用户目标文件不由平台脱敏改写）
+    expect(existsSync(join(repo, 'src/secret.log'))).toBe(true)
+    expect(readFileSync(join(repo, 'src/secret.log'), 'utf8')).toContain('super-secret-123')
+    // 已处理审批 / 历史 / 事件：一律脱敏
+    const resolvedApi = await test.get<{ items: Array<{ approvalId: string; command: string }> }>(`/api/v1/approvals?runId=${runId}`)
+    expect(resolvedApi.items.find((a) => a.approvalId === driven.approvalId)?.command).not.toContain('super-secret-123')
+    expect(JSON.stringify(done.approvals)).not.toContain('super-secret-123')
+    const timeline = await test.get<{ items: Array<{ kind: string; summary: string; payload: Record<string, unknown> }> }>(`/api/v1/runs/${runId}/history/timeline?kind=command&limit=100`)
+    expect(JSON.stringify(timeline)).not.toContain('super-secret-123')
+    expect(timeline.items.some((i) => i.kind === 'command.output')).toBe(true)
+    // 原始事件存储也不含明文密钥（command.started/command.output 已脱敏）
+    expect(JSON.stringify(handle.store.getAllEvents(runId))).not.toContain('super-secret-123')
+  })
+
+  it('SQLite 写入失败（query_only）时不假成功：变更返回 503 UNAVAILABLE envelope、状态不变；调度保留 pending 并在恢复后继续', async () => {
     const { test, handle } = await startSecApp(CLARIFY_STEPS, { pollIntervalMs: 120, retryDelayMs: 5 })
     const repo = await makeRepo()
     const repo2 = await makeRepo()
@@ -184,21 +253,21 @@ describe('A21：本机会话边界、幂等重放与数据库写失败', () => {
     handle.store.enqueueOutbox(runId, 'schedule', { reason: 'a21-tick-failure' }, 'op-a21-tick')
     handle.store.db.pragma('query_only = ON')
     try {
-      // 1) 变更路由写失败 → 500 INTERNAL envelope，不假成功
+      // 1) 变更路由写失败 → 503 UNAVAILABLE envelope（暂不可写），不假成功
       const bindFail = await test.request('POST', '/api/v1/workspaces', { path: repo2, name: 'should-fail' })
-      expect(bindFail.status).toBe(500)
-      expect(bindFail.json).toMatchObject({ code: 'INTERNAL', retryable: true })
+      expect(bindFail.status).toBe(503)
+      expect(bindFail.json).toMatchObject({ code: 'UNAVAILABLE', retryable: true })
       expect(typeof (bindFail.json as { requestId?: string }).requestId).toBe('string')
       expect((await test.get<{ items: unknown[] }>('/api/v1/workspaces')).items).toHaveLength(1)
 
-      // 2) 用户回答失败 → 500，表单仍开放、运行版本不变
+      // 2) 用户回答失败 → 503 UNAVAILABLE，表单仍开放、运行版本不变
       const answerFail = await test.request('POST', `/api/v1/runs/${runId}/interactions/${inter.interactionId}/answers`, {
         kind: 'clarification',
         expectedVersion: inter.version,
         payload: { answers: { scope: '全部' } },
       })
-      expect(answerFail.status).toBe(500)
-      expect(answerFail.json).toMatchObject({ code: 'INTERNAL' })
+      expect(answerFail.status).toBe(503)
+      expect(answerFail.json).toMatchObject({ code: 'UNAVAILABLE' })
       snap = await test.snapshot(runId)
       expect(snap.version).toBe(beforeVersion)
       expect(snap.interactions.find((i) => i.interactionId === inter.interactionId)?.state).toBe('open')

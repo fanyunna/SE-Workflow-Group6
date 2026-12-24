@@ -425,6 +425,7 @@ describe('A29：活动运行待批时切到历史记录，旧页面不能消费�
       purpose: '交付 A29 验证命令',
       afterWrite: { path: 'src/a29.ts', content: 'export const a29 = 1\n' },
       reviewSubject: 'CS-2',
+      writePaths: ['src/', 'a29.log'],
     })
     const { test, handle, fake } = await startTestApp(steps, { dataDir })
     cleanups.push(async () => handle.close())

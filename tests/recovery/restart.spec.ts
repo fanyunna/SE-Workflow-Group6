@@ -20,8 +20,10 @@ afterEach(async () => {
   }
 })
 
-const TSX = fileURLToPath(new URL('../../node_modules/.bin/tsx', import.meta.url))
 const HELPER = fileURLToPath(new URL('./helper-crash.ts', import.meta.url))
+/** 直接以 node --import tsx 启动，避免通过 .bin/tsx shim 产生额外 CLI 父进程；子进程组可一次杀死。 */
+const NODE_IMPORT_TSX = ['--import', 'tsx'] as const
+const detachGroup = process.platform !== 'win32'
 
 function recoverySteps(): FakeStep[] {
   return [
@@ -29,7 +31,7 @@ function recoverySteps(): FakeStep[] {
     { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute', includes: 'COMMAND_UNKNOWN' }, response: { text: '命令结果未知，不重发命令；改为继续完成无需该命令的部分。', toolCalls: [{ name: 'write', arguments: { path: 'src/after.ts', content: 'export const after = 1\n' } }] } },
     { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute', lastToolName: 'write' }, response: { text: '产出文件已写入。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/after.ts'], summary: '命令结果未知未重放；写入 src/after.ts 并交接' } }] } },
     { when: { role: 'orchestrator', phase: 'summarize_execution' }, response: { text: '执行总结：命令结果未知（未重放），T-01 以剩余改动完成；未执行测试。' } },
-    { when: { role: 'reviewer_code', phase: 'review_code' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'CS-1', issues: [] } }] } },
+    { when: { role: 'reviewer_code', phase: 'review_code' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'CS-2', issues: [] } }] } },
   ]
 }
 
@@ -42,13 +44,26 @@ describe('A16/A02：命令启动后进程被杀，重启标记 unknown 且不自
     const readyFile = join(dataDir, 'ready.json')
     const marker = join(repo, 'crash-marker.txt')
 
-    const child = spawn(TSX, [HELPER, dataDir, repo, readyFile], { stdio: 'ignore', env: { ...process.env } })
+    const child = spawn(process.execPath, [...NODE_IMPORT_TSX, HELPER, dataDir, repo, readyFile], {
+      stdio: 'ignore',
+      env: { ...process.env },
+      detached: detachGroup,
+    })
     let exited = false
     child.on('exit', () => {
       exited = true
     })
+    const killGroup = (signal: NodeJS.Signals = 'SIGKILL'): void => {
+      if (!child.pid) return
+      try {
+        if (detachGroup) process.kill(-child.pid, signal)
+        else child.kill(signal)
+      } catch {
+        // 进程可能已退出
+      }
+    }
     cleanups.push(() => {
-      if (!exited) child.kill('SIGKILL')
+      if (!exited) killGroup('SIGKILL')
     })
     // 子进程需 tsx 启动并推进到命令执行；并行跑全量时留足余量
     const deadline = Date.now() + 45_000
@@ -60,12 +75,22 @@ describe('A16/A02：命令启动后进程被杀，重启标记 unknown 且不自
     const { runId } = JSON.parse(readFileSync(readyFile, 'utf8')) as { runId: string }
     // 命令已启动并写入一次标记
     expect(readFileSync(marker, 'utf8')).toBe('started\n')
-    // 模拟崩溃：SIGKILL（不执行优雅收尾）
-    child.kill('SIGKILL')
+    // 模拟崩溃：SIGKILL 整个子进程组（服务及其 shell 子进程，不执行优雅收尾）
+    killGroup('SIGKILL')
     await new Promise<void>((resolve) => {
-      if (exited) resolve()
-      else child.once('exit', () => resolve())
+      if (exited) return resolve()
+      child.once('exit', () => resolve())
     })
+    // 确认真正的服务进程已死亡（避免只杀包装进程导致旧服务继续写库）
+    const pidDeadline = Date.now() + 3000
+    while (Date.now() < pidDeadline) {
+      try {
+        process.kill(child.pid!, 0)
+        await new Promise((r) => setTimeout(r, 20))
+      } catch {
+        break
+      }
+    }
 
     // 重启服务：核对后命令 unknown、运行 paused、不自动重放
     const { test, handle, fake } = await startTestApp(recoverySteps(), { dataDir, silent: false })
@@ -81,6 +106,11 @@ describe('A16/A02：命令启动后进程被杀，重启标记 unknown 且不自
     expect(events.some((e) => e.kind === 'command.unknown')).toBe(true)
     expect(events.some((e) => e.kind === 'command.exited')).toBe(false)
     expect(readFileSync(marker, 'utf8')).toBe('started\n')
+    // 中断点已采集差异：暂停状态即可看到可能留下的部分写入（crash-marker.txt）
+    const pausedChanges = handle.store.listChangeSets(runId)
+    expect(pausedChanges.length).toBeGreaterThan(0)
+    expect(pausedChanges.at(-1)!.files.some((f) => f.path === 'crash-marker.txt')).toBe(true)
+    expect(snap.changes.at(-1)!.files.some((f) => f.path === 'crash-marker.txt')).toBe(true)
     // 暂停（恢复中）仍占据全局唯一名额：新建运行返回 RUN_BUSY
     const repo2 = await makeTempGitRepo({ files: { 'README.md': '# other\n' } })
     cleanups.push(async () => removeTempDir(repo2))
@@ -159,9 +189,10 @@ describe('A20：SSE 断线续读、去重、缺口重建；暂停/取消不丢�
     async function readSse(
       after: number,
       opts: { until: (frames: Array<{ id?: string; event?: string; data?: string }>) => boolean; timeoutMs?: number },
+      extraHeaders: Record<string, string> = {},
     ): Promise<Array<{ id?: string; event?: string; data?: string }>> {
       const ctrl = new AbortController()
-      const res = await fetch(`${url}/api/v1/runs/${runId}/events?after=${after}`, { headers, signal: ctrl.signal })
+      const res = await fetch(`${url}/api/v1/runs/${runId}/events?after=${after}`, { headers: { ...headers, ...extraHeaders }, signal: ctrl.signal })
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toContain('text/event-stream')
       const reader = res.body!.getReader()
@@ -211,10 +242,24 @@ describe('A20：SSE 断线续读、去重、缺口重建；暂停/取消不丢�
       until: (fs) => fs.some((f) => f.event === 'interaction.opened' && (f.data ?? '').includes('"proposal"') && (f.data ?? '').includes('"batchNo":2')),
       timeoutMs: 8000,
     })
+    // Last-Event-ID 优先于 after：即使 query after=0，合法头也应从 lastSeen 之后续读而不重复回补
+    const headerLivePromise = readSse(
+      0,
+      {
+        until: (fs) => fs.some((f) => f.event === 'interaction.opened' && (f.data ?? '').includes('"batchNo":2')),
+        timeoutMs: 8000,
+      },
+      { 'last-event-id': String(lastSeen) },
+    )
     // 等服务端建立订阅
     await new Promise((r) => setTimeout(r, 120))
     await answer(test, runId, proposalInter.interactionId, 'proposal', { action: 'feedback', text: '请更简洁一些' })
     const live = await livePromise
+    const headerLive = await headerLivePromise
+    const headerIds = headerLive.filter((f) => f.id).map((f) => Number(f.id))
+    expect(headerIds.length).toBeGreaterThan(0)
+    expect(headerIds.every((id) => id > lastSeen)).toBe(true)
+    expect(new Set(headerIds).size).toBe(headerIds.length)
     const liveEvents = live.filter((f) => f.id).map((f) => ({ seq: Number(f.id), event: f.event!, data: JSON.parse(f.data ?? '{}') as Record<string, unknown> }))
     expect(liveEvents.length).toBeGreaterThan(0)
     // 不含重复的旧事件；序号严格递增且连续

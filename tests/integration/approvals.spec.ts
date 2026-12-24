@@ -138,7 +138,7 @@ const SHELL_FLOW_STEPS: FakeStep[] = [
   { when: { role: 'design_author', phase: 'design' }, response: { text: DESIGN_MD, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'design', blockIds: ['b1'], baseVersion: 'requirements-v1' } }] } },
   { when: { role: 'orchestrator', phase: 'plan' }, response: { text: '', toolCalls: [{ name: 'submit_task_plan', arguments: { tasks: [
     { taskId: 'T-01', title: '准备共享与基线文件', objective: '写入类型与初始日历文件', requirements: ['REQ-01'], designRefs: ['DES-01'], dependencies: [], ownerAgentId: 'worker-base', readPaths: [], writePaths: ['src/shared/', 'src/web/'], handoff: '提供 types.ts 与 calendar.ts 初版' },
-    { taskId: 'T-02', title: '审批服务与命令', objective: '实现服务并运行受控命令', requirements: ['REQ-02'], designRefs: ['DES-02'], dependencies: ['T-01'], ownerAgentId: 'worker-shell', readPaths: ['src/web/'], writePaths: ['src/server/', 'src/web/'], handoff: '提供服务实现与更新后的日历文件' },
+    { taskId: 'T-02', title: '审批服务与命令', objective: '实现服务并运行受控命令', requirements: ['REQ-02'], designRefs: ['DES-02'], dependencies: ['T-01'], ownerAgentId: 'worker-shell', readPaths: ['src/web/'], writePaths: ['src/server/', 'src/web/', 'shell-runs.log'], handoff: '提供服务实现与更新后的日历文件' },
     { taskId: 'T-03', title: '界面页面', objective: '实现独立页面组件', requirements: ['REQ-03'], designRefs: ['DES-03'], dependencies: ['T-01'], ownerAgentId: 'worker-ui', readPaths: ['src/shared/'], writePaths: ['src/ui/'], handoff: '提供页面组件' },
   ] } }] } },
   // T-01：写两个文件
@@ -288,11 +288,11 @@ const ALL_APPROVE_STEPS: FakeStep[] = [
     { taskId: 'T-02', title: '任务 B', objective: '运行命令 B', requirements: ['REQ-02'], designRefs: ['DES-02'], dependencies: [], ownerAgentId: 'worker-b', readPaths: [], writePaths: ['src/b/'], handoff: '完成 B' },
   ] } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute' }, response: { text: '开始 A。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-1', understoodScope: ['src/a/'] } }] } },
-  { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'echo all-a >> all-runs.log', purpose: '执行任务 A 的命令', cwd: '.' } }] } },
+  { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'mkdir -p src/a && echo all-a >> src/a/all.log', purpose: '执行任务 A 的命令', cwd: '.' } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', includes: 'all-a' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'src/a/a.ts', content: 'export const a = 1\n' } }] } },
   { when: { role: 'executor', agentId: 'worker-a', phase: 'execute', lastToolName: 'write' }, response: { text: 'A 完成。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/a/a.ts'], summary: 'A 完成' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute' }, response: { text: '开始 B。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-2', understoodScope: ['src/b/'] } }] } },
-  { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'echo all-b >> all-runs.log', purpose: '执行任务 B 的命令', cwd: '.' } }] } },
+  { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: 'mkdir -p src/b && echo all-b >> src/b/all.log', purpose: '执行任务 B 的命令', cwd: '.' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', includes: 'all-b' }, response: { text: '', toolCalls: [{ name: 'write', arguments: { path: 'src/b/b.ts', content: 'export const b = 2\n' } }] } },
   { when: { role: 'executor', agentId: 'worker-b', phase: 'execute', lastToolName: 'write' }, response: { text: 'B 完成。', toolCalls: [{ name: 'handoff', arguments: { changedPaths: ['src/b/b.ts'], summary: 'B 完成' } }] } },
   { when: { role: 'orchestrator', phase: 'summarize_execution' }, response: { text: '执行总结：A、B 两个任务并行完成，两条命令均按全部批准执行；未执行测试。' } },
@@ -336,8 +336,9 @@ describe('A15：本次运行全部批准（all_for_run）与运行级策略', ()
       throw e
     }
     expect(snap.status).toBe('completed')
-    // 两条命令均执行一次
-    expect(readFileSync(join(repo, 'all-runs.log'), 'utf8').split('\n').filter(Boolean).sort()).toEqual(['all-a', 'all-b'])
+    // 两条命令均执行一次，且都写入各自任务的写入范围内
+    expect(readFileSync(join(repo, 'src/a/all.log'), 'utf8').trim()).toBe('all-a')
+    expect(readFileSync(join(repo, 'src/b/all.log'), 'utf8').trim()).toBe('all-b')
     expect(handle.store.listCommands(runId).filter((c) => c.state === 'exited')).toHaveLength(2)
     // 审批均为自动/全部批准，无 pending
     const approvals = await test.get<{ items: ApprovalView[] }>(`/api/v1/approvals?runId=${runId}`)

@@ -17,6 +17,8 @@ export function singleTaskShellSteps(opts: {
   deniedWrite?: { path: string; content: string }
   /** 代码审查 subjectVersion（执行后扫描生成的变更集 ID）。 */
   reviewSubject: string
+  /** 任务写入范围（默认 ['src/']）；命令写入范围外的文件会触发越界暂停。 */
+  writePaths?: string[]
   summaryText?: string
   handoffSummary?: string
   deniedHandoffSummary?: string
@@ -33,8 +35,8 @@ export function singleTaskShellSteps(opts: {
     { when: { role: 'host', phase: 'requirements' }, response: { text: FLOW_REQ_MD, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'requirements', blockIds: ['b3'] } }] } },
     { when: { role: 'reviewer_requirements', phase: 'review_req' }, response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'requirements-v1', issues: [] } }] } },
     { when: { role: 'design_author', phase: 'design' }, response: { text: FLOW_DESIGN_MD, toolCalls: [{ name: 'publish_artifact', arguments: { kind: 'design', blockIds: ['b1'], baseVersion: 'requirements-v1' } }] } },
-    { when: { role: 'orchestrator', phase: 'plan' }, response: { text: '', toolCalls: [{ name: 'submit_task_plan', arguments: { tasks: [{ taskId: 'T-01', title: '实现可执行任务', objective: '在写入范围内执行受控命令并产出文件', requirements: ['REQ-01'], designRefs: ['DES-01'], dependencies: [], ownerAgentId: 'worker-dev', readPaths: [], writePaths: ['src/'], handoff: '提供受控命令执行记录与产出文件' }] } }] } },
-    { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute' }, response: { text: '开始 T-01。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-1', understoodScope: ['src/'] } }] } },
+    { when: { role: 'orchestrator', phase: 'plan' }, response: { text: '', toolCalls: [{ name: 'submit_task_plan', arguments: { tasks: [{ taskId: 'T-01', title: '实现可执行任务', objective: '在写入范围内执行受控命令并产出文件', requirements: ['REQ-01'], designRefs: ['DES-01'], dependencies: [], ownerAgentId: 'worker-dev', readPaths: [], writePaths: opts.writePaths ?? ['src/'], handoff: '提供受控命令执行记录与产出文件' }] } }] } },
+    { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute' }, response: { text: '开始 T-01。', toolCalls: [{ name: 'ack_assignment', arguments: { assignmentMessageId: 'M-1', understoodScope: opts.writePaths ?? ['src/'] } }] } },
     { when: { role: 'executor', agentId: 'worker-dev', phase: 'execute', lastToolName: 'ack_assignment' }, response: { text: '', toolCalls: [{ name: 'shell', arguments: { command: opts.command, purpose: opts.purpose ?? '执行任务所需的受控命令', cwd: '.' } }] } },
   ]
   // 命令成功后的新回合：写文件 → 交接
