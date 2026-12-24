@@ -858,7 +858,13 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
         responsibility: input.responsibility ?? latest.responsibility,
         focus: input.focus ?? latest.focus,
         ...(input.prompt !== undefined ? { prompt: input.prompt } : latest.prompt !== undefined ? { prompt: latest.prompt } : {}),
-        ...(input.modelRef !== undefined ? { modelRef: input.modelRef } : latest.modelRef !== undefined ? { modelRef: latest.modelRef } : {}),
+        ...(input.modelRef !== undefined
+          ? input.modelRef != null
+            ? { modelRef: input.modelRef }
+            : {}
+          : latest.modelRef !== undefined
+            ? { modelRef: latest.modelRef }
+            : {}),
       }
       store.createUserTemplate(next)
       const updated = userRoleViews().find((t) => t.templateId === id)!
@@ -868,6 +874,9 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
 
   // ───────────────────────── 供应商与模型 ─────────────────────────
 
+  // 只回显受支持的 env:VAR 引用；历史数据若混入其他形式（如误粘贴明文）在视图中隐藏，避免经接口/界面泄露。
+  const displayCredentialRef = (ref: string): string =>
+    /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(ref) ? ref : '（已隐藏：仅支持 env: 引用）'
   const providerViews = () => {
     const defaults = String(store.getSetting('model.provider') ?? 'deepseek')
     return store.listProviders().map((p) => ({
@@ -875,7 +884,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       name: p.name,
       baseUrl: p.baseUrl,
       protocol: p.protocol,
-      credentialRef: p.credentialRef,
+      credentialRef: displayCredentialRef(p.credentialRef),
       credentialConfigured: providerConfigured(p.credentialRef),
       timeoutSec: p.timeoutSec,
       enabled: p.enabled,

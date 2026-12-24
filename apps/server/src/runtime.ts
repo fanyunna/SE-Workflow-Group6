@@ -95,6 +95,15 @@ interface ResumeOpts {
   excludeOutboxId?: number
 }
 
+/** 等待原因中使用的表单中文名（与前端交互类型标题一致，避免把内部 kind 暴露给用户）。 */
+const WAITING_INTERACTION_LABELS: Record<string, string> = {
+  clarification: '需求澄清',
+  proposal: '方案选择',
+  topic_decision: '议题裁决',
+  requirement_review: '需求审查',
+  code_review: '代码审查',
+}
+
 const MAX_NUDGES: Partial<Record<Phase, number>> = {
   clarify: 6,
   propose: 8,
@@ -2520,7 +2529,10 @@ export class Runtime {
       const openInteraction = this.openBusinessInteraction(runId)
       const pendingApprovals = this.store.hasApprovalPendingForRun(runId)
       if (!openInteraction && !pendingApprovals) return
-      this.store.tx(() => this.setStatusTx(runId, 'waiting', openInteraction ? `等待用户处理：${openInteraction.kind}` : '等待用户审批命令'))
+      const waitingReason = openInteraction
+        ? `等待用户处理：${WAITING_INTERACTION_LABELS[openInteraction.kind] ?? openInteraction.kind}`
+        : '等待用户审批命令'
+      this.store.tx(() => this.setStatusTx(runId, 'waiting', waitingReason))
     } catch (err) {
       this.logger.warn('设置等待状态失败', { message: (err as Error).message }, { runId })
     }
@@ -2617,6 +2629,28 @@ export class Runtime {
     for (const ap of this.store.listApprovals({ runId })) {
       if (ap.state === 'granted' && ap.kind === 'shell' && !ap.commandId) {
         this.enqueueApprovedCommand(runAfter, ap)
+      }
+    }
+    // 恢复时运行仍处于“本次全部批准”策略：暂停期间被退回待审的 Shell 审批应按策略自动放行并执行，
+    // 否则用户已开启全部批准却在恢复后仍需逐条批准（与“放行当前待批及后续调用”矛盾）。
+    if (runAfter.config.shellPolicy === 'allow_all') {
+      const pendingShell = this.store.listApprovals({ runId, state: 'pending' }).filter((a) => a.kind === 'shell')
+      for (const ap of pendingShell) {
+        const valid = this.approvalIsCurrent(ap, runAfter)
+        if (!valid.ok) {
+          this.store.tx(() => this.staleApprovalTx(runId, ap, `审批已失效：${valid.reason ?? '上下文已变化'}`, { resolveTool: true, errorCode: 'TASK_REVISION_CHANGED' }))
+          continue
+        }
+        this.store.tx(() => {
+          const now = this.nowIso()
+          this.store.updateApproval(ap.approvalId, { state: 'granted', decision: 'auto', auto: true, resolvedAt: now })
+          this.appendEvent(runId, {
+            kind: 'approval.resolved',
+            payload: { approvalId: ap.approvalId, state: 'granted', decision: 'auto', actor: 'system', reason: '恢复运行时按本次全部批准自动放行' },
+          })
+        })
+        const approved = this.store.getApproval(ap.approvalId)
+        if (approved) this.enqueueApprovedCommand(this.store.getRun(runId)!, approved)
       }
     }
     for (const task of this.store.listTasks(runId)) {
