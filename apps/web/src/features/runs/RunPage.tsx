@@ -38,7 +38,7 @@ export function RunPage({ runId }: RunPageProps) {
 
   const snapshot = snapshotQuery.data
   const nodes = useMemo(() => snapshot?.nodes ?? [], [snapshot?.nodes])
-  const { selectedNodeId, onSelectNode } = useRunSelection(runId, nodes)
+  const { selectedNodeId, onSelectNode, pinned } = useRunSelection(runId, nodes)
   const node = useMemo(() => nodes.find((n) => n.nodeId === selectedNodeId) ?? null, [nodes, selectedNodeId])
   // 默认尝试策略（优先最新已完成 attempt）与详情查询：用户手动选择始终优先。
   const { attemptId, detailQuery, manualAttemptId } = useResolvedAttempt(runId, node)
@@ -177,14 +177,11 @@ export function RunPage({ runId }: RunPageProps) {
     <FilePreviewProvider runId={runId} mode={readOnlyView ? 'history' : 'live'}>
       <div className={`page run-page ${mobilePane === 'map' ? 'map' : 'detail'}`}>
       <RunTopBar runId={runId} snapshot={snapshot} activeRunId={activeRunId} todo={todo} onOpenTodos={onOpenTodos} />
-      {snapshot.stopReason ? (
+      {snapshot.stopReason && !(terminal && snapshot.status === 'completed') ? (
         <div className="topbar-error" role="status">
           <div className={`warn-box ${terminal ? 'stop-box' : ''}`.trim()}>
-            <b>
-              {terminal ? '运行结束原因：' : snapshot.status === 'paused' || snapshot.status === 'pausing' ? '暂停原因：' : '运行提示：'}
-            </b>
+            <b>{terminal ? '结束原因：' : snapshot.status === 'paused' || snapshot.status === 'pausing' ? '暂停原因：' : '运行提示：'}</b>
             {snapshot.stopReason}
-            {!terminal ? '（恢复后将按当前配置重试；若为模型凭据问题，请先在设置中配置供应商凭据）' : ''}
           </div>
         </div>
       ) : null}
@@ -195,6 +192,8 @@ export function RunPage({ runId }: RunPageProps) {
           onSelectNode={onSelectNode}
           subtitle={readOnlyView ? '只读 · 实时流已关闭' : '实时'}
           viewportKey={`run:${runId}`}
+          focusCurrent
+          autoFocus={!pinned}
         />
         <NodeDetailPanel
           runId={runId}

@@ -7,7 +7,7 @@ import { Icon } from '../../components/icons.js'
 import { RunStatusTag } from '../../components/Status.js'
 import { formatDateTime, formatElapsed } from '../../app/format.js'
 import { isApiError } from '../../transport/api.js'
-import { useActiveRun, useHistorySnapshot, useHistoryTimeline } from '../../transport/queries.js'
+import { useActiveRun, useHistorySnapshot, useHistoryTimeline, useHistoryTimelineOlder } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 import { FlowCanvas } from '../flow/FlowCanvas.js'
 import { useHistorySelection } from '../flow/useSelection.js'
@@ -47,22 +47,30 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
   const clearAttempt = useAppStore((s) => s.clearAttempt)
 
   const [tab, setTab] = useState<DetailTab>('chat')
+  // 用户未手动切换标签前，按选中节点自动选择更合适的默认标签：交付节点 → 交付清单，其余 → 对话。
+  const userPickedTabRef = useRef(false)
   const [timelineFilters, setTimelineFilters] = useState<TimelineFilterState>(EMPTY_TIMELINE_FILTERS)
 
   const historyQuery = useHistorySnapshot(runId, atSeqParam)
   const snapshot = historyQuery.data
   const currentSeq = snapshot ? (atSeqParam ?? snapshot.asOfSeq) : undefined
   const throughSeq = snapshot ? Math.max(snapshot.lastSeq ?? 0, snapshot.asOfSeq ?? 0) : undefined
-  // 深 atSeq：以目标事件为窗口中心加载（afterSeq = max(0, atSeq-40)），避免目标事件落在首批 50 条之外；
-  // 之后仍可通过“加载更多”/“回到最新”继续浏览。atSeq 较浅（<=40）时 afterSeq=0，请求不携带 afterSeq。
+  // 以目标序号（atSeq 或最新 asOfSeq）为锚点，回看 40 条作为首批窗口：
+  // 深 atSeq 与默认“最新”视图都能让目标事件落在首批 50 条内并可前后步进。
+  const timelineAnchorSeq = atSeqParam ?? snapshot?.asOfSeq ?? snapshot?.lastSeq
   const timelineAfterSeq =
-    atSeqParam != null && Number.isFinite(atSeqParam) ? Math.max(0, Math.floor(atSeqParam) - TIMELINE_LOOKBACK_SEQ) : undefined
+    timelineAnchorSeq != null && Number.isFinite(timelineAnchorSeq)
+      ? Math.max(0, Math.floor(timelineAnchorSeq) - TIMELINE_LOOKBACK_SEQ)
+      : undefined
 
+  // 有筛选条件时从最早事件开始检索（否则审批/产物等更早事件会落在默认最新窗口之外而被误报为空）；
+  // 无筛选时保持“以目标序号回看 40 条”的最新/定位窗口。
+  const timelineFiltering = Boolean(timelineFilters.nodeId || timelineFilters.agentId || timelineFilters.kind)
   const timelineQuery = useHistoryTimeline(
     runId,
     {
       throughSeq,
-      afterSeq: timelineAfterSeq,
+      afterSeq: timelineFiltering ? undefined : timelineAfterSeq,
       nodeId: timelineFilters.nodeId || undefined,
       agentId: timelineFilters.agentId || undefined,
       kind: timelineFilters.kind || undefined,
@@ -70,10 +78,31 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
     },
     Boolean(snapshot && throughSeq != null),
   )
-  const timelineItems = useMemo(
-    () => timelineQuery.data?.pages.flatMap((page) => page.items ?? []) ?? [],
-    [timelineQuery.data],
+  // 向前（更早事件）分页：默认不预取，用户点击“加载更早事件”后再按 beforeSeq 拉取，避免首批把目标事件挤出首屏。
+  // 筛选模式下从 seq 1 起向后“加载更多”，不再需要向前分页。
+  const olderBeforeSeq = !timelineFiltering && timelineAfterSeq != null && timelineAfterSeq > 0 ? timelineAfterSeq + 1 : undefined
+  const [olderRequested, setOlderRequested] = useState(false)
+  useEffect(() => {
+    setOlderRequested(false)
+  }, [runId, atSeqParam, timelineFilters.nodeId, timelineFilters.agentId, timelineFilters.kind])
+  const olderQuery = useHistoryTimelineOlder(
+    runId,
+    {
+      throughSeq,
+      beforeSeq: olderBeforeSeq,
+      nodeId: timelineFilters.nodeId || undefined,
+      agentId: timelineFilters.agentId || undefined,
+      kind: timelineFilters.kind || undefined,
+      limit: 50,
+    },
+    Boolean(snapshot && throughSeq != null && olderRequested && olderBeforeSeq),
   )
+  const timelineItems = useMemo(() => {
+    const merged = new Map<number, TimelineEntry>()
+    for (const page of olderQuery.data?.pages ?? []) for (const entry of page.items ?? []) merged.set(entry.seq, entry)
+    for (const page of timelineQuery.data?.pages ?? []) for (const entry of page.items ?? []) merged.set(entry.seq, entry)
+    return Array.from(merged.values()).sort((a, b) => a.seq - b.seq)
+  }, [olderQuery.data, timelineQuery.data])
   const atEntry = useMemo(
     () => (atSeqParam != null ? timelineItems.find((entry) => entry.seq === atSeqParam) : undefined),
     [timelineItems, atSeqParam],
@@ -85,6 +114,13 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
     atEntry?.nodeId ?? null,
   )
   const node = useMemo(() => nodes.find((n) => n.nodeId === selectedNodeId) ?? null, [nodes, selectedNodeId])
+  useEffect(() => {
+    if (userPickedTabRef.current || !snapshot) return
+    const current = nodes.find((n) => n.nodeId === selectedNodeId)
+    if (!current) return
+    const next: DetailTab = current.kind === 'delivery' && (snapshot.deliveries?.length ?? 0) > 0 ? 'delivery' : 'chat'
+    if (next !== tab) setTab(next)
+  }, [selectedNodeId, nodes, snapshot, tab])
   // 默认尝试策略（优先最新已完成 attempt）与详情查询：用户手动选择/事件尝试优先。
   const { attemptId, detailQuery, manualAttemptId } = useResolvedAttempt(runId, node, currentSeq)
 
@@ -148,6 +184,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
   const refreshAll = () => {
     void historyQuery.refetch()
     void timelineQuery.refetch()
+    void olderQuery.refetch()
     if (node) void detailQuery.refetch()
   }
 
@@ -242,12 +279,15 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
 
   const isPartial = snapshot.integrity === 'partial' || (snapshot.missingRanges?.length ?? 0) > 0
   const timelinePending = timelineQuery.isPending
-  const timelineError = timelineQuery.error
+  const timelineError = timelineQuery.error ?? (olderRequested ? olderQuery.error : null)
   const timelineHasMore = timelineQuery.hasNextPage ?? false
   const timelineLoadingMore = timelineQuery.isFetchingNextPage
-  const refreshing = historyQuery.isFetching || timelineQuery.isFetching || detailQuery.isFetching
+  const timelineHasOlder = olderBeforeSeq != null && (olderRequested ? (olderQuery.hasNextPage ?? false) : true)
+  const timelineLoadingOlder = olderRequested && (olderQuery.isPending || olderQuery.isFetchingNextPage)
+  const refreshing = historyQuery.isFetching || timelineQuery.isFetching || (olderRequested && olderQuery.isFetching) || detailQuery.isFetching
   const stopReason = snapshot.stopReason ?? ''
-  const showStopReason = Boolean(stopReason) || snapshot.status === 'failed' || snapshot.status === 'cancelled'
+  // 成功交付的原因固定为“交付完成”，不重复展示；失败/取消/暂停/等待才显示原因。
+  const showStopReason = snapshot.status !== 'completed' && (Boolean(stopReason) || snapshot.status === 'failed' || snapshot.status === 'cancelled')
 
   return (
     <FilePreviewProvider runId={runId} mode="history">
@@ -299,7 +339,6 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             <Icon name="clock" /> 截至事件 #{currentSeq ?? snapshot.asOfSeq}
             {atSeqParam == null ? '（最新）' : ''}
           </span>
-          <span className="tag tone-muted">运行总序号 #{snapshot.lastSeq}</span>
           {isPartial ? (
             <span className="tag tone-wait">
               <Icon name="alert" /> 记录不完整（partial）
@@ -307,8 +346,12 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
           ) : null}
         </div>
         {showStopReason ? (
-          <p className={`stop-reason ${snapshot.status === 'failed' ? 'danger-text' : ''}`.trim()}>
-            <b>等待/停止原因：</b>
+          <p className={`stop-reason ${snapshot.status === 'failed' || snapshot.status === 'cancelled' ? 'danger-text' : ''}`.trim()}>
+            {snapshot.status === 'failed' || snapshot.status === 'cancelled' ? (
+              <b>停止原因：</b>
+            ) : snapshot.status === 'paused' || snapshot.status === 'pausing' ? (
+              <b>暂停原因：</b>
+            ) : null}
             {stopReason || '未记录停止原因'}
           </p>
         ) : null}
@@ -318,11 +361,11 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             {(snapshot.missingRanges ?? []).length > 0
               ? (snapshot.missingRanges ?? []).map((range) => `#${range.from}–#${range.to}`).join('、')
               : '未知范围'}
-            。画布与详情停在最后可信位置，不会读取当前工作区文件补齐过去内容；历史不是项目备份，不能一键恢复磁盘文件。
+            。画布与详情停在最后可信位置；历史不是项目备份，不能一键恢复磁盘文件。
           </div>
         ) : null}
         <p className="hint readonly-note">
-          <Icon name="lock" /> 只读回放不提供批准、回答、恢复、取消、重试或复用命令等操作。需要处理待办时，请通过顶栏“返回当前运行”回到活动运行核对后处理。活动记录仅保留返回当前运行的入口。
+          <Icon name="lock" /> 只读回放 · 不提供批准、回答、恢复、取消或复用命令；待办请返回当前运行处理。
         </p>
       </div>
 
@@ -344,9 +387,18 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             hasMore={timelineHasMore}
             loadingMore={timelineLoadingMore}
             onLoadMore={() => void timelineQuery.fetchNextPage()}
+            hasOlder={timelineHasOlder}
+            loadingOlder={timelineLoadingOlder}
+            onLoadOlder={() => {
+              if (!olderRequested) setOlderRequested(true)
+              else void olderQuery.fetchNextPage()
+            }}
             pending={timelinePending}
             error={timelineError}
-            onRetry={() => void timelineQuery.refetch()}
+            onRetry={() => {
+              void timelineQuery.refetch()
+              void olderQuery.refetch()
+            }}
             onResetFilters={() => setTimelineFilters(EMPTY_TIMELINE_FILTERS)}
           />
         </aside>
@@ -368,7 +420,10 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             mode="history"
             atSeq={currentSeq}
             tab={tab}
-            onTabChange={setTab}
+            onTabChange={(next) => {
+              userPickedTabRef.current = true
+              setTab(next)
+            }}
             attemptId={attemptId}
             onAttemptChange={(nextAttemptId) => {
               if (node) setAttempt(runId, node.nodeId, nextAttemptId)

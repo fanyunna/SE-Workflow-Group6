@@ -50,9 +50,20 @@ function ActiveRunCard({ active }: { active: RunListItem }) {
           <Icon name="clock" /> 已用时 {formatElapsed(active.elapsedMs)}
         </span>
         {active.stopReason ? (
-          <span className="danger-text">
-            <Icon name="alert" /> 停止原因：{active.stopReason}
-          </span>
+          active.status === 'failed' || active.status === 'cancelled' ? (
+            <span className="danger-text">
+              <Icon name="alert" /> 停止原因：{active.stopReason}
+            </span>
+          ) : (
+            <span className="hint">
+              <Icon name="clock" />{' '}
+              {active.status === 'paused' || active.status === 'pausing'
+                ? `暂停原因：${active.stopReason}`
+                : active.status === 'waiting'
+                  ? active.stopReason
+                  : `原因：${active.stopReason}`}
+            </span>
+          )
         ) : null}
       </div>
       <div className="row wrap active-actions">
@@ -69,9 +80,6 @@ function ActiveRunCard({ active }: { active: RunListItem }) {
           <span>全部运行历史</span>
         </Link>
       </div>
-      <p className="hint">
-        等待裁决、命令审批或暂停中的运行仍占用名额。待办请返回当前运行核对后处理；历史回放不会改变运行状态。
-      </p>
     </section>
   )
 }
@@ -134,7 +142,7 @@ function BindForm({ onBound }: BindFormProps) {
           }}
         />
         <small id="ws-path-hint" className="hint">
-          选择真实项目根目录；程序不会复制项目或自动提交代码。没有 Git 的目录可以绑定，但创建运行前需要批准初始化。
+          直接读写真实项目目录，不复制、不自动提交；无 Git 目录需先批准初始化。
         </small>
       </div>
       <div className="field">
@@ -257,9 +265,6 @@ export function HomePage() {
       <header className="topbar">
         <SidebarToggle />
         <h1 className="run-title">工作台</h1>
-        <span className="tag tone-muted desktop-only">
-          <Icon name="spark" /> 序流 · SE Workflow
-        </span>
         <div className="push" />
         <Link className="btn sm" to="/history">
           <Icon name="history" />
@@ -290,13 +295,9 @@ export function HomePage() {
                 <span className="tag tone-ok">
                   <StatusIcon tone="ok" /> 当前没有活动运行
                 </span>
-                <span className="hint">所有工作区共用一个运行名额；随时可以开始新运行。</span>
               </div>
               <h2>开始一次新的工作流</h2>
-              <p>
-                绑定一个真实项目根目录，写下想做的功能即可创建运行。运行会从需求澄清开始，经方案确认、群聊讨论、规格审查、任务编排与并行执行，最终交付到原工作区。
-              </p>
-              <p className="hint">历史回放与查看旧记录不占用运行名额；结束的运行不能继续执行，重新开始会产生新的运行编号。</p>
+              <p>绑定一个真实项目根目录，写下想做的功能即可开始；运行会依次完成澄清、方案、审查与交付。</p>
             </section>
           )}
 
@@ -312,16 +313,12 @@ export function HomePage() {
                   <span className="tag tone-wait">
                     <Icon name="lock" /> 已占用运行名额
                   </span>
-                ) : (
-                  <span className="tag tone-ok">
-                    <Icon name="play" /> 可以新建
-                  </span>
-                )}
+                ) : null}
               </div>
               {active ? (
                 <div className="disabled-panel" aria-describedby="global-run-lock-hint">
                   <div className="warn-box">
-                    <b>已有一个活动运行</b>：“{active.title}”正在占用全局唯一运行名额，暂停也不会释放。请先返回当前运行处理待办、恢复或取消；也可以查看历史记录。
+                    <b>已有一个活动运行</b>：“{active.title}”占用唯一运行名额，暂停不会释放。请先处理待办、恢复或取消。
                   </div>
                   <div className="row wrap">
                     <Link className="btn primary" to={`/runs/${encodeURIComponent(active.runId)}`}>
@@ -334,7 +331,7 @@ export function HomePage() {
                     </Link>
                   </div>
                   <p id="global-run-lock-hint" className="hint">
-                    全局互斥：同一时间只能有一个活动运行（含等待用户、暂停、恢复中、取消中）；浏览历史不会占用第二个名额，也不会影响当前运行。
+                    浏览历史不占用名额，也不会影响当前运行。
                   </p>
                 </div>
               ) : (
@@ -385,7 +382,6 @@ export function HomePage() {
                                 <Icon name="alert" /> 有未提交改动
                               </span>
                             ) : null}
-                            {ws.head ? <span className="tag tone-muted">HEAD {ws.head.slice(0, 8)}</span> : null}
                             {isSelected && !active ? <span className="tag tone-info">用于新建</span> : null}
                           </div>
                           <div className="row wrap">
@@ -410,22 +406,19 @@ export function HomePage() {
                                 <span>{ws.gitState === 'missing' ? '目录缺失' : '初始化 Git'}</span>
                               </button>
                             ) : null}
-                            <button
-                              type="button"
-                              className="btn sm"
-                              onClick={() => setSelectedWorkspaceId(ws.workspaceId)}
-                              disabled={Boolean(active) || isSelected || !ws.gitReady}
-                              title={
-                                active
-                                  ? '已有活动运行，暂时不能新建'
-                                  : !ws.gitReady
-                                    ? '请先完成 Git 初始化后再用于新建运行'
-                                    : '选择此工作区用于新建运行'
-                              }
-                            >
-                              <Icon name="check" />
-                              <span>{isSelected ? '已选择' : '用于新建'}</span>
-                            </button>
+                            {!active && !isSelected ? (
+                              <button
+                                type="button"
+                                className="btn sm"
+                                onClick={() => setSelectedWorkspaceId(ws.workspaceId)}
+                                disabled={!ws.gitReady}
+                                title={!ws.gitReady ? '请先完成 Git 初始化后再用于新建运行' : '选择此工作区用于新建运行'}
+                                aria-label={`选择工作区 ${ws.name} 用于新建`}
+                              >
+                                <Icon name="check" />
+                                <span>用于新建</span>
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="btn sm danger"
@@ -452,13 +445,9 @@ export function HomePage() {
                           <Icon name="folder" />
                           <code title={ws.realRoot}>{ws.realRoot}</code>
                         </div>
-                        <small className="hint">
-                          工作区 ID {ws.workspaceId} · 绑定于 {formatDateTime(ws.createdAt)}
-                          {ws.gitState === 'missing' ? ' · 目录当前不可用，不能由旧路径发起写操作' : ''}
-                          {!ws.gitReady && ws.gitState !== 'missing'
-                            ? ' · 创建运行前需先“初始化 Git”并批准一次'
-                            : ''}
-                        </small>
+                        {ws.gitState === 'missing' ? (
+                          <small className="hint">目录当前不可用，不能由旧路径发起写操作。</small>
+                        ) : null}
                       </li>
                     )
                   })}
@@ -478,17 +467,6 @@ export function HomePage() {
             </section>
           </div>
 
-          <section className="card home-section hints-card" aria-label="使用提示">
-            <h3 className="section-title">
-              <Icon name="info" /> 使用提示
-            </h3>
-            <ul className="tips-list">
-              <li>运行直接读写共享工作区：执行期间文件会立即变化，重要内容可提前自行保存版本。</li>
-              <li>Shell 命令默认逐条审批；可在运行页切换为“本次全部批准”，仅限本次运行。</li>
-              <li>刷新页面不会产生新的审批或重新启动任务；待办与实时进度会从快照与事件流恢复。</li>
-              <li>运行历史是只读回放：不会重新执行命令、写文件或改变当前运行；不会读取当前目录补齐过去内容。</li>
-            </ul>
-          </section>
         </div>
       </div>
 
@@ -508,9 +486,7 @@ export function HomePage() {
         }}
       >
         <p>解绑后不会删除磁盘上的项目文件，也不会删除历史运行记录；只是不再作为可新建运行的工作区。</p>
-        <p className="hint">
-          若当前运行或待批审批仍关联该工作区，服务端可能拒绝解绑（409）；请先在运行页处理，或取消/结束运行后再解绑。
-        </p>
+        <p className="hint">运行中或仍有待批审批关联时可能无法解绑，请先处理或结束运行。</p>
       </ConfirmDialog>
     </div>
   )

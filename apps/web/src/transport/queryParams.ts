@@ -93,6 +93,7 @@ function clampLimit(limit: number | undefined): number {
 export interface TimelineQueryParams {
   throughSeq: number
   afterSeq?: number
+  beforeSeq?: number
   nodeId?: string
   agentId?: string
   kind?: string
@@ -104,6 +105,9 @@ export function buildTimelineQuery(params: TimelineQueryParams): Record<string, 
   const query: Record<string, string | number | undefined> = { throughSeq: params.throughSeq }
   if (typeof params.afterSeq === 'number' && Number.isFinite(params.afterSeq) && params.afterSeq >= 0 && params.afterSeq > 0) {
     query.afterSeq = params.afterSeq
+  }
+  if (typeof params.beforeSeq === 'number' && Number.isFinite(params.beforeSeq) && params.beforeSeq >= 1) {
+    query.beforeSeq = Math.floor(params.beforeSeq)
   }
   if (params.nodeId?.trim()) query.nodeId = params.nodeId.trim()
   if (params.agentId?.trim()) query.agentId = params.agentId.trim()

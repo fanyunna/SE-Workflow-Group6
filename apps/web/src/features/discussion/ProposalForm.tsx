@@ -14,7 +14,7 @@ import type {
   ProposalContentMap,
   ProposalFeedbackSource,
 } from './interactions.js'
-import { ProposalFeedbackNote, ProposalPastBatches } from './ProposalContent.js'
+import { ProposalFeedbackNote, ProposalPastBatches, stripLeadingProposalTitle } from './ProposalContent.js'
 
 export interface ProposalFormProps extends InteractionFormProps {
   /** proposalId → 完整 Markdown 正文；缺失时退化为 payload.preview。 */
@@ -38,6 +38,7 @@ export function ProposalForm({
   interaction,
   runId,
   readOnly,
+  paused,
   submitting,
   error,
   onSubmit,
@@ -58,8 +59,8 @@ export function ProposalForm({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
 
   const feedbackText = feedback.trim()
-  const canSelect = editable && selectedId !== null
-  const canFeedback = editable && feedbackText.length > 0 && selectedId === null
+  const canSelect = editable && !paused && selectedId !== null
+  const canFeedback = editable && !paused && feedbackText.length > 0 && selectedId === null
 
   const choose = (proposalId: string) => {
     setSelectedId(proposalId)
@@ -80,7 +81,7 @@ export function ProposalForm({
     setValidation(null)
   }
   const submitSelect = () => {
-    if (!selectedId) {
+    if (!selectedId || paused) {
       setValidation('请先选择一项方案，或填写意见后提交反馈。')
       return
     }
@@ -88,7 +89,7 @@ export function ProposalForm({
     onSubmit({ action: 'select', proposalId: selectedId })
   }
   const submitFeedback = () => {
-    if (!feedbackText) {
+    if (!feedbackText || paused) {
       setValidation('请填写对方案的意见后再提交。')
       return
     }
@@ -152,7 +153,7 @@ export function ProposalForm({
                 ) : null}
                 <div className="proposal-body">
                   {content ? (
-                    <Markdown content={content} />
+                    <Markdown content={stripLeadingProposalTitle(content, item.title)} />
                   ) : (
                     <p className="hint">暂无方案正文摘要，可等待完整正文发布后查看。</p>
                   )}
@@ -201,7 +202,7 @@ export function ProposalForm({
               onChange={(event) => onFeedbackChange(event.target.value)}
             />
             <small id={`proposal-feedback-hint-${interaction.interactionId}`} className="hint">
-              {targetId ? '意见将针对所选方案提交；点击“选择此方案”会清空这里的意见。' : '填写意见后选择方案会被清除；两者只能提交其一。'}
+              {targetId ? '意见将针对此方案提交；点击“选择此方案”会清空意见。' : '选择方案与提交意见只能二选一；选择会清空意见。'}
             </small>
           </div>
           {validation ? (

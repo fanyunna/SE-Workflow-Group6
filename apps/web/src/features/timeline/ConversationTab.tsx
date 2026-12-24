@@ -89,10 +89,22 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
     return map
   }, [snapshot.agents])
 
+  // 方案待确认期间，方案正文已在底部待办卡片完整展示；对话流不再重复整段正文（仅保留工具行与提示），
+  // 选择后/历史回放时仍完整展示当时的方案消息。
+  const proposalFormOpen = useMemo(
+    () => (snapshot.interactions ?? []).some((i) => i.kind === 'proposal' && i.state === 'open'),
+    [snapshot.interactions],
+  )
+  const hideProposalDraft = node.kind === 'proposal' && proposalFormOpen && !readOnly
   // 防御式过滤私有消息：即使后端返回了 private 行，也不在公开对话中渲染。
   const publicMessages = useMemo(
-    () => (detail.messages ?? []).filter((message) => message.visibility !== 'private'),
-    [detail.messages],
+    () =>
+      (detail.messages ?? []).filter(
+        (message) =>
+          message.visibility !== 'private' &&
+          !(hideProposalDraft && message.role === 'assistant' && message.kind !== 'speech'),
+      ),
+    [detail.messages, hideProposalDraft],
   )
   const messageIds = useMemo(() => new Set(publicMessages.map((m) => m.messageId)), [publicMessages])
   const liveDeltas = useMemo(
@@ -180,7 +192,13 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
       {node.kind === 'discussion' ? (
         <div className="listen-hint" role="note">
           <Icon name="users" />
-          <span>旁听中，仅在主持人请求裁决/审查处理时作答。</span>
+          <span>旁听中 · 仅在需要裁决或审查时作答</span>
+        </div>
+      ) : null}
+      {hideProposalDraft ? (
+        <div className="listen-hint" role="note">
+          <Icon name="idea" />
+          <span>方案正文见下方待办卡片；请选择方案或填写意见。</span>
         </div>
       ) : null}
 
@@ -197,7 +215,6 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
             </h3>
             {discussion.topic?.status ? (
               <small className="hint">
-                议题状态：
                 {discussion.topic.status === 'open' ? '讨论中' : discussion.topic.status === 'closed' ? '已结束' : '待讨论'}
                 {discussion.cycleNo != null ? ` · 第 ${discussion.cycleNo} 周期` : ''}
               </small>
@@ -390,7 +407,6 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
                   <Icon name="check" /> 用户操作记录
                   <small>{resolvedInteractions.length} 项</small>
                 </h3>
-                <small className="hint">已解决的表单只读展示</small>
               </div>
               {resolvedInteractions.map((interaction) => (
                 <InteractionSummary key={interaction.interactionId} interaction={interaction} reviews={snapshot.reviews} />
@@ -402,7 +418,7 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
         <p className="hint">本节点暂无公开对话记录；上方为任务分工与父子消息。</p>
       ) : (
         <EmptyState icon="chat" title="尚无公开对话记录">
-          该节点还没有公开发言、工具调用或用户操作。节点进行中时，新的公开内容会自动出现。
+          该节点还没有公开发言、工具调用或用户操作；进行中的新内容会自动出现。
         </EmptyState>
       )}
       {hasConversation && !following ? (

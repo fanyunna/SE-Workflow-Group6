@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { InteractionView, NodeDetailView, RunSnapshot } from '@se-workflow/contracts'
 import { ApiError } from '../../transport/api.js'
 import { useAnswerInteraction } from '../../transport/mutations.js'
@@ -49,6 +49,12 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
   const showToast = useAppStore((s) => s.showToast)
   const [errorState, setErrorState] = useState<{ interactionId: string; error: unknown } | null>(null)
   const [submittingId, setSubmittingId] = useState<string | null>(null)
+  const dockRef = useRef<HTMLDivElement | null>(null)
+  // 新表单/新批次打开时把待办 Dock 滚回顶部：否则会停留在上一批的滚动位置，错过新内容开头。
+  const openKey = open.map((i) => `${i.interactionId}:${i.version}`).join('|')
+  useEffect(() => {
+    if (dockRef.current) dockRef.current.scrollTop = 0
+  }, [openKey])
 
   if (open.length === 0) return null
 
@@ -125,7 +131,7 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
 
   const paused = snapshot.status === 'paused' || snapshot.status === 'pausing'
   return (
-    <div className="dock" id="interaction-dock" aria-label="待处理表单">
+    <div className="dock" id="interaction-dock" aria-label="待处理表单" ref={dockRef}>
       {paused ? (
         <p className="warn-box" role="status">
           <b>运行已暂停：</b>请先在顶栏恢复运行，再提交表单；暂停期间提交会被服务端拒绝（409）。你的草稿仍保留在本页。
@@ -141,6 +147,7 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
           batches={batches}
           feedbackSource={feedbackSource}
           reviews={snapshot.reviews}
+          paused={paused}
           submitting={submittingId === interaction.interactionId}
           error={errorState?.interactionId === interaction.interactionId ? errorState.error : undefined}
           headingPrefix={open.length > 1 ? `待办 ${index + 1}/${open.length}` : undefined}

@@ -34,7 +34,9 @@ export function useRunSelection(runId: string, nodes: NodeView[]) {
     selectNodeAction(runId, nodeId)
   }
 
-  return { selectedNodeId, onSelectNode, defaultId }
+  /** 用户是否已主动钉住某个节点（钉住后不自动跟随新当前节点，也不自动抢占画布视口）。 */
+  const pinned = Boolean(valid && selection?.pinned)
+  return { selectedNodeId, onSelectNode, defaultId, pinned }
 }
 
 /**
@@ -68,9 +70,9 @@ export function useHistorySelection(runId: string, nodes: NodeView[], preferredN
   const onSelectNode = (nodeId: string) => {
     selectNodeAction(runId, nodeId)
   }
-  /** 时间线点击：钉住节点但不切换窄屏视图（保留图/时间线）。 */
+  /** 时间线事件点击/atSeq 定位：钉住节点；窄屏自动进入详情（与“选中节点自动回详情”一致）。 */
   const selectFromTimeline = (nodeId: string | null | undefined) => {
-    if (nodeId) selectNodeAction(runId, nodeId, { pinned: true, switchPane: false })
+    if (nodeId) selectNodeAction(runId, nodeId, { pinned: true })
   }
 
   return { selectedNodeId, onSelectNode, selectFromTimeline, fallback }

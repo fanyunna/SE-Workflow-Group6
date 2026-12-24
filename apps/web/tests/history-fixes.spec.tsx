@@ -83,10 +83,15 @@ function installDeepRoutes() {
       path: '/api/v1/runs/W-200/history/timeline',
       handler: ({ url }) => {
         const afterSeq = Number(url.searchParams.get('afterSeq') ?? '0')
+        const beforeRaw = url.searchParams.get('beforeSeq')
+        const beforeSeq = beforeRaw == null ? null : Number(beforeRaw)
         const throughSeq = Number(url.searchParams.get('throughSeq') ?? '200')
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? '50')))
-        const all = Array.from({ length: 200 }, (_, i) => i + 1).filter((seq) => seq > afterSeq && seq <= throughSeq)
-        const window = all.slice(0, limit)
+        const all = Array.from({ length: 200 }, (_, i) => i + 1).filter(
+          (seq) => seq > afterSeq && seq <= throughSeq && (beforeSeq == null || seq < beforeSeq),
+        )
+        const backward = beforeSeq != null
+        const window = backward ? all.slice(-limit) : all.slice(0, limit)
         const items: TimelineEntry[] = window.map((seq) => ({
           seq,
           kind: seq === 150 ? 'artifact.published' : 'run.heartbeat',
@@ -99,8 +104,11 @@ function installDeepRoutes() {
         return jsonResponse({
           items,
           nextAfterSeq: window.at(-1) ?? 0,
-          hasMore: all.length > window.length,
+          hasMore: backward ? false : all.length > window.length,
           asOfSeq: 150,
+          ...(backward
+            ? { hasMoreBefore: all.length > window.length, ...(all.length > window.length ? { nextBeforeSeq: window[0] } : {}) }
+            : {}),
         })
       },
     },
@@ -157,9 +165,102 @@ describe('历史回放修复（F）', () => {
     expect(useAppStore.getState().attempts['W-200:N-150']).toBe('A-old')
     const selected = document.querySelector<HTMLElement>('.flow-node[data-node-id="N-150"]')
     expect(selected).toHaveAttribute('aria-pressed', 'true')
-    // 步进按钮按已加载事件（111..160）定位：上一条 #149、下一条 #151 可用
+    // 步进按钮按已加载事件（合并向前分页后为 61..160）定位：上一条 #149、下一条 #151 可用
     expect(screen.getByRole('button', { name: '上一条事件 #149' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '下一条事件 #151' })).toBeEnabled()
+  })
+
+  it('默认最新视图：首批加载最近 50 条（目标 #200 在窗口内），上一条可用；可加载更早事件', async () => {
+    const latestSnapshot = makeSnapshot({
+      runId: 'W-300',
+      title: '最新回放',
+      status: 'completed',
+      readOnly: true,
+      lastSeq: 200,
+      asOfSeq: 200,
+      agents: [host],
+      nodes: [],
+      interactions: [],
+    })
+    const { calls } = installFetchMock([
+      sessionRoute,
+      { method: 'GET', path: '/api/v1/runs/active', handler: () => jsonResponse({ active: null }) },
+      {
+        method: 'GET',
+        path: '/api/v1/runs/W-300/history/timeline',
+        handler: ({ url }) => {
+          const afterSeq = Number(url.searchParams.get('afterSeq') ?? '0')
+          const beforeRaw = url.searchParams.get('beforeSeq')
+          const beforeSeq = beforeRaw == null ? null : Number(beforeRaw)
+          const throughSeq = Number(url.searchParams.get('throughSeq') ?? '200')
+          const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? '50')))
+          const all = Array.from({ length: 200 }, (_, i) => i + 1).filter(
+            (seq) => seq > afterSeq && seq <= throughSeq && (beforeSeq == null || seq < beforeSeq),
+          )
+          const backward = beforeSeq != null
+          const window = backward ? all.slice(-limit) : all.slice(0, limit)
+          const items: TimelineEntry[] = window.map((seq) => ({
+            seq,
+            kind: 'run.heartbeat',
+            family: 'run',
+            at: '2026-12-21T06:18:00.000Z',
+            summary: `事件 ${seq}`,
+            payload: {},
+          }))
+          return jsonResponse({
+            items,
+            nextAfterSeq: window.at(-1) ?? 0,
+            hasMore: backward ? false : all.length > window.length,
+            asOfSeq: 200,
+            ...(backward
+              ? { hasMoreBefore: all.length > window.length, ...(all.length > window.length ? { nextBeforeSeq: window[0] } : {}) }
+              : {}),
+          })
+        },
+      },
+      { method: 'GET', path: '/api/v1/runs/W-300/history', handler: () => jsonResponse(latestSnapshot) },
+    ])
+    renderWithApp(<HistoryDetailPage runId="W-300" />, { path: '/history/W-300' })
+
+    // 默认最新视图：afterSeq=160 的首批窗口 161..200，目标 #200 在窗口内并高亮
+    const entry200 = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('button.hevent[data-seq="200"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(entry200).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => {
+      const initial = calls.find((call) => call.url.pathname === '/api/v1/runs/W-300/history/timeline' && call.url.searchParams.get('beforeSeq') == null)
+      expect(initial).toBeTruthy()
+      expect(initial!.url.searchParams.get('afterSeq')).toBe('160')
+      expect(initial!.url.searchParams.get('throughSeq')).toBe('200')
+    })
+    // 上一条 #199 可步进；#200 已是最新，下一条禁用
+    expect(screen.getByRole('button', { name: '上一条事件 #199' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '下一条事件' })).toBeDisabled()
+    // 加载更早：beforeSeq=161 → 111..160；再次加载更早 → 61..110；目标 #200 始终保留
+    const loadOlder = await screen.findByRole('button', { name: /加载更早事件/ })
+    await userEvent.click(loadOlder)
+    await waitFor(() => {
+      expect(document.querySelector('button.hevent[data-seq="111"]')).not.toBeNull()
+      expect(document.querySelector('button.hevent[data-seq="200"]')).not.toBeNull()
+    })
+    expect(
+      calls.some(
+        (call) =>
+          call.url.pathname === '/api/v1/runs/W-300/history/timeline' && call.url.searchParams.get('beforeSeq') === '161',
+      ),
+    ).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: /加载更早事件/ }))
+    await waitFor(() => {
+      expect(document.querySelector('button.hevent[data-seq="61"]')).not.toBeNull()
+    })
+    expect(
+      calls.some(
+        (call) =>
+          call.url.pathname === '/api/v1/runs/W-300/history/timeline' && call.url.searchParams.get('beforeSeq') === '111',
+      ),
+    ).toBe(true)
   })
 })
 
@@ -395,7 +496,7 @@ const waitingItem: RunListItem = {
 }
 
 describe('历史列表等待/停止原因标签（F）', () => {
-  it('waiting 的 stopReason 以“等待/停止原因”标签展示', async () => {
+  it('waiting 的 stopReason 直接以等待原因展示（不重复加“停止原因”前缀）', async () => {
     installFetchMock([
       sessionRoute,
       { method: 'GET', path: '/api/v1/runs/active', handler: () => jsonResponse({ active: null }) },
@@ -403,6 +504,6 @@ describe('历史列表等待/停止原因标签（F）', () => {
       { method: 'GET', path: '/api/v1/runs', handler: () => jsonResponse({ items: [waitingItem], nextCursor: null }) },
     ])
     renderWithApp(<HistoryListPage />, { path: '/history' })
-    expect(await screen.findByText(/等待\/停止原因：等待用户审批命令/)).toBeInTheDocument()
+    expect(await screen.findByText('等待用户审批命令')).toBeInTheDocument()
   })
 })

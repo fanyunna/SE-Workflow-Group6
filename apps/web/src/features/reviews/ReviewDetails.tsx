@@ -34,6 +34,8 @@ export function ReviewIssueList({ issues, selectedIssueIds, ignoredIssueIds, add
   const labels = new Map(issues.map((i) => [i.issueId, issueLabel(i)]))
   const orphanSelected = (selectedIssueIds ?? []).filter((id) => !issueIds.has(id))
   const orphanIgnored = (ignoredIssueIds ?? []).filter((id) => !issueIds.has(id))
+  const hasDisposition =
+    (selectedIssueIds?.length ?? 0) > 0 || (ignoredIssueIds?.length ?? 0) > 0 || (additions?.length ?? 0) > 0
   return (
     <div className="review-details">
       {issues.length === 0 ? (
@@ -96,9 +98,10 @@ export function ReviewIssueList({ issues, selectedIssueIds, ignoredIssueIds, add
           })}
         </ul>
       )}
+      {hasDisposition ? (
       <dl className="review-disposition">
         <div>
-          <dt>selectedIssueIds</dt>
+          <dt>勾选问题</dt>
           <dd>
             {(selectedIssueIds ?? []).length === 0
               ? '无'
@@ -106,7 +109,7 @@ export function ReviewIssueList({ issues, selectedIssueIds, ignoredIssueIds, add
           </dd>
         </div>
         <div>
-          <dt>additions</dt>
+          <dt>补充问题</dt>
           <dd>
             {(additions ?? []).length === 0 ? (
               '无'
@@ -120,7 +123,7 @@ export function ReviewIssueList({ issues, selectedIssueIds, ignoredIssueIds, add
           </dd>
         </div>
         <div>
-          <dt>ignoredIssueIds</dt>
+          <dt>忽略项</dt>
           <dd>
             {(ignoredIssueIds ?? []).length === 0
               ? '无'
@@ -128,6 +131,7 @@ export function ReviewIssueList({ issues, selectedIssueIds, ignoredIssueIds, add
           </dd>
         </div>
       </dl>
+      ) : null}
     </div>
   )
 }

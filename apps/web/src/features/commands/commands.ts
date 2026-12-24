@@ -134,13 +134,18 @@ export function readSnapshotCommands(snapshot: RunSnapshot | null | undefined): 
   return out
 }
 
-/** 已结束审批（consumed/denied/stale）作为命令记录兜底：不含输出摘要与退出码。 */
+/**
+ * 已结束审批（consumed/denied/stale）作为命令记录兜底：不含输出摘要与退出码。
+ * 被拒绝/失效的审批通常从未创建命令行（没有 commandId），也应以“未执行命令”记录保留证据；
+ * consumed 必须关联真实命令（无 commandId 视为数据不完整，跳过）。
+ */
 export function commandsFromApprovals(approvals: ApprovalView[] | null | undefined): CommandRecord[] {
   if (!approvals || approvals.length === 0) return []
   const out: CommandRecord[] = []
   for (const approval of approvals) {
-    if (!approval.commandId) continue
     if (approval.state !== 'consumed' && approval.state !== 'denied' && approval.state !== 'stale') continue
+    if (approval.state === 'consumed' && !approval.commandId) continue
+    const commandId = approval.commandId ?? `${approval.approvalId}-unstarted`
     const state: CommandState = approval.state === 'consumed' ? 'exited' : 'cancelled'
     const fallbackReason =
       approval.state === 'denied'
@@ -149,7 +154,7 @@ export function commandsFromApprovals(approvals: ApprovalView[] | null | undefin
           ? '审批已过期，命令未执行'
           : undefined
     out.push({
-      commandId: approval.commandId,
+      commandId,
       approvalId: approval.approvalId,
       agentId: approval.agentId,
       taskId: approval.taskId,

@@ -96,7 +96,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
   }
 
   return (
-    <form className="form-stack" onSubmit={submit} aria-label="新建运行表单" noValidate>
+    <form className="form-stack" onSubmit={submit} aria-label="新建运行表单" noValidate onInput={() => { if (validation) setValidation(null) }}>
       <div className="field">
         <label htmlFor="run-workspace">工作区</label>
         <select
@@ -116,10 +116,10 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
         </select>
         <small id="run-workspace-hint" className="hint">
           {workspaces.length === 0
-            ? '请先在右侧“绑定工作区”中添加一个真实项目根目录；也可以浏览本机目录后选择。'
+            ? '请先在右侧绑定一个真实项目目录。'
             : selectedWorkspace && !selectedWorkspace.gitReady
-              ? '所选工作区尚未初始化 Git：请先在右侧工作区卡片点击“初始化 Git”，并在首页“待办审批”中批准一次；也可以换一个已初始化的工作区。'
-              : '运行直接读写该真实目录；已有文件和未提交编辑会保留为差异对照。'}
+              ? '请先在右侧点击“初始化 Git”并批准一次，或换一个已就绪的工作区。'
+              : '直接读写该目录，改动即时生效；已有文件保留为差异对照。'}
         </small>
       </div>
 
@@ -146,7 +146,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
           }}
         />
         <small id="run-idea-hint" className="hint">
-          主持人会先澄清需求，再给出 1～3 个备选方案；常规讨论阶段只旁听，达到轮次上限时请求你裁决。 {idea.length}/8000
+          主持人会先澄清需求，再给出 1～3 个备选方案。<span className="counter">{idea.length}/8000</span>
         </small>
       </div>
 
@@ -166,7 +166,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
             aria-describedby="run-max-rounds-hint"
           />
           <small id="run-max-rounds-hint" className="hint">
-            默认 3；达到上限由主持人请求裁决，不自动续轮。
+            1～10；达到上限由主持人请求裁决。
           </small>
         </div>
         <fieldset className="field model-picker">
@@ -214,7 +214,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
           <small className="hint">
             {providersQuery.isError || modelsQuery.isError
               ? '模型列表加载失败；仍可使用全局默认模型创建运行。'
-              : '不选择时使用全局默认模型；运行创建后模型配置冻结，不会因设置变化而重写。'}
+              : '不选则使用全局默认；运行开始后模型配置冻结。'}
           </small>
         </fieldset>
       </div>
@@ -226,8 +226,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
       ) : null}
       {error ? <ErrorBanner error={error} title="创建运行失败" /> : null}
 
-      <div className="form-actions between wrap">
-        <span className="hint">创建后将立即进入 preflight / 需求澄清，并占用全局唯一运行名额。</span>
+      <div className="form-actions end wrap">
         <button type="submit" className="btn primary" disabled={busy || workspaces.length === 0 || gitBlocked}>
           {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" />}
           <span>{busy ? '正在创建…' : '创建并开始运行'}</span>

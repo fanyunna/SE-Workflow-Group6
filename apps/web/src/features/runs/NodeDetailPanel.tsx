@@ -10,6 +10,7 @@ import type { TabItem } from '../../components/Tabs.js'
 import {
   NODE_KIND_TITLES,
   agentRoleTitle,
+  effortTitle,
   formatElapsed,
   phaseTitle,
 } from '../../app/format.js'
@@ -99,11 +100,11 @@ export function NodeDetailPanel({
   ]
 
   const modelText = snapshot.modelRef ? `${snapshot.modelRef.providerId}/${snapshot.modelRef.modelId}` : '—'
-  const effortText = snapshot.modelRef?.effort ?? '默认'
+  const effortText = effortTitle(snapshot.modelRef?.effort)
   const usage = snapshot.usage
   const usageText =
-    usage && (usage.requests > 0 || usage.inputTokens > 0 || usage.outputTokens > 0)
-      ? `输入 ${usage.inputTokens} · 输出 ${usage.outputTokens} · 缓存 ${usage.cachedTokens} · 请求 ${usage.requests}`
+    usage && (usage.inputTokens > 0 || usage.outputTokens > 0 || (usage.cachedTokens ?? 0) > 0)
+      ? `输入 ${usage.inputTokens} · 输出 ${usage.outputTokens}${usage.cachedTokens ? ` · 缓存 ${usage.cachedTokens}` : ''}`
       : '用量未记录'
 
   const noNodeTitle = (() => {
@@ -253,7 +254,8 @@ export function NodeDetailPanel({
             </span>
             {node.role || node.agentId ? (
               <span className="hint">
-                执行者：{agentRoleTitle(node.role) || node.agentId} {node.agentId ? `（${node.agentId}）` : ''}
+                {agentRoleTitle(node.role) || node.agentId}
+                {node.agentId && agentRoleTitle(node.role) ? ` · ${node.agentId}` : ''}
               </span>
             ) : null}
             {node.taskId ? <span className="hint">任务 {node.taskId}</span> : null}
@@ -270,7 +272,6 @@ export function NodeDetailPanel({
                 {node.roundNo != null ? ` · 第 ${node.roundNo} 轮` : ''}
               </span>
             ) : null}
-            <span className="hint">尝试 {node.attemptNo}</span>
             {node.summary ? <span className="hint">摘要：{node.summary}</span> : null}
           </div>
         ) : (
@@ -301,16 +302,16 @@ export function NodeDetailPanel({
       </div>
       {dock}
       <div className="stats" aria-label="运行与用量信息">
-        <span className="cut" title={`${modelText} · 思考强度 ${effortText}`}>
-          <Icon name="model" /> {modelText} · 思考强度 {effortText}
+        <span className="cut" title={`阶段：${phaseTitle(snapshot.phase)}`}>
+          <Icon name="layers" /> 阶段 {phaseTitle(snapshot.phase)}
         </span>
-        <span className="cut extra">阶段 {phaseTitle(snapshot.phase)}</span>
+        <span className="cut extra" title={`${modelText} · 思考强度 ${effortText}`}>
+          <Icon name="model" /> {modelText} · {effortText}
+        </span>
         <span className="cut extra">{usageText}</span>
-        <span className="cut workspace-stat" title={`工作区：${snapshot.workspaceLabel}`}>
-          <Icon name="folder" /> {snapshot.workspaceLabel}
+        <span className="cut">
+          <Icon name="clock" /> 已用时 {formatElapsed(snapshot.elapsedMs)}
         </span>
-        <span className="cut">已用时 {formatElapsed(snapshot.elapsedMs)}</span>
-        <span className="cut extra">seq #{snapshot.lastSeq}</span>
       </div>
     </section>
   )

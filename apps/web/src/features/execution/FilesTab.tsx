@@ -145,8 +145,7 @@ export function FilesTab({ runId, snapshot, node, readOnly, atSeq }: FilesTabPro
       ) : null}
       {changeSets.length === 0 ? (
         <EmptyState icon="branch" title="尚无已记录差异">
-          <p>运行开始后的首次检查点会记录文件清单与文本差异；未到检查点时不会显示当前目录内容。</p>
-          <p className="hint">取消或失败也可能保留已生效的改动，请查看最后一次差异记录。</p>
+          <p>首个检查点后会记录文件清单与文本差异；取消或失败也可能保留已生效改动。</p>
         </EmptyState>
       ) : (
         <>

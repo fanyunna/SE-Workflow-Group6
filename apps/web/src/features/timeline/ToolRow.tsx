@@ -17,18 +17,21 @@ export interface ToolRowProps {
 export function ToolRow({ tool, approvals, defaultOpen = false }: ToolRowProps) {
   const hint = approvalHintForTool(tool, approvals)
   const title = toolTitle(tool.name)
-  const target = truncate((tool.argumentsSummary || '—').replace(/\s+/g, ' '), 72)
+  const summary = (tool.argumentsSummary || '').replace(/\s+/g, ' ').trim()
+  // 目标与操作同名时（如 ask_user 的摘要就是“向用户提问”）折叠态不再重复显示；原始工具名留在展开详情。
+  const target = summary && summary !== title ? truncate(summary, 72) : ''
   return (
     <details className="tool-row" open={defaultOpen} data-tool-call-id={tool.toolCallId}>
       <summary>
         <span className="tool-op">
           <Icon name={tool.name === 'shell' ? 'terminal' : 'wrench'} />
           <b>{title}</b>
-          <code>{tool.name}</code>
         </span>
-        <span className="tool-target" title={tool.argumentsSummary || ''}>
-          {target}
-        </span>
+        {target ? (
+          <span className="tool-target" title={tool.argumentsSummary || ''}>
+            {target}
+          </span>
+        ) : null}
         {hint ? (
           <span className={`tag tone-${hint.tone} inline-tag`}>
             <Icon name="shield" /> {hint.label}

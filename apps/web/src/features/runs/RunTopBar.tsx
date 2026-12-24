@@ -6,7 +6,7 @@ import { Icon } from '../../components/icons.js'
 import { ErrorBanner } from '../../components/Feedback.js'
 import { ConfirmDialog, Modal } from '../../components/Modal.js'
 import { RunStatusTag } from '../../components/Status.js'
-import { SHELL_POLICY_TITLES, phaseTitle } from '../../app/format.js'
+import { SHELL_POLICY_TITLES } from '../../app/format.js'
 import { SidebarToggle } from '../../app/shell.js'
 import { useRunLifecycle, useShellPolicy } from '../../transport/mutations.js'
 import { useAppStore } from '../../transport/store.js'
@@ -136,9 +136,9 @@ export function RunTopBar({ runId, snapshot, activeRunId, todo, onOpenTodos }: R
           {snapshot.title}
         </h1>
         <RunStatusTag status={status} />
-        <small className="hint desktop-only">阶段：{phaseTitle(snapshot.phase)}</small>
         <div className="push" />
 
+        <div className="topbar-actions">
         {activeRunId && activeRunId !== runId ? (
           <Link className="btn sm" to={`/runs/${encodeURIComponent(activeRunId)}`}>
             <Icon name="play" />
@@ -220,6 +220,7 @@ export function RunTopBar({ runId, snapshot, activeRunId, todo, onOpenTodos }: R
           <Icon name={mobilePane === 'map' ? 'doc' : 'flow'} />
           <span>{mobilePane === 'map' ? '详情' : '流程'}</span>
         </button>
+        </div>
       </header>
 
       {actionError ? (
@@ -302,9 +303,6 @@ export function RunTopBar({ runId, snapshot, activeRunId, todo, onOpenTodos }: R
           {policy === 'allow_all'
             ? ' 当前待批与后续 Shell 命令将自动放行（影响到的待批请求会返回在响应中）。'
             : ' 每条 Shell 命令都会先进入审批队列，核对命令原文与工作目录后再批准或拒绝。'}
-        </p>
-        <p className="hint">
-          切换模式不会替您确认命令内容；仍建议核对命令原文、工作目录与发起者。审批必须在本活动运行页提交。
         </p>
       </Modal>
     </>

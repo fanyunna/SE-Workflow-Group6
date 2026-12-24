@@ -18,7 +18,7 @@ import type { InteractionFormProps } from './interactions.js'
  * - “全部忽略并继续”必须二次确认后才提交 { action: 'ignore_all' }；
  * - 忽略提交不携带勾选项（不混入选项）。
  */
-export function ReviewForm({ interaction, runId, readOnly, submitting, error, onSubmit }: InteractionFormProps) {
+export function ReviewForm({ interaction, runId, readOnly, paused, submitting, error, onSubmit }: InteractionFormProps) {
   const payload = useMemo(() => parseReviewPayload(interaction.payload), [interaction.payload])
   const editable = isEditable(interaction, readOnly)
   const isCode = interaction.kind === 'code_review'
@@ -41,7 +41,7 @@ export function ReviewForm({ interaction, runId, readOnly, submitting, error, on
     })
   }
   const submitResolve = () => {
-    if (!editable || !hasInput) return
+    if (!editable || paused || !hasInput) return
     onSubmit({
       action: 'resolve',
       selectedIssueIds: Array.from(selected),
@@ -49,10 +49,11 @@ export function ReviewForm({ interaction, runId, readOnly, submitting, error, on
     })
   }
   const requestIgnoreAll = () => {
-    if (!editable || !canIgnoreAll) return
+    if (!editable || paused || !canIgnoreAll) return
     setConfirmOpen(true)
   }
   const confirmIgnoreAll = () => {
+    if (paused) return
     setConfirmOpen(false)
     // 全部忽略：不混入任何勾选项或补充。
     onSubmit({ action: 'ignore_all' })
@@ -65,19 +66,18 @@ export function ReviewForm({ interaction, runId, readOnly, submitting, error, on
       <div className="review-meta">
         <span className="hint">
           {scopeLabel} · 审查 {payload.reviewId || '—'}
-          {payload.artifactVersionLabel ? ` · 受审版本 ${payload.artifactVersionLabel}` : ''}
-          {payload.subjectVersion ? ` · 对象版本 ${payload.subjectVersion}` : ''}
+          {payload.artifactVersionLabel || payload.subjectVersion
+            ? ` · 受审版本 ${payload.artifactVersionLabel || payload.subjectVersion}`
+            : ''}
           {payload.changeSetId ? ` · 变更集 ${payload.changeSetId}` : ''}
         </span>
-        {isCode ? (
-          <span className="hint">勾选问题后将交给编排器创建修复任务并再次审查；忽略则进入交付。</span>
-        ) : (
-          <span className="hint">勾选问题后将返回原群聊复议并重新生成需求；忽略则自动生成设计规格与任务清单。</span>
-        )}
+        <span className="hint">
+          {isCode ? '勾选问题 → 交编排器修复并复审；忽略 → 进入交付' : '勾选问题 → 回原群聊复议；忽略 → 生成设计与任务清单'}
+        </span>
       </div>
 
       {payload.issues.length === 0 ? (
-        <p className="hint">本轮审查未列出具体问题，可直接选择“全部忽略并继续”。</p>
+        <p className="hint">本轮未列出具体问题，可直接“全部忽略并继续”。</p>
       ) : (
         <ul className="issue-list">
           {payload.issues.map((issue) => {
@@ -155,7 +155,7 @@ export function ReviewForm({ interaction, runId, readOnly, submitting, error, on
           onChange={(event) => setDraft(draftKey, event.target.value)}
         />
         <small className="hint">
-          已识别 {additions.length} 条补充问题；勾选 {selected.size} 项。空勾选且空补充时不能提交审查意见。
+          已识别 {additions.length} 条补充 · 已勾选 {selected.size} 项；至少一项才能提交。
         </small>
       </div>
 
@@ -166,20 +166,20 @@ export function ReviewForm({ interaction, runId, readOnly, submitting, error, on
               type="button"
               className="btn text danger-text"
               onClick={requestIgnoreAll}
-              disabled={!canIgnoreAll || submitting}
+              disabled={!canIgnoreAll || submitting || paused}
               title="忽略全部审查意见并继续；不会携带已勾选的问题"
             >
               <StatusIcon tone="wait" />
               <span>全部忽略并继续</span>
             </button>
-            <button type="button" className="btn primary" onClick={submitResolve} disabled={!hasInput || submitting}>
+            <button type="button" className="btn primary" onClick={submitResolve} disabled={!hasInput || submitting || paused}>
               {submitting ? <span className="spinner" aria-hidden="true" /> : <StatusIcon tone="ok" />}
               <span>{resolveLabel}</span>
             </button>
           </div>
           {!hasInput ? (
             <p className="hint" role="status">
-              请勾选至少一个问题，或填写补充问题；若接受全部风险，请选择“全部忽略并继续”。
+              请勾选问题或填写补充；若接受全部风险，选择“全部忽略并继续”。
             </p>
           ) : null}
         </>

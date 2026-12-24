@@ -2,12 +2,7 @@ import type { AgentView, ApprovalDecision, ApprovalView } from '@se-workflow/con
 import { ApprovalStateTag } from '../../components/Status.js'
 import { CopyButton } from '../../components/CopyButton.js'
 import { Icon } from '../../components/icons.js'
-import {
-  AGENT_ROLE_TITLES,
-  APPROVAL_KIND_TITLES,
-  agentRoleTitle,
-  formatDateTime,
-} from '../../app/format.js'
+import { APPROVAL_KIND_TITLES, formatDateTime } from '../../app/format.js'
 import { approvalDecisionLabel, isPendingApproval } from './approvalRules.js'
 
 export interface ApprovalCardProps {
@@ -42,7 +37,11 @@ export function ApprovalCard({
   const pending = isPendingApproval(approval)
   const agent = approval.agentId ? agents?.find((a) => a.agentId === approval.agentId) : undefined
   const requester = approval.agentId
-    ? `${agent?.name ?? approval.agentId}${agent?.role ? `（${agentRoleTitle(agent.role)}）` : ''}`
+    ? agent
+      ? agent.name.includes(approval.agentId)
+        ? agent.name
+        : `${agent.name} · ${approval.agentId}`
+      : approval.agentId
     : approval.kind === 'init'
       ? '工作区初始化'
       : '系统'
@@ -113,22 +112,9 @@ export function ApprovalCard({
             </dd>
           </div>
         ) : null}
-        {approval.agentId ? (
-          <div>
-            <dt>Agent</dt>
-            <dd>
-              {approval.agentId}
-              {agent?.role ? ` · ${AGENT_ROLE_TITLES[agent.role] ?? agent.role}` : ''}
-            </dd>
-          </div>
-        ) : null}
         <div>
           <dt>超时</dt>
           <dd>{approval.timeoutSec} 秒</dd>
-        </div>
-        <div>
-          <dt>请求时间</dt>
-          <dd>{formatDateTime(approval.createdAt)}</dd>
         </div>
         {approval.resolvedAt ? (
           <div>
@@ -202,8 +188,8 @@ export function ApprovalCard({
       {actionable ? (
         <p className="hint approval-hint">
           {isInit
-            ? 'Git 初始化审批只支持“批准一次”或“拒绝”；拒绝后保持工作区原状。'
-            : '“本次全部批准”仅限本次运行，会放行当前待批及后续 Shell 调用；工作目录无法限制 Shell 的访问范围。'}
+            ? 'Git 初始化只支持“批准一次”或“拒绝”；拒绝后保持工作区原状。'
+            : '“本次全部批准”仅限本次运行，将放行后续 Shell 调用；工作目录无法限制 Shell 的访问范围。'}
         </p>
       ) : null}
     </article>

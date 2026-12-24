@@ -111,11 +111,10 @@ export function RunApprovalsTab({ runId, snapshot, nodeDetail }: RunApprovalsTab
           <Icon name="shield" /> 待审批
           <small>{validPending.length} 项</small>
         </h3>
-        <small className="hint">命令按队列逐条办理；批准后显示执行状态</small>
       </div>
       {validPending.length === 0 ? (
         <EmptyState compact icon="shield" title="当前没有待审批请求">
-          当 Agent 请求执行 Shell 命令或需要初始化 Git 时，审批会出现在这里；处理前不会执行。
+          Agent 请求执行 Shell 命令或初始化 Git 时会出现在这里。
         </EmptyState>
       ) : (
         <div className="approval-queue">
@@ -138,42 +137,40 @@ export function RunApprovalsTab({ runId, snapshot, nodeDetail }: RunApprovalsTab
         </p>
       ) : null}
 
-      <div className="section-head">
-        <h3 className="section-title">
-          <Icon name="history" /> 已处理 / 相关审批
-          <small>{resolved.length} 项</small>
-        </h3>
-      </div>
-      {resolved.length === 0 ? (
-        <p className="hint">尚无已处理的审批记录。</p>
-      ) : (
-        <div className="approval-queue">
-          {resolved.map((approval) => (
-            <ApprovalCard
-              key={approval.approvalId}
-              approval={approval}
-              agents={snapshot.agents}
-              canAct={false}
-              readOnly
-              showCopy={false}
-            />
-          ))}
-        </div>
-      )}
+      {resolved.length > 0 ? (
+        <>
+          <div className="section-head">
+            <h3 className="section-title">
+              <Icon name="history" /> 已处理 / 相关审批
+              <small>{resolved.length} 项</small>
+            </h3>
+          </div>
+          <div className="approval-queue">
+            {resolved.map((approval) => (
+              <ApprovalCard
+                key={approval.approvalId}
+                approval={approval}
+                agents={snapshot.agents}
+                canAct={false}
+                readOnly
+                showCopy={false}
+              />
+            ))}
+          </div>
+        </>
+      ) : null}
 
-      <div className="section-head">
-        <h3 className="section-title">
-          <Icon name="terminal" /> 命令记录
-          <small>{commands.length} 条</small>
-        </h3>
-        <small className="hint">运行中/已结束状态、退出码与输出摘要；运行中的命令可在此停止</small>
-      </div>
-      <CommandRecords
-        runId={runId}
-        commands={commands}
-        allowStop
-        emptyHint="尚无命令记录：快照未提供命令列表，也没有已结束的审批命令。"
-      />
+      {commands.length > 0 ? (
+        <>
+          <div className="section-head">
+            <h3 className="section-title">
+              <Icon name="terminal" /> 命令记录
+              <small>{commands.length} 条</small>
+            </h3>
+          </div>
+          <CommandRecords runId={runId} commands={commands} allowStop />
+        </>
+      ) : null}
     </div>
   )
 }
@@ -214,7 +211,7 @@ export function HistoryApprovalsTab({ runId, snapshot, nodeDetail }: HistoryAppr
   return (
     <div className="approvals-tab readonly">
       <p className="hint readonly-note">
-        <Icon name="lock" /> 只读回放：审批状态按所选事件时刻展示，不提供批准、拒绝或复用命令等操作。
+        <Icon name="lock" /> 只读回放 · 不提供批准、拒绝或复用命令。
       </p>
       <div className="approval-queue">
         {all.map((approval) => (
@@ -236,7 +233,6 @@ export function HistoryApprovalsTab({ runId, snapshot, nodeDetail }: HistoryAppr
               <Icon name="terminal" /> 命令记录
               <small>{commands.length} 条</small>
             </h3>
-            <small className="hint">只读：展示状态、退出码与输出摘要，不提供停止或复用命令</small>
           </div>
           <CommandRecords runId={runId ?? snapshot.runId} commands={commands} readOnly allowStop={false} />
         </>

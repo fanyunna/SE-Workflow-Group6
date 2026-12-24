@@ -102,8 +102,8 @@ export function HistoryListPage() {
 
   const rangeHint =
     filters.startDate || filters.endDate
-      ? `UTC 查询区间：${filters.startDate ? (localDateStartToUtc(filters.startDate) ?? '—') : '不限'} ～ ${filters.endDate ? (localDateEndToUtcExclusive(filters.endDate) ?? '—') : '不限'}（左闭右开）`
-      : '日期按本地日 00:00 起、结束日次日 00:00 止，转换为 UTC 左闭右开区间。'
+      ? `UTC 查询区间：${filters.startDate ? (localDateStartToUtc(filters.startDate) ?? '—') : '不限'} ～ ${filters.endDate ? (localDateEndToUtcExclusive(filters.endDate) ?? '—') : '不限'}（含起止日）`
+      : '按本机日期筛选，包含起止当天。'
 
   return (
     <div className="page history-list-page">
@@ -127,7 +127,7 @@ export function HistoryListPage() {
               <h2>
                 <Icon name="search" /> 查找运行
               </h2>
-              <small className="hint">默认当前工作区（无活动运行则为全部工作区）；同名记录用短 ID 与开始时间区分。</small>
+              <small className="hint">默认跟随活动运行的工作区；无活动运行时为全部。同名记录看短 ID 与开始时间。</small>
             </div>
             <form className="hfilter" onSubmit={(event) => event.preventDefault()} aria-label="运行历史筛选表单">
               <div className="field">
@@ -217,14 +217,11 @@ export function HistoryListPage() {
                   <Icon name="history" /> 运行记录
                   <small>{items.length > 0 ? `本页 ${items.length} 条` : ''}</small>
                 </h2>
-                <div className="row wrap">
-                  {fetching ? (
-                    <span className="hint" role="status">
-                      <span className="spinner size-sm" aria-hidden="true" /> 正在查询…
-                    </span>
-                  ) : null}
-                  <small className="hint">最近开始的排在前面</small>
-                </div>
+                {fetching ? (
+                  <span className="hint" role="status">
+                    <span className="spinner size-sm" aria-hidden="true" /> 正在查询…
+                  </span>
+                ) : null}
               </div>
               {listQuery.isError ? (
                 <ErrorBanner
@@ -246,7 +243,7 @@ export function HistoryListPage() {
                       </button>
                     }
                   >
-                    <p>当前筛选条件下没有记录。可以放宽关键词、切换为“全部工作区”或调整日期范围。</p>
+                    <p>可放宽关键词、切换为“全部工作区”或调整日期范围。</p>
                   </EmptyState>
                 ) : (
                   <EmptyState
@@ -259,7 +256,7 @@ export function HistoryListPage() {
                       </Link>
                     }
                   >
-                    <p>每次成功创建的工作流都会留下一条独立记录；结束、取消或失败的运行也可以在这里回放。</p>
+                    <p>每次创建的工作流都会留下独立记录；结束、取消或失败的运行也可回放。</p>
                   </EmptyState>
                 )
               ) : null}
@@ -285,20 +282,28 @@ export function HistoryListPage() {
                               </span>
                             </span>
                             <small>
-                              {item.workspaceLabel} · <code>{item.runId}</code> · 开始 {formatDateTime(item.startedAt)}
+                              {item.workspaceLabel} · 开始 {formatDateTime(item.startedAt)}
                               {item.endedAt ? ` · 结束 ${formatDateTime(item.endedAt)}` : ' · 尚未结束'}
                             </small>
-                            {item.stopReason ? (
-                              <small className="danger-text">
-                                <Icon name="alert" /> 等待/停止原因：{item.stopReason}
-                              </small>
+                            {item.stopReason && item.status !== 'completed' ? (
+                              item.status === 'failed' || item.status === 'cancelled' ? (
+                                <small className="danger-text">
+                                  <Icon name="alert" /> 停止原因：{item.stopReason}
+                                </small>
+                              ) : (
+                                <small className="hint">
+                                  <Icon name="clock" />{' '}
+                                  {item.status === 'paused' || item.status === 'pausing'
+                                    ? `暂停原因：${item.stopReason}`
+                                    : item.stopReason}
+                                </small>
+                              )
                             ) : null}
                           </span>
                           <span className="hitem-side">
                             <RunStatusTag status={item.status} />
                             <small>
                               {phaseTitle(item.phase)} · 耗时 {formatElapsed(item.elapsedMs)}
-                              {item.activeMs > 0 ? `（活动 ${formatElapsed(item.activeMs)}）` : ''}
                             </small>
                           </span>
                         </Link>
@@ -313,8 +318,8 @@ export function HistoryListPage() {
                     <Icon name="left" />
                     <span>上一页</span>
                   </button>
-                  <span className="hint" aria-live="polite">
-                    第 {page} 页 · 每页 {PAGE_LIMIT} 条 · 基于游标翻页（新记录不会挤掉已读页）
+                  <span className="hint" aria-live="polite" title="基于游标翻页：新记录不会挤掉已读页">
+                    第 {page} 页 · 每页 {PAGE_LIMIT} 条
                   </span>
                   <button type="button" className="btn sm" onClick={goNext} disabled={!nextCursor || fetching}>
                     <span>下一页</span>
@@ -326,8 +331,7 @@ export function HistoryListPage() {
           ) : null}
 
           <p className="hint">
-            <Icon name="info" /> 运行历史为只读查询：查看记录不会占用运行名额，也不会重新执行命令或写入文件；已解绑或移走的工作区
-            仍可查看当时的记录。
+            <Icon name="info" /> 只读查询：不占用运行名额，不会执行命令或写入文件；已解绑工作区的历史仍可查看。
           </p>
         </div>
       </div>

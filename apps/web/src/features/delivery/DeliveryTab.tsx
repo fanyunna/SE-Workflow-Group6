@@ -115,13 +115,13 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
     <div className="delivery-tab">
       {readOnly || atSeq != null ? (
         <p className="hint readonly-note">
-          <Icon name="lock" /> 只读展示：交付清单按截至事件 #{atSeq ?? snapshot.asOfSeq} 的记录回放，不读取当前工作区文件，也不提供重试或复用命令动作。
+          <Icon name="lock" /> 只读 · 按截至事件 #{atSeq ?? snapshot.asOfSeq} 的记录展示；不读取当前工作区，也不提供重试或复用命令。
         </p>
       ) : null}
 
       {deliveries.length === 0 ? (
         <EmptyState compact icon="box" title="尚未生成交付记录">
-          交付阶段冻结清单后会在此展示交付元信息、产物版本、任务状态、审查轮次与命令记录；当前还没有交付记录。
+          交付完成时会冻结变更集、产物版本、任务状态、审查与命令记录。
         </EmptyState>
       ) : (
         <section className="delivery-section" aria-label="交付记录">
@@ -130,7 +130,6 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
               <Icon name="box" /> 交付记录
               <small>{deliveries.length} 条</small>
             </h3>
-            <small className="hint">交付时冻结的清单引用</small>
           </div>
           {deliveries.map((delivery) => {
             const testsRun = delivery.verification?.testsRun === true
@@ -141,9 +140,11 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
                     <Icon name="box" /> 交付 {delivery.deliveryId}
                   </span>
                   <span className="hint">记录时间 {formatDateTime(delivery.recordedAt)}</span>
-                  <span className="hint">
-                    变更集 {delivery.changeSetId ? <code>{delivery.changeSetId}</code> : '未记录（无变更集）'}
-                  </span>
+                  {delivery.changeSetId ? (
+                    <span className="hint">
+                      变更集 <code>{delivery.changeSetId}</code>
+                    </span>
+                  ) : null}
                   <span className="push" />
                   <span className={`tag ${testsRun ? 'tone-ok' : 'tone-wait'}`}>
                     <StatusIcon tone={testsRun ? 'ok' : 'wait'} />
@@ -152,8 +153,7 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
                 </header>
                 <div className={`warn-box delivery-verification ${testsRun ? 'tests-run' : 'tests-not-run'}`} role="note">
                   <b>验证结论：</b>
-                  {testsRun ? '已执行测试' : '未执行测试'}
-                  {delivery.verification?.notes ? <> · {delivery.verification.notes}</> : null}
+                  {delivery.verification?.notes?.trim() || (testsRun ? '已执行测试' : '未执行测试')}
                 </div>
 
                 <div className="delivery-grid">
@@ -169,9 +169,6 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
                           <li key={`${v.kind}-${v.versionId}`}>
                             <span className="tag tone-muted">{ARTIFACT_KIND_TITLES[v.kind] ?? v.kind}</span>
                             <b>{v.versionLabel}</b>
-                            <small className="hint">
-                              v{v.versionNo} · <code>{v.versionId}</code>
-                            </small>
                           </li>
                         ))}
                       </ul>
@@ -238,10 +235,9 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
             <Icon name="xcircle" /> 用户忽略项汇总
             <small>{ignored.length} 项</small>
           </h3>
-          <small className="hint">来自审查处置与交付冻结的 ignoredIssueIds</small>
         </div>
         {ignored.length === 0 ? (
-          <p className="hint">没有用户忽略项。</p>
+          <p className="hint">无用户忽略项。</p>
         ) : (
           <ul className="delivery-list ignored-list">
             {ignored.map((entry) => (
@@ -263,7 +259,6 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
             <Icon name="review" /> 审查轮次
             <small>{reviews.length} 次</small>
           </h3>
-          <small className="hint">按 snapshot.reviews 列出需求审查 / 代码审查；含问题明细与处置结果</small>
         </div>
         {reviews.length === 0 ? (
           <p className="hint">尚无审查记录。</p>
@@ -287,15 +282,8 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
             <Icon name="terminal" /> 命令记录
             <small>{commands.length} 条</small>
           </h3>
-          <small className="hint">优先 snapshot.commands；缺失时以已结束审批兜底；长输出折叠并标“已截断”</small>
         </div>
-        <CommandRecords
-          runId={runId}
-          commands={commands}
-          readOnly
-          allowStop={false}
-          emptyHint="交付清单中暂无命令记录：快照未提供命令列表，也没有已结束的审批命令。"
-        />
+        <CommandRecords runId={runId} commands={commands} readOnly allowStop={false} emptyHint="暂无命令记录。" />
       </section>
     </div>
   )

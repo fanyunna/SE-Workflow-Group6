@@ -69,7 +69,8 @@ export function ProvidersSection() {
     setName(provider.name)
     setBaseUrl(provider.baseUrl)
     setProtocol(provider.protocol)
-    setCredentialRef(provider.credentialRef)
+    // 历史非 env 引用在视图被隐藏；编辑时留空让用户重新填写合法 env 引用（不把隐藏占位当引用提交）。
+    setCredentialRef(provider.credentialRef.startsWith('（已隐藏') ? '' : provider.credentialRef)
     setTimeoutSec(String(provider.timeoutSec))
     setEnabled(provider.enabled)
     setValidation(null)
@@ -100,6 +101,10 @@ export function ProvidersSection() {
     }
     if (!editing && !trimmedRef) {
       setValidation('请填写凭据引用（例如 env:DEEPSEEK_API_KEY）；浏览器不保存明文密钥。')
+      return
+    }
+    if (trimmedRef && !/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(trimmedRef)) {
+      setValidation('凭据引用需为 env:变量名 形式（例如 env:DEEPSEEK_API_KEY）；请勿粘贴明文密钥。')
       return
     }
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) {
@@ -181,12 +186,7 @@ export function ProvidersSection() {
             <Icon name="model" /> 供应商
             <small>{providers.length} 个</small>
           </h2>
-          <p className="hint">
-            浏览器不持有或展示服务器凭据：这里只保存凭据引用（如 <code>env:DEEPSEEK_API_KEY</code>），明文密钥由服务端从环境变量或本机凭据通道解析。
-          </p>
-          <p className="hint">
-            <Icon name="alert" /> 连接检查会向配置的供应商发起真实请求，<b>可能产生费用</b>；仅用于验证地址、协议与凭据是否可用。
-          </p>
+          <p className="hint">凭据仅保存引用（如 <code>env:DEEPSEEK_API_KEY</code>）；连接检查会发起真实请求，可能产生费用。</p>
         </div>
         <button type="button" className="btn primary" onClick={openCreate}>
           <Icon name="plus" />
@@ -214,8 +214,6 @@ export function ProvidersSection() {
               <div className="row between wrap">
                 <div className="row wrap">
                   <b>{provider.name}</b>
-                  <code className="hint">{provider.providerId}</code>
-                  <span className="tag tone-muted">{PROTOCOL_TITLES[provider.protocol] ?? provider.protocol}</span>
                   {provider.enabled ? (
                     <span className="tag tone-ok">
                       <StatusIcon tone="ok" /> 已启用
@@ -283,7 +281,6 @@ export function ProvidersSection() {
                         <StatusIcon tone="wait" /> 凭据未配置
                       </span>
                     )}
-                    <small className="hint">（仅表示服务端能解析到该引用，不展示明文）</small>
                   </dd>
                 </div>
                 <div>
@@ -331,7 +328,7 @@ export function ProvidersSection() {
           </>
         }
       >
-        <form id="provider-form" className="form-stack" onSubmit={submit} noValidate>
+        <form id="provider-form" className="form-stack" onSubmit={submit} noValidate onInput={() => { if (validation) setValidation(null) }}>
           <div className="field">
             <label htmlFor="provider-name">供应商名称</label>
             <input
@@ -398,8 +395,7 @@ export function ProvidersSection() {
               onChange={(event) => setCredentialRef(event.target.value)}
             />
             <small id="provider-cred-hint" className="hint">
-              填写环境变量或本机凭据引用，例如 <code>env:DEEPSEEK_API_KEY</code>；请勿在此粘贴明文 API Key。
-              {editing ? ' 编辑时留空表示保持原凭据引用不变。' : ''}
+              例如 <code>env:DEEPSEEK_API_KEY</code>；请勿粘贴明文密钥。{editing ? ' 留空表示保持原引用。' : ''}
             </small>
           </div>
           <label className="checkbox-row" htmlFor="provider-enabled">

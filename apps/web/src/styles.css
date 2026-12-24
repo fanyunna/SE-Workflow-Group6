@@ -947,6 +947,9 @@ fieldset {
   display: none;
 }
 .main {
+  /* 固定占据网格第二列：侧栏收起（--left: 0）或 ≤1050px 侧栏改为固定抽屉（脱离网格流）时，
+     主区域仍落在 1fr 列；否则会被自动放入 0px 的第一列导致整页宽度为 0（空白）。 */
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -1001,6 +1004,13 @@ fieldset {
   background: #fff;
   min-width: 0;
   z-index: 3;
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
 }
 .topbar .run-title {
   font-size: 15px;
@@ -1257,6 +1267,9 @@ fieldset {
   position: relative;
   transition: border-color 0.15s, box-shadow 0.15s;
   overflow: hidden;
+  /* React Flow 在 nodesDraggable/elementsSelectable 均关闭且无 onNodeClick 时给节点容器内联
+     pointer-events: none；节点自身承担选择交互，必须显式恢复可点击，否则点击会落到画布 pane。 */
+  pointer-events: all;
 }
 .flow-node:hover {
   border-color: #99aff4;
@@ -1397,8 +1410,8 @@ fieldset {
   background: #f6f8ff !important;
 }
 .react-flow__attribution {
-  font-size: 10px;
-  opacity: 0.55;
+  font-size: 12px;
+  opacity: 0.6;
   background: transparent;
 }
 .react-flow__attribution a {
@@ -3500,9 +3513,20 @@ fieldset {
 
 @media (max-width: 760px) {
   .topbar {
-    height: 54px;
-    padding: 0 8px;
+    height: auto;
+    min-height: 54px;
+    padding: 6px 8px;
     gap: 5px;
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+  .topbar .push {
+    display: none;
+  }
+  .topbar-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .topbar .btn {
     padding: 6px 8px;
@@ -3512,19 +3536,11 @@ fieldset {
     font-size: 13px;
     max-width: 110px;
   }
-  .topbar .approval-mode span,
-  .topbar .pause-btn span,
-  .topbar .cancel-btn span {
-    display: none;
-  }
   .topbar .todo-pill {
     padding: 6px 7px;
   }
   .topbar .todo-pill span {
     font-size: 12px;
-  }
-  .history-topbar > a.btn.text span {
-    display: none;
   }
   .history-topbar .run-title {
     max-width: 92px;
@@ -3701,16 +3717,31 @@ fieldset {
   }
 }
 
+/* 很窄视口（<600px）：顶栏允许换行，操作组整体右对齐换到第二行，避免按钮被挤出视口或压扁标题 */
+@media (max-width: 600px) {
+  .topbar {
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 6px 8px;
+  }
+  .topbar .push {
+    display: none;
+  }
+  .topbar .run-title {
+    max-width: 120px;
+  }
+  .topbar-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 @media (max-width: 480px) {
   .topbar .run-title {
-    max-width: 78px;
-  }
-  .topbar .btn.primary span,
-  .topbar .btn.danger span {
-    display: none;
-  }
-  .topbar .todo-pill span {
-    display: none;
+    max-width: 120px;
   }
 }
 
@@ -4124,5 +4155,195 @@ fieldset {
   }
   .timeline-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ── 设计清理：信息降噪与控件分组（2026-12-24） ── */
+.settings-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 2px 2px 0;
+  color: var(--m);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.settings-note .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--m);
+}
+.settings-note code {
+  font-size: 12px;
+}
+.counter {
+  margin-left: 8px;
+  color: var(--m);
+  font-variant-numeric: tabular-nums;
+}
+.command-meta {
+  color: var(--m);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.form-actions.end {
+  justify-content: flex-end;
+}
+
+/* 待办 Dock 的表单操作栏吸底：长表单/长方案正文滚动时，主操作始终可见 */
+.history-topbar .mobile-only {
+  margin-left: auto;
+}
+
+.dock {
+  scroll-padding-bottom: 72px;
+}
+.dock textarea,
+.dock input,
+.dock select,
+.dock .issue-card,
+.dock .choice {
+  scroll-margin-bottom: 72px;
+}
+.dock .form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: #fff;
+  padding: 8px 0 3px;
+  margin-top: 0;
+  box-shadow: 0 -8px 12px -8px rgba(40, 67, 140, 0.12);
+}
+.dock .interaction-panel {
+  padding-bottom: 4px;
+}
+
+/* ── 历史详情：三栏比例与窄屏时间线高度（修复 1040/760/390 时间线列表不可见） ── */
+.history-detail {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+.history-panels {
+  grid-template-columns: 40% minmax(0, 1fr);
+}
+@media (min-width: 1700px) {
+  .history-detail {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .history-panels {
+    grid-template-columns: 42% minmax(0, 1fr);
+  }
+}
+@media (max-width: 1270px) {
+  .history-detail {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .history-page .timeline-panel {
+    max-height: min(42vh, 360px);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .history-page .timeline-head {
+    padding: 7px 11px 6px;
+    gap: 5px;
+  }
+  .history-page .timeline-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .history-page .timeline-list {
+    min-height: 140px;
+  }
+  .history-panels {
+    height: auto;
+  }
+}
+@media (max-width: 760px) {
+  .history-page .timeline-panel {
+    max-height: min(44vh, 380px);
+  }
+  .history-page .timeline-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* 长命令审批：操作按钮吸底，滚动核对命令时仍可随时拒绝/批准（390 等窄屏不把操作埋在首屏外） */
+.approval-card.actionable .approval-actions {
+  position: sticky;
+  bottom: -1px;
+  z-index: 2;
+  background: #fffdf8;
+  padding: 7px 0 2px;
+  margin-top: -2px;
+  box-shadow: 0 -8px 12px -10px rgba(40, 67, 140, 0.16);
+}
+
+
+/* ── 布局审计 P2 清理 ── */
+/* 角色模板：宽屏两列，减少卡片留白与纵向长度 */
+@media (min-width: 1280px) {
+  .settings-cards:has(.role-card) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+}
+/* 历史列表窄屏：状态/阶段移到标题下方，不再用固定右列挤压标题 */
+@media (max-width: 760px) {
+  .hitem {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .hitem-main {
+    width: 100%;
+  }
+  .hitem-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+  }
+  .hitem-side small {
+    font-size: 12px;
+  }
+}
+/* 触控目标：可折叠摘要与勾选框 */
+.role-prompt summary,
+.command-output > summary {
+  padding: 4px 0;
+}
+.issue-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+/* 轻提示不横向溢出；避开底部状态条/署名 */
+#toast {
+  max-width: min(90vw, 480px);
+  bottom: 44px;
+}
+
+/* ≤480：保留控件文字的同时收紧间距，360px 宽也不横向溢出 */
+@media (max-width: 480px) {
+  .topbar {
+    column-gap: 4px;
+    padding: 6px 6px;
+  }
+  .topbar-actions {
+    gap: 4px;
+  }
+  .topbar .btn {
+    padding: 6px 6px;
+  }
+  .topbar .todo-pill {
+    padding: 6px 6px;
   }
 }

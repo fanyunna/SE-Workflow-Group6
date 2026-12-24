@@ -51,17 +51,16 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
           <span>打开目录</span>
         </button>
       </div>
-      {!queryPath ? (
-        <p className="hint">输入本机目录路径后点击“打开目录”浏览子目录；也可以直接关闭浏览并在绑定表单中手动填写路径。</p>
-      ) : null}
       {queryPath && query.isPending ? <LoadingBlock label="读取目录…" /> : null}
       {query.isError ? (
-        <ErrorBanner
-          error={query.error}
-          title="目录读取失败"
-          onRetry={() => void query.refetch()}
-          compact
-        />
+        <>
+          <ErrorBanner error={query.error} title="目录读取失败" onRetry={() => void query.refetch()} compact />
+          <div className="row wrap dir-actions">
+            <button type="button" className="btn sm" onClick={onClose}>
+              关闭浏览
+            </button>
+          </div>
+        </>
       ) : null}
       {query.isSuccess ? (
         <div className="dir-body">
@@ -85,7 +84,7 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
             </p>
           ) : null}
           {query.data.entries.filter((entry) => entry.kind === 'directory').length === 0 ? (
-            <p className="hint">当前目录没有可进入的子目录；可选择当前目录或返回上一级。</p>
+            <p className="hint">没有可进入的子目录；可选择当前目录或返回上一级。</p>
           ) : (
             <ul className="dir-list" aria-label="子目录">
               {query.data.entries

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { AgentView, NodeView, TimelineEntry } from '@se-workflow/contracts'
 import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
@@ -7,7 +7,6 @@ import {
   EVENT_FAMILY_TITLES,
   eventFamilyLabel,
   eventKindDescription,
-  formatDateTime,
   formatTime,
   truncate,
 } from '../../app/format.js'
@@ -38,6 +37,10 @@ export interface TimelinePanelProps {
   hasMore: boolean
   loadingMore: boolean
   onLoadMore: () => void
+  /** 是否还有更早事件可加载（beforeSeq 向前分页）。 */
+  hasOlder?: boolean
+  loadingOlder?: boolean
+  onLoadOlder?: () => void
   pending: boolean
   error: unknown
   onRetry: () => void
@@ -64,12 +67,24 @@ export function TimelinePanel({
   hasMore,
   loadingMore,
   onLoadMore,
+  hasOlder = false,
+  loadingOlder = false,
+  onLoadOlder,
   pending,
   error,
   onRetry,
   onResetFilters,
 }: TimelinePanelProps) {
   const highlightedSeq = selectedAtSeq ?? currentSeq
+  const listRef = useRef<HTMLDivElement | null>(null)
+  // 定位/步进后把当前事件滚入时间线可视区（只滚最近容器，不改变其他区域滚动）。
+  useEffect(() => {
+    if (highlightedSeq == null) return
+    const root = listRef.current
+    if (!root) return
+    const target = root.querySelector<HTMLElement>(`button.hevent[data-seq="${highlightedSeq}"]`)
+    target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [highlightedSeq, items.length])
   const currentIndex = useMemo(
     () => (highlightedSeq != null ? items.findIndex((entry) => entry.seq === highlightedSeq) : -1),
     [items, highlightedSeq],
@@ -122,7 +137,7 @@ export function TimelinePanel({
         <p className="hint" aria-live="polite">
           {currentSeq != null ? (
             <>
-              当前查看：<b>截至事件 #{currentSeq}</b>
+              <b>#{currentSeq}</b>
               {selectedAtSeq == null ? '（最新）' : '（历史定位）'} · 已加载 {items.length} 条
             </>
           ) : (
@@ -232,14 +247,22 @@ export function TimelinePanel({
         </div>
       </div>
 
-      <div className="timeline-list" aria-label="事件列表">
+      <div className="timeline-list" ref={listRef} aria-label="事件列表">
+        {hasOlder ? (
+          <div className="timeline-more timeline-older">
+            <button type="button" className="btn sm" onClick={onLoadOlder} disabled={loadingOlder}>
+              {loadingOlder ? <span className="spinner" aria-hidden="true" /> : <Icon name="up" />}
+              <span>{loadingOlder ? '正在加载…' : '加载更早事件'}</span>
+            </button>
+          </div>
+        ) : null}
         {pending ? <LoadingBlock label="加载事件时间线…" /> : null}
         {error ? (
           <ErrorBanner error={error} title="时间线加载失败" onRetry={onRetry} compact />
         ) : null}
         {!pending && !error && !targetLoaded ? (
           <p className="hint warn-text timeline-target-missing" role="status">
-            <Icon name="alert" /> 目标事件 #{selectedAtSeq} 尚未出现在当前已加载/筛选结果中；可清空筛选或加载更多事件后再定位。
+            <Icon name="alert" /> 目标事件 #{selectedAtSeq} 不在当前已加载/筛选结果中；可清空筛选或加载更多。
           </p>
         ) : null}
         {!pending && !error && items.length === 0 ? (
@@ -288,7 +311,6 @@ export function TimelinePanel({
                         ) : null}
                       </span>
                       <span className="hevent-summary">{entry.summary || eventKindDescription(entry.kind)}</span>
-                      <span className="hevent-kind">{entry.kind}</span>
                     </span>
                   </button>
                 </li>
@@ -303,17 +325,13 @@ export function TimelinePanel({
                 {loadingMore ? <span className="spinner" aria-hidden="true" /> : <Icon name="down" />}
                 <span>{loadingMore ? '正在加载…' : '加载更多事件'}</span>
               </button>
-            ) : (
+            ) : !hasOlder ? (
               <span className="hint">
                 <Icon name="check" /> 已加载全部事件（共 {items.length} 条）
               </span>
-            )}
+            ) : null}
           </div>
         ) : null}
-      </div>
-      <div className="timeline-foot hint">
-        <Icon name="info" /> 只读回放：点击事件定位当时状态，不会重新执行命令或写入文件。
-        <span className="cut"> {formatDateTime(items[0]?.at)}</span>
       </div>
     </div>
   )

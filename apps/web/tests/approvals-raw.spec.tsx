@@ -117,7 +117,11 @@ describe('审批原文与历史脱敏（C）', () => {
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(findCalls(calls, 'GET', '/api/v1/approvals')).toHaveLength(0)
     // 快照中 pending 的历史审批只读展示为“待审批”记录，不提供动作
-    expect(screen.getByText('rm -rf /tmp/lab-booking-cache')).toBeInTheDocument()
+    const deniedCard = screen.getByRole('article', { name: /审批请求 AP-denied/ })
+    expect(within(deniedCard).getByText('rm -rf /tmp/lab-booking-cache')).toBeInTheDocument()
+    // 被拒绝审批没有 commandId，也应在命令记录保留“未执行证据”（审批卡 + 命令记录共两处）
+    expect(screen.getAllByText('rm -rf /tmp/lab-booking-cache').length).toBe(2)
+    expect(screen.getByText('审批被拒绝，命令未执行')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /批准一次/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /复制命令/ })).toBeNull()
   })

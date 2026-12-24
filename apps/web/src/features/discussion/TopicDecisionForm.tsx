@@ -13,7 +13,7 @@ import type { InteractionFormProps } from './interactions.js'
  * 议题裁决表单：选择建议项或填写自定义裁决，二者互斥；无有效内容时禁止提交。
  * 仅在主持人请求裁决时出现（会议常规发言阶段不提供输入框）。
  */
-export function TopicDecisionForm({ interaction, runId, readOnly, submitting, error, onSubmit }: InteractionFormProps) {
+export function TopicDecisionForm({ interaction, runId, readOnly, paused, submitting, error, onSubmit }: InteractionFormProps) {
   const payload = useMemo(() => parseTopicDecisionPayload(interaction.payload), [interaction.payload])
   const editable = isEditable(interaction, readOnly)
   const draftKey = interactionDraftKey(runId, interaction.interactionId, 'topic-custom')
@@ -22,7 +22,7 @@ export function TopicDecisionForm({ interaction, runId, readOnly, submitting, er
   const clearDraft = useAppStore((s) => s.clearDraft)
   const [optionId, setOptionId] = useState<string | null>(null)
   const trimmed = customText.trim()
-  const canSubmit = editable && (optionId !== null || trimmed.length > 0)
+  const canSubmit = editable && !paused && (optionId !== null || trimmed.length > 0)
 
   const chooseOption = (id: string) => {
     setOptionId(id)
@@ -33,7 +33,7 @@ export function TopicDecisionForm({ interaction, runId, readOnly, submitting, er
     if (optionId) setOptionId(null)
   }
   const submit = () => {
-    if (!editable) return
+    if (!editable || paused) return
     if (optionId) {
       onSubmit({ optionId })
       return

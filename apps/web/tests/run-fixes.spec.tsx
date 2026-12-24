@@ -245,8 +245,8 @@ describe('运行页尝试默认接线（H）', () => {
   })
 })
 
-describe('窄屏工作区可见（H）', () => {
-  it('节点详情底部统计保留工作区标签（非 extra，≤760 仍显示）；标题区 crumb 仍渲染', () => {
+describe('窄屏状态条（H）', () => {
+  it('底部统计保留阶段与耗时（非 extra，≤760 仍显示）；模型/用量等次要信息归入 extra', () => {
     const snapshot = makeSnapshot({ runId: 'W-1', workspaceLabel: 'lab-booking' })
     renderWithApp(
       <NodeDetailPanel
@@ -264,10 +264,14 @@ describe('窄屏工作区可见（H）', () => {
         onRetryDetail={() => {}}
       />,
     )
-    const workspaceStat = document.querySelector<HTMLElement>('.stats .workspace-stat')
-    expect(workspaceStat).not.toBeNull()
-    expect(workspaceStat!.textContent).toContain('lab-booking')
-    // 不带 extra（窄屏 .stats .extra 会隐藏）；确保工作区在窄屏仍可见
-    expect(workspaceStat).not.toHaveClass('extra')
+    const stats = document.querySelector<HTMLElement>('.stats')
+    expect(stats).not.toBeNull()
+    const nonExtra = Array.from(stats!.querySelectorAll<HTMLElement>('.cut')).filter((el) => !el.classList.contains('extra'))
+    // 窄屏（≤760）会隐藏 .extra；阶段与耗时必须在窄屏仍可见
+    expect(nonExtra.some((el) => el.textContent?.includes('阶段'))).toBe(true)
+    expect(nonExtra.some((el) => el.textContent?.includes('已用时'))).toBe(true)
+    // 工作区/模型/用量不再重复堆在状态条（工作区由顶栏 crumb 展示）
+    expect(stats!.querySelector('.workspace-stat')).toBeNull()
+    expect(nonExtra.some((el) => el.textContent?.includes('lab-booking'))).toBe(false)
   })
 })

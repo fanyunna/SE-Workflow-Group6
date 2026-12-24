@@ -176,7 +176,7 @@ describe('交付清单（DeliveryTab / R17）', () => {
     // verification.testsRun=false：明示“未执行测试”原文
     expect(screen.getAllByText(/未执行测试/).length).toBeGreaterThan(0)
     expect(screen.getByText(/未执行测试：工作流不强制验证；命令轨迹中未检测到测试命令。/)).toBeInTheDocument()
-    expect(screen.getByText(/只读展示：交付清单按截至事件 #40/)).toBeInTheDocument()
+    expect(screen.getByText(/只读 · 按截至事件 #40/)).toBeInTheDocument()
 
     // 产物版本标签
     expect(screen.getByText('requirements-v1')).toBeInTheDocument()
@@ -230,7 +230,7 @@ describe('交付清单（DeliveryTab / R17）', () => {
     expect(outputSummary).not.toBeNull()
     expect(outputSummary!.textContent).toContain('已截断')
     expect(outputSummary!.closest('details')).not.toHaveAttribute('open')
-    expect(within(cmd2!).getByText(/输出较长已被截断/)).toBeInTheDocument()
+    expect(within(cmd2!).getByText(/已截断，仅显示前一部分/)).toBeInTheDocument()
 
     const cmd1 = document.querySelector<HTMLElement>('[data-command-id="CMD-1"]')
     expect(cmd1).not.toBeNull()
@@ -273,7 +273,7 @@ describe('交付清单（DeliveryTab / R17）', () => {
     expect(consumed).not.toBeNull()
     expect(within(consumed!).getByText('npm run build')).toBeInTheDocument()
     expect(within(consumed!).getByText('已退出')).toBeInTheDocument()
-    expect(within(consumed!).getByText(/来自审批记录兜底/)).toBeInTheDocument()
+    expect(within(consumed!).getByText(/来自审批记录/)).toBeInTheDocument()
     const denied = document.querySelector<HTMLElement>('[data-command-id="CMD-10"]')
     expect(denied).not.toBeNull()
     expect(within(denied!).getByText('已取消')).toBeInTheDocument()

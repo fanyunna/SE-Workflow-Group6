@@ -19,22 +19,67 @@ export interface ModalProps {
 export function Modal({ open, title, onClose, children, footer, wide, error, closeLabel = '关闭' }: ModalProps) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  // 用 ref 持有最新 onClose：避免父组件每次重渲染（如输入时）都重建监听并把焦点抢回弹窗。
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) return
+    const dialog = dialogRef.current
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusables = (): HTMLElement[] =>
+      dialog
+        ? Array.from(
+            dialog.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          ).filter((el) => el.getAttribute('aria-hidden') !== 'true')
+        : []
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        onClose?.()
+        onCloseRef.current?.()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) {
+        event.preventDefault()
+        dialog?.focus()
+        return
+      }
+      const first = items[0]!
+      const last = items[items.length - 1]!
+      const active = document.activeElement
+      if (event.shiftKey) {
+        if (active === first || !dialog?.contains(active)) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !dialog?.contains(active)) {
+        event.preventDefault()
+        first.focus()
       }
     }
     window.addEventListener('keydown', onKey)
-    const timer = window.setTimeout(() => dialogRef.current?.focus(), 0)
+    const timer = window.setTimeout(() => {
+      // 初始焦点：优先正文输入控件，其次底部操作按钮，最后弹窗本身（避免直接落到关闭图标）。
+      const preferred =
+        dialog?.querySelector<HTMLElement>(
+          '.modal-body input:not([disabled]), .modal-body textarea:not([disabled]), .modal-body select:not([disabled])',
+        ) ??
+        dialog?.querySelector<HTMLElement>('.modal-actions .btn:not([disabled])') ??
+        focusables()[0] ??
+        dialog
+      preferred?.focus?.()
+    }, 0)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.clearTimeout(timer)
+      // 关闭后把焦点还给触发弹窗的控件（仍在 DOM 时）。
+      if (previous && document.contains(previous)) previous.focus?.()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 

@@ -113,7 +113,6 @@ export function TaskThread({ runId, node, task, agents, atSeq }: TaskThreadProps
           <Icon name="chat" /> 父子往返消息
           <small>{messages.length} 条</small>
         </h3>
-        <small className="hint">按收件箱序号排列；仅供查看，用户不充当转发人</small>
       </div>
       {messagesQuery.isPending ? <LoadingBlock label="加载任务消息…" /> : null}
       {messagesQuery.isError ? (
@@ -121,7 +120,7 @@ export function TaskThread({ runId, node, task, agents, atSeq }: TaskThreadProps
       ) : null}
       {!messagesQuery.isPending && !messagesQuery.isError && messages.length === 0 ? (
         <EmptyState compact icon="chat" title="尚无父子往返消息">
-          任务派发、确认、提问、答复与交接会记录在这里。
+          派发、确认、提问、答复与交接会记录在这里。
         </EmptyState>
       ) : null}
       <div className="task-messages">

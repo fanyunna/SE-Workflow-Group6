@@ -275,11 +275,18 @@ export function useCreateRun() {
 
 // ── 设置：角色模板 / 供应商 / 模型 ──
 
+export interface RoleModelRefVars {
+  providerId: string
+  modelId: string
+  effort?: 'low' | 'medium' | 'high'
+}
+
 export interface RoleCreateVars {
   name: string
   responsibility: string
   focus?: string[]
   prompt?: string
+  modelRef?: RoleModelRefVars
 }
 
 export interface RoleUpdateVars {
@@ -288,6 +295,8 @@ export interface RoleUpdateVars {
   responsibility?: string
   focus?: string[]
   prompt?: string
+  /** null 清除角色模型覆盖，回到运行默认。 */
+  modelRef?: RoleModelRefVars | null
 }
 
 export function useCreateRole() {

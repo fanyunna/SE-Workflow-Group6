@@ -149,7 +149,7 @@ describe('设置页（SettingsPage）', () => {
     })
   })
 
-  it('供应商：展示凭据引用与已配置状态（无明文密钥）；连接检查提示可能产生费用并展示结果；模型展示能力且“设为默认”仅展示不提交', async () => {
+  it('供应商：展示凭据引用与已配置状态（无明文密钥）；连接检查提示可能产生费用并展示结果；模型展示能力且不渲染未开放的“设为默认”操作', async () => {
     const user = userEvent.setup()
     const { calls } = installSettingsRoutes()
     renderWithApp(<SettingsPage />, { path: '/settings' })
@@ -186,9 +186,8 @@ describe('设置页（SettingsPage）', () => {
     expect(screen.getByText('图片输入：不支持')).toBeInTheDocument()
     expect(screen.getByText('缓存用量：支持')).toBeInTheDocument()
     expect(screen.getByText('当前默认')).toBeInTheDocument()
-    // “设为默认”仅展示：按钮禁用、不提交任何默认设置
-    const defaultButton = screen.getByRole('button', { name: '设为默认模型 deepseek-chat（暂未开放）' })
-    expect(defaultButton).toBeDisabled()
+    // 未开放的“设为默认”能力不再占用界面（当前默认由标签表达）；不产生默认设置请求
+    expect(screen.queryByRole('button', { name: /设为默认/ })).toBeNull()
     expect(findCalls(calls, 'PATCH', '/api/v1/models')).toHaveLength(0)
     expect(findCalls(calls, 'POST', '/api/v1/models')).toHaveLength(0)
   })

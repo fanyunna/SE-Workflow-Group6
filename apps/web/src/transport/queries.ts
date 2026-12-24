@@ -437,7 +437,7 @@ export function useHistoryTimeline(
   runId: string,
   params: {
     throughSeq: number | undefined
-    /** 初始窗口起点（深 atSeq 定位时传 max(0, atSeq-40)）；后续“加载更多”使用服务端 nextAfterSeq。 */
+    /** 初始窗口起点（以目标序号为锚点回看 40 条，目标始终落在首批内）；后续“加载更多”使用服务端 nextAfterSeq。 */
     afterSeq?: number
     nodeId?: string
     agentId?: string
@@ -475,6 +475,58 @@ export function useHistoryTimeline(
     initialPageParam: initialAfterSeq as number | undefined,
     getNextPageParam: (lastPage) => (lastPage?.hasMore ? lastPage.nextAfterSeq : undefined),
     enabled: enabled && Boolean(runId) && typeof throughSeq === 'number' && Number.isFinite(throughSeq),
+    retry: retryQuery,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  })
+}
+
+/**
+ * 历史时间线向前（更早事件）分页：初始 beforeSeq 为已加载窗口起点，按服务端 nextBeforeSeq 继续取更早的 limit 条。
+ * 与 useHistoryTimeline（向后/更新事件）配合，保证默认最新视图与深 atSeq 定位都能前后步进。
+ */
+export function useHistoryTimelineOlder(
+  runId: string,
+  params: {
+    throughSeq: number | undefined
+    beforeSeq?: number
+    nodeId?: string
+    agentId?: string
+    kind?: string
+    limit?: number
+  },
+  enabled = true,
+) {
+  const throughSeq = params.throughSeq
+  const beforeSeq =
+    typeof params.beforeSeq === 'number' && Number.isFinite(params.beforeSeq) && params.beforeSeq > 1
+      ? Math.floor(params.beforeSeq)
+      : undefined
+  const baseQuery = buildTimelineQuery({
+    throughSeq: throughSeq ?? 0,
+    nodeId: params.nodeId,
+    agentId: params.agentId,
+    kind: params.kind,
+    limit: params.limit,
+  })
+  return useInfiniteQuery({
+    queryKey: ['history', runId, 'timelineOlder', {
+      throughSeq: throughSeq ?? 0,
+      beforeSeq,
+      nodeId: params.nodeId,
+      agentId: params.agentId,
+      kind: params.kind,
+      limit: params.limit,
+    }],
+    queryFn: ({ pageParam }) =>
+      apiGet<TimelineResponse>(`/runs/${enc(runId)}/history/timeline`, {
+        ...baseQuery,
+        beforeSeq: pageParam ?? undefined,
+      }),
+    initialPageParam: beforeSeq as number | undefined,
+    getNextPageParam: (lastPage) => (lastPage?.hasMoreBefore ? lastPage.nextBeforeSeq : undefined),
+    enabled:
+      enabled && Boolean(runId) && typeof throughSeq === 'number' && Number.isFinite(throughSeq) && beforeSeq != null,
     retry: retryQuery,
     staleTime: 30_000,
     refetchOnWindowFocus: false,

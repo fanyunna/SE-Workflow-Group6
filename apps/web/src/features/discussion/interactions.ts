@@ -8,6 +8,8 @@ export interface InteractionFormProps {
   interaction: InteractionView
   runId: string
   readOnly?: boolean
+  /** 运行暂停中：保留输入与草稿，但禁用提交（恢复后可继续）。 */
+  paused?: boolean
   submitting?: boolean
   error?: unknown
   onSubmit: (payload: Record<string, unknown>) => void

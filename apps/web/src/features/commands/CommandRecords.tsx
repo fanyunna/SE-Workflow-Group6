@@ -95,22 +95,17 @@ export function CommandRecords({ runId, commands, readOnly = false, allowStop = 
                 ) : command.signal ? (
                   <span className="tag tone-muted">{commandExitLabel(command)}</span>
                 ) : null}
-                {command.approvalId ? <span className="hint">审批 {command.approvalId}</span> : null}
-                {command.agentId ? <span className="hint">Agent {command.agentId}</span> : null}
-                {command.taskId ? <span className="hint">任务 {command.taskId}</span> : null}
-                {command.durationMs != null ? (
-                  <span className="hint">耗时 {formatElapsed(command.durationMs)}</span>
-                ) : null}
-                {command.startedAt ? (
-                  <span className="hint">
-                    开始 <time dateTime={command.startedAt}>{formatTime(command.startedAt)}</time>
-                  </span>
-                ) : null}
-                {command.endedAt ? (
-                  <span className="hint">
-                    结束 <time dateTime={command.endedAt}>{formatTime(command.endedAt)}</time>
-                  </span>
-                ) : null}
+                <span className="command-meta">
+                  {[
+                    command.approvalId ? `审批 ${command.approvalId}` : null,
+                    command.agentId ?? null,
+                    command.taskId ? `任务 ${command.taskId}` : null,
+                    command.durationMs != null ? `耗时 ${formatElapsed(command.durationMs)}` : null,
+                    command.startedAt ? `开始 ${formatTime(command.startedAt)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
                 <span className="push" />
                 {canStop ? (
                   <button
@@ -141,9 +136,7 @@ export function CommandRecords({ runId, commands, readOnly = false, allowStop = 
                 </p>
               ) : null}
               {command.source === 'approval' ? (
-                <p className="hint command-source-note">
-                  <Icon name="info" /> 来自审批记录兜底：快照未提供命令列表，因此不含输出摘要与退出码。
-                </p>
+                <p className="hint command-source-note">来自审批记录（无输出与退出码）。</p>
               ) : null}
               {command.outputPreview ? (
                 <details className="command-output">
@@ -154,13 +147,11 @@ export function CommandRecords({ runId, commands, readOnly = false, allowStop = 
                   <pre className="command-output-text">{command.outputPreview}</pre>
                   {truncated ? (
                     <p className="hint">
-                      <Icon name="alert" /> 输出较长已被截断，仅显示前一部分预览；完整输出请查看服务端记录。
+                      <Icon name="alert" /> 已截断，仅显示前一部分。
                     </p>
                   ) : null}
                 </details>
-              ) : (
-                <p className="hint command-no-output">无输出摘要{command.source === 'approval' ? '（审批记录不含命令输出）' : '。'}</p>
-              )}
+              ) : null}
             </li>
           )
         })}

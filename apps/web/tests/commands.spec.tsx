@@ -179,7 +179,8 @@ describe('停止命令（D）', () => {
     expect(card).not.toBeNull()
     expect(within(card!).getByText('已超时')).toBeInTheDocument()
     expect(within(card!).getByText('信号 SIGKILL')).toBeInTheDocument()
-    expect(within(card!).getByText(/已截断/)).toBeInTheDocument()
+    // 折叠摘要标签与截断说明都提示“已截断”
+    expect(within(card!).getAllByText(/已截断/).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByRole('button', { name: /停止命令/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /复制命令/ })).toBeNull()
     expect(screen.queryAllByRole('button')).toHaveLength(0)

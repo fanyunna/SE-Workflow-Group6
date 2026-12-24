@@ -152,12 +152,7 @@ export function ModelsSection() {
             <Icon name="code" /> 模型
             <small>{models.length} 个</small>
           </h2>
-          <p className="hint">
-            配置模型上下文窗口、最大输出、思考强度与能力清单。工作流需要工具调用能力；不支持的模型不会出现在可用路由中。
-          </p>
-          <p className="hint">
-            <Icon name="info" /> 当前后端未提供“设置默认模型”的接口：“设为默认”按钮仅展示当前默认标记，不会提交修改。
-          </p>
+          <p className="hint">工作流需要工具调用能力；不支持的模型不会出现在可用路由中。</p>
         </div>
         <button type="button" className="btn primary" onClick={openCreate}>
           <Icon name="plus" />
@@ -201,16 +196,6 @@ export function ModelsSection() {
                   <Icon name="edit" />
                   <span>编辑</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled
-                  title="后端暂未提供设置默认模型的接口；仅展示当前默认标记"
-                  aria-label={`设为默认模型 ${model.modelId}（暂未开放）`}
-                >
-                  <Icon name="check" />
-                  <span>设为默认</span>
-                </button>
               </div>
             </div>
             <div className="row wrap model-caps">
@@ -221,9 +206,6 @@ export function ModelsSection() {
               {capabilityTag('图片输入', model.images)}
               {capabilityTag('缓存用量', model.cacheUsage)}
             </div>
-            <small className="hint">
-              <Icon name="lock" /> “设为默认”暂未开放：如后端后续提供接口再接入；当前配置不会提交默认修改。
-            </small>
           </article>
         ))}
       </div>
@@ -245,7 +227,7 @@ export function ModelsSection() {
           </>
         }
       >
-        <form id="model-form" className="form-stack" onSubmit={submit} noValidate>
+        <form id="model-form" className="form-stack" onSubmit={submit} noValidate onInput={() => { if (validation) setValidation(null) }}>
           <div className="field-row">
             <div className="field">
               <label htmlFor="model-id">模型 ID</label>

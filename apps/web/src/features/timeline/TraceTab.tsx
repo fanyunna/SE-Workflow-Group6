@@ -70,7 +70,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
   if (items.length === 0) {
     return (
       <EmptyState icon="list" title="尚无公开轨迹记录">
-        工具调用、公开发言与用户动作会按事件序号出现在这里；仅公开字段可回放，协议内部推理与受限凭据不会进入公共轨迹。
+        工具调用、公开发言与用户动作会按事件序号出现在这里；私有推理与凭据不进入公共轨迹。
       </EmptyState>
     )
   }
@@ -78,7 +78,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
   return (
     <div className="trace-tab">
       <p className="hint">
-        <Icon name="list" /> 按事件序号排列；节点 {node.title}（尝试 {node.attemptNo}）
+        <Icon name="list" /> {node.title} · 按事件序号排列
       </p>
       {node.kind === 'discussion' && discussion && (discussion.topic || discussion.roundNo != null) ? (
         <div className="discussion-trace-meta" role="note">
@@ -116,17 +116,17 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
                 </div>
                 <dl className="kv">
                   <div>
-                    <dt>argumentsSummary</dt>
+                    <dt>参数摘要</dt>
                     <dd>
                       <code>{tool.argumentsSummary || '—'}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>resultPreview</dt>
+                    <dt>结果摘要</dt>
                     <dd>{tool.resultPreview || '—'}</dd>
                   </div>
                   <div>
-                    <dt>error</dt>
+                    <dt>错误</dt>
                     <dd className={tool.errorCode || tool.errorMessage ? 'danger' : ''}>
                       {[tool.errorCode, tool.errorMessage].filter(Boolean).join(' · ') || '—'}
                     </dd>
@@ -136,7 +136,7 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
                     <dd>{hint ? hint.label : '无匹配审批记录'}</dd>
                   </div>
                   <div>
-                    <dt>seq</dt>
+                    <dt>事件序号</dt>
                     <dd>
                       请求 #{tool.requestedSeq}
                       {tool.finishedSeq != null ? ` · 结束 #${tool.finishedSeq}` : ' · 尚未结束'}
@@ -159,7 +159,6 @@ export function TraceTab({ snapshot, node, detail }: TraceTabProps) {
                   </span>
                   <b>{interactionKindLabel(interaction.kind)}</b>
                   <InteractionStateTag state={interaction.state} />
-                  <small className="hint">对象版本 v{interaction.version}</small>
                 </div>
                 <ul className="summary-lines">
                   {lines.map((line, index) => (

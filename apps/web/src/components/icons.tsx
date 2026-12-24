@@ -9,6 +9,7 @@ export const ICON_PATHS = {
   right: 'M9 5l7 7-7 7',
   left: 'M15 5l-7 7 7 7',
   down: 'M5 9l7 7 7-7',
+  up: 'M5 15l7-7 7 7',
   file: 'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6',
   doc: 'M4 5h6l2 2 2-2h6v15h-6l-2 1-2-1H4z M12 7v14',
   users: 'M14 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8 3a4 4 0 1 0 .1 0 M16 4a4 4 0 0 1 0 7 M17 14q5 1 5 7',

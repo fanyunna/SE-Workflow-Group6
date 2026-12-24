@@ -125,8 +125,8 @@ describe('方案此前批次与当前版本来源（F）', () => {
         onSubmit={() => {}}
       />,
     )
-    // 当前版本来源：最近一次 feedback 文本 + 针对项
-    expect(screen.getByText(/当前版本来源：据最近一次用户反馈重新提案/)).toBeInTheDocument()
+    // 反馈来源：最近一次 feedback 文本 + 针对项
+    expect(screen.getByText(/据最近一次反馈重新提案/)).toBeInTheDocument()
     expect(screen.getByText('希望增加候补队列')).toBeInTheDocument()
     expect(screen.getByText(/按设备预约（P1）/)).toBeInTheDocument()
     // 此前批次折叠在 details 中（默认不展开），正文可读
@@ -173,7 +173,7 @@ describe('方案此前批次与当前版本来源（F）', () => {
     expect(past).not.toBeNull()
     expect(past).not.toHaveAttribute('open')
     expect(within(past!).getByText(/旧批次完整正文：设备日历/)).toBeInTheDocument()
-    // 当前版本来源（来自 as-of 快照中最近一次 feedback）
+    // 反馈来源（来自 as-of 快照中最近一次 feedback）
     expect(screen.getByText('希望增加候补队列')).toBeInTheDocument()
     expect(screen.getByText(/按设备预约（P1）/)).toBeInTheDocument()
     // 不显示 preview 作为正文（完整正文已替换）

@@ -117,10 +117,8 @@ describe('工作台（HomePage）', () => {
     // 工作区列表与解绑入口
     expect((await screen.findAllByText('/home/you/projects/lab-booking')).length).toBeGreaterThan(0)
     expect(screen.getByText('Git 已就绪')).toBeInTheDocument()
-    // 默认选中第一个 Git 就绪工作区；已有活动运行时“用于新建/已选择”按钮全部禁用
-    for (const button of screen.getAllByRole('button', { name: /已选择|用于新建/ })) {
-      expect(button).toBeDisabled()
-    }
+    // 已有活动运行时不再提供“用于新建/已选择”选择按钮（活动运行占用名额，选择只在新运行表单中出现）
+    expect(screen.queryAllByRole('button', { name: /已选择|用于新建/ })).toHaveLength(0)
     // Git 未初始化的工作区：可请求一次 Git 初始化审批（创建 init approval，不直接执行命令）
     expect(screen.getByText('Git 未初始化')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '为工作区 no-git-app 请求 Git 初始化审批' }))

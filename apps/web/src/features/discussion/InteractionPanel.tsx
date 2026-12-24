@@ -17,6 +17,7 @@ import {
   parseReviewPayload,
   summarizeInteraction,
 } from './interactions.js'
+import { stripLeadingProposalTitle } from './ProposalContent.js'
 import type {
   InteractionFormProps,
   ProposalBatchContent,
@@ -106,7 +107,7 @@ export function InteractionSummary({ interaction, contents, batches, feedbackSou
               </div>
               {item.recommendation ? <p className="hint proposal-recommendation">主持人建议：{item.recommendation}</p> : null}
               {item.content ? (
-                <Markdown content={item.content} />
+                <Markdown content={stripLeadingProposalTitle(item.content, item.title)} />
               ) : (
                 <p className="hint">未记录方案正文。</p>
               )}
@@ -160,7 +161,6 @@ export function InteractionSummary({ interaction, contents, batches, feedbackSou
         <div className="row wrap">
           <b>{INTERACTION_KIND_TITLES[interaction.kind] ?? interaction.kind}</b>
           <InteractionStateTag state={interaction.state} />
-          <small className="hint">对象版本 v{interaction.version}</small>
         </div>
         <small className="hint">只读记录</small>
       </div>
@@ -184,6 +184,7 @@ export function InteractionPanel({
   interaction,
   runId,
   readOnly,
+  paused,
   submitting,
   error,
   onSubmit,
@@ -210,6 +211,7 @@ export function InteractionPanel({
     interaction,
     runId,
     readOnly: readOnly || !editable,
+    paused,
     submitting,
     error,
     onSubmit,
@@ -228,7 +230,6 @@ export function InteractionPanel({
           {headingPrefix ? <span className="tag tone-wait">{headingPrefix}</span> : null}
           <b>{kindLabel}</b>
           <InteractionStateTag state={interaction.state} />
-          <small className="hint">对象版本 v{interaction.version}</small>
           {readOnly ? (
             <span className="tag tone-muted">
               <Icon name="lock" /> 只读回放

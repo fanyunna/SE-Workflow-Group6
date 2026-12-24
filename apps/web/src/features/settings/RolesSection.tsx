@@ -4,9 +4,9 @@ import type { RoleTemplateView } from '@se-workflow/contracts'
 import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
 import { Modal } from '../../components/Modal.js'
-import { ROLE_ORIGIN_TITLES } from '../../app/format.js'
+import { ROLE_ORIGIN_TITLES, effortTitle } from '../../app/format.js'
 import { useCreateRole, useUpdateRole } from '../../transport/mutations.js'
-import { useRoles } from '../../transport/queries.js'
+import { useModels, useProviders, useRoles } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 
 const ORIGIN_TONE: Record<RoleTemplateView['origin'], 'info' | 'ok' | 'wait'> = {
@@ -28,9 +28,13 @@ function parseFocusText(text: string): string[] {
  */
 export function RolesSection() {
   const rolesQuery = useRoles()
+  const providersQuery = useProviders()
+  const modelsQuery = useModels()
   const createRole = useCreateRole()
   const updateRole = useUpdateRole()
   const showToast = useAppStore((s) => s.showToast)
+  const providers = providersQuery.data ?? []
+  const models = modelsQuery.data ?? []
 
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<RoleTemplateView | null>(null)
@@ -38,6 +42,10 @@ export function RolesSection() {
   const [responsibility, setResponsibility] = useState('')
   const [focusText, setFocusText] = useState('')
   const [prompt, setPrompt] = useState('')
+  // 角色模型覆盖（可选）：留空沿用运行默认/全局默认；讨论者实例化时按此路由。
+  const [overrideProvider, setOverrideProvider] = useState('')
+  const [overrideModel, setOverrideModel] = useState('')
+  const [overrideEffort, setOverrideEffort] = useState<'' | 'low' | 'medium' | 'high'>('')
   const [validation, setValidation] = useState<string | null>(null)
   const [error, setError] = useState<unknown>(null)
   const busy = createRole.isPending || updateRole.isPending
@@ -48,6 +56,9 @@ export function RolesSection() {
     setResponsibility('')
     setFocusText('')
     setPrompt('')
+    setOverrideProvider('')
+    setOverrideModel('')
+    setOverrideEffort('')
     setValidation(null)
     setError(null)
     setFormOpen(true)
@@ -58,6 +69,9 @@ export function RolesSection() {
     setResponsibility(role.responsibility)
     setFocusText((role.focus ?? []).join('、'))
     setPrompt(role.prompt ?? '')
+    setOverrideProvider(role.modelRef?.providerId ?? '')
+    setOverrideModel(role.modelRef?.modelId ?? '')
+    setOverrideEffort(role.modelRef?.effort ?? '')
     setValidation(null)
     setError(null)
     setFormOpen(true)
@@ -95,6 +109,9 @@ export function RolesSection() {
       return
     }
     const focus = parseFocusText(focusText)
+    const modelRef = overrideProvider && overrideModel
+      ? { providerId: overrideProvider, modelId: overrideModel, ...(overrideEffort ? { effort: overrideEffort } : {}) }
+      : null
     setValidation(null)
     setError(null)
     if (editing) {
@@ -105,6 +122,7 @@ export function RolesSection() {
           responsibility: trimmedResponsibility,
           focus,
           prompt: prompt.trim(),
+          modelRef,
         },
         {
           onSuccess: (role) => {
@@ -121,6 +139,7 @@ export function RolesSection() {
           responsibility: trimmedResponsibility,
           focus,
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+          ...(modelRef ? { modelRef } : {}),
         },
         {
           onSuccess: (role) => {
@@ -143,9 +162,7 @@ export function RolesSection() {
             <Icon name="users" /> 角色模板
             <small>{roles.length} 个</small>
           </h2>
-          <p className="hint">
-            内置模板只读；用户模板的修改会生成新修订，不影响进行中的运行；运行内临时角色在运行结束后不再出现。主持人按议题邀请成员。
-          </p>
+          <p className="hint">内置模板只读；用户模板保存后生成新修订，不影响进行中的运行。</p>
         </div>
         <button type="button" className="btn primary" onClick={openCreate}>
           <Icon name="plus" />
@@ -174,37 +191,28 @@ export function RolesSection() {
                   {ROLE_ORIGIN_TITLES[role.origin] ?? role.origin}
                 </span>
                 <span className="tag tone-muted">v{role.revision}</span>
-                <code className="hint">{role.templateId}</code>
               </div>
               {role.origin === 'user' ? (
                 <button type="button" className="btn sm" onClick={() => openEdit(role)} aria-label={`编辑角色模板 ${role.name}`}>
                   <Icon name="edit" />
                   <span>编辑</span>
                 </button>
-              ) : (
-                <span className="hint">
-                  <Icon name="lock" /> {role.origin === 'builtin' ? '内置只读' : '运行内临时角色只读'}
-                </span>
-              )}
+              ) : null}
             </div>
             <p className="role-resp">
               <b>职责：</b>
               {role.responsibility}
             </p>
             {(role.focus ?? []).length > 0 ? (
-              <div className="row wrap role-focus">
-                <span className="hint">关注点：</span>
-                {(role.focus ?? []).map((item, index) => (
-                  <span key={`${item}-${index}`} className="tag tone-muted inline-tag">
-                    {item}
-                  </span>
-                ))}
-              </div>
+              <p className="hint role-focus">
+                <b>关注点：</b>
+                {(role.focus ?? []).join('、')}
+              </p>
             ) : null}
             {role.modelRef ? (
               <p className="hint">
                 模型：{role.modelRef.providerId}/{role.modelRef.modelId}
-                {role.modelRef.effort ? ` · 思考强度 ${role.modelRef.effort}` : ''}
+                {role.modelRef.effort ? ` · 思考强度 ${effortTitle(role.modelRef.effort)}` : ''}
               </p>
             ) : null}
             {role.prompt ? (
@@ -213,7 +221,6 @@ export function RolesSection() {
                 <pre>{role.prompt}</pre>
               </details>
             ) : null}
-            {role.description ? <p className="hint">{role.description}</p> : null}
           </article>
         ))}
       </div>
@@ -235,7 +242,7 @@ export function RolesSection() {
           </>
         }
       >
-        <form id="role-form" className="form-stack" onSubmit={submit} noValidate>
+        <form id="role-form" className="form-stack" onSubmit={submit} noValidate onInput={() => { if (validation) setValidation(null) }}>
           <div className="field">
             <label htmlFor="role-name">角色名称</label>
             <input
@@ -270,8 +277,72 @@ export function RolesSection() {
               placeholder="用顿号或逗号分隔，最多 8 项，例如：权限边界、数据一致性"
               onChange={(event) => setFocusText(event.target.value)}
             />
-            <small className="hint">已识别 {parseFocusText(focusText).length} 项关注点（每项最多 120 字符）。</small>
+            <small className="hint">已识别 {parseFocusText(focusText).length} 项；每项最多 120 字符。</small>
           </div>
+          <fieldset className="field role-model-override">
+            <legend>模型覆盖（可选）</legend>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="role-provider">供应商</label>
+                <select
+                  id="role-provider"
+                  value={overrideProvider}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setOverrideProvider(event.target.value)
+                    setOverrideModel('')
+                  }}
+                >
+                  <option value="">使用运行默认</option>
+                  {overrideProvider && !providers.some((p) => p.providerId === overrideProvider) ? (
+                    <option value={overrideProvider}>{overrideProvider}</option>
+                  ) : null}
+                  {providers.map((p) => (
+                    <option key={p.providerId} value={p.providerId}>
+                      {p.name}（{p.providerId}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="role-model">模型</label>
+                <select
+                  id="role-model"
+                  value={overrideModel}
+                  disabled={busy || !overrideProvider}
+                  onChange={(event) => setOverrideModel(event.target.value)}
+                >
+                  <option value="">跟随运行/全局默认</option>
+                  {overrideModel && !models.some((m) => m.providerId === overrideProvider && m.modelId === overrideModel) ? (
+                    <option value={overrideModel}>{overrideModel}</option>
+                  ) : null}
+                  {models
+                    .filter((m) => m.providerId === overrideProvider)
+                    .map((m) => (
+                      <option key={`${m.providerId}:${m.modelId}`} value={m.modelId}>
+                        {m.modelId}
+                        {m.tools ? '' : '（不支持工具）'}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="role-effort">思考强度</label>
+                <select
+                  id="role-effort"
+                  value={overrideEffort}
+                  disabled={busy || !overrideProvider}
+                  onChange={(event) => setOverrideEffort(event.target.value as '' | 'low' | 'medium' | 'high')}
+                >
+                  <option value="">默认</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+              </div>
+            </div>
+            <small className="hint">讨论者实例化时使用该模型；选“使用运行默认”即不覆盖（编辑时清空可移除覆盖）。</small>
+          </fieldset>
           <div className="field">
             <label htmlFor="role-prompt">提示词（可选）</label>
             <textarea

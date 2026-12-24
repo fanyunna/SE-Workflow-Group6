@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from './router.js'
 import { Icon, Logo } from '../components/icons.js'
@@ -6,13 +6,37 @@ import { Toast } from '../components/Toast.js'
 import { useActiveRun, useWorkspaces } from '../transport/queries.js'
 import { useAppStore } from '../transport/store.js'
 
+const NARROW_QUERY = '(max-width: 1050px)'
+
+/**
+ * 订阅 ≤1050px 断点：窗口跨断点缩放时及时更新，避免沿用旧的桌面/抽屉语义。
+ * jsdom 等无 matchMedia 的环境退化为读取 innerWidth。
+ */
+function useIsNarrowViewport(): boolean {
+  const read = (): boolean => {
+    if (typeof window === 'undefined') return false
+    if (typeof window.matchMedia === 'function') return window.matchMedia(NARROW_QUERY).matches
+    return window.innerWidth <= 1050
+  }
+  const [narrow, setNarrow] = useState(read)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(NARROW_QUERY)
+    const onChange = (): void => setNarrow(mql.matches)
+    onChange()
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
 /** 侧栏切换按钮：桌面收起/展开；≤1050px 打开/关闭抽屉。 */
 export function SidebarToggle({ className }: { className?: string }) {
   const collapsed = useAppStore((s) => s.sidebarCollapsed)
   const open = useAppStore((s) => s.sidebarOpen)
   const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed)
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen)
-  const narrow = typeof window !== 'undefined' && window.innerWidth <= 1050
+  const narrow = useIsNarrowViewport()
   const expanded = narrow ? open : !collapsed
   return (
     <button
@@ -22,7 +46,7 @@ export function SidebarToggle({ className }: { className?: string }) {
       title={expanded ? '收起导航侧栏' : '展开导航侧栏'}
       aria-expanded={expanded}
       onClick={() => {
-        if (typeof window !== 'undefined' && window.innerWidth <= 1050) setSidebarOpen(!open)
+        if (narrow) setSidebarOpen(!open)
         else setSidebarCollapsed(!collapsed)
       }}
     >
@@ -41,6 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen)
   const activeQuery = useActiveRun()
   const workspacesQuery = useWorkspaces()
+  const clearToast = useAppStore((s) => s.clearToast)
   const active = activeQuery.data?.active ?? null
   const workspaces = workspacesQuery.data ?? []
   const path = location.pathname
@@ -48,15 +73,67 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isHistory = path === '/history' || path.startsWith('/history/')
   const isSettings = path === '/settings'
   const isRun = path.startsWith('/runs/')
+  const asideRef = useRef<HTMLElement | null>(null)
 
-  // 切换页面时自动关闭窄屏抽屉。
+  // 切换页面时自动关闭窄屏抽屉，并清理上一页的轻提示（避免只读历史页残留“已批准一次…”等提示）。
   useEffect(() => {
     setSidebarOpen(false)
-  }, [location.pathname, setSidebarOpen])
+    clearToast()
+  }, [location.pathname, setSidebarOpen, clearToast])
+
+  // 抽屉打开时：聚焦侧栏内首个控件、Esc 关闭、Tab 在抽屉内循环；关闭后焦点归还触发按钮。
+  useEffect(() => {
+    if (!open) return
+    const aside = asideRef.current
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusables = (): HTMLElement[] =>
+      aside
+        ? Array.from(
+            aside.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled])'),
+          ).filter((el) => getComputedStyle(el).visibility !== 'hidden')
+        : []
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setSidebarOpen(false)
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusables()
+      if (items.length === 0) return
+      const first = items[0]!
+      const last = items[items.length - 1]!
+      const active = document.activeElement
+      if (event.shiftKey) {
+        if (active === first || !aside?.contains(active)) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !aside?.contains(active)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    const timer = window.setTimeout(() => focusables()[0]?.focus?.(), 30)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.clearTimeout(timer)
+      if (previous && document.contains(previous)) previous.focus?.()
+    }
+  }, [open, setSidebarOpen])
 
   return (
     <div className={`app ${collapsed ? 'slim' : ''} ${open ? 'open' : ''}`.trim()}>
-      <aside className="sidebar" aria-label="主导航">
+      <aside
+        className="sidebar"
+        aria-label="主导航"
+        ref={asideRef}
+        onClick={(event) => {
+          // 点击当前页面的导航项时路径不变，useEffect 不会触发；这里显式关闭抽屉。
+          if (open && (event.target as HTMLElement).closest('a')) setSidebarOpen(false)
+        }}
+      >
         <div className="brand">
           <Logo />
           <div className="brand-text">
@@ -120,27 +197,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="tag tone-wait inline-tag">未初始化</span>
                 )}
               </Link>
-              {active && active.workspaceId === ws.workspaceId ? (
-                <Link
-                  to={`/runs/${encodeURIComponent(active.runId)}`}
-                  className={`sidebtn child ${isRun ? 'active' : ''}`.trim()}
-                  aria-current={isRun ? 'page' : undefined}
-                  title={active.title}
-                >
-                  <span className="side-dot tone-wait" aria-hidden="true" />
-                  <span className="cut">{active.title}</span>
-                </Link>
-              ) : null}
             </div>
           ))}
         </div>
 
         <div className="sidefoot">
           <div className="local">
-            <span className="side-dot tone-ok" aria-hidden="true" /> 本地服务 · 单用户 · 仅本机
-          </div>
-          <div className="local">
-            <Icon name="shield" /> 审批与命令只在本机处理
+            <span className="side-dot tone-ok" aria-hidden="true" /> 本地单用户 · 仅本机
           </div>
         </div>
       </aside>

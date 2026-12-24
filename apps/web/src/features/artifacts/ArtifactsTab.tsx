@@ -137,7 +137,7 @@ export function ArtifactsTab({ runId, snapshot, node, readOnly, atSeq }: Artifac
             该产物由「{ARTIFACT_SOURCE_PHASE[kind].title}」阶段生成，当前<strong>等待生成</strong>。
             {atSeq != null ? ` 截至事件 #${atSeq} 尚未发布该产物。` : ' 发布后会自动出现在这里。'}
           </p>
-          {readOnly ? <p className="hint">历史回放只读取当时已发布的版本，不会读取当前工作区文件补齐。</p> : null}
+          {readOnly ? <p className="hint">只读取当时已发布版本，不读取当前工作区。</p> : null}
         </EmptyState>
       ) : (
         <>

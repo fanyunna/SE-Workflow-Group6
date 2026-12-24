@@ -11,7 +11,7 @@ import {
 import type { ClarificationAnswerValue, InteractionFormProps } from './interactions.js'
 
 /** 需求澄清表单：single / multi / text 三类问题；必答项未完成时禁止提交。 */
-export function ClarificationForm({ interaction, readOnly, submitting, error, onSubmit }: InteractionFormProps) {
+export function ClarificationForm({ interaction, readOnly, paused, submitting, error, onSubmit }: InteractionFormProps) {
   const questions = useMemo(() => parseClarificationQuestions(interaction.payload), [interaction.payload])
   const editable = isEditable(interaction, readOnly)
   const [answers, setAnswers] = useState<Record<string, ClarificationAnswerValue>>(() =>
@@ -30,7 +30,7 @@ export function ClarificationForm({ interaction, readOnly, submitting, error, on
     })
   }
   const submit = () => {
-    if (!editable || missing.length > 0) return
+    if (!editable || paused || missing.length > 0) return
     onSubmit(buildClarificationPayload(questions, answers))
   }
 
@@ -142,7 +142,7 @@ export function ClarificationForm({ interaction, readOnly, submitting, error, on
               </>
             )}
           </span>
-          <button type="button" className="btn primary" onClick={submit} disabled={missing.length > 0 || submitting}>
+          <button type="button" className="btn primary" onClick={submit} disabled={missing.length > 0 || submitting || paused}>
             {submitting ? <span className="spinner" aria-hidden="true" /> : null}
             <span>提交回答</span>
           </button>
