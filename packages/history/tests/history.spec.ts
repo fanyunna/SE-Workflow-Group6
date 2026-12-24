@@ -334,3 +334,55 @@ describe('时间线、节点详情与列表查询', () => {
     expect(reader.listRuns({ q: '不存在的关键词', limit: 100 }).items).toEqual([])
   })
 })
+
+describe('T02 兼容版本夹具：协议版本不支持/未知事件族时停止在最后可信位置', () => {
+  const ev = (seq: number, kind: string, payload: Record<string, unknown>, schema = 1): EventEnvelope => ({
+    schema,
+    runId: 'W-COMPAT',
+    seq,
+    kind,
+    at: '2026-12-21T06:10:00.000Z',
+    payload,
+  })
+  const baseEvent = (): EventEnvelope =>
+    ev(1, 'run.created', {
+      title: '兼容性测试',
+      workspaceId: 'ws-1',
+      workspaceLabel: 'lab',
+      idea: '测试旧版本事件',
+      maxRounds: 3,
+      modelRef: MODEL,
+      config: CONFIG,
+    })
+
+  it('事件 schema 高于当前支持版本：停止投影并标记缺失区间（不猜测未来字段）', () => {
+    const src = new MemorySource()
+    const run = src.addRun({ runId: 'W-COMPAT', lastSeq: 3 })
+    src.events.set('W-COMPAT', [
+      baseEvent(),
+      ev(2, 'run.status', { from: 'active', to: 'active', reason: '未来协议字段' }, 2),
+      ev(3, 'run.status', { from: 'active', to: 'active' }),
+    ])
+    const projected = projectRun({ run, events: src.listEvents('W-COMPAT'), getObjectText: (ref) => src.getObjectText(ref), readOnly: true })
+    expect(projected.snapshot.integrity).toBe('partial')
+    expect(projected.snapshot.asOfSeq).toBe(1)
+    expect(projected.snapshot.missingRanges).toEqual([{ from: 2, to: 2 }])
+    // 停止后的事件即使可解析也不应用，避免用未来版本覆盖可信前缀
+    expect(projected.snapshot.status).toBe('active')
+  })
+
+  it('未知事件族：同样停止在最后可信位置并暴露缺口', () => {
+    const src = new MemorySource()
+    const run = src.addRun({ runId: 'W-COMPAT', lastSeq: 3 })
+    src.events.set('W-COMPAT', [
+      baseEvent(),
+      ev(2, 'future.event', { anything: true }),
+      ev(3, 'run.phase', { from: 'preflight', to: 'clarify' }),
+    ])
+    const projected = projectRun({ run, events: src.listEvents('W-COMPAT'), getObjectText: (ref) => src.getObjectText(ref), readOnly: true })
+    expect(projected.snapshot.integrity).toBe('partial')
+    expect(projected.snapshot.asOfSeq).toBe(1)
+    expect(projected.snapshot.missingRanges).toEqual([{ from: 2, to: 2 }])
+    expect(projected.snapshot.phase).toBe('preflight')
+  })
+})

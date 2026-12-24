@@ -5,6 +5,7 @@ import {
   type ApprovalView,
   type ArtifactVersionView,
   type ChangeSetView,
+  type CommandView,
   type DecisionView,
   type DeliveryView,
   type EventEnvelope,
@@ -118,6 +119,8 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
   const interactionOrder: string[] = []
   const approvals = new Map<string, ApprovalView>()
   const approvalOrder: string[] = []
+  const commands = new Map<string, CommandView>()
+  const commandOrder: string[] = []
   const artifacts: RunSnapshot['artifacts'] = { requirements: [], design: [], tasks: [] }
   const reviews: ReviewView[] = []
   const tasks = new Map<string, TaskView>()
@@ -412,12 +415,13 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
       }
       case 'proposal.batch.published': {
         const batchNo = p.batchNo as number
-        const items = (p.items as Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended?: boolean }>).map((i) => ({
+        const items = (p.items as Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended?: boolean; recommendation?: string }>).map((i) => ({
           proposalId: i.proposalId,
           title: i.title,
           contentRef: i.contentRef,
           preview: i.preview,
           ...(i.recommended ? { recommended: true } : {}),
+          ...(i.recommendation ? { recommendation: i.recommendation } : {}),
         }))
         batches.set(batchNo, { batchNo, state: 'open', items })
         break
@@ -699,6 +703,71 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
       case 'task.message': {
         break
       }
+      case 'command.started': {
+        const commandId = p.commandId as string
+        if (!commandId) break
+        const view: CommandView = {
+          commandId,
+          approvalId: (p.approvalId as string) ?? '',
+          ...(p.agentId ? { agentId: p.agentId as string } : {}),
+          ...(p.taskId ? { taskId: p.taskId as string } : {}),
+          ...(p.taskRevision != null ? { taskRevision: p.taskRevision as number } : {}),
+          command: redactSecrets(String(p.command ?? '')),
+          cwd: String(p.cwd ?? ''),
+          state: 'running',
+          startedAt: ev.at,
+        }
+        commands.set(commandId, view)
+        if (!commandOrder.includes(commandId)) commandOrder.push(commandId)
+        break
+      }
+      case 'command.exited': {
+        const commandId = p.commandId as string
+        if (!commandId) break
+        const existing = commands.get(commandId)
+        const view: CommandView = existing ?? {
+          commandId,
+          approvalId: '',
+          command: '',
+          cwd: '',
+          state: 'exited',
+        }
+        view.state = (p.state as CommandView['state']) ?? 'exited'
+        if (p.exitCode !== undefined) view.exitCode = p.exitCode as number | null
+        if (p.signal !== undefined) view.signal = p.signal as string | null
+        if (typeof p.outputPreview === 'string') view.outputPreview = redactSecrets(p.outputPreview)
+        if (typeof p.outputTruncated === 'boolean') view.outputTruncated = p.outputTruncated
+        if (typeof p.durationMs === 'number') view.durationMs = p.durationMs
+        view.endedAt = ev.at
+        if (!existing) {
+          commands.set(commandId, view)
+          if (!commandOrder.includes(commandId)) commandOrder.push(commandId)
+        }
+        break
+      }
+      case 'command.unknown': {
+        const commandId = p.commandId as string
+        if (!commandId) break
+        const existing = commands.get(commandId)
+        if (existing) {
+          existing.state = 'unknown'
+          existing.reason = redactSecrets(String(p.reason ?? '命令结果未知'))
+          existing.endedAt = ev.at
+        } else {
+          const view: CommandView = {
+            commandId,
+            approvalId: '',
+            command: '',
+            cwd: '',
+            state: 'unknown',
+            reason: redactSecrets(String(p.reason ?? '命令结果未知')),
+            endedAt: ev.at,
+          }
+          commands.set(commandId, view)
+          if (!commandOrder.includes(commandId)) commandOrder.push(commandId)
+        }
+        break
+      }
       case 'approval.requested': {
         const view: ApprovalView = {
           approvalId: p.approvalId as string,
@@ -724,7 +793,11 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
         if (view) {
           view.state = p.state as ApprovalView['state']
           if (p.decision) view.decision = p.decision as ApprovalView['decision']
-          if (p.decision === 'auto' || p.decision === 'all_for_run' || p.actor === 'system') view.auto = true
+          else if (p.state === 'stale') {
+            // 失效审批不保留旧处置（重启/关闭全部批准退回待审时尤其如此）
+            delete view.decision
+          }
+          if (p.decision === 'auto' || p.decision === 'all_for_run' || (p.actor === 'system' && p.state === 'granted')) view.auto = true
           if (p.reason) view.reason = redactSecrets(p.reason as string)
           view.resolvedAt = ev.at
         }
@@ -833,6 +906,7 @@ export function projectRun(input: ProjectionInput): ProjectedRun {
     thread,
     interactions: interactionOrder.map((id) => interactions.get(id)!).filter(Boolean),
     approvals: approvalOrder.map((id) => approvals.get(id)!).filter(Boolean),
+    commands: commandOrder.map((id) => commands.get(id)!).filter(Boolean),
     nodes: nodeList,
     artifacts,
     reviews,

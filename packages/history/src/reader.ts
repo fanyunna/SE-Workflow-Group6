@@ -387,7 +387,7 @@ export class HistoryReader {
   getNodeDetail(
     runId: string,
     nodeId: string,
-    opts: { attemptId?: string; atSeq?: number; readOnly?: boolean } = {},
+    opts: { attemptId?: string; atSeq?: number; readOnly?: boolean; messageLimit?: number } = {},
   ): NodeDetailView {
     const { projected } = this.project(runId, opts.atSeq, { readOnly: opts.readOnly ?? true })
     const snapshot = projected.snapshot
@@ -406,10 +406,12 @@ export class HistoryReader {
       return t >= start && t <= end
     }
     const asOfSeq = snapshot.asOfSeq
-    const messages = projected.messages
+    const allMessages = projected.messages
       .filter((m) => m.nodeId === nodeId && m.visibility === 'public')
       .filter((m) => inAttempt(m.at))
       .sort((a, b) => a.seq - b.seq || a.ordinal - b.ordinal)
+    // 消息分页：messageLimit 取最近 N 条（默认返回全部，保持既有调用兼容）
+    const messages = opts.messageLimit != null && opts.messageLimit > 0 ? allMessages.slice(-opts.messageLimit) : allMessages
     const tools = projected.tools
       .filter((t) => t.nodeId === nodeId || (node.taskId != null && t.taskId === node.taskId) || (node.agentId != null && t.agentId === node.agentId))
       .filter((t) => (t.attemptId && attemptId ? t.attemptId === attemptId : inAttempt(t.createdAt)))
