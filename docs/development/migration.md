@@ -71,7 +71,7 @@ summary: "依据 SE-Workflow-Group6 的 2450af5 版本梳理的迁移对照。�
 ### 回退步骤
 
 1. 停止新服务：结束 `pnpm start` 或开发进程（`pnpm dev` 的 Ctrl+C 会同时停止服务与 Vite）；确认没有遗留的本机服务进程占用 3088。
-2. 备份新系统数据目录（默认 `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS `~/Library/Application Support/se-workflow`，Windows `%APPDATA%\se-workflow`；可用 `SE_WORKFLOW_DATA_DIR` 覆盖），其中包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/`。
+2. 备份新系统数据目录（默认 `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS `~/Library/Application Support/se-workflow`，Windows `%APPDATA%\se-workflow`；可用 `SE_WORKFLOW_DATA_DIR` 覆盖），其中包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/`。如需回退数据库结构：停止服务后，用迁移前自动生成的 `backups/pre-migration-v{from}-{ts}.sqlite` 与同名 `.manifest.json`（对象 hash/size 清单）核对并恢复原库（迁移失败时系统会先自动恢复并拒绝启动；详见 [持久化参考](../reference/persistence.md)）；不要用删除数据库的方式解决版本冲突。
 3. 如需回到旧原型：`cd legacy && python3 app.py`（Python 3.10+；依赖见 `legacy/README.md`），并恢复旧数据备份。旧版数据目录（`projects/`、`data/`、`runs/`）保留在原位置，不被新系统改写。
 4. 新系统对目标项目目录已经产生的修改不会自动撤销（共享目录直接写入、取消不回滚）；回退前逐项核对这些文件，必要时用版本控制或备份恢复。
 5. 旧版与新系统不要同时写同一个真实目标目录；旧运行数据不会转换为新系统可继续执行的命令、审批或任务。

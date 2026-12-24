@@ -28,13 +28,14 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
 | docs/cookbook/ | 可复现的小型改动步骤与检查结果 | 对应能力维护者 |
 | docs/decisions/ | 选择原因、代价、何时重新评估 | 作决定的人 |
 | docs/templates/ | 可复用的正文和记录结构 | 文档与产物服务 |
+| docs/releases/ | 按版本固定的交付快照（范围、迁移、验证、已知限制） | 发布负责人 |
 | docs/archive/、docs/postmortem/ | 过往证据与事故分析 | 迁移或事故负责人 |
 
 最后一行的目录在有真实内容时建立；当前已有真实历史材料：`docs/archive/legacy/`（旧原型文档与证据，索引见 [旧版资料归档索引](../archive/legacy/README.md)）。文档目录只引用可访问文件。初版采用 decided 状态；功能有对应验收证据后才更新为 implemented；弃用时附替代页面和迁移版本。文档中描述平台的 `requirements.md` 与运行时为用户项目生成的同名文件处于不同仓库，应用数据和设计资料不能互相覆盖。
 
 ## 唯一归属
 
-需求编号只在需求规格定义，状态枚举归 workflow，具体 API 字段归 protocol，调用权限归工具注册表，实际表结构归 migrations，配置默认值归配置 Schema。实现前这些分册是评审基准；已实现的枚举由脚本从对应源码声明生成到 `docs/reference/generated/`，手写解释与生成段分离。
+需求编号只在需求规格定义（`docs/requirements.md`）；状态/阶段/岗位等枚举与标题归 `packages/contracts/src/domain/status.ts`；具体 API 字段与视图归 `packages/contracts/src/domain/{api,views}.ts` 及服务端路由；调用权限归 `packages/tools/src/registry.ts` 的工具注册表（服务端执行时二次校验）；实际表结构归 `packages/storage/src/migrations.ts` 的 `MIGRATIONS`；配置默认值归 `packages/storage/src/store.ts` 的 `SeedDefaults`（生成 `config.md` 对照）；运行/阶段/审批/命令语义以 `apps/server/src/runtime.ts`、`tool-exec.ts` 与各子系统页为准。实现前这些分册是评审基准；已实现的枚举由脚本从对应源码声明生成到 `docs/reference/generated/`，手写解释与生成段分离。
 
 ## 生成目录与检查
 
@@ -43,7 +44,7 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
 | `docs/reference/generated/tools.md` | `packages/tools/src/registry.ts` 的 `TOOL_REGISTRY`/`TOOL_NAMES` 与 `packages/contracts/src/domain/actions.ts` 的 `TOOL_INPUT_SCHEMAS` | [工具目录与审批约定](../reference/tools.md) |
 | `docs/reference/generated/events.md` | `packages/contracts/src/domain/events.ts` 的 `EVENT_DEFS`/`EVENT_DEF_MAP` | [事件示例](../reference/actions.md)、[API 与 SSE 目录](../reference/api.md) |
 | `docs/reference/generated/config.md` | `packages/storage/src/store.ts` 的 `Store.seedDefaults`：在 `node:os` 临时数据目录 `openStore` 后读取 `listSettings()`/`listProviders()`/`listModels()`（生成后关闭并清理，不写仓库） | [设置与默认行为](../reference/configuration.md) |
-| `docs/reference/generated/persistence.md` | `packages/storage/src/migrations.ts` 的 `MIGRATIONS`（建表/索引 SQL）；用途取自 [持久化文档](../reference/persistence.md) 的逻辑表目录与「迁移表补充说明」 | [SQLite、诊断日志和断点恢复](../reference/persistence.md) |
+| `docs/reference/generated/persistence.md` | `packages/storage/src/migrations.ts` 的 `MIGRATIONS`（建表/索引 SQL 与 `ALTER TABLE ADD COLUMN`，当前 v1→v2）；用途取自 [持久化文档](../reference/persistence.md) 的逻辑表目录与「迁移表补充说明」 | [SQLite、诊断日志和断点恢复](../reference/persistence.md) |
 
 生成与检查命令：
 
@@ -60,7 +61,7 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
   8. 包/应用 README 最低要求：存在、非空、带 front matter、含 `## ` 小节，并包含“失败/限制”与“测试/验证”说明（导航页 `apps/README.md`、`packages/README.md` 豁免 front matter）。
 - 归档与排除：`docs/archive/**` 与 `legacy/**` 旧文不参与活动文档检查（旧相对链接可能失效，已在归档 README 注明）；`CHANGELOG.md` 历史长文不在链接扫描范围内（其当前版本段仍由维护者同步）。
 
-上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。
+上述检查全部实现于 `scripts/`，`--root <dir>` 可对夹具运行（生成内容仍从当前仓库源码计算后与 `<root>/docs/reference/generated` 比较）；A30 夹具测试见 `tests/integration/docs-ci.spec.ts`。**`docs:check` 只校验上述 8 类规则**；浏览器截图敏感信息检查、示例目标版本、真实浏览器 E2E、设计/实现一致性判断不在自动检查范围，属发布前人工项。
 
 ## 包与子系统说明
 
@@ -74,10 +75,11 @@ summary: "按读者与信息归属组织文档；tools/events/config/persistence
 | 状态或新裁决 | 状态机、API 事件、React Flow 状态、旧版本恢复、用户操作指南和用例 |
 | 新供应商 | 能力矩阵、协议适配、配置目录（`config.md` 会随种子默认值变化）、流式夹具、凭据说明 |
 | 表结构变化 | 迁移、数据目录、升级与备份说明、旧库恢复测试；重生成 `persistence.md` 并同步持久化文档的逻辑表目录/补充说明 |
+| 审批、命令、幂等或 SSE 语义变化 | 接口/持久化/安全说明、恢复步骤、用户指南与验收证据（`approval-auth`、`runtime-guards`、`security`、`recovery`）；待批原文与脱敏边界保持一致 |
 | UI 行为变化 | 状态规范、交互用例、当前截图或草图标注 |
 | 破坏性决定 | 决策记录、迁移步骤、变更日志、过期文档跳转 |
 
-CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck → check:boundaries → build → test`，随后重新生成参考目录并校验工作区无漂移（`docs:generate` + `git diff --exit-code` + 工作区状态），最后执行 `docs:check`；另单独运行 legacy 快速测试。`build` 内部也会先执行边界检查。发布前检查的自动化部分由 `pnpm docs:check` 覆盖；浏览器截图敏感信息检查尚未自动化，发布时人工核对。文档示例注明目标版本，开发计划与已完成事实分开。将一次性的修复经过放入可复现的故障记录，常设资料只保留仍然有效的行为。
+CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck → check:boundaries → build → test`，随后重新生成参考目录并校验工作区无漂移（`docs:generate` + `git diff --exit-code` + 工作区状态），最后执行 `docs:check`；另单独运行 legacy 快速测试。`build` 内部也会先执行边界检查。发布前检查的自动化部分由 `pnpm docs:check` 覆盖；浏览器截图敏感信息检查、示例目标版本、真实浏览器 E2E 尚未自动化，发布时人工核对。文档示例注明目标版本，开发计划与已完成事实分开。将一次性的修复经过放入可复现的故障记录，常设资料只保留仍然有效的行为。
 
 ## 本地参考定位
 
@@ -114,4 +116,4 @@ CI（`.github/workflows/ci.yml`）在 Node 24/26 上执行 `typecheck → check:
 2. `pnpm docs:check` 对照工作区清单逐一检查 apps/* 和 packages/* 的包说明及索引，排除构建产物、外部依赖与归档目录；校验 Markdown 链接、锚点、结构、编号、示例和生成内容；报告文件、行号与修复提示。
 3. 除导航页与历史材料外，规范分册页首使用 title、kind、status、summary。decided 表示已定设计，implemented 需附对应验收证据，历史文档使用 archived。根目录与主题 README 作为导航页可省略页首；包/应用 README 已带 front matter。
 4. CI 用干净检出重新生成/比较生成目录，比较已追踪内容并拦截多余生成文件。存在差异、活动模块孤立、验收编号缺失或链接无效时停止发布。文档调整与功能变更同一提交审阅。
-5. 发布时按版本保留文档快照入口和变更说明。旧规格迁入 archive 后，当前索引保留历史入口（见 [旧版资料归档索引](../archive/legacy/README.md)），旧文案不能作为当前操作指南。
+5. 发布时按版本保留文档快照入口和变更说明（当前快照：[1.0.0 发布快照](../releases/1.0.0.md)）。旧规格迁入 archive 后，当前索引保留历史入口（见 [旧版资料归档索引](../archive/legacy/README.md)），旧文案不能作为当前操作指南。

@@ -4,8 +4,10 @@
 
 - **本地单用户**：本机服务只监听回环地址，数据存在本机应用数据目录，不需要账号或远程服务。
 - **同一工作区**：绑定后所有执行者直接读写同一个 Git 工作根目录，不产生的执行副本，也没有“签收后写回”。
-- **全程可追溯**：方案批次、群聊发言、用户裁决、两份规格、任务修订、审批与文件差异都有版本和序号；运行历史可跨重启只读回放。
-- **用户保留控制权**：每次 Shell 命令默认都要批准，可随时暂停、取消、拒绝命令或查看文件变更；不自动提交、合并或发布。
+- **全程可追溯**：方案批次、群聊发言、用户裁决、两份规格、任务修订、审批与文件差异都有版本和序号；运行历史可跨重启只读回放（公开过程摘要可见，协议私有推理不进入事件/历史）。
+- **用户保留控制权**：每次 Shell 命令默认都要批准，可随时暂停、取消、拒绝命令、停止运行中的命令或查看文件变更；不自动提交、合并或发布。
+- **审批与权限边界**：Shell 审批与任务版本、负责人、命令、目录和指纹绑定；改派/修订会使旧授权失效，旧负责人不能继续写文件或执行命令；待批原文只在当次审批 API 出现，运行快照、历史与事件一律脱敏；关闭“全部批准”会撤回未启动的自动授权并停止已启动的自动批准命令。
+- **可恢复与可核对**：重启后已批准未启动的审批退回待审重新确认，运行中的命令标 `unknown` 并暂停、保留差异现场；运行页提供命令读模型与停止操作；Shell 改写任务范围外文件会冻结任务并通知编排器，改写已发布规格会暂停并提示 `DOC_DRIFT`；数据库只读/满/忙时返回 503 `UNAVAILABLE` 而不假成功。
 
 ## 一次运行
 
@@ -60,7 +62,7 @@ pnpm start
 | `SE_WORKFLOW_DATA_DIR` | 覆盖数据目录 |
 | `DEEPSEEK_API_KEY` | 默认 DeepSeek 供应商的凭据引用 `env:DEEPSEEK_API_KEY`；也可在设置中改用其他 `env:VAR` 引用（当前仅解析环境变量引用，不读取系统凭据库） |
 
-数据目录默认位置：Linux 为 `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS 为 `~/Library/Application Support/se-workflow`，Windows 为 `%APPDATA%\se-workflow`。其中包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/` 与实例锁。运行历史与日志也在这里；升级、回退或重装前请先备份，详见 [SECURITY.md](SECURITY.md)。
+数据目录默认位置：Linux 为 `$XDG_DATA_HOME/se-workflow` 或 `~/.local/share/se-workflow`，macOS 为 `~/Library/Application Support/se-workflow`，Windows 为 `%APPDATA%\se-workflow`。其中包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/` 与实例锁。`backups/` 保存数据库迁移前自动生成的 `pre-migration-v{from}-{ts}.sqlite` 一致性副本与 `.manifest.json`（对象 hash/size 清单）；打开数据库时校验已应用迁移 checksum，迁移失败会恢复备份并**拒绝启动**（不继续写入），修复后重启。运行历史与日志也在这里；升级、回退或重装前请先备份，详见 [SECURITY.md](SECURITY.md)。
 
 ## 根脚本
 
@@ -82,7 +84,7 @@ pnpm start
 
 验收场景 A01～A30、R/T/A 追踪与证据位置见 [验收矩阵与故障演练](docs/development/acceptance.md)。本仓库不把旧 Python 原型的测试结论当作新系统的验收证据。
 
-当前本机已运行并记录的结果（2026-12-23）：`pnpm run typecheck`（host + client）0 错误、`pnpm run check:boundaries`（145 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 48 文件 / 454 用例全部通过（`packages` 397、`apps/web` 25、`tests/integration` 29、`tests/recovery` 2、`tests/e2e` 1；含新增 `security`、`logger`、`smoke` 与 `docs-ci` 9 例）、`pnpm start` 以构建产物与临时数据目录在 3199 端口验证（`/api/v1/health` 200、`/` 返回构建后 HTML 200、`/api/v1/session` 设置 `sew_session` Cookie、SIGTERM 干净退出）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与少量真实缺口见验收页；真实模型付费请求与真实浏览器目测/窄屏键盘 E2E 不在自动化范围。
+当前本机已运行并记录的结果（2026-12-24 全量复跑结果）：`pnpm run typecheck`（host + client）0 错误、`pnpm run check:boundaries`（156 文件）0 错误、`pnpm run build` 成功（Vite 产出 `apps/web/dist`、tsup 产出 `apps/server/dist/index.js`）、`pnpm run test` 全量 60 文件 / 513 用例全部通过（`packages` 28 文件 / 407 用例、`apps/web` 20 文件 / 64 用例、`tests/integration` 10 文件 / 39 用例、`tests/recovery` 2 用例、`tests/e2e` 1 用例；含 `approval-auth`、`runtime-guards`、`migration-recovery`、`security` 5 例、`commands` 等前端用例）、`pnpm start` 以构建产物与临时数据目录在 3199 端口复核（`/api/v1/health` 200、`/` 200 且返回 `<title>序流 · SE Workflow</title>`、`/api/v1/session` 设置 HttpOnly/SameSite=Strict 的 `sew_session` Cookie、SIGTERM 干净退出码 0）、`pnpm docs:check` 8 项 PASS 且 `docs:generate --check` 一致；`legacy` 快速测试 732 条通过（仅旧归档回归参照）。验收场景 A01～A30 的自动化证据与真实缺口见验收页；真实模型付费请求、真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感检查、历史检查点折叠、`read_image` 像素与部分前端展示项不在自动化范围。以上为 2026-12-24 全量复跑结果。
 
 ## 目录结构
 
@@ -97,10 +99,10 @@ packages/
   workspace/ tools/                  路径安全、基线、变更、Shell 与工具定义
   storage/ history/ observability/   SQLite/对象、只读历史投影、tslog 诊断
   test-support/      假模型、临时仓库、夹具
-docs/                需求、设计、用户指南、接口、开发、模板、决策与归档
+docs/                需求、设计、用户指南、接口、开发、模板、决策、发布快照与归档
 examples/            脱敏输入与产物样例（测试/演示用，非真实数据）
 scripts/             开发、边界检查、文档生成与检查等仓库脚本
-tests/               integration / e2e / recovery 跨包场景
+tests/               integration / e2e / recovery 跨包场景（e2e 为真实监听端口冒烟）
 legacy/              旧 Python 原型的只读归档（含旧测试、基准、脚本与启动文件）
 workflow-ui.html     单文件交互设计稿（静态离线演示，不连接模型或改写文件）
 task.md              平台重构实施任务（T01～T18 状态与证据；非运行时产物）
@@ -125,6 +127,7 @@ task.md              平台重构实施任务（T01～T18 状态与证据；非�
 | 参与开发 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 安全边界与漏洞报告 | [SECURITY.md](SECURITY.md) |
 | 发布变化 | [CHANGELOG.md](CHANGELOG.md) |
+| 1.0.0 发布快照 | [docs/releases/1.0.0.md](docs/releases/1.0.0.md) |
 | 旧 Python 原型与归档材料 | [legacy/README.md](legacy/README.md)、[旧版资料归档索引](docs/archive/legacy/README.md) |
 
 单文件交互稿可直接用浏览器打开 [workflow-ui.html](workflow-ui.html)：它使用本地示例数据与内联图形演示页面布局，刷新后复位，不连接模型、不启动进程、不改写工作区。
@@ -144,5 +147,5 @@ task.md              平台重构实施任务（T01～T18 状态与证据；非�
 - **共享目录直接写入**：执行者的文件修改立即生效，取消运行或拒绝后续命令**不会回滚已写文件**；平台不提供执行副本、自动提交、合并、发布或整目录覆盖。重要工作请提前自行保存版本。
 - **Shell 不是沙箱**：命令以当前系统用户权限运行，可访问宿主允许的其他路径与网络；应用层路径校验和审批不能替代操作系统隔离。“全部批准”只影响当前运行，重启、取消或结束即复位。
 - **初版不覆盖**：多用户远程协同、同时多个运行、在线任意编辑规格、拖动节点改业务顺序、固定技术栈脚手架、强制验收批次，以及把模拟模型当作正式执行结果。
-- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、历史、复议返工、任务、安全与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404。真实浏览器目测/窄屏键盘 E2E 尚未自动化，未纳入默认 CI；A03/A06/A09/A10/A12/A14/A23 另有少量未自动化细节（见验收页“缺口”）。
+- **端到端/恢复测试**：`tests/integration` 覆盖主线、审批、审批授权、运行保护、历史、复议返工、任务、安全、会话与文档夹具；`tests/recovery` 覆盖崩溃恢复与 SSE 续读；`tests/e2e/smoke.spec.ts` 以真实监听端口验证静态页/会话/幂等/404。真实浏览器目测/窄屏键盘 E2E、浏览器截图敏感信息检查尚未自动化，未纳入默认 CI；A03/A06/A09/A10/A12/A14/A16/A19/A20/A23 另有少量未自动化细节，且历史检查点折叠、`read_image` 像素传输、任务 revision 图展开/阶段 group node 等前端展示项尚未实现（见验收页“缺口”与“已知限制”）。
 - **旧原型仅归档**：`legacy/` 依赖 Python 3.10+ 与 Selenium/Pytest/Behave 等旧测试依赖，只保证归档可查阅与旧测试可尝试运行，不再随新系统演进；其旧测试结论不代表新系统状态。

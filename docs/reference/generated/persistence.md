@@ -19,6 +19,7 @@ generated: true
 | 版本 | 名称 |
 |---|---|
 | 1 | initial schema |
+| 2 | cycles member ids and proposals recommendation |
 
 `schema_migrations` 表由 `applyMigrations` 创建（不在 `MIGRATIONS` 的建表 SQL 内），记录已应用迁移：
 
@@ -219,7 +220,7 @@ _无显式索引_
 
 ### `batches`
 
-用途：仅开放批次接受确认
+用途：仅开放批次接受确认；推荐理由随方案保存并标记 recommended
 
 表级约束：`UNIQUE (run_id, batch_no)`
 
@@ -349,7 +350,7 @@ _无显式索引_
 
 ### `cycles`
 
-用途：复议共享 thread，席位唯一且不能重复推进
+用途：复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进
 
 表级约束：`UNIQUE (run_id, thread_id, cycle_no)`
 
@@ -364,6 +365,7 @@ _无显式索引_
 | `previous_version` | `TEXT` | — | — | — |
 | `created_at` | `TEXT` | NOT NULL | — | — |
 | `closed_at` | `TEXT` | — | — | — |
+| `member_ids_json` | `TEXT` | — | — | — |
 
 索引：
 
@@ -438,7 +440,7 @@ _无显式索引_
 
 ### `history_checkpoints`
 
-用途：历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；只存不可变 ID 与进度，禁止引用未来修订
+用途：历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；在阶段切换与每 N 条事件（`history.checkpointInterval`，默认 200）写入轻量记录，`hash` 为截至该序号的确定性事件摘要；当前回放仍从事件流重放，检查点用于定位/诊断，未实现从检查点折叠，禁止引用未来修订
 
 表级约束：`UNIQUE (run_id, through_seq)`
 
@@ -718,7 +720,7 @@ _无显式索引_
 
 ### `proposals`
 
-用途：仅开放批次接受确认
+用途：仅开放批次接受确认；推荐理由随方案保存并标记 recommended
 
 表级约束：`UNIQUE (run_id, batch_no, proposal_id)`
 
@@ -733,6 +735,7 @@ _无显式索引_
 | `preview` | `TEXT` | NOT NULL | `''` | — |
 | `recommended` | `INTEGER` | NOT NULL | `0` | — |
 | `created_at` | `TEXT` | NOT NULL | — | — |
+| `recommendation` | `TEXT` | — | — | — |
 
 索引：
 
@@ -847,7 +850,7 @@ _无显式索引_
 
 ### `rounds`
 
-用途：复议共享 thread，席位唯一且不能重复推进
+用途：复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进
 
 表级约束：`UNIQUE (run_id, topic_id, round_no)`
 
@@ -930,7 +933,7 @@ _无显式索引_
 
 ### `seats`
 
-用途：复议共享 thread，席位唯一且不能重复推进
+用途：复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进
 
 表级约束：`UNIQUE (run_id, topic_id, round_no, position)`
 
@@ -1069,7 +1072,7 @@ _无显式索引_
 
 ### `threads`
 
-用途：复议共享 thread，席位唯一且不能重复推进
+用途：复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进
 
 表级约束：`UNIQUE (run_id, thread_id)`
 
@@ -1125,7 +1128,7 @@ _无显式索引_
 
 ### `topics`
 
-用途：复议共享 thread，席位唯一且不能重复推进
+用途：复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进
 
 表级约束：`UNIQUE (run_id, topic_id)`
 

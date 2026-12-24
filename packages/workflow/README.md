@@ -20,7 +20,7 @@ summary: "根据阶段、对象版本和输入计算下一状态、持久化事�
 
 ## 依赖与可见范围
 
-依赖领域端口而非 HTTP 或进程 API。主动提问、方案反馈、审查和裁决必须走不同动作。实现中业务校验为纯函数，返回 `{ok:true,...}` 或带可定位错误的结构化失败（`TaskPlanError`/`DocValidationIssue`/`ReviewError` 等）；`publish_artifact` 的固定路径写盘与规格保护由 `apps/server/src/tool-exec.ts` 与 `packages/workspace` 协作。
+依赖领域端口而非 HTTP 或进程 API。主动提问、方案反馈、审查和裁决必须走不同动作。实现中业务校验为纯函数，返回 `{ok:true,...}` 或带可定位错误的结构化失败（`TaskPlanError`/`DocValidationIssue`/`ReviewError` 等）；`publish_artifact` 的固定路径写盘、`sourceRefs` 校验与 `published`/`relocated`/`versioned` 路径选择由 `apps/server/src/tool-exec.ts`（`computeDocPath`）与 `packages/workspace` 协作；`open_topic`/`finish_round` 的成员名单由调用方传入本届 `memberIds`；`ask_user` 阶段（clarify / propose 发布首批方案前）、方案推荐理由、`request_decision` 2～4 选项与 `evidenceRefs` 由契约 Schema 与 server 校验/落库；Shell 越界与 `DOC_DRIFT` 由 server 运行时处理。
 
 ## 失败与限制
 

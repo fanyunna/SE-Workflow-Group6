@@ -13,7 +13,7 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 
 ## 数据布局
 
-本地应用数据根目录使用系统应用数据目录下的 se-workflow，允许显式覆盖。包含 workflow.sqlite、objects/、logs/、backups/ 和实例锁。对象按摘要存储，引用由数据库持有。保护目录为当前用户可读写。备份同时涵盖数据库与仍被引用的对象。文件体积上限、保留时长可配置，清理不得删除活动请求的证据。
+本地应用数据根目录使用系统应用数据目录下的 se-workflow，允许显式覆盖。包含 `workflow.sqlite`、`objects/`、`logs/`、`backups/` 和实例锁。对象按摘要存储，引用由数据库持有。`backups/` 保存数据库迁移前的备份：`pre-migration-v{from}-{timestamp}.sqlite`（`VACUUM INTO` 生成的一致性副本，含已提交内容与 WAL 中尚未 checkpoint 的部分）与同名 `.manifest.json`（对象 hash/size 清单、迁移版本与时间）；有旧库升级时才会生成。保护目录为当前用户可读写。文件体积上限、保留时长可配置，清理不得删除活动请求的证据。
 
 ## 逻辑表目录
 
@@ -29,8 +29,8 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | templates / agents / sessions | template_rev、role_snapshot、parent_id、model_ref、cursor | 模板修订不可变，会话独立 |
 | messages | session_id、ordinal、visibility、type、content_ref、call_id、complete | 公开发言需完成，协议私有字段不进公开投影 |
 | checkpoints / usage | session_id、from_seq、to_seq、summary_ref、budget、request_id | 用量按实际模型请求计数，摘要也计费 |
-| batches / proposals | run_id、batch_no、proposal_id、block_refs、feedback | 仅开放批次接受确认 |
-| threads / cycles / topics / rounds / seats | thread_id、cycle_no、topic_id、round_no、position、agent_id | 复议共享 thread，席位唯一且不能重复推进 |
+| batches / proposals | run_id、batch_no、proposal_id、block_refs、feedback、recommendation | 仅开放批次接受确认；推荐理由随方案保存并标记 recommended |
+| threads / cycles / topics / rounds / seats | thread_id、cycle_no、topic_id、round_no、position、agent_id、member_ids_json | 复议共享 thread；`cycles.member_ids_json` 记录本届参会者集合，席位唯一且不能重复推进 |
 | interactions / decisions | subject_id、kind、state、version、answer、supersedes | 业务问题一次消费，决定按引用替代 |
 | artifacts / artifact_versions | kind、number、source_version、hash、body_ref、path、publish_state | 单一产物版本号唯一，公开文件可核对 |
 | reviews / issues / resolutions | subject_version、scope、issue_id、location、origin、decision | 绑定实际受审版本，保留用户补充 |
@@ -54,7 +54,7 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | read_credentials | Agent 读取凭据（相对路径、真实路径、整文件摘要与 `epoch`）；写入前校验凭据是否仍匹配当前文件 |
 | workspace_epochs | 每个运行的写入纪元（`epoch`）；外部修改、命令执行或重新绑定后递增，使旧凭据与租约失效 |
 | write_log | 写入来源流水（`agent` / `command` / `external` / `unconfirmed`），用于变更归因与冲突说明 |
-| history_checkpoints | 历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；只存不可变 ID 与进度，禁止引用未来修订 |
+| history_checkpoints | 历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；在阶段切换与每 N 条事件（`history.checkpointInterval`，默认 200）写入轻量记录，`hash` 为截至该序号的确定性事件摘要；当前回放仍从事件流重放，检查点用于定位/诊断，未实现从检查点折叠，禁止引用未来修订 |
 | objects | 内容对象元数据（`hash`、`length`、`content_type`、`reason`）；对象文件存于 `objects/`，业务表只持有引用 |
 | schema_migrations | 迁移记录（`version`、`name`、`checksum`、`applied_at`）；由 `applyMigrations` 创建并维护，不在 `MIGRATIONS` 的建表 SQL 内 |
 
@@ -81,16 +81,17 @@ slot 定义为 INTEGER NOT NULL DEFAULT 1 CHECK(slot = 1)，status 有完整枚�
 | 模型输出了一半 | 消息 complete=false | 标记中断，重试当前未完成步骤 |
 | 收件未确认 | 有消息无 ack | 重新投递同一 ID，旧版本不能写 |
 | 文件替换后未写结果 | 对比发布意图、前后摘要 | 一致则补记，不符则暂停 |
-| 命令启动与结果间崩溃 | 无可信结束证据 | 标记 unknown，禁用自动重跑 |
+| 已批准但未启动的审批 | 命令未启动（pending/等锁） | 退回 pending 重新审批，不标 unknown |
+| 命令已启动后崩溃 | 无可信结束证据 | 标记 unknown 并暂停运行，保留差异现场，禁用自动重跑 |
 | 审查结束后文件变化 | 变更集摘要不同 | 重新计算并审查，保留过期版本 |
 
-启用外键、WAL 与有界忙等待。迁移前停止派工，备份一致数据库和对象清单，记录迁移编号及校验和，逐版本事务执行。失败恢复备份并保持只读。禁止通过删除数据库解决版本冲突。
+启用外键、WAL 与有界忙等待。当前迁移定义：`v1 initial schema`；`v2` 为 `cycles.member_ids_json` 与 `proposals.recommendation`（`ALTER TABLE ADD COLUMN`）。启动时先校验 `schema_migrations` 中已应用迁移的 checksum：与当前 `MIGRATIONS` 定义不一致（迁移被篡改或定义漂移）时拒绝启动。需要升级旧库时停止派工，先写入 `backups/pre-migration-v{from}-{ts}.sqlite`（`VACUUM INTO`）与 `.manifest.json`（对象 hash/size 清单）；任一备份失败都中止启动、不执行迁移。迁移逐版本在事务内执行，失败时关闭连接、用备份恢复原库并清理 `-wal`/`-shm` 后抛错——拒绝启动、不继续写入，修复迁移或数据后重启。禁止通过删除数据库解决版本冲突。
 
 ## tslog 与留存
 
 服务端创建根 Logger，按模块派生子日志。字段为 timestamp、level、component、requestId、runId、nodeId、agentId、sessionId、taskId、callId、eventSeq、durationMs、errorCode。INFO 记录转换、耗时和结论，WARN 记录重试、冲突与审批拒绝，ERROR 记录失败及可恢复状态。DEBUG 显式启用仍需脱敏。
 
-日志轮转按每日或单文件 20 MiB，保留 14 天。默认不记原始提示词、完整命令输出、授权头、环境变量值与密钥。大对象只保存受限引用。会话内的历史命令按敏感信息策略脱敏，真实执行前的审批弹窗必须显示准确命令。错误页提供可复制的 requestId，支持按运行导出脱敏事件。日志不可写时提示诊断降级，业务库不可写时立即停止新副作用。
+诊断日志按日写入 `logs/` 下的单个文件（按日滚动，不按 20 MiB 分片），默认保留 14 天；启动时读取设置 `logging.level`/`logging.retentionDays` 传给 logger。默认不记原始提示词、完整命令输出、授权头、环境变量值与密钥。大对象只保存受限引用。会话内的历史命令、审批/命令事件与时间线按敏感信息策略脱敏；待批审批通过 `GET /approvals?state=pending` 返回原始命令供当次弹窗核对，已处理/历史记录脱敏。错误响应提供可复制的 requestId；当前不提供按运行导出事件的接口（事件、时间线、SSE 与历史投影均为脱敏/公开字段，不含明文密钥）。日志不可写时标记 `degraded` 且不抛异常（当前 UI 未展示该降级提示）；业务库不可写时返回 503 `UNAVAILABLE` 并停止新的副作用。
 
 ## 运行历史的数据归属
 
@@ -100,7 +101,7 @@ runs 增加 title、workspace_label、started_at、ended_at、stop_reason、fina
 |---|---|
 | events | 附 schema_version、occurred_at、node_id、attempt_id、agent_id、公开 payload_ref。按运行序号追加。SSE 重连缓存可以清理，已归档业务事件不得随之删除 |
 | run_status_intervals | run_id、start_seq、end_seq、status、start_at、end_at。同一运行最多一条开放区间，用于计算各状态耗时 |
-| history_checkpoints | run_id、through_seq、schema_version、projection_ref、hash。视图内只存不可变 ID 与进度，禁止引用未来修订 |
+| history_checkpoints | run_id、through_seq、schema_version、projection_ref、hash。`hash` 为截至该序号的事件摘要；当前回放仍从事件流重放，检查点仅作轻量定位/诊断（未实现从检查点折叠）；只存不可变 ID 与进度，禁止引用未来修订 |
 | artifact_versions / changes | 记录发布序号或扫描序号、前后摘要及不可变内容引用。按 run_id 和序号过滤 |
 | objects | 含摘要、长度、类型、保留理由和引用关系。只回收没有业务引用的临时对象，保留历史引用 |
 

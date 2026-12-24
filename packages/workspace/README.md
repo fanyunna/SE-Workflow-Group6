@@ -24,7 +24,7 @@ bind 校验 Git 根，baseline 记录工作树，lockPaths 申请范围，scanCh
 
 ## 失败与限制
 
-外部写入令读取凭据失效。取消不覆盖文件，终态扫描失败明确保留上次检查点。实现细节：`resolveWorkspacePath` 返回结果对象，其余路径/文件/Shell 失败抛 `WorkspaceError`（`err.code` 为 contracts 的 `ErrorCode` 子集，中文消息可展示）；`atomicWriteFile` 写临时文件后 rename，`expectedHash` 不符返回 `STALE_FILE`；`editFile` 旧文本 0 次匹配 → `STALE_FILE`、多次 → `TOOL_INVALID_ARGS`；`applyEdits` 预检失败不写任何文件，提交中途失败保留已完成且不回滚；`scanChanges` 仅同摘要识别重命名，内容同时变化表现为删除+新增；仅权限位变化不单列 modified；超限/二进制/敏感标记 `truncated`/`binary`/`sensitive` 并使 `complete:false`（策略性不可审查除外）；Shell 以进程组运行，超时/取消先 SIGTERM 后 SIGKILL，无法约束 `setsid` 脱离进程组的守护进程；`backgroundProcesses` 提示 shell 退出但后台仍占用管道；Windows 分支未在本环境实测；工具侧审批/未知命令重放策略由 server 与 interaction 负责，本包只执行命令。
+外部写入令读取凭据失效。取消不覆盖文件，终态扫描失败明确保留上次检查点。实现细节：`resolveWorkspacePath` 返回结果对象，其余路径/文件/Shell 失败抛 `WorkspaceError`（`err.code` 为 contracts 的 `ErrorCode` 子集，中文消息可展示）；`atomicWriteFile` 写临时文件后 rename，`expectedHash` 不符返回 `STALE_FILE`；`editFile` 旧文本 0 次匹配 → `STALE_FILE`、多次 → `TOOL_INVALID_ARGS`；`applyEdits` 预检失败不写任何文件，提交中途失败保留已完成且不回滚；`scanChanges` 仅同摘要识别重命名，内容同时变化表现为删除+新增；仅权限位变化不单列 modified；超限/二进制/敏感标记 `truncated`/`binary`/`sensitive` 并使 `complete:false`（策略性不可审查除外）；Shell 以进程组运行，超时/取消先 SIGTERM 后 SIGKILL，无法约束 `setsid` 脱离进程组的守护进程；`backgroundProcesses` 提示 shell 退出但后台仍占用管道；Windows 分支未在本环境实测；工具侧审批/未知命令重放策略由 server 与 interaction 负责，本包只执行命令。命令改动归因与越界/规格漂移由 server 处理：server 在命令前后用 `scanChanges` 的签名快照比较，只把命令实际改动的文件记 `command`（既有 Agent 写入不误归因）；Shell 改写任务 `writePaths` 外文件→任务 `blocked`、记录 `outOfScope` 并通知编排器；改写已发布规格路径→暂停并提示 `DOC_DRIFT`（见 `tests/integration/runtime-guards.spec.ts`）。
 
 ## 测试入口
 

@@ -29,7 +29,7 @@ summary: "本包管理单次运行的任务图、收件箱与改派。编排器�
 
 ## 依赖与配置
 
-依赖工作区租约端口、事务、时钟及事件端口。最大并发和答复提醒来自[设置目录](../../docs/reference/configuration.md)。本包不直接访问文件，不启动 Shell，也不持有 HTTP 连接。调度为纯函数：`maxWorkers` 默认 3（非法抛错），`paused` 时 `ready` 恒为空且 `available=0`。
+依赖工作区租约端口、事务、时钟及事件端口。最大并发与答复提醒设置见[设置目录](../../docs/reference/configuration.md)。本包不直接访问文件，不启动 Shell，也不持有 HTTP 连接。调度为纯函数：`maxWorkers` 默认 3（非法抛错），`paused` 时 `ready` 恒为空且 `available=0`。任务负责人合法性（仅 `orchestrator` 或执行者 Agent）由 `apps/server/src/tool-exec.ts` 的 `validateTaskOwners` 在提交/修订任务时校验；`scheduler.replyReminderSec` 目前仅随运行冻结，尚未实现超时自动提醒。
 
 ## 模型可见行为
 

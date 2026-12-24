@@ -13,7 +13,9 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 
 ## 配置归属
 
-供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。角色覆盖优于本次运行默认，运行默认优于全局默认。运行开始冻结路由及能力快照。凭据以引用保存，当前实现只解析环境变量引用 `env:VAR`（从服务端进程环境读取；系统凭据库条目尚未实现）；UI 只显示引用与“已配置”状态，不显示明文。新增供应商提供连接检查和一次无副作用的工具回合测试，明确可能产生费用。
+供应商记录 providerId、展示名、baseUrl、protocol、credentialRef、超时和启用状态。模型记录 modelId、上下文窗口、最大输出、思考强度、工具、图片和缓存用量能力。运行开始时把默认供应商/模型的路由与能力冻结进 `RunConfig.routeSnapshot`（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage），运行中修改供应商或模型配置不影响既有运行；新建运行使用新配置。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。凭据以引用保存，当前实现只解析环境变量引用 `env:VAR`（从服务端进程环境读取；系统凭据库条目未实现）；UI 只显示引用与“已配置”状态，不显示明文。
+
+连接检查 `POST /providers/:id/check` 会：先做一次文本 ping；若该供应商首个模型 `tools=true`，再发起一次无副作用工具回合（只提供 `noop_ping` 工具定义，服务端**不执行**任何工具），返回 `toolRound`；模型未返回工具调用则检查失败（`ok=false`、`MODEL_UNAVAILABLE`）。两次检查都是真实模型请求，可能产生费用；凭据未配置时不发请求并返回 `MODEL_AUTH`，供应商下没有模型时返回 `INVALID_OPTION`。
 
 ```json
 {
@@ -43,7 +45,7 @@ summary: "统一模型请求和事件，协议差异限制在适配器内。默�
 | 成功结束 | 解析 finish_reason、最终用量和结束标记 | response.completed，读取 response.usage |
 | 中断 | length、异常断开、缺失结束原因 | response.incomplete、response.failed 或断流 |
 
-DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_content，原样随保留的调用组回传。Responses 路由保留必要输出项、顺序与 call_id，本地重建 input，不依赖 previous_response_id 或 conversation。协议要求的私有字段仅限同一会话、同一适配器使用，隔离保存。前端展示可公开的过程摘要、工具和正文。禁止将原始推理或供应商请求体写到通用日志或共享群聊。
+DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_content，原样随保留的调用组回传。Responses 路由保留必要输出项、顺序与 call_id，本地重建 input，不依赖 previous_response_id 或 conversation。协议要求的私有字段仅限同一会话、同一适配器使用，隔离保存。非发言者的 assistant 正文（主持人开场/轮次总结、编排器执行总结、设计/审查/执行角色的分析）作为 **public** 的过程摘要（`analysis`）进入节点详情、对话与时间线；协议私有的 reasoning 只保留在会话私有字段，不进入事件、时间线或群聊。禁止将原始推理或供应商请求体写到通用日志或共享群聊。图片工具 `read_image` 当前只返回图片元数据（路径、大小、MIME），不向模型传输像素；模型 `images` 能力字段用于能力展示与后续扩展。
 
 ## 输出和异常
 
@@ -62,4 +64,4 @@ DeepSeek Chat 携带工具时要按官方要求保留历史中的 reasoning_cont
 - [DeepSeek Responses 兼容范围](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)
 - [OpenAI Function Calling 双协议示例](https://developers.openai.com/api/docs/guides/function-calling/)
 
-接口能力和模型别名会随供应商更新，以集成时能力测试为准。当前实现与测试未使用真实 API Key 发起计费请求：两套协议由本地 `node:http` SSE/JSON 夹具与假适配器覆盖。
+接口能力和模型别名会随供应商更新，以集成时能力测试为准。自动化测试未使用真实 API Key：两套协议由本地 `node:http` SSE/JSON 夹具与假适配器覆盖；只有用户显式触发 `POST /providers/:id/check` 或正式运行模型时才会按配置发起真实请求（连接检查可能发起两次请求并计费）。

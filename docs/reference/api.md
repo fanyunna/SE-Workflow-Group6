@@ -15,30 +15,47 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 
 资源 ID 由服务端生成。变更请求带 Idempotency-Key 与本机防伪令牌。针对既有资源使用 expectedVersion，按实际目标的版本校验。身份来自同源会话，不信任浏览器传入的 Agent 身份。成功返回 requestId、对象 ID、version、lastSeq。首次创建 201，已入队 202，幂等重放返回原处理结果。列表使用 cursor 与 limit。
 
+- **幂等作用域**：按 `METHOD + 实际请求路径`（含 `:r`、`:i` 等资源 ID）与请求体哈希记录。同一键 + 同一请求体重放返回原状态码与响应；同键异体返回 409 `IDEMPOTENCY_CONFLICT`；不同键同体重新执行；同一键同体用于不同资源（例如两个运行的 `/pause`）不会跨资源重放。失败的请求不缓存幂等结果，修正后可重试。
+- **版本校验**：回答表单、暂停/恢复/取消、修订任务、审批决定等校验 `expectedVersion` 或对象版本；旧页面/重复提交返回 409（`STALE_INTERACTION`、`STALE_TASK`、`CONFLICT` 等）。
+- **目录浏览**：`GET /directories?path=` 只接受服务端白名单内的真实目录（当前用户主目录、临时目录、当前工作目录与已绑定工作区）；`path` 缺省时从用户主目录开始。它不是 `parentId` 或目录令牌接口，越界路径返回 403 `PATH_FORBIDDEN`。
+
 | 方法与路径 | 用途 | 关键输入或结果 |
 |---|---|---|
-| GET /workspaces，GET /directories | 工作区列表与本机目录浏览 | parentId 或授权根下的路径令牌、目录项 |
+| GET /health，GET /session | 公开健康检查与会话引导 | `/health` 返回服务名与版本；`/session` 设置同源会话 Cookie（`sew_session`）并返回 CSRF 令牌 |
+| GET /workspaces，GET /directories?path= | 工作区列表与本机目录浏览 | 目录浏览仅限白名单根（见上）；返回目录项 |
 | POST /workspaces | 绑定与检查 | path、真实根、gitReady、dirty、head |
-| POST /workspaces/:id/init-requests | 请求初始化 | 创建一次 Git 命令审批，未批不执行 |
+| POST /workspaces/:id/unbind，POST /workspaces/:id/init-requests | 解绑、请求初始化 | 解绑只写 `unbound_at`、保留历史；初始化创建一次 Git 命令审批，未批不执行 |
 | GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |
-| POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef |
-| GET /runs/:r | 快照 | phase、status、nodes、pending、lastSeq、versions |
+| POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef；运行开始冻结模型路由/能力快照 |
+| GET /runs/:r | 快照 | phase、status、nodes、pending、lastSeq、versions、approvals、`commands` 读模型 |
 | POST /runs/:r/pause，/resume，/cancel | 生命周期命令 | expectedVersion、reason |
-| GET /runs/:r/nodes/:n | 节点详情 | attempt、轮次、消息分页、工具与关联文档 |
-| GET /runs/:r/events | 实时或回放 | SSE，支持 after 及 Last-Event-ID |
+| GET /runs/:r/nodes/:n | 节点详情 | attemptId、atSeq、`messageLimit`（1～200，取最近 N 条公开消息；缺省返回全部）、工具与关联文档 |
+| GET /runs/:r/events | 实时或回放 | SSE；合法 `Last-Event-ID` 优先于 `after`（无有效头时用 `after`） |
 | GET /runs/:r/interactions | 有效和历史表单 | 类型、对象版本、可执行动作 |
 | POST /runs/:r/interactions/:i/answers | 表单回答 | 按下表区分 kind |
-| GET /runs/:r/tasks，GET /runs/:r/tasks/:t/messages | 任务图与双向通信历史 | revision、依赖、交接、inboxSeq |
-| GET /runs/:r/artifacts，GET /runs/:r/artifacts/:a/versions/:v | 列表、只读正文 | 可指定下载，返回内容摘要与来源 |
+| GET /runs/:r/tasks，GET /runs/:r/tasks/:t/messages | 任务图与双向通信历史 | revision、依赖、交接、inboxSeq；消息支持 `atSeq` |
+| GET /runs/:r/proposals | 方案批次与正文 | 批次、方案、`recommended` 与 `recommendation`（推荐理由） |
+| GET /runs/:r/artifacts，GET /runs/:r/artifacts/:a/versions/:v | 列表、只读正文 | 可指定下载，返回内容摘要与来源；按版本读取，不读当前磁盘 |
 | GET /runs/:r/changes，GET /runs/:r/changes/:c | 文件清单与单文件差异 | 变更集版本、归属、是否截断 |
-| GET /approvals，POST /approvals/:a/decisions | 审批、初始化及拒绝 | once、deny、all_for_run，初始化只允许前两项 |
-| PUT /runs/:r/shell-policy | 设置运行级策略 | ask 或 allow_all，返回受影响的待批请求 |
-| POST /runs/:r/commands/:c/stop | 请求停止命令 | 返回 stopping，结束靠事件通知 |
-| GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新修订不影响进行中运行 |
-| GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | 配置及密钥引用状态 |
-| POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 能力清单、协议、强度、窗口 |
+| GET /runs/:r/commands | 命令读模型 | 与快照 `commands` 一致：commandId、approvalId、state、exitCode、outputPreview、时间等 |
+| POST /runs/:r/commands/:c/stop | 请求停止命令 | `running` → `stopping`（进程组终止后由事件确认终态）；`pending`（已批准未启动）→ `cancelled` 并回传工具结果；其他状态原样返回 |
+| GET /runs/:r/files/preview?path=&startLine=&endLine=&maxBytes= | 活动运行的工作区文件预览 | 只读；受保护/越界路径拒绝；历史运行不读取当前文件（409）；默认 128 KiB 上限 |
+| GET /approvals，POST /approvals/:a/decisions | 审批、初始化及拒绝 | `?runId=&state=` 过滤；`state=pending` 的待批返回原始 `command`（仅当次审批核对），已处理/历史审批返回脱敏 `command`；决定 `once`/`deny`/`all_for_run`，初始化只允许前两项 |
+| PUT /runs/:r/shell-policy | 设置运行级策略 | `ask` 或 `allow_all`，返回受影响的审批 ID；关闭 `allow_all` 时未启动的自动批准退回待审、已启动的自动批准命令被请求停止（见下） |
+| GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新修订不影响进行中运行；角色 `modelRef` 在讨论者实例化时解析 |
+| GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | 配置及密钥引用状态；运行中修改不影响既有运行 |
+| POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 连接检查：文本 ping；模型 `tools=true` 时追加一次无副作用工具回合（只提供 `noop_ping` 定义，服务端不执行），返回 `toolRound`；未返回工具调用则 `ok=false`/`MODEL_UNAVAILABLE`。会发起真实模型请求、可能计费 |
+| GET /settings，GET /openapi | 设置与接口描述 | 只读（设置变更由专门的供应商/模型/角色接口完成） |
 
-不提供任意写文件、执行任意工具、注入旁听消息或 PATCH 规格的浏览器接口。父子通信在运行时内部路由，前端仅查询。敏感凭据写入使用独立本地凭据通道，普通配置 API 不返回明文。
+不提供任意写文件、执行任意工具、注入旁听消息、直接修改规格或按运行导出事件的浏览器接口。父子通信在运行时内部路由，前端仅查询。凭据只以引用（`env:VAR`）保存；普通配置 API 不返回明文，也不提供写入密钥明文的接口。
+
+## 审批、命令与原文可见性
+
+- **待批原文仅当次可见**：`GET /approvals?state=pending` 返回原始 `command` 供审批弹窗核对；运行快照、运行历史、时间线、SSE 事件中的审批与命令一律脱敏；已处理/历史审批（非 `pending`）返回脱敏 `command`。`approval.requested`、`command.started`、`command.output` 写入的是脱敏后的命令/输出；目标项目中命令实际产生的文件内容不经平台改写。
+- **审批与任务版本绑定**：审批发起时固化 `taskId`、`taskRevision`、`agentId`、命令、目录与指纹；决定时与命令真正启动前（含等锁后）都复核任务版本与负责人。`revise_task`/改派会使该任务 `pending`/`granted` 的旧审批变为 `stale`、取消未启动的命令与 outbox，并向原调用回传 `TASK_REVISION_CHANGED`；旧负责人无法继续写入或执行命令。对已失效/已处理审批再次决定返回 409 `CONFLICT`。
+- **关闭全部批准**：`PUT /runs/:r/shell-policy {policy:'ask'}` 时，`auto`/`all_for_run` 且尚未启动的审批退回 `pending`（取消对应 pending 命令/outbox 并重新发出 `approval.requested`）；已启动的自动批准命令请求停止；用户逐条 `once` 的授权不受影响。等锁中的命令在启动前再次复核授权，避免撤销后仍启动。
+- **重启恢复**：已批准但未启动的审批退回 `pending` 重新审批（不标 `unknown`）；已启动且无结束证据的命令标 `unknown` 并暂停运行，保留现场供核对。`POST /runs/:r/commands/:c/stop` 对 `running` 返回 `stopping`、对 `pending` 立即 `cancelled`。
+- **错误码**：数据库只读、磁盘满、忙/锁与 I/O 错误统一返回 503 `UNAVAILABLE`（`retryable: true`），不假成功；此时不写入幂等结果，恢复后可重试。500 `INTERNAL` 仅用于未预期异常。
 
 ## 表单联合类型
 
@@ -72,19 +89,31 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 
 | 事件族 | 例子 | 客户端行为 |
 |---|---|---|
-| run / node | run.status、node.started、node.finished、node.failed | 更新图与运行控制 |
+| run / node | run.status、run.phase、node.started、node.finished、node.failed | 更新图与运行控制 |
 | message / tool | message.delta、message.completed、tool.requested、tool.finished | 依据 messageId 和 offset 追加，详情按需查 |
 | meeting / interaction | topic.opened、round.closed、interaction.opened、interaction.resolved | 新待办、撤销旧表单 |
 | task / approval | task.changed、task.message、approval.requested、approval.resolved | 刷新任务与审批队列 |
 | artifact / review | artifact.published、review.submitted、changes.updated | 刷新版本或变更集 |
 | context / usage | context.compacted、usage.updated | 更新摘要和用量 |
-| command | command.output、command.exited、command.unknown | 限长显示，结果未知时停止自动恢复 |
+| command | command.started、command.output、command.exited、command.unknown | 限长显示；结果未知时停止自动恢复；命令/输出已脱敏 |
 
-同一运行事件序号严格递增，事务提交后发送。初次使用快照 lastSeq，重连优先采用合法的 Last-Event-ID。服务端先补历史再无缝切换实时流，保持缓冲至高水位后去重。客户端忽略重复序号，检测缺口时回补。心跳用 SSE 注释，历史不足返回重建快照指令。正文与工具输出按权限投影，不通过事件散发凭据。
+同一运行事件序号严格递增，事务提交后发送。初次使用快照 lastSeq，重连优先采用合法的 `Last-Event-ID`（合法时覆盖 `after`）。服务端先补历史再无缝切换实时流，保持缓冲至高水位后去重。客户端忽略重复序号，检测缺口时回补。心跳用 SSE 注释，历史不足返回重建快照指令。
+
+可见性：非发言者的 assistant 正文（主持人开场/轮次总结、编排器执行总结、设计/审查/执行角色的分析）作为 **public** 的过程摘要（`analysis`）进入节点详情、对话与时间线；协议私有的 reasoning 私有字段不进入事件，历史时间线不携带 private preview。审批/命令事件写脱敏命令与输出，凭据不通过事件散发，待批原始命令只在 `GET /approvals?state=pending` 中出现。
 
 ## 失败响应
 
-统一 envelope 为 code、message、requestId、retryable、details。400 为无效格式，403 为角色或本机身份不符，404 为未知对象，409 为 RUN_BUSY、STALE_INTERACTION、STALE_TASK、GIT_NOT_READY 等冲突，422 为非法计划或无效选项，503 为暂不可写。RUN_BUSY 返回当前运行定位信息，切换页面不取消现有工作。输入冲突后重新读取对象，禁止自动把旧回答重发给新问题。
+统一 envelope 为 code、message、requestId、retryable、details。400 为无效格式（含非法 JSON、非法查询参数、缺少幂等键），401 为缺少/伪造会话，403 为角色、本机身份、CSRF、来源（Host/Origin）或路径不符，404 为未知对象，409 为冲突（`RUN_BUSY`、`STALE_INTERACTION`、`STALE_TASK`、`GIT_NOT_READY`、`IDEMPOTENCY_CONFLICT`、已失效/已处理审批等），413 为请求体过大（上限 2 MiB），422 为非法计划或无效选项，503 为存储暂不可用（`UNAVAILABLE`，数据库只读/满/忙/IO 错误）。RUN_BUSY 返回当前运行定位信息，切换页面不取消现有工作。输入冲突后重新读取对象，禁止自动把旧回答重发给新问题。
+
+```json
+{
+  "code": "UNAVAILABLE",
+  "message": "存储暂不可写或不可用（只读、磁盘空间不足或数据库忙）；请检查数据目录与磁盘空间后重试",
+  "requestId": "req_1a2b3c4d5e6f",
+  "retryable": true,
+  "details": { "sqliteCode": "SQLITE_READONLY" }
+}
+```
 
 ## 历史查询
 
@@ -94,14 +123,15 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 |---|---|---|
 | GET /runs | workspaceId、q、status、startedFrom、startedBefore、cursor、limit | items、nextCursor。省略工作区返回全部 |
 | GET /runs/:r/history | 可选 atSeq | 运行摘要、状态、节点、各次尝试、当时待办的只读说明、asOfSeq、lastSeq、完整性 |
-| GET /runs/:r/history/timeline | throughSeq、afterSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore |
-| GET /runs/:r/nodes/:n | attemptId、atSeq | 当前运行内指定实例截至该序号的消息与工具 |
+| GET /runs/:r/history/timeline | throughSeq、afterSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore；摘要/命令/审批已脱敏 |
+| GET /runs/:r/nodes/:n | attemptId、atSeq、messageLimit | 当前运行内指定实例截至该序号的消息与工具；`messageLimit` 取最近 N 条公开消息（1～200） |
 | GET /runs/:r/artifacts/:a/versions/:v | atSeq、下载选项 | 当时已发布且归属当前运行的版本 |
 | GET /runs/:r/changes/:c | atSeq、fileId | 目标变更集内已记录的差异或缺失原因 |
+| GET /runs/:r/commands | — | 活动运行的命令读模型（与快照 `commands` 一致；历史回放以快照/事件中的脱敏记录为准） |
 
 q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字符。状态使用生命周期枚举。前端将本地日期转换为 UTC 左闭右开区间。列表默认 20 条，时间线默认 50 条，均最多 100 条。列表游标编码上一页最后一条的 startedAt 和 runId 并绑定筛选条件。筛选变化重置游标。翻页期间有新运行时不会挤掉已读取的记录，状态变化在刷新后反映。
 
-省略 atSeq 时选择已提交最大序号。所有从属资源都校验运行和时间边界，不得仅按文件 ID 读取。越界序号返回 422，资源不属于该运行或当时尚未生成返回 404，无法完整回放时返回 integrity=partial 和已知缺口。断线续读的 SSE 接口与这里的分页 JSON 读取分开。
+省略 atSeq 时选择已提交最大序号。所有从属资源都校验运行和时间边界，不得仅按文件 ID 读取。越界序号返回 422，资源不属于该运行或当时尚未生成返回 404。事件 `schema` 高于当前支持版本或出现未知事件族时，投影停止在最后可信位置并返回 `integrity=partial` 与 `missingRanges`（不猜测未来字段）；对象缺失、超限或脱敏同样给出原因。无法完整回放时返回 integrity=partial 和已知缺口。断线续读的 SSE 接口与这里的分页 JSON 读取分开。
 
 ```json
 {
@@ -120,4 +150,4 @@ q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字
 }
 ```
 
-上例为详情摘要的字段节选。历史只返回可公开投影，不重发授权令牌、运行时私有推理字段或未脱敏请求。
+上例为详情摘要的字段节选。历史只返回可公开投影（含 public 过程摘要），不重发授权令牌、运行时私有推理字段或未脱敏请求/命令；审批原始命令只在当次待批 API 中出现。当前不提供按运行导出事件的 HTTP 接口，事件/时间线/SSE 本身不携带明文密钥。

@@ -743,6 +743,15 @@ export function parseMigrations(migrations: ReadonlyArray<{ version: number; nam
         tableMap.set(table.name, table)
         continue
       }
+      const alter = /^ALTER\s+TABLE\s+([A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+(?:COLUMN\s+)?(.+)$/is.exec(stmt)
+      if (alter) {
+        const table = tableMap.get(alter[1]!)
+        if (!table) throw new Error(`迁移中 ALTER TABLE 引用了未知表：${alter[1]}`)
+        const col = parseColumnDef(alter[2]!)
+        if (!col) throw new Error(`迁移中无法解析 ADD COLUMN 列定义：${stmt}`)
+        if (!table.columns.some((c) => c.name === col.name)) table.columns.push(col)
+        continue
+      }
       const index = parseCreateIndex(stmt)
       if (index) indexes.push(index)
     }

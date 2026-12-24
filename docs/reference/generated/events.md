@@ -62,7 +62,7 @@ generated: true
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `config` | object{maxRounds, modelRef, shellPolicy, workspaceMode, scheduler, shell, context} | 是 | — |
+| `config` | object{maxRounds, modelRef, routeSnapshot, shellPolicy, workspaceMode, scheduler, shell, context} | 是 | — |
 | `idea` | string | 是 | — |
 | `maxRounds` | integer | 是 | — |
 | `modelRef` | object{providerId, modelId, effort} | 是 | — |

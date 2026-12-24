@@ -2,14 +2,14 @@
 title: "设置与默认行为"
 kind: reference
 status: decided
-summary: "设置项区分用户已经确认的约束和初版默认值。运行开始后固定模型、议题上限和角色快照，Shell 授权可实时撤销。"
+summary: "设置项区分用户已经确认的约束和初版默认值。运行开始后冻结模型路由/能力快照、议题上限与角色快照；角色模板的 modelRef 在讨论者实例化时解析；Shell 授权可实时撤销。"
 ---
 
 [文档首页](../../README.md)　/　[完整目录](../../docs/README.md)　/　reference
 
 # 设置与默认行为
 
-设置项区分用户已经确认的约束和初版默认值。运行开始后固定模型、议题上限和角色快照，Shell 授权可实时撤销。
+设置项区分用户已经确认的约束和初版默认值。运行开始后冻结模型路由/能力快照、议题上限与角色快照；角色模板的 `modelRef` 在讨论者实例化时解析；Shell 授权可实时撤销。
 
 | 配置 | 默认 | 调整范围与生效时机 |
 |---|---|---|
@@ -21,24 +21,31 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | documents.editable | false | 需求和设计均固定只读 |
 | plan.requireConfirmation | false | 固定，生成 task.md 后自动排程 |
 | scheduler.maxWorkers | 3 | 默认值，受依赖和冲突影响 |
-| scheduler.replyReminderSec | 90 | 默认值，超时提示协调者，不自动授权 |
-| shell.policy | ask | 当前运行可改 allow_all，重启复位 |
+| scheduler.replyReminderSec | 90 | 默认值随运行配置冻结；当前版本未实现超时自动提醒（不会自动授权） |
+| shell.policy | ask | 当前运行可改 allow_all；关闭时未启动的自动批准退回待审、已启动的自动批准命令停止；重启复位 |
 | shell.timeoutSec | 120 | 普通命令默认值，审批前显示实际值 |
-| model.provider | deepseek | 用户可添加供应商，角色可覆盖 |
+| model.provider | deepseek | 用户可添加供应商；运行开始时冻结路由/能力快照，运行中修改不影响既有运行 |
 | model.protocol | chat_completions | 另支持 responses |
-| model.id / effort | deepseek-flash / high | 按模型能力调整 |
+| model.id / effort | deepseek-flash / high | 按模型能力调整；运行开始冻结 |
 | context.triggerRatio / retainRatio | 0.80 / 0.16 | 每个模型按独立窗口计算，保留比例小于触发比例 |
-| logging.level | info | debug 仍脱敏 |
-| logging.retentionDays | 14 | 默认值，与运行历史分开 |
+| logging.level | info | 启动时读取并传给 logger；debug 仍脱敏 |
+| logging.retentionDays | 14 | 启动时读取；按日日志文件清理旧日志，与运行历史分开 |
 | history.retention | permanent | 运行记录长期保留，首版不提供自动清除 |
-| history.pageSize | 20 | 列表每页条数，上限 100 |
-| history.timelinePageSize | 50 | 按事件序号分页，上限 100 |
-| history.checkpointInterval | 200 | 每 200 条事件及阶段切换时建立视图检查点 |
+| history.pageSize | 20 | 列表每页条数，上限 100；当前为接口/前端默认常量，不从 settings 动态读取 |
+| history.timelinePageSize | 50 | 按事件序号分页，上限 100；当前为接口/前端默认常量，不从 settings 动态读取 |
+| history.checkpointInterval | 200 | 阶段切换与每 N 条事件写入轻量 `history_checkpoints`（`hash` 为截至该序号事件摘要）；回放仍从事件流重放，未实现从检查点折叠 |
 | history.diffMaxBytes | 2097152 | 每个文本文件每版的差异材料上限 |
-| ui.autoFollow | true | 用户回看历史或手动选择节点时暂停跟随 |
+| ui.autoFollow | true | 界面默认跟随偏好；当前前端以页面状态实现自动跟随，未读取该设置键 |
+
+### 生效方式
+
+- **随运行冻结**：`discussion.maxRounds`、`scheduler.maxWorkers`、`shell.timeoutSec`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
+- **启动时读取**：`logging.level`、`logging.retentionDays` 由服务启动时的 logger 使用；修改后需重启服务生效。
+- **固定行为（不写入 settings）**：`workflow.activeLimit`（固定 1）、`workflow.workspaceMode`（shared）、`discussion.allowInterruption`（false）、`proposals.count`（1～3 由主持人按批决定）、`documents.editable`（false）、`plan.requireConfirmation`（false）、`history.retention`（permanent）。生成目录 [设置与默认值（生成）](generated/config.md) 会对照列出这些固定项。
+- **默认常量/偏好**：`history.pageSize`、`history.timelinePageSize` 当前以接口/前端默认常量体现（20/50，上限 100）；`ui.autoFollow` 尚未被前端读取；`scheduler.replyReminderSec` 随运行保存但尚未实现超时提醒。
 
 ## 变更规则
 
-设置变更先校验再保存。工作区真实路径、模板和供应商配置的改变不得静默替换活动运行的依赖。凭据失效时允许更新同一引用后继续。模型不可用时显示原路由和失败原因，需明确切换并建立新会话边界，保留原有上下文摘要和业务决定。缺失必需能力时不允许切换。
+设置变更先校验再保存。工作区真实路径、模板和供应商配置的改变不得静默替换活动运行的依赖（运行开始后已冻结快照）。凭据失效时允许更新同一引用后继续。模型不可用时显示原路由和失败原因，需明确切换并建立新会话边界，保留原有上下文摘要和业务决定；切换模型/供应商后新运行使用新配置，既有运行继续使用冻结快照。缺失必需能力时不允许切换。
 
-“全部批准”在运行顶部持续显示，并可通过同一位置关闭。处于暂停或等待中的运行不释放全局运行名额。用户可切换查看其他工作区，但创建新运行时应提示返回活动运行。
+“全部批准”在运行顶部持续显示，并可通过同一位置关闭：开启时对仍有效的待批逐个自动批准；关闭后尚未启动的自动批准退回待审（对应 pending 命令取消），已启动的自动批准命令被请求停止；逐条 `once` 授权不受影响；等锁中的命令启动前再次复核授权。处于暂停或等待中的运行不释放全局运行名额。用户可切换查看其他工作区，但创建新运行时应提示返回活动运行。

@@ -31,7 +31,7 @@ SE-Workflow-Group6/
 │   │   ├── index.html / vite.config.ts
 │   │   ├── src/app/                   路由、布局、主题、会话
 │   │   ├── src/features/              workspaces、history、flow、timeline、
-│   │   │                              discussion、execution、approvals、artifacts、runs、settings
+│   │   │                              discussion、execution、approvals、artifacts、runs、settings、commands、delivery、files
 │   │   ├── src/components/            通用控件
 │   │   ├── src/transport/             请求、SSE 续读和缓存更新
 │   │   └── tests/                     组件与交互（Vitest + Testing Library）
@@ -60,8 +60,9 @@ SE-Workflow-Group6/
 │   ├── workspace/src/{path,glob,git,baseline,files,credentials,shell,diff,fsutil,errors,index}.ts
 │   ├── tools/src/{registry,index}.ts           工具注册表与权限矩阵
 │   ├── storage/src/{migrations,schema,store,instance-lock,index}.ts
-│   ├── observability/src/index.ts              tslog 日志、脱敏与按日文件
+│   ├── observability/src/index.ts              tslog 日志、脱敏与按日文件（degraded 仅内部标记）
 │   ├── observability/tests/logger.spec.ts      A21/A28 日志与脱敏
+│   ├── storage/tests/migration-recovery.spec.ts 迁移备份/失败恢复/checksum（4 用例）
 │   └── test-support/src/{fake-adapter,fixtures,fs,sanitize,index}.ts
 ├── docs/
 │   ├── README.md                       阅读路径与总目录
@@ -74,6 +75,7 @@ SE-Workflow-Group6/
 │   ├── cookbook/                       扩展与排障操作
 │   ├── decisions/                      决策编号和替代关系
 │   ├── templates/                      维护和产物模板
+│   ├── releases/                       1.0.0 发布快照与后续版本快照
 │   └── archive/legacy/                 迁移后保存的历史材料（不参与活动文档检查）
 ├── examples/                          脱敏输入和规格样例
 ├── scripts/
@@ -83,7 +85,7 @@ SE-Workflow-Group6/
 │   ├── docs-check.ts                   文档总检查（front matter/链接/索引/编号/漂移/表覆盖/README）
 │   └── check-links.ts                  活动文档相对链接与锚点检查
 ├── tests/
-│   ├── integration/                    跨包集成（golden-path、审批、历史、复议返工、任务、安全、文档夹具等）
+│   ├── integration/                    跨包集成（golden-path、审批、审批授权、历史、复议返工、任务、运行保护、安全、文档夹具等）
 │   ├── recovery/                       崩溃恢复与 SSE 续读（restart.spec.ts）
 │   └── e2e/                            真实监听端口冒烟（smoke.spec.ts：静态页/会话/幂等/404；浏览器目测未自动化）
 ├── legacy/                             旧 Python 原型的只读归档
@@ -158,12 +160,12 @@ packages/team/
 
 | 目录 | 内容 | 运行 |
 |---|---|---|
-| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（27 个文件、397 用例；`observability` 为 `logger.spec.ts`，`contracts` 无独立测试由下游覆盖） | `pnpm test:unit` / `vitest run packages` |
-| `apps/web/tests/*.spec.ts(x)` | 组件、交互、SSE/查询纯函数（11 个文件、25 用例；jsdom） | `vitest run apps/web` |
-| `tests/integration/*.spec.ts` | 跨包 HTTP/SSE 集成（golden-path、approvals、history、rework、meeting-context、tasks、security、docs-ci） | `pnpm test:integration` |
+| `packages/<pkg>/tests/*.spec.ts` | 包级单元测试（当前 28 个文件、407 用例；含 `observability/tests/logger.spec.ts`、`storage/tests/migration-recovery.spec.ts`、`history/tests/history.spec.ts` 的 T02 兼容夹具；`contracts` 无独立测试由下游覆盖；全量 `test` 为 60 文件 / 513 用例） | `pnpm test:unit` / `vitest run packages` |
+| `apps/web/tests/*.spec.ts(x)` | 组件、交互、SSE/查询纯函数（当前 20 个文件、64 用例；jsdom） | `vitest run apps/web` |
+| `tests/integration/*.spec.ts` | 跨包 HTTP/SSE 集成（golden-path、approvals、approval-auth、history、rework、meeting-context、tasks、runtime-guards、security、docs-ci） | `pnpm test:integration` |
 | `tests/recovery/*.spec.ts` | 崩溃恢复、重启、SSE 续读（restart） | 同上 |
 | `tests/e2e/*.spec.ts` | 真实监听端口冒烟（smoke：静态首页/SPA 回退、无会话 401、会话+CSRF、跨源 403、幂等重放、404 envelope、安全头）；真实浏览器目测/窄屏键盘 E2E 未自动化 | 同上 |
-| `apps/server/tests/` | 当前为空；HTTP/安全场景由 `tests/integration`、`tests/e2e` 覆盖 | — |
+| `apps/server/tests/` | 当前为空；HTTP/安全场景由 `tests/integration`、`tests/recovery`、`tests/e2e` 覆盖 | — |
 
 测试用确定性假模型、真实 SQLite、受控临时 Git 仓库与真实监听端口（仅 e2e 冒烟）；不访问外网、不使用真实用户目录、不指向用户真实项目目录。验收证据与缺口见 [验收矩阵](acceptance.md)。
 

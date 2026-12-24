@@ -24,12 +24,12 @@ createQuestion 打开业务表单，resolve 消费一次性回答，requestAppro
 
 ## 失败与限制
 
-失效和断线均不可默认批准。撤销全部批准时复核未开始的命令，暂停不能释放运行名额。实现细节：非 `open`/旧版本/对象过期返回 `STALE_INTERACTION`（`NOT_OPEN`/`VERSION_MISMATCH`/`SUBJECT_STALE`/`EXPIRED`）；回答内容非法返回 `INVALID_OPTION`；只有 `granted` 可被 `markConsumed` 消费一次；`all_for_run` 不影响 `kind:'init'`（降级为 `once`）且只作用于当前运行；`revokePolicyChange` 把未启动的自动批准退回 `pending`、已启动的标 `stale`；`staleApprovalsOnRestart` 清除未消费授权并把策略复位 `ask`。`APPROVAL_NOT_GRANTED` 为交互层错误码，不在 contracts 的 `ERROR_CODES` 中，由 server 映射。
+失效和断线均不可默认批准。撤销全部批准时复核未开始的命令，暂停不能释放运行名额。实现细节：非 `open`/旧版本/对象过期返回 `STALE_INTERACTION`（`NOT_OPEN`/`VERSION_MISMATCH`/`SUBJECT_STALE`/`EXPIRED`）；回答内容非法返回 `INVALID_OPTION`；只有 `granted` 可被 `markConsumed` 消费一次；`all_for_run` 不影响 `kind:'init'`（降级为 `once`）且只作用于当前运行；`revokePolicyChange` 把未启动的自动批准退回 `pending`、已启动的标 `stale`；`staleApprovalsOnRestart` 是“granted 未消费→stale、pending 保持、策略复位 `ask`”的纯状态 helper（取消/结束或旧接线使用）。**server 重启路径**由 `apps/server/src/runtime.ts` 的 `cleanupApprovalsOnRecovery` 实现：已批准但未启动的 shell 审批退回 `pending` 并重新发出待批（保留原待批审批、不标 `unknown`），仅已启动且无结束证据的命令标 `unknown` 并暂停；`allow_all` 重启复位。服务端在决定审批与命令启动前（含等锁后）用任务版本/负责人/指纹复核，失效则转 `stale` 并回传 `TASK_REVISION_CHANGED`；对已失效/已处理审批再次决定返回 409。`APPROVAL_NOT_GRANTED` 为交互层错误码，不在 contracts 的 `ERROR_CODES` 中，由 server 映射。
 
 ## 测试入口
 
 - `packages/interaction/tests/forms.spec.ts`（表单创建/一次性消费/版本与过期、四类回答校验）、`approvals.spec.ts`（指纹、once/deny/all_for_run、grant/revoke、消费一次、重启复位、init 降级、幂等/已决定）。
-- 运行：`./node_modules/.bin/vitest run packages/interaction`；验收映射：A02、A03、A06～A08、A15、A29。
+- 运行：`./node_modules/.bin/vitest run packages/interaction`；集成场景：`tests/integration/{approvals,approval-auth,runtime-guards,security,history}.spec.ts`；验收映射：A02、A03、A06～A08、A15、A16、A21、A24、A29。
 
 ## 验证
 

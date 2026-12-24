@@ -20,9 +20,9 @@ generated: true
 
 | 名称 | 标题 | 类别 | 允许岗位 | 允许阶段 |
 |---|---|---|---|---|
-| `ack_assignment` | 确认派工 | `comm` | `executor` | `execute` |
+| `ack_assignment` | 确认派工 | `comm` | `orchestrator`、`executor` | `execute` |
 | `apply_patch` | 批量补丁 | `edit` | `orchestrator`、`executor` | `execute` |
-| `ask_user` | 向用户提问 | `meeting` | `host` | `clarify` |
+| `ask_user` | 向用户提问 | `meeting` | `host` | `clarify`、`propose` |
 | `cancel_agent` | 取消执行 Agent | `task` | `orchestrator` | `execute` |
 | `create_discussion_role` | 创建临时角色 | `meeting` | `host` | `roster` |
 | `delete` | 删除文件 | `edit` | `orchestrator`、`executor` | `execute` |
@@ -32,7 +32,7 @@ generated: true
 | `get_file_info` | 文件信息 | `read` | *（全部岗位） | *（全部阶段） |
 | `glob` | 查找文件 | `read` | *（全部岗位） | *（全部阶段） |
 | `grep` | 搜索内容 | `read` | *（全部岗位） | *（全部阶段） |
-| `handoff` | 交接任务 | `comm` | `executor` | `execute` |
+| `handoff` | 交接任务 | `comm` | `orchestrator`、`executor` | `execute` |
 | `list_directory` | 列目录 | `read` | *（全部岗位） | *（全部阶段） |
 | `list_roles` | 列出角色 | `meeting` | `host` | `roster` |
 | `mkdir` | 创建目录 | `edit` | `orchestrator`、`executor` | `execute` |
@@ -63,7 +63,7 @@ generated: true
 - 名称：`ack_assignment`
 - 标题：确认派工
 - 类别：`comm`
-- 允许岗位：`executor`
+- 允许岗位：`orchestrator`、`executor`
 - 允许阶段：`execute`
 - 说明：确认已理解指定派工消息（assign/revise）中的当前任务版本与写入范围。确认后才能写入或提交 Shell。
 - 补充说明：assignmentMessageId 为派工/改派消息 ID；understoodScope 复述你理解的写入范围（字符串数组）；handoff 可选复述交接目标。旧版本确认会失败。
@@ -161,7 +161,7 @@ generated: true
 - 标题：向用户提问
 - 类别：`meeting`
 - 允许岗位：`host`
-- 允许阶段：`clarify`
+- 允许阶段：`clarify`、`propose`
 - 说明：向用户提出一组澄清问题，等待用户逐题回答后再继续。每次 1～8 题，支持单选、多选与短文本（选项附自由填写由用户自行输入）。
 - 补充说明：questions 每项含 key、prompt、kind（single/multi/text）、options（single/multi 至少 2 项，text 不填）、required。至少收到一次有效答复后才能提出方案。
 
@@ -609,7 +609,7 @@ generated: true
 - 名称：`handoff`
 - 标题：交接任务
 - 类别：`comm`
-- 允许岗位：`executor`
+- 允许岗位：`orchestrator`、`executor`
 - 允许阶段：`execute`
 - 说明：完成任务并交接：说明实际改动、限制与下游可用接口。未结束的命令会阻止成功交接。
 - 补充说明：changedPaths 为实际改动路径数组（服务端另会采集真实变更）；summary 为交接摘要；remaining 为遗留事项；refs 为下游参考路径。交接成功后任务标记完成并唤醒编排器。
@@ -1119,8 +1119,8 @@ generated: true
       "maxLength": 1000
     },
     "options": {
-      "minItems": 1,
-      "maxItems": 8,
+      "minItems": 2,
+      "maxItems": 4,
       "type": "array",
       "items": {
         "type": "object",

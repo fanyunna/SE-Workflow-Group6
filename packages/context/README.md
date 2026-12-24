@@ -24,7 +24,7 @@ buildContext 装配固定决策、公开发言、定向收件和当前角色可�
 
 ## 失败与限制
 
-预算不足先裁剪再摘要，失败沿用原检查点。禁止删除用户决定和拆开工具调用对。实现细节：`trimLongToolOutputs` 只裁 `role='tool'` 且保留头尾与说明；`planCompaction` 不把 assistant+tool 拆开，超阈值但无可摘要区间时返回 `needed:false, overTrigger:true, reason:'nothing_to_summarize'`（避免死循环）；`buildSummaryRequestMessages` 只产出 `system+user` 两条纯文本、不含 `private` 推理与工具调用；检查点摘要为 `system` 消息，关键裁决由 server 作为 `injections` 每轮追加在摘要与历史之后，不被摘要替代。
+预算不足先裁剪再摘要，失败沿用原检查点。禁止删除用户决定和拆开工具调用对。`B ≤ 0` 时 `fits:false`；运行时（`apps/server/src/runtime.ts`）据此不发送模型请求，以 `MODEL_OVERFLOW` 暂停并提示调整模型/窗口或按章节拆分，调整后恢复（见 `tests/integration/runtime-guards.spec.ts`）。实现细节：`trimLongToolOutputs` 只裁 `role='tool'` 且保留头尾与说明；`planCompaction` 不把 assistant+tool 拆开，超阈值但无可摘要区间时返回 `needed:false, overTrigger:true, reason:'nothing_to_summarize'`（避免死循环）；`buildSummaryRequestMessages` 只产出 `system+user` 两条纯文本、不含 `private` 推理与工具调用；检查点摘要为 `system` 消息，关键裁决由 server 作为 `injections` 每轮追加在摘要与历史之后，不被摘要替代。
 
 ## 测试入口
 
