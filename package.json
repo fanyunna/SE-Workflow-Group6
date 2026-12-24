@@ -28,9 +28,13 @@
     "docs:generate": "tsx scripts/docs-generate.ts",
     "docs:check": "tsx scripts/docs-check.ts",
     "docs:links": "tsx scripts/check-links.ts",
+    "verify-notes": "tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts && tsx .agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts && tsx .agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts",
+    "archive-note": "tsx .agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts",
+    "notes:board": "node -e \"require('node:fs').mkdirSync('.agent',{recursive:true})\" && tsx .agents/skills/write-notes-like-deepseek/scripts/build-board.ts --init .agent/notes-board.html \"序流 · SE Workflow 决策看板\"",
+    "notes:anchors": "tsx .agents/skills/write-notes-like-deepseek/scripts/check-note-anchors.ts",
     "check:boundaries": "tsx scripts/check-boundaries.ts",
     "check:legacy": "python3 legacy/run_tests.py --quick",
-    "verify": "pnpm run typecheck && pnpm run build && pnpm run test && pnpm run docs:check"
+    "verify": "pnpm run typecheck && pnpm run build && pnpm run test && pnpm run docs:check && pnpm run verify-notes"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

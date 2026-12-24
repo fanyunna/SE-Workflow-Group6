@@ -20,7 +20,8 @@ import {
  * 1. front-matter：活动规范页 + 生成文件（带 front matter 时）+ apps/packages 非导航 README 必须含
  *    title/kind/status/summary 且非空；status ∈ decided/implemented/archived。
  *    导航页（任意 README.md）、docs/archive/**、docs/README.md 豁免。
- * 2. links：复用 check-links 的活动文档相对链接与锚点检查（docs/archive/** 与 legacy/** 旧文不扫描）。
+ * 2. links：复用 check-links 的活动文档相对链接与锚点检查（含 AGENTS.md、.agents/notes 活跃笔记与
+ *    .agents/skills/**；docs/archive/**、.agents/notes/archived/**、legacy/** 旧文不扫描）。
  * 3. index-coverage：docs 各页可被所在目录 README / docs/README 链接到达；顶层 docs/*.md 被 docs/README 列出；
  *    apps/<app>/README.md 与 packages/<pkg>/README.md 存在并被 apps/README.md / packages/README.md 列出。
  * 4. numbering-traceability：R01～R28 各定义一次；A01～A30 各定义一次，矩阵列固定为
@@ -37,6 +38,8 @@ import {
  *    （导航页 apps/README.md、packages/README.md 豁免）、含 ## 小节且包含“失败/限制/测试”之一。
  *
  * 所有检查只读；任何一项失败则 CLI 非零退出。输出逐项 PASS/FAIL、文件:行与修复提示，最后汇总。
+ * Agent Notes 的目录/头部/骨架/归档封印由 `pnpm run verify-notes` 单独检查（见 docs/development/documentation-governance.md），
+ * 不属于本脚本的 8 项规则。
  */
 
 export interface CheckIssue {
@@ -258,7 +261,7 @@ function checkLinksItem(root: string): CheckItemResult {
     name: '相对链接与锚点（活动文档）',
     ok: issues.length === 0,
     issues,
-    notes: [`检查了 ${result.filesChecked} 个活动文档、${result.linksChecked} 个相对链接；docs/archive/** 与 legacy/** 旧文不扫描。`],
+    notes: [`检查了 ${result.filesChecked} 个活动文档、${result.linksChecked} 个相对链接；含 AGENTS.md、.agents/notes 活跃笔记与 .agents/skills/**；docs/archive/**、.agents/notes/archived/** 与 legacy/** 旧文不扫描。`],
   }
 }
 

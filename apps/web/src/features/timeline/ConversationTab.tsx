@@ -90,19 +90,21 @@ export function ConversationTab({ runId, snapshot, node, detail, readOnly, atSeq
   }, [snapshot.agents])
 
   // 方案待确认期间，方案正文已在底部待办卡片完整展示；对话流不再重复整段正文（仅保留工具行与提示），
-  // 选择后/历史回放时仍完整展示当时的方案消息。
+  // 选择后/历史回放时仍完整展示当时的方案消息。公开消息的 role 是 Agent 角色（如 host），
+  // 不是协议层的 assistant，因此按“非用户、非发言（speech）消息”判定待隐藏的公开分析正文。
   const proposalFormOpen = useMemo(
     () => (snapshot.interactions ?? []).some((i) => i.kind === 'proposal' && i.state === 'open'),
     [snapshot.interactions],
   )
   const hideProposalDraft = node.kind === 'proposal' && proposalFormOpen && !readOnly
+  const isUserMessage = (message: { role: string; agentId: string }) => message.role === 'user' || message.agentId === 'user'
   // 防御式过滤私有消息：即使后端返回了 private 行，也不在公开对话中渲染。
   const publicMessages = useMemo(
     () =>
       (detail.messages ?? []).filter(
         (message) =>
           message.visibility !== 'private' &&
-          !(hideProposalDraft && message.role === 'assistant' && message.kind !== 'speech'),
+          !(hideProposalDraft && !isUserMessage(message) && message.kind !== 'speech'),
       ),
     [detail.messages, hideProposalDraft],
   )

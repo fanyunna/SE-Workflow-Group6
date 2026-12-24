@@ -41,7 +41,9 @@ interface AuditRecord {
 
 /**
  * 布局/视觉审计：五档视口 × 首页（空/已绑定/活动运行）、运行页（澄清/方案/待批/交付）、
- * 历史（列表/详情）与设置（角色/供应商/模型）全部无溢出、无控件错位/裁切/遮挡、无 <12px 文本。
+ * 历史（列表/详情）与设置（角色/供应商/模型）均无横向溢出、交互控件无越界/裁切/遮挡、
+ * 非可滚动容器文本无横向裁切、无 <12px 文本；另断言侧栏、分栏比例、历史列宽与窄屏排布。
+ * 审计不做对齐/错位与纵向越界（交互控件被纵向裁切除外）检查，相关人工项见文档。
  * 视觉截图写入 `.agent/e2e-artifacts/layout/` 供人工复核。
  */
 for (const vp of VIEWPORTS) {
@@ -140,6 +142,22 @@ for (const vp of VIEWPORTS) {
       await page.goto(`${app.url}/history`, { waitUntil: 'networkidle' })
       await page.getByRole('heading', { name: '查找运行' }).waitFor()
       await audit('history-list')
+      // 窄屏历史列表：状态/阶段/耗时移到标题下方一行，标题区不再被右侧固定列挤压
+      const hlist = await page.evaluate(() => {
+        const item = document.querySelector('.hitem')
+        const main = item?.querySelector('.hitem-main')?.getBoundingClientRect()
+        const side = item?.querySelector('.hitem-side')?.getBoundingClientRect()
+        return {
+          itemWidth: item?.getBoundingClientRect().width ?? 0,
+          mainWidth: main?.width ?? 0,
+          mainBottom: main?.bottom ?? 0,
+          sideTop: side?.top ?? 0,
+        }
+      })
+      if (vp.width <= 760) {
+        expect(hlist.sideTop, '≤760 历史列表状态/阶段/耗时应在标题下方').toBeGreaterThanOrEqual(hlist.mainBottom - 1)
+        expect(hlist.mainWidth, '窄屏标题区应占满主要内容宽').toBeGreaterThan(hlist.itemWidth * 0.75)
+      }
       await page.goto(`${app.url}/history/${runId}`, { waitUntil: 'networkidle' })
       await page.waitForTimeout(900)
       await audit('history-detail')
@@ -147,6 +165,26 @@ for (const vp of VIEWPORTS) {
       const timelineListHeight = (await page.locator('.timeline-list').boundingBox())?.height ?? 0
       expect(timelineListHeight, '历史详情时间线列表高度').toBeGreaterThan(110)
       await expect(page.locator('button.hevent.chosen')).toHaveCount(1)
+      // 历史宽屏分栏：≥1280 时间线 260px + 画布/详情 40/60（详情列宽于画布）；≤1270 时间线上置
+      const hdetail = await page.evaluate(() => {
+        const timeline = document.querySelector('.timeline-panel')?.getBoundingClientRect()
+        const panels = document.querySelector('.history-panels')?.children
+        const canvas = panels?.[0]?.getBoundingClientRect()
+        const detail = panels?.[1]?.getBoundingClientRect()
+        return {
+          timelineWidth: timeline?.width ?? 0,
+          timelineTop: timeline?.top ?? 0,
+          canvasTop: canvas?.top ?? 0,
+          canvasWidth: canvas?.width ?? 0,
+          detailWidth: detail?.width ?? 0,
+        }
+      })
+      if (vp.width >= 1280) {
+        expect(hdetail.timelineWidth, '宽屏历史详情时间线列 260px').toBeCloseTo(260, 0)
+        expect(hdetail.detailWidth, '宽屏历史详情列应宽于画布列（40/60）').toBeGreaterThan(hdetail.canvasWidth)
+      } else if (vp.width === 1040) {
+        expect(hdetail.timelineTop, '≤1270 时间线应移到画布/详情上方').toBeLessThan(hdetail.canvasTop)
+      }
 
       // 9) 设置：角色模板 / 供应商 / 模型
       await page.goto(`${app.url}/settings`, { waitUntil: 'networkidle' })

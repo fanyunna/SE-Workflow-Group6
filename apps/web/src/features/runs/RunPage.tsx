@@ -23,6 +23,29 @@ export interface RunPageProps {
 }
 
 /**
+ * ≤760 窄屏在画布/详情间单面板切换。桌面与历史页仍同时渲染两栏；
+ * 窄屏详情态卸载画布，避免隐藏后的 React Flow 以 0 尺寸测量并产生 SVG NaN 警告。
+ */
+function useNarrowPaneViewport(): boolean {
+  const query = '(max-width: 760px)'
+  const read = (): boolean => {
+    if (typeof window === 'undefined') return false
+    if (typeof window.matchMedia === 'function') return window.matchMedia(query).matches
+    return window.innerWidth <= 760
+  }
+  const [narrow, setNarrow] = useState(read)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(query)
+    const onChange = (): void => setNarrow(mql.matches)
+    onChange()
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
+/**
  * 活动运行页：/runs/:runId
  * 顶栏（状态/审批模式/暂停恢复/取消/待办） + 45% 受控 React Flow 画布 + 55% 节点详情。
  * 运行终态后关闭 SSE；终态运行页只读并提供“查看历史回放”。历史回放请走 /history/:runId。
@@ -32,6 +55,8 @@ export function RunPage({ runId }: RunPageProps) {
   const activeQuery = useActiveRun()
   const [tab, setTab] = useState<DetailTab>('chat')
   const mobilePane = useAppStore((s) => s.mobilePane)
+  const narrowPane = useNarrowPaneViewport()
+  const showCanvas = !narrowPane || mobilePane === 'map'
   const setMobilePane = useAppStore((s) => s.setMobilePane)
   const setAttempt = useAppStore((s) => s.setAttempt)
   const clearAttempt = useAppStore((s) => s.clearAttempt)
@@ -186,15 +211,17 @@ export function RunPage({ runId }: RunPageProps) {
         </div>
       ) : null}
       <div className="panels">
-        <FlowCanvas
-          snapshot={snapshotForCanvas!}
-          selectedNodeId={selectedNodeId}
-          onSelectNode={onSelectNode}
-          subtitle={readOnlyView ? '只读 · 实时流已关闭' : '实时'}
-          viewportKey={`run:${runId}`}
-          focusCurrent
-          autoFocus={!pinned}
-        />
+        {showCanvas ? (
+          <FlowCanvas
+            snapshot={snapshotForCanvas!}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={onSelectNode}
+            subtitle={readOnlyView ? '只读 · 实时流已关闭' : '实时'}
+            viewportKey={`run:${runId}`}
+            focusCurrent
+            autoFocus={!pinned}
+          />
+        ) : null}
         <NodeDetailPanel
           runId={runId}
           snapshot={snapshot}

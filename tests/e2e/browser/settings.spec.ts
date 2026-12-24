@@ -106,6 +106,8 @@ test('设置：角色模板新建/校验/编辑（生成新修订）；供应商
     await dialog.getByLabel(/凭据引用/).fill('sk-live-abcdef123456')
     await dialog.locator('.modal-actions').getByRole('button', { name: '添加供应商' }).click()
     await expect(dialog.locator('.form-error')).toContainText('env:变量名')
+    // 被拒绝的明文密钥不回显到页面（含表单与供应商列表）
+    expect(await page.locator('body').innerText()).not.toContain('sk-live-abcdef123456')
     // 服务端同样拒绝明文引用（不依赖 UI）
     await expect(
       app.api('POST', '/api/v1/providers', {
@@ -123,8 +125,12 @@ test('设置：角色模板新建/校验/编辑（生成新修订）；供应商
     await expect(localProvider).toHaveCount(1)
     await expect(localProvider).toContainText('env:LOCAL_LLM_KEY')
     await expect(localProvider).toContainText('凭据未配置')
-    // 明文密钥不出现
+    // 明文密钥不出现；接口返回也不含被拒绝的明文
+    expect(await page.locator('body').innerText()).not.toContain('sk-live-abcdef123456')
+    expect(await page.locator('body').innerText()).not.toMatch(/sk-[A-Za-z0-9]{8,}/)
     expect(await page.locator('body').innerText()).not.toContain('sk-LOCAL')
+    const storedProviders = await app.api<any>('GET', '/api/v1/providers')
+    expect(JSON.stringify(storedProviders)).not.toContain('sk-live-abcdef123456')
 
     // ── 模型：校验 → 新增到新供应商 → 刷新持久化 ──
     await page.getByRole('tab', { name: /模型/ }).click()

@@ -11,7 +11,9 @@ import type { Page } from 'playwright/test'
  * - 交互目标过小（< 20px，仅提示）；
  * - 弹窗打开时只审计最上层弹窗内部（背景被遮罩覆盖是预期行为）。
  *
- * 说明：结果用于人工复核与断言；`warnings` 为不阻塞的提示（如库自带署名 10px）。
+ * 说明：结果用于人工复核与断言；`small-target` 为不阻塞的提示，由调用方过滤。
+ * 规则边界：横向越界检查交互控件；被裁切检查交互控件（横向/纵向）与元素自身直接文本（横向）；
+ * 遮挡与重叠只检查交互控件之间的采样交叠，不检查非交互元素之间的重叠，也没有对齐/错位规则。
  */
 
 export type LayoutIssueKind =
@@ -23,7 +25,6 @@ export type LayoutIssueKind =
   | 'text-clipped'
   | 'small-text'
   | 'small-target'
-  | 'target-too-small'
 
 export interface LayoutIssue {
   kind: LayoutIssueKind

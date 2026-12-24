@@ -3,6 +3,35 @@
 按交付批次记录每次增量。`1.0.0` 之前为旧 Python 原型的交付批次记录（原对应 `docs/CHECKLIST.md`，该文件已归档到 [`docs/archive/legacy/`](docs/archive/legacy/README.md)）；`1.0.0` 起为 TypeScript 重构版。
 格式：`[日期] 提交 ｜ 能力 ｜ 验收方式`。日期为合入顺序，非严格日历日。
 
+## 2026-12-24 · Agent Notes 文档治理与前端验证收尾
+
+接入工程决策笔记与常驻规则，完成文档治理方案落地，并处理独立浏览器 E2E 验证发现的前端回归与文档口径问题。治理方案见 [文档治理方案](docs/development/documentation-governance.md)，前端修复与规则边界见 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)，验收证据见 [验收矩阵与故障演练](docs/development/acceptance.md)。
+
+### 新增
+
+- **Agent Notes 与文档治理**：项目级安装 [write-notes-like-deepseek](https://github.com/czm15053/write-notes-like-deepseek)（提交 `72573a5b179de7798bbb7c4aeacdc0df6bf62439`，副本在 `.agents/skills/write-notes-like-deepseek/`，来源与安装步骤见 `PROVENANCE.md`；`.claude/skills` 与 `CLAUDE.md` 为兼容链接）；新增根 `AGENTS.md`、`.agents/notes/README.md` 与 6 篇 implemented 决策笔记（文档治理、Playwright E2E、前端设计清理、时间线向前分页、角色模型覆盖、审批恢复与凭据视图）；新增 `.github/pull_request_template.md`。
+- **门禁接入**：`package.json` 增加 `verify-notes`、`archive-note`、`notes:board`、`notes:anchors` 并把 `verify-notes` 纳入 `pnpm verify`；`notes:board` 自动创建 `.agent/`；CI `verify` job 以 `fetch-depth: 0` 检出并设置 `AGENT_NOTE_ARCHIVE_BASE_REF` 运行 `verify-notes`；`scripts/check-links.ts` / `docs-check` 的链接扫描覆盖 `AGENTS.md`、`.agents/notes/**`（排除归档）与 `.agents/skills/**`，`.agents/skills` 内行内代码示例不检查；`tests/integration/docs-ci.spec.ts` 增加对应夹具（断链拦截、归档豁免、关键文件守卫、Agent Notes format/tree 反例、归档流程与归档正文篡改 `seal mismatch`）。
+- **决策记录互链**：`docs/decisions/README.md` 的 D09/D12/D15/D17/D18 行补上相关 Agent Note 或治理页链接；文档分层、唯一归属、Agent Notes 写作/归档、门禁边界、责任与阶段路线统一由 `docs/development/documentation-governance.md` 说明。
+
+### 修复
+
+- **方案待确认正文重复**：`ConversationTab` 原按 `message.role === 'assistant'` 过滤，但公开消息 `role` 是 Agent 角色、`kind` 为 `analysis`，导致提示与完整正文并存。改为隐藏“非用户、非发言”的公开分析消息（用户消息与 `speech` 发言保留），确认后恢复全文；`discussion.spec.tsx` 与 `main-flow.spec.ts` 补回归。
+- **390 窄屏 toast 遮挡操作栏**：`#toast` 增加 `pointer-events: none` 并在 ≤760 抬高到待办 Dock 操作栏上方；`review-decision.spec.ts` 在 390 提交裁决后 toast 显示期间审计审查表单并断言操作按钮在视口内。
+- **窄屏隐藏画布产生 SVG NaN 控制台错误**：`RunPage` 在 ≤760 详情态卸载 `FlowCanvas`（切回流程时重新挂载并定位当前节点），避免 React Flow 零尺寸测量；`review-decision.spec.ts` 与控制台错误断言覆盖。
+- **残留噪声与断言**：无忽略项时不再渲染“用户忽略项汇总”；审批卡元信息列最小宽 260px（1440 为 2×2，避免“超时”孤立换行）；`settings.spec.ts` 对被拒 `sk-live-…` 在页面与 provider 接口中均做不出现断言；交付/审批/历史空分区与文案继续精简。
+- **浏览器 E2E 回归补齐**：新增 390 窄屏 26 行长命令审批用例（`approval-lifecycle.spec.ts`，5→6 条）；`main-flow.spec.ts` 断言新批次 Dock 滚回顶部与批次标题在视口内；`layout.spec.ts` 断言历史 ≥1280 时间线 260px/画布详情 40/60 与 ≤760 列表状态行下移；`review-decision.spec.ts` 增加 390 裁决/审查表单与忽略确认弹窗审计。
+
+### 测试与验证
+
+- `pnpm run test`：**60 文件 / 522 用例全部通过**（`packages` 28/412、`apps/web` 20/66、`tests/integration` 10/41、`tests/recovery` 1/2、`tests/e2e` 1/1）。
+- `pnpm run test:browser`：**8 文件 / 25 条用例全部通过**（Chromium headless；`layout` 9、`main-flow` 2、`home-git` 1、`approval-lifecycle` 6、`review-decision` 1、`history` 3、`settings` 1、`accessibility` 2）。
+- `pnpm run verify`：typecheck（host + client + browser）0 错误、边界检查 156 文件 0 错误、构建成功、Vitest 522 用例通过、`docs:check` 8/8 PASS、`verify-notes` 6 篇 implemented 笔记通过；`docs:generate --check` 一致；`check-links` 90 个活动文档 / 610 个相对链接 / 0 错误；`tests/integration/docs-ci.spec.ts` 9 用例通过；`legacy --quick` 732 条通过（仅旧归档回归参照）。
+- 审计规则边界与未自动化项如实保留：对齐/错位、交互控件纵向越出视口、非交互重叠、纵向文本裁切、主色/语义色一致、弹窗居中、真实浏览器人工目测/截图敏感检查、断网重连真实浏览器复现等，见 `docs/development/frontend-e2e.md` 与验收页。
+
+### 文档
+
+- 新增 [文档治理方案](docs/development/documentation-governance.md)、[AGENTS.md](AGENTS.md)、[Agent Notes 说明](.agents/notes/README.md) 与 6 篇 [Agent Notes](.agents/notes/README.md)；更新 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)（修复清单、回归落点、审计规则边界与缺口）、[验收矩阵与故障演练](docs/development/acceptance.md)（A19/A22/A30、当前已运行记录与计数）、[文档系统与维护规则](docs/development/documentation.md)（链接扫描范围、verify-notes 与治理分工）、[仓库目录与包边界](docs/development/repository.md)、[决策记录](docs/decisions/README.md)（D09/D12/D15/D17/D18 互链）、[README](README.md)、[CONTRIBUTING](CONTRIBUTING.md)、[task.md](task.md)、[1.0.0 发布快照](docs/releases/1.0.0.md)、[docs/README](docs/README.md) 与 [开发文档索引](docs/development/README.md)。
+
 ## 2026-12-24 · 前端浏览器 E2E、设计清理与时间线分页
 
 以同源设计资料（requirements/frontend/workflow-ui/acceptance/user/history/subsystems/history）与本仓库文档为基线，完成浏览器级验证、前端降噪与一批功能/安全修复。规划、套件覆盖、清理范围与缺口见 [前端浏览器 E2E 与设计清理](docs/development/frontend-e2e.md)，验收证据见 [验收矩阵与故障演练](docs/development/acceptance.md)。

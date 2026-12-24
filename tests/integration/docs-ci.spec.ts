@@ -12,9 +12,12 @@ import { GENERATED_DIR, checkGeneratedDocs, writeGeneratedDocs } from '../../scr
 /**
  * A30 文档与 CI 夹具：
  * 1) 活动文档/包 README 夹具通过 `docs:check`（front matter、链接、索引、R/A/T、生成目录、表覆盖、JSON、README）；
+ *    链接扫描覆盖 `AGENTS.md`、`.agents/notes/` 活跃笔记与 `.agents/skills/**`，排除归档笔记；
  * 2) 删除包 README、制造断链/坏锚点、改写生成文件、删除 R 编号、删除 A 编号时逐项失败并给出文件/错误，恢复后通过；
+ *    AGENTS.md/活跃笔记/技能断链被拦截；archived 笔记中的断链豁免；
  * 3) `check-boundaries` 对跨层导入、深路径导入、测试资源导入与循环依赖报错，修正后通过；
- * 4) `docs-check --root <dir>` / `docs-generate --check --root <dir>` CLI 以夹具根运行。
+ * 4) `docs-check --root <dir>` / `docs-generate --check --root <dir>` CLI 以夹具根运行；
+ *    Agent Notes 门禁（format/tree）拒绝坏笔记、归档流程写入封印并拒绝被篡改的归档正文。
  *
  * 所有写入只发生在 os.tmpdir() 下的临时夹具；不访问网络、不改真实仓库。
  */
@@ -52,6 +55,7 @@ function makeDocsFixture(): string {
   // 根文件（README 链接目标也需存在）
   for (const rel of [
     'README.md',
+    'AGENTS.md',
     'CONTRIBUTING.md',
     'SECURITY.md',
     'CHANGELOG.md',
@@ -71,9 +75,16 @@ function makeDocsFixture(): string {
     filter: (src) => !src.split(/[\\/]/).includes('archive'),
   })
   for (const rel of ['docs/archive/legacy/README.md', 'docs/archive/legacy/README-legacy.md']) copyFile(rel)
+  // Agent Notes 与技能：AGENTS.md、活跃笔记与技能 Markdown 参与链接扫描；归档目录豁免（仍复制以证明豁免）
+  cpSync(join(REPO_ROOT, '.agents'), join(dir, '.agents'), {
+    recursive: true,
+    filter: (src) => !src.split(/[\\/]/).includes('node_modules'),
+  })
   // examples 与 .github
   cpSync(join(REPO_ROOT, 'examples'), join(dir, 'examples'), { recursive: true })
   cpSync(join(REPO_ROOT, '.github'), join(dir, '.github'), { recursive: true })
+  // 笔记中链接的仓库脚本（如 check-links.ts、docs-check.ts）需在夹具内可解析
+  cpSync(join(REPO_ROOT, 'scripts'), join(dir, 'scripts'), { recursive: true })
   // apps / packages：README、tests、src、package.json（排除 node_modules/dist/coverage）；README 声明的测试路径需存在
   const skip = (src: string): boolean => {
     const parts = src.split(/[\\/]/)
@@ -119,6 +130,20 @@ describe('A30：活动文档夹具与 docs:check', () => {
     // 生成目录与当前源码一致（夹具复制自当前仓库）
     const drift = checkGeneratedDocs({ root })
     expect(drift.ok, drift.diffs.map((d) => `${d.file}: ${d.summary}`).join('\n')).toBe(true)
+    // 链接扫描范围包含 AGENTS.md、活跃笔记（含 README）与技能 Markdown；不包含归档目录
+    const linkCheck = checkLinks({ root })
+    expect(linkCheck.files).toContain('AGENTS.md')
+    expect(linkCheck.files).toContain('.agents/notes/README.md')
+    expect(linkCheck.files).toContain('.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md')
+    expect(linkCheck.files.some((f) => f.startsWith('.agents/notes/archived/'))).toBe(false)
+    expect(linkCheck.files).toContain('.agents/skills/write-notes-like-deepseek/PROVENANCE.md')
+    expect(linkCheck.files).toContain('.agents/skills/write-notes-like-deepseek/SKILL.md')
+    // 关键治理文件存在且可从入口到达：防误删后门禁静默通过
+    expect(existsSync(join(REPO_ROOT, 'AGENTS.md'))).toBe(true)
+    expect(existsSync(join(REPO_ROOT, '.agents/notes/README.md'))).toBe(true)
+    expect(existsSync(join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/SKILL.md'))).toBe(true)
+    expect(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).toContain('AGENTS.md')
+    expect(readFileSync(join(REPO_ROOT, 'docs/README.md'), 'utf8')).toContain('documentation-governance.md')
   })
 
   it('删除一个能力包 README → 索引覆盖与 README 最低要求报错；恢复后通过', () => {
@@ -137,7 +162,7 @@ describe('A30：活动文档夹具与 docs:check', () => {
     expect(fixed.ok, formatDocsCheckResult(fixed)).toBe(true)
   })
 
-  it('在 docs/README.md 制造断链与坏锚点 → links 报错并含文件/行/目标；恢复后通过', () => {
+  it('在 docs/README.md 制造断链与坏锚点 → links 报错并含文件/行/目标；AGENTS.md/活跃笔记/技能断链被拦截，归档笔记豁免', () => {
     const root = makeDocsFixture()
     const rel = 'docs/README.md'
     const original = readFileSync(join(root, rel), 'utf8')
@@ -162,6 +187,62 @@ describe('A30：活动文档夹具与 docs:check', () => {
     writeFileSync(join(root, rel), original, 'utf8')
     const fixed = runDocsCheck({ root })
     expect(fixed.ok, formatDocsCheckResult(fixed)).toBe(true)
+
+    // AGENTS.md 与活跃 Agent Note 的断链同样被拦截
+    const agentsPath = join(root, 'AGENTS.md')
+    const agentsOriginal = readFileSync(agentsPath, 'utf8')
+    writeFileSync(agentsPath, `${agentsOriginal}\n\n[AGENTS 断链](docs/missing-agents-target.md)\n`, 'utf8')
+    const agentsBroken = runDocsCheck({ root })
+    expectDocsFailure(agentsBroken, 'links', 'missing-agents-target.md')
+    expect(allIssueText(agentsBroken)).toContain('AGENTS.md')
+    writeFileSync(agentsPath, agentsOriginal, 'utf8')
+
+    // 关键常驻文件被删除时由 README/CONTRIBUTING 的链接拦截（防止静默移除 AGENTS.md）
+    unlinkSync(agentsPath)
+    const missingAgents = runDocsCheck({ root })
+    expectDocsFailure(missingAgents, 'links', 'AGENTS.md')
+    writeFileSync(agentsPath, agentsOriginal, 'utf8')
+
+    // 本项目维护的 PROVENANCE.md 纳入链接检查（上游 SKILL/references 排除）
+    const provenanceRel = '.agents/skills/write-notes-like-deepseek/PROVENANCE.md'
+    const provenancePath = join(root, provenanceRel)
+    const provenanceOriginal = readFileSync(provenancePath, 'utf8')
+    writeFileSync(provenancePath, `${provenanceOriginal}\n\n[来源断链](missing-provenance-target.md)\n`, 'utf8')
+    const provenanceBroken = runDocsCheck({ root })
+    expectDocsFailure(provenanceBroken, 'links', 'missing-provenance-target.md')
+    expect(allIssueText(provenanceBroken)).toContain(provenanceRel)
+    writeFileSync(provenancePath, provenanceOriginal, 'utf8')
+
+    const noteRel = '.agents/notes/implemented/process/2026-12-24-agent-notes-and-documentation-governance.md'
+    const notePath = join(root, noteRel)
+    const noteOriginal = readFileSync(notePath, 'utf8')
+    writeFileSync(notePath, `${noteOriginal}\n\n[笔记断链](missing-note-target.md)\n`, 'utf8')
+    const noteBroken = runDocsCheck({ root })
+    expectDocsFailure(noteBroken, 'links', 'missing-note-target.md')
+    expect(allIssueText(noteBroken)).toContain(noteRel)
+    writeFileSync(notePath, noteOriginal, 'utf8')
+
+    // 技能 Markdown 随仓库交付，断链同样被拦截（行内代码/代码块中的示例链接不检查）
+    mkdirSync(join(root, '.agents/skills/demo'), { recursive: true })
+    writeFileSync(
+      join(root, '.agents/skills/demo/SKILL.md'),
+      '---\nname: demo\ndescription: demo\n---\n\n[技能断链](missing-skill-target.md)\n',
+      'utf8',
+    )
+    const skillBroken = runDocsCheck({ root })
+    expectDocsFailure(skillBroken, 'links', 'missing-skill-target.md')
+    expect(allIssueText(skillBroken)).toContain('.agents/skills/demo/SKILL.md')
+    unlinkSync(join(root, '.agents/skills/demo/SKILL.md'))
+
+    // 归档笔记中的断链不参与活动文档链接检查
+    mkdirSync(join(root, '.agents/notes/archived/process'), { recursive: true })
+    writeFileSync(
+      join(root, '.agents/notes/archived/process/2025-01-01-old.md'),
+      '# Agent Note: 旧笔记\n\nStatus: implemented\n\n[归档断链](missing-archived-target.md)\n',
+      'utf8',
+    )
+    const exempt = runDocsCheck({ root })
+    expect(exempt.ok, formatDocsCheckResult(exempt)).toBe(true)
   })
 
   it('改写 docs/reference/generated/tools.md → generated-drift 报错（含首个差异行与修复命令）；重新生成后通过', () => {
@@ -237,7 +318,7 @@ describe('A30：活动文档夹具与 docs:check', () => {
     expect(fixed.ok, formatDocsCheckResult(fixed)).toBe(true)
   })
 
-  it('CLI --root：docs-check 对夹具报错并非零退出；docs-generate --check 对一致夹具返回 0', () => {
+  it('CLI --root：docs-check 对夹具报错并非零退出；docs-generate --check 对一致夹具返回 0；Agent Notes 门禁拒绝坏笔记并校验归档封印', () => {
     const root = makeDocsFixture()
     // 先验证一致的夹具：docs-check 通过、docs-generate --check 通过
     const okRun = spawnSync(TSX_BIN, ['scripts/docs-check.ts', '--root', root], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 60_000 })
@@ -255,6 +336,49 @@ describe('A30：活动文档夹具与 docs:check', () => {
     expect(badRun.stdout).toContain('FAIL')
     expect(badRun.stdout).toContain('cli-missing.md')
     expect(badRun.stdout).toContain('汇总：')
+
+    // Agent Notes 门禁反例：坏格式笔记被 format 门禁拒绝；非法 INDEX.md 被 tree 门禁拒绝
+    const badNotesRoot = makeTempRoot('se-workflow-notes-gate-')
+    mkdirSync(join(badNotesRoot, 'implemented/process'), { recursive: true })
+    writeFileSync(
+      join(badNotesRoot, 'implemented/process/2026-12-24-bad.md'),
+      '# Agent Note: 坏笔记\n\nStatus: implemented\n\n## Problem\n\n缺少 Decision、备选与后果。\n\n## Proposal\n\n提案态标题不应出现在 implemented 笔记。\n',
+      'utf8',
+    )
+    const noteEnv = { ...process.env, AGENT_NOTE_ROOT: badNotesRoot }
+    const formatScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-format.ts')
+    const badFormat = spawnSync(TSX_BIN, [formatScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
+    expect(badFormat.status, `${badFormat.stdout}\n${badFormat.stderr}`).not.toBe(0)
+    expect(`${badFormat.stdout}\n${badFormat.stderr}`).toMatch(/missing one of|banned in implemented/)
+    writeFileSync(join(badNotesRoot, 'INDEX.md'), '# 集中索引\n', 'utf8')
+    const treeScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-agent-note-tree.ts')
+    const badTree = spawnSync(TSX_BIN, [treeScript], { cwd: REPO_ROOT, env: noteEnv, encoding: 'utf8', timeout: 60_000 })
+    expect(badTree.status, `${badTree.stdout}\n${badTree.stderr}`).not.toBe(0)
+    expect(`${badTree.stdout}\n${badTree.stderr}`).toContain('INDEX.md')
+
+    // 归档流程：有效笔记归档后封印校验通过；归档正文被改动或被删除时 verify-archived 失败
+    const archiveRoot = makeTempRoot('se-workflow-notes-archive-')
+    const archiveNoteRel = 'implemented/process/2026-12-24-archive-me.md'
+    mkdirSync(join(archiveRoot, 'implemented/process'), { recursive: true })
+    writeFileSync(
+      join(archiveRoot, archiveNoteRel),
+      '# Agent Note: 待归档笔记\n\nStatus: implemented\n\n## Problem\n\n归档夹具。\n\n## Decision\n\n归档决定。\n\n## Alternatives considered\n\n无。\n\n## Consequences\n\n归档后果。\n',
+      'utf8',
+    )
+    const archiveEnv = { ...process.env, AGENT_NOTE_ROOT: archiveRoot }
+    const archiveScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/archive-agent-note.ts')
+    const archived = spawnSync(TSX_BIN, [archiveScript, join(archiveRoot, archiveNoteRel)], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    expect(archived.status, `${archived.stdout}\n${archived.stderr}`).toBe(0)
+    const archivedPath = join(archiveRoot, 'archived/process/2026-12-24-archive-me.md')
+    expect(existsSync(archivedPath)).toBe(true)
+    expect(readFileSync(archivedPath, 'utf8')).toContain('Archived: ')
+    const verifyArchivedScript = join(REPO_ROOT, '.agents/skills/write-notes-like-deepseek/scripts/verify-archived-agent-notes.ts')
+    const archivedOk = spawnSync(TSX_BIN, [verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    expect(archivedOk.status, `${archivedOk.stdout}\n${archivedOk.stderr}`).toBe(0)
+    writeFileSync(archivedPath, `${readFileSync(archivedPath, 'utf8')}\n被篡改的归档正文\n`, 'utf8')
+    const tampered = spawnSync(TSX_BIN, [verifyArchivedScript], { cwd: archiveRoot, env: archiveEnv, encoding: 'utf8', timeout: 60_000 })
+    expect(tampered.status, `${tampered.stdout}\n${tampered.stderr}`).not.toBe(0)
+    expect(`${tampered.stdout}\n${tampered.stderr}`).toContain('seal mismatch')
   }, 120_000)
 })
 

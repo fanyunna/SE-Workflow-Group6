@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { singleTaskShellSteps } from '../../integration/flows.js'
+import { auditLayout } from './audit.js'
 import { startBrowserApp, trackPageIssues, waitForRunStatus, waitSnapshot } from './harness.js'
 import {
   answerClarificationViaUi,
@@ -300,6 +301,64 @@ test('R19：暂停中开启“本次全部批准”→ 恢复后待批自动放�
     expect(approval.auto === true || approval.decision === 'auto' || approval.decision === 'all_for_run').toBe(true)
     const finalIds = snap.approvals.map((a: any) => a.approvalId)
     expect(new Set(finalIds).size).toBe(finalIds.length)
+    expect(issues.pageErrors).toEqual([])
+    expect(issues.consoleErrors).toEqual([])
+    expect(issues.failedRequests).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
+test('R19/390：窄屏长命令审批操作区吸底可见，批准后正常交付', async ({ page }) => {
+  test.setTimeout(120_000)
+  // 26 段 echo 写入拼成多行长命令：在 390 视口里把审批卡撑到远超一屏，验证操作区吸底仍首屏可达。
+  const longCommandLines = Array.from({ length: 26 }, (_, i) => `echo line-${String(i + 1).padStart(2, '0')} >> src/run.log`)
+  longCommandLines[0] = `mkdir -p src && ${longCommandLines[0]}`
+  const longCommand = longCommandLines.join('\n')
+  // 命令后扫描与执行后扫描通常产生 CS-1/CS-2 两个变更集；若命令扫描未生成变更集，则最新为 CS-1。
+  // 给审查者补一条重试步骤：首次按 CS-2 提交若收到 STALE_REVIEW，下一次按 CS-1 提交。
+  const steps = [
+    ...singleTaskShellSteps({
+      command: longCommand,
+      purpose: '验证窄屏长命令审批操作区',
+      afterWrite: { path: 'src/after.ts', content: 'export const after = 1\n' },
+      reviewSubject: 'CS-2',
+      writePaths: ['src/'],
+    }),
+    {
+      when: { role: 'reviewer_code', phase: 'review_code', lastToolName: 'submit_review' },
+      response: { text: '', toolCalls: [{ name: 'submit_review', arguments: { subjectVersion: 'CS-1', issues: [] } }] },
+    },
+  ] as ReturnType<typeof singleTaskShellSteps>
+  const app = await startBrowserApp({ steps })
+  const issues = trackPageIssues(page)
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await bindWorkspaceViaUi(page, app, { name: 'long-cmd-ws' })
+    const runId = await createRunViaUi(page, app, '验证窄屏长命令审批')
+    await answerClarificationViaUi(page, '范围确认：单任务')
+    await selectProposalViaUi(page)
+    // 切换到 390 窄屏后再打开待批：命令正文远高于一屏，操作按钮应吸底并留在首屏内
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForTimeout(200)
+    await openPendingApprovalViaUi(page)
+    const card = page.locator('[data-approval-id]').first()
+    await expect(card).toContainText('echo line-26 >> src/run.log')
+    const buttons = [
+      card.getByRole('button', { name: /拒绝/ }),
+      card.getByRole('button', { name: /批准一次/ }),
+      card.getByRole('button', { name: /本次全部批准/ }),
+    ]
+    for (const button of buttons) await expect(button).toBeInViewport()
+    await page.waitForTimeout(200)
+    const audit = await auditLayout(page)
+    expect(audit.issues.filter((i) => i.kind !== 'small-target').map((i) => `[${i.kind}] ${i.detail}`)).toEqual([])
+    await page.screenshot({ path: join(SHOT_DIR, '08-long-command-390.png') })
+    await card.getByRole('button', { name: /批准一次/ }).click()
+    await expect(page.locator('.run-status-tag')).toContainText('已交付', { timeout: 25_000 })
+    const done = await waitForRunStatus(app, runId, ['completed'], 20_000)
+    expect(done.status).toBe('completed')
+    expect(existsSync(join(app.repo, 'src/run.log')), '长命令批准后应执行').toBe(true)
     expect(issues.pageErrors).toEqual([])
     expect(issues.consoleErrors).toEqual([])
     expect(issues.failedRequests).toEqual([])

@@ -57,6 +57,11 @@ test('主流程：UI 绑定 → 澄清 → 方案 → 群聊 → 需求/设计 �
     // ── R04：方案 1～3 卡、选择与反馈互斥、显式确认选择 ──
     const proposalForm = page.locator('[aria-label="方案选择表单"]')
     await proposalForm.waitFor({ timeout: 20_000 })
+    // 待确认期间：方案正文只在待办卡片完整展示；对话流只保留提示与工具行，不重复整段正文
+    await expect(page.getByText('方案正文见下方待办卡片；请选择方案或填写意见。')).toBeVisible()
+    const proposalChat = page.locator('[aria-label="公开对话"]')
+    await expect(proposalChat).toContainText('提交方案')
+    await expect(proposalChat).not.toContainText('适合作为端到端演示')
     await expect(proposalForm.getByRole('heading', { name: /方案 A：单任务交付/ })).toBeVisible()
     // 正文里的重复标题已被去掉：正文区仍含要点、但不重复方案标题
     await expect(proposalForm.locator('.proposal-body')).toContainText('适合作为端到端演示')
@@ -107,6 +112,8 @@ test('主流程：UI 绑定 → 澄清 → 方案 → 群聊 → 需求/设计 �
     await expect(delivery).toContainText('退出码 0')
     // 交付是只读清单：不提供审批/停止/发布动作
     await expect(delivery.getByRole('button', { name: /批准|拒绝|停止命令|发布|提交/ })).toHaveCount(0)
+    // 没有忽略项时不渲染空的“用户忽略项汇总”分区
+    await expect(page.locator('[aria-label="用户忽略项汇总"]')).toHaveCount(0)
     await page.screenshot({ path: join(SHOT_DIR, '05-delivery.png') })
 
     // 产物只读：无编辑/保存/重写入口，有下载；正文完整
@@ -133,6 +140,9 @@ test('主流程：UI 绑定 → 澄清 → 方案 → 群聊 → 需求/设计 �
     await toolRow.locator('summary').click()
     await expect(toolRow).toHaveAttribute('open', '')
     await expect(toolRow.locator('.tool-body')).toContainText('present_proposals')
+    // 方案已确认后：对话流恢复完整展示当时的方案正文（待确认期间的提示与隐藏不再生效）
+    await expect(page.locator('[aria-label="公开对话"]')).toContainText('适合作为端到端演示')
+    await expect(page.getByText('方案正文见下方待办卡片；请选择方案或填写意见。')).toHaveCount(0)
     await page.screenshot({ path: join(SHOT_DIR, '07-proposal-node-trace.png') })
 
     // ── R27：终态运行页只读，提供“查看历史回放”入口 ──
@@ -176,11 +186,25 @@ test('主流程变体：方案反馈生成新批次，此前批次折叠可读�
     // 第 1 批 2 个方案：A/B
     await expect(proposalForm.locator('.proposal-card')).toHaveCount(2)
     await expect(proposalForm).toContainText('方案 B：审批版')
+    // 先把待办 Dock 滚到底（较低视口确保可滚动），再提交反馈：新批次打开时必须滚回顶部，
+    // 否则会停留在旧批次滚动位置，错过新批次标题与正文开头。
+    await page.setViewportSize({ width: 1440, height: 620 })
+    const dock = page.locator('#interaction-dock')
+    const scaled = await dock.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+    })
+    expect(scaled.scrollHeight, '待办 Dock 在较低视口下应可滚动').toBeGreaterThan(scaled.clientHeight)
+    expect(scaled.scrollTop, '提交反馈前 Dock 应位于底部').toBeGreaterThan(0)
     // 提交反馈 → 生成第 2 批
     await proposalForm.locator('textarea').first().fill('请精简，先不要审批。')
     await page.getByRole('button', { name: /提交意见/ }).click()
     await expect(proposalForm.locator('.proposal-card')).toHaveCount(1, { timeout: 20_000 })
     await expect(proposalForm).toContainText('方案 A：精简版')
+    await expect.poll(async () => dock.evaluate((el) => el.scrollTop), { message: '新批次打开后 Dock 应滚回顶部' }).toBe(0)
+    await expect(proposalForm.locator('.form-meta')).toContainText('方案批次 第 2 批')
+    await expect(proposalForm.locator('.form-meta')).toBeInViewport()
+    await page.setViewportSize({ width: 1440, height: 900 })
     // 当前版本来源显示 feedback 文本；此前批次折叠在 details 中可展开
     await expect(proposalForm.locator('.proposal-feedback-source')).toContainText('据最近一次反馈重新提案')
     await expect(proposalForm.locator('.proposal-feedback-source')).toContainText('请精简，先不要审批。')

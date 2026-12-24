@@ -229,16 +229,14 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
         </section>
       )}
 
-      <section className="delivery-section" aria-label="用户忽略项汇总">
-        <div className="section-head">
-          <h3 className="section-title">
-            <Icon name="xcircle" /> 用户忽略项汇总
-            <small>{ignored.length} 项</small>
-          </h3>
-        </div>
-        {ignored.length === 0 ? (
-          <p className="hint">无用户忽略项。</p>
-        ) : (
+      {ignored.length > 0 ? (
+        <section className="delivery-section" aria-label="用户忽略项汇总">
+          <div className="section-head">
+            <h3 className="section-title">
+              <Icon name="xcircle" /> 用户忽略项汇总
+              <small>{ignored.length} 项</small>
+            </h3>
+          </div>
           <ul className="delivery-list ignored-list">
             {ignored.map((entry) => (
               <li key={entry.issueId} data-ignored-issue-id={entry.issueId}>
@@ -250,8 +248,8 @@ export function DeliveryTab({ runId, snapshot, readOnly = false, atSeq }: Delive
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      ) : null}
 
       <section className="delivery-section" aria-label="审查轮次">
         <div className="section-head">

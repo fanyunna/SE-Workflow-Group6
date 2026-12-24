@@ -6,7 +6,7 @@ import type { NodeDetailView, NodeView, RunSnapshot, ThreadView } from '@se-work
 import { ConversationTab } from '../src/features/timeline/ConversationTab.js'
 import { TraceTab } from '../src/features/timeline/TraceTab.js'
 import { useAppStore } from '../src/transport/store.js'
-import { makeAgent, makeNode, makeSnapshot, renderWithApp } from './helpers.js'
+import { makeAgent, makeInteraction, makeNode, makeSnapshot, renderWithApp } from './helpers.js'
 
 const host = makeAgent({ agentId: 'A-host', role: 'host', name: '主持人' })
 const discussant = makeAgent({ agentId: 'A-disc', role: 'discussant', name: '讨论成员甲' })
@@ -222,5 +222,103 @@ describe('会议与讨论展示（G）', () => {
     expect(screen.queryByText(/私密内容：这是不应展示的内部推理/)).toBeNull()
     // analysis 的 kind 标签
     expect(screen.getAllByText('分析摘要').length).toBeGreaterThan(0)
+  })
+})
+
+describe('方案待确认期间的正文去重（F-04）', () => {
+  const proposalNode: NodeView = makeNode({
+    nodeId: 'N-proposal-b1',
+    kind: 'proposal',
+    title: '备选方案（第 1 批）',
+    status: 'running',
+    attemptId: 'A-prop',
+    attemptNo: 1,
+    agentId: 'A-host',
+    role: 'host',
+  })
+  const proposalDetail: NodeDetailView = {
+    runId: 'W-1',
+    asOfSeq: 6,
+    readOnly: false,
+    node: proposalNode,
+    attempts: [{ attemptId: 'A-prop', attemptNo: 1, status: 'running', startedAt: '2026-12-23T10:00:00.000Z', agentId: 'A-host', role: 'host' }],
+    attemptId: 'A-prop',
+    messages: [
+      {
+        messageId: 'M-proposal',
+        sessionId: 'S-host',
+        agentId: 'A-host',
+        role: 'host',
+        speakerName: '主持人',
+        kind: 'analysis',
+        visibility: 'public',
+        ordinal: 1,
+        complete: true,
+        content: '## 方案 A：按设备预约\n\n- 目标：按设备预约并审批。\n- 代价：需要审批后台。',
+        seq: 4,
+        at: '2026-12-23T10:00:10.000Z',
+        nodeId: 'N-proposal-b1',
+      },
+      {
+        messageId: 'M-speech',
+        sessionId: 'S-host',
+        agentId: 'A-host',
+        role: 'host',
+        speakerName: '主持人',
+        kind: 'speech',
+        visibility: 'public',
+        ordinal: 2,
+        complete: true,
+        content: '补充说明：请优先考虑候补队列。',
+        seq: 5,
+        at: '2026-12-23T10:00:12.000Z',
+        nodeId: 'N-proposal-b1',
+      },
+    ],
+    tools: [],
+    interactions: [],
+    approvals: [],
+    artifacts: [],
+    reviews: [],
+  }
+  const openSnapshot: RunSnapshot = makeSnapshot({
+    runId: 'W-1',
+    status: 'waiting',
+    phase: 'propose',
+    agents: [host],
+    nodes: [proposalNode],
+    interactions: [makeInteraction({ state: 'open' })],
+  })
+  const resolvedSnapshot: RunSnapshot = makeSnapshot({
+    runId: 'W-1',
+    status: 'active',
+    phase: 'roster',
+    agents: [host],
+    nodes: [proposalNode],
+    interactions: [makeInteraction({ state: 'resolved', resolvedAt: '2026-12-23T10:06:00.000Z', answer: { action: 'select', proposalId: 'P1' }, canAnswer: false })],
+  })
+
+  it('待确认时只隐藏非用户、非发言的公开分析正文并显示提示；确认后恢复完整正文', () => {
+    const first = renderWithApp(
+      <div className="scroll">
+        <ConversationTab runId="W-1" snapshot={openSnapshot} node={proposalNode} detail={proposalDetail} readOnly={false} />
+      </div>,
+    )
+    expect(screen.getByText('方案正文见下方待办卡片；请选择方案或填写意见。')).toBeInTheDocument()
+    expect(screen.queryByText(/按设备预约并审批/)).toBeNull()
+    expect(document.querySelector('[data-message-id="M-proposal"]')).toBeNull()
+    // 发言（speech）不是方案正文草稿，待确认期间仍保留显示
+    expect(screen.getByText(/补充说明：请优先考虑候补队列/)).toBeInTheDocument()
+    expect(document.querySelector('[data-message-id="M-speech"]')).not.toBeNull()
+    first.unmount()
+
+    renderWithApp(
+      <div className="scroll">
+        <ConversationTab runId="W-1" snapshot={resolvedSnapshot} node={proposalNode} detail={proposalDetail} readOnly={false} />
+      </div>,
+    )
+    expect(screen.queryByText('方案正文见下方待办卡片；请选择方案或填写意见。')).toBeNull()
+    expect(screen.getByText(/按设备预约并审批/)).toBeInTheDocument()
+    expect(document.querySelector('[data-message-id="M-proposal"]')).not.toBeNull()
   })
 })

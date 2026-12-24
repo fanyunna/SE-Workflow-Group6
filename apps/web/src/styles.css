@@ -770,6 +770,7 @@ fieldset {
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
+  pointer-events: none;
   color: #fff;
   background: #172441;
   padding: 10px 16px;
@@ -2406,7 +2407,7 @@ fieldset {
 }
 .approval-meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 5px 12px;
   margin: 0;
 }
@@ -4329,6 +4330,13 @@ fieldset {
 #toast {
   max-width: min(90vw, 480px);
   bottom: 44px;
+  pointer-events: none;
+}
+/* 窄屏把轻提示抬到待办 Dock 操作栏上方：不遮挡“批准/提交/忽略”等主操作，点击也不会被提示吞掉 */
+@media (max-width: 760px) {
+  #toast {
+    bottom: 112px;
+  }
 }
 
 /* ≤480：保留控件文字的同时收紧间距，360px 宽也不横向溢出 */
