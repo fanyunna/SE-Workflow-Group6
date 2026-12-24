@@ -13,5 +13,5 @@
     "tsup.config.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["node_modules", "**/dist", "**/node_modules", "legacy"]
+  "exclude": ["node_modules", "**/dist", "**/node_modules", "legacy", "tests/e2e/browser"]
 }

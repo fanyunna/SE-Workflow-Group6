@@ -61,6 +61,38 @@ jobs:
     env:
       CI: "true"
 
+  # 浏览器 E2E 独立 job：真实 Fastify + SQLite + 构建后的 React 应用 + Chromium headless。
+  # 与 verify 分离：verify 的 typecheck 已包含浏览器测试类型检查，但 pnpm test 不运行浏览器套件。
+  browser-e2e:
+    name: browser e2e (node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 首次安装 Chromium 及系统依赖；test:browser 会先 build:web 再运行 Playwright。
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run browser E2E
+        run: pnpm run test:browser
+
+    env:
+      CI: "true"
+
   legacy-tests:
     name: legacy quick tests (python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
