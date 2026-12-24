@@ -221,7 +221,7 @@ CI（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）在 Node 24/26
 | 文档责任归属门禁、`docs/postmortem/` 专层 | 责任表由评审执行；事故根因暂记入 Agent Note 与验收证据 | 事故需要独立叙事或责任人分散到外部协作者时建立 |
 | 每条非平凡提交强制关联 Agent Note 的自动检查 | 目前由 AGENTS.md、提交评审与评审清单约束；脚本难判断语义上的“非平凡” | 出现多次漏记或大规模并行贡献时，评估 PR 模板/标签与变更检测辅助 |
 | 上游技能脚本的仓库内自有测试 | `verify-notes` 直接运行上游脚本；`docs-ci` 夹具覆盖目录/格式、归档封印与技能断链反例；上游自带 `test-skill-install` 不在本仓库运行 | 上游脚本需要本地修改或频繁出现兼容问题时，先同步上游或记录差异再补自有测试 |
-| 仓库引用规则（禁止行号/提交哈希引用）与 `git diff --check` 空白门禁 | 历史引用使用版本/提交说明；改动提交前用 `git diff --check` 检查空白 | 需要机械化禁止行号或 hex 引用、或此类问题反复出现时，引入 `verify-repository-references` 类检查 |
+| 自动化仓库引用门禁（禁止行号/提交哈希引用）与空白门禁 | 历史引用使用版本/提交说明；`git diff --check` 已写入提交前检查与 PR 模板（手工步骤，尚未接入 CI/钩子）；机械化禁止行号或 hex 引用未采用 | 需要机械化禁止行号或 hex 引用、或此类问题反复出现时，引入 `verify-repository-references` 类检查并把 `git diff --check` 接入 CI/钩子 |
 
 ### 8.5 已知边界与缺口
 
