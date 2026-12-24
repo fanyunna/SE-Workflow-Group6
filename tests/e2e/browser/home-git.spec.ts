@@ -1,14 +1,19 @@
-import { existsSync } from 'node:fs'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { makeTempDir } from '@se-workflow/test-support'
 import { startBrowserApp, trackPageIssues } from './harness.js'
 
-test('空路径打开系统窗口，取消保留输入，选择文件夹或文件后手动确认绑定', async ({ page }) => {
+test('空路径只打开文件夹窗口，取消保留输入，选中项目本层后手动确认绑定', async ({ page }) => {
   const app = await startBrowserApp()
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'sew-picker-')))
   try {
+    const project = join(root, '测试2')
+    mkdirSync(join(project, 'docs'), { recursive: true })
+    const empty = join(root, '空 文件夹')
+    mkdirSync(empty)
+    const selections = ['D:\\项目\\测试2', empty, project]
     const calls: string[] = []
     let cancel!: () => void
     const pending = new Promise<void>((resolve) => { cancel = resolve })
@@ -20,20 +25,20 @@ test('空路径打开系统窗口，取消保留输入，选择文件夹或文�
       } else if (calls.length === 2) {
         await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: '窗口启动失败' } })
       } else {
-        await route.fulfill({ json: { path: app.repo } })
+        await route.fulfill({ json: { path: selections.shift() } })
       }
     })
     await page.goto(app.url)
     const browse = page.getByRole('button', { name: '浏览本机目录' })
     const open = page.getByRole('button', { name: '打开目录' })
-    const file = page.getByRole('button', { name: '选择文件' })
     const path = page.locator('#ws-path')
     await browse.click()
+    await expect(page.getByRole('button', { name: '选择文件' })).toHaveCount(0)
+    await expect(page.getByText('选择文件会填入它所在的文件夹。')).toHaveCount(0)
     await path.fill('原路径')
     await page.locator('#ws-name').fill('选择测试')
     await open.click()
     await expect(open).toBeDisabled()
-    await expect(file).toBeDisabled()
     cancel()
     await expect(open).toBeEnabled()
     await expect(path).toHaveValue('原路径')
@@ -41,17 +46,22 @@ test('空路径打开系统窗口，取消保留输入，选择文件夹或文�
     await open.click()
     await expect(page.getByText('窗口启动失败')).toBeVisible()
     await open.click()
-    await expect(path).toHaveValue(app.repo)
-    await path.clear()
-    await browse.click()
-    await file.click()
-    await expect(path).toHaveValue(app.repo)
-    expect(calls).toEqual(['directory', 'directory', 'directory', 'file'])
+    await expect(path).toHaveValue('D:\\项目\\测试2')
+    for (const folder of [empty, project]) {
+      await path.clear()
+      await browse.click()
+      await open.click()
+      await expect(path).toHaveValue(folder)
+    }
+    expect(calls).toEqual(Array(5).fill('directory'))
     expect((await app.api('GET', '/api/v1/workspaces')).items).toEqual([])
     await page.getByRole('button', { name: '绑定工作区', exact: true }).click()
     await expect(page.locator('.ws-card')).toContainText('选择测试')
+    await expect(page.locator('.ws-card')).toContainText(project)
+    expect((await app.api('GET', '/api/v1/workspaces')).items[0].realRoot).toBe(project)
   } finally {
     await app.close()
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

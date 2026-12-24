@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { normalizeWorkspaceInput, type PickDirectoryRequest } from '@se-workflow/contracts'
+import { normalizeWorkspaceInput } from '@se-workflow/contracts'
 import type { usePickDirectory } from '../../transport/mutations.js'
 import { ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
@@ -17,14 +17,6 @@ export function DirectoryBrowser({ initialPath = '', picker, busy, onPick, onClo
   const [pathInput, setPathInput] = useState(normalizeWorkspaceInput(initialPath))
   const [queryPath, setQueryPath] = useState(pathInput)
   const query = useDirectoryListing(queryPath, queryPath.length > 0)
-  const pick = (mode: PickDirectoryRequest['mode']) => {
-    if (busy) return
-    picker.mutate(mode, {
-      onSuccess: ({ path }) => {
-        if (path) onPick(path)
-      },
-    })
-  }
   const go = (path: string) => {
     picker.reset()
     setPathInput(path)
@@ -32,9 +24,14 @@ export function DirectoryBrowser({ initialPath = '', picker, busy, onPick, onClo
     else setQueryPath(path)
   }
   const openDirectory = () => {
+    if (busy) return
     const path = normalizeWorkspaceInput(pathInput)
-    if (path) go(path)
-    else pick('directory')
+    if (path) return go(path)
+    picker.mutate(undefined, {
+      onSuccess: (selection) => {
+        if (selection.path) onPick(selection.path)
+      },
+    })
   }
 
   return (
@@ -66,12 +63,7 @@ export function DirectoryBrowser({ initialPath = '', picker, busy, onPick, onClo
           <Icon name="folder" />
           <span>打开目录</span>
         </button>
-        <button type="button" className="btn sm" disabled={busy} onClick={() => pick('file')}>
-          <Icon name="file" />
-          <span>选择文件</span>
-        </button>
       </div>
-      <small className="hint">选择文件会填入它所在的文件夹。</small>
       {picker.isPending ? <LoadingBlock label="请在系统窗口中选择或取消…" /> : null}
       {picker.isError ? <ErrorBanner error={picker.error} title="系统选择失败" compact /> : null}
       {queryPath && query.isPending ? <LoadingBlock label="读取目录…" /> : null}
