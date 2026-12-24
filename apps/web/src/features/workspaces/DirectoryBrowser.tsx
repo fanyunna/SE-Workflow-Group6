@@ -1,25 +1,40 @@
 import { useState } from 'react'
+import { normalizeWorkspaceInput, type PickDirectoryRequest } from '@se-workflow/contracts'
+import type { usePickDirectory } from '../../transport/mutations.js'
 import { ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
 import { useDirectoryListing } from '../../transport/queries.js'
 
 export interface DirectoryBrowserProps {
   initialPath?: string
+  picker: ReturnType<typeof usePickDirectory>
+  busy: boolean
   onPick: (path: string) => void
   onClose: () => void
 }
 
-/**
- * 可选的本机目录浏览：GET /directories?path=。
- * 后端未提供该端点或受限时，仍可手动填写路径绑定；不阻塞主流程。
- */
-export function DirectoryBrowser({ initialPath = '', onPick, onClose }: DirectoryBrowserProps) {
-  const [pathInput, setPathInput] = useState(initialPath.trim())
-  const [queryPath, setQueryPath] = useState(initialPath.trim())
+export function DirectoryBrowser({ initialPath = '', picker, busy, onPick, onClose }: DirectoryBrowserProps) {
+  const [pathInput, setPathInput] = useState(normalizeWorkspaceInput(initialPath))
+  const [queryPath, setQueryPath] = useState(pathInput)
   const query = useDirectoryListing(queryPath, queryPath.length > 0)
+  const pick = (mode: PickDirectoryRequest['mode']) => {
+    if (busy) return
+    picker.mutate(mode, {
+      onSuccess: ({ path }) => {
+        if (path) onPick(path)
+      },
+    })
+  }
   const go = (path: string) => {
+    picker.reset()
     setPathInput(path)
-    setQueryPath(path)
+    if (path === queryPath) void query.refetch()
+    else setQueryPath(path)
+  }
+  const openDirectory = () => {
+    const path = normalizeWorkspaceInput(pathInput)
+    if (path) go(path)
+    else pick('directory')
   }
 
   return (
@@ -32,27 +47,35 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
           id="dir-path"
           type="text"
           value={pathInput}
-          placeholder="输入目录绝对路径，例如 /home/you/projects"
+          disabled={busy}
+          placeholder="留空打开系统窗口，或输入目录路径"
           onChange={(event) => setPathInput(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault()
-              if (pathInput.trim()) setQueryPath(pathInput.trim())
+              if (!event.nativeEvent.isComposing) openDirectory()
             }
           }}
         />
         <button
           type="button"
           className="btn sm"
-          onClick={() => setQueryPath(pathInput.trim())}
-          disabled={!pathInput.trim()}
+          onClick={openDirectory}
+          disabled={busy}
         >
           <Icon name="folder" />
           <span>打开目录</span>
         </button>
+        <button type="button" className="btn sm" disabled={busy} onClick={() => pick('file')}>
+          <Icon name="file" />
+          <span>选择文件</span>
+        </button>
       </div>
+      <small className="hint">选择文件会填入它所在的文件夹。</small>
+      {picker.isPending ? <LoadingBlock label="请在系统窗口中选择或取消…" /> : null}
+      {picker.isError ? <ErrorBanner error={picker.error} title="系统选择失败" compact /> : null}
       {queryPath && query.isPending ? <LoadingBlock label="读取目录…" /> : null}
-      {query.isError ? (
+      {!busy && query.isError ? (
         <>
           <ErrorBanner error={query.error} title="目录读取失败" onRetry={() => void query.refetch()} compact />
           <div className="row wrap dir-actions">
@@ -62,7 +85,7 @@ export function DirectoryBrowser({ initialPath = '', onPick, onClose }: Director
           </div>
         </>
       ) : null}
-      {query.isSuccess ? (
+      {!busy && query.isSuccess ? (
         <div className="dir-body">
           <div className="row between wrap dir-head">
             <button

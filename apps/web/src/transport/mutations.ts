@@ -6,6 +6,8 @@ import type {
   InteractionKind,
   ModelView,
   Phase,
+  PickDirectoryRequest,
+  PickDirectoryResult,
   ProviderCheckResult,
   ProviderView,
   RoleTemplateView,
@@ -213,6 +215,13 @@ export function useInitWorkspace() {
 }
 
 
+
+export function usePickDirectory() {
+  return useMutation({
+    mutationFn: (mode: PickDirectoryRequest['mode']) => apiPost<PickDirectoryResult>('/directories/pick', { mode }),
+    retry: false,
+  })
+}
 
 export function useBindWorkspace() {
   const qc = useQueryClient()

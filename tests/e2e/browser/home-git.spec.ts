@@ -6,6 +6,55 @@ import { expect, test } from 'playwright/test'
 import { makeTempDir } from '@se-workflow/test-support'
 import { startBrowserApp, trackPageIssues } from './harness.js'
 
+test('空路径打开系统窗口，取消保留输入，选择文件夹或文件后手动确认绑定', async ({ page }) => {
+  const app = await startBrowserApp()
+  try {
+    const calls: string[] = []
+    let cancel!: () => void
+    const pending = new Promise<void>((resolve) => { cancel = resolve })
+    await page.route('**/api/v1/directories/pick', async (route) => {
+      calls.push(route.request().postDataJSON().mode)
+      if (calls.length === 1) {
+        await pending
+        await route.fulfill({ json: { path: null } })
+      } else if (calls.length === 2) {
+        await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: '窗口启动失败' } })
+      } else {
+        await route.fulfill({ json: { path: app.repo } })
+      }
+    })
+    await page.goto(app.url)
+    const browse = page.getByRole('button', { name: '浏览本机目录' })
+    const open = page.getByRole('button', { name: '打开目录' })
+    const file = page.getByRole('button', { name: '选择文件' })
+    const path = page.locator('#ws-path')
+    await browse.click()
+    await path.fill('原路径')
+    await page.locator('#ws-name').fill('选择测试')
+    await open.click()
+    await expect(open).toBeDisabled()
+    await expect(file).toBeDisabled()
+    cancel()
+    await expect(open).toBeEnabled()
+    await expect(path).toHaveValue('原路径')
+    await expect(page.locator('#ws-name')).toHaveValue('选择测试')
+    await open.click()
+    await expect(page.getByText('窗口启动失败')).toBeVisible()
+    await open.click()
+    await expect(path).toHaveValue(app.repo)
+    await path.clear()
+    await browse.click()
+    await file.click()
+    await expect(path).toHaveValue(app.repo)
+    expect(calls).toEqual(['directory', 'directory', 'directory', 'file'])
+    expect((await app.api('GET', '/api/v1/workspaces')).items).toEqual([])
+    await page.getByRole('button', { name: '绑定工作区', exact: true }).click()
+    await expect(page.locator('.ws-card')).toContainText('选择测试')
+  } finally {
+    await app.close()
+  }
+})
+
 test('目录浏览打开带末尾分隔符的路径，展示文件名并回填所选目录', async ({ page }) => {
   const app = await startBrowserApp({
     repoFiles: { 'README.md': '# repo\n', 'docs/guide.md': '# guide\n' },
@@ -13,7 +62,7 @@ test('目录浏览打开带末尾分隔符的路径，展示文件名并回填�
   try {
     await page.goto(app.url)
     await page.getByRole('button', { name: '浏览本机目录' }).click()
-    await page.getByRole('textbox', { name: '目录绝对路径' }).fill(app.repo + sep)
+    await page.getByRole('textbox', { name: '目录绝对路径' }).fill(`"${app.repo}${sep}"`)
     await page.getByRole('button', { name: '打开目录' }).click()
 
     const listing = page.getByRole('list', { name: '目录内容' })

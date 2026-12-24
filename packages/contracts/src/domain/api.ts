@@ -23,6 +23,18 @@ export const credentialRefSchema = z
 export const API_PREFIX = '/api/v1'
 
 // ── 工作区 ──
+export const pickDirectoryRequestSchema = z.object({ mode: z.enum(['directory', 'file']) }).strict()
+export type PickDirectoryRequest = z.infer<typeof pickDirectoryRequestSchema>
+export interface PickDirectoryResult {
+  path: string | null
+}
+
+/** 资源管理器“复制文件地址”会给整个路径加双引号。 */
+export function normalizeWorkspaceInput(input: string): string {
+  const path = input.trim()
+  return path.length >= 2 && path.startsWith('"') && path.endsWith('"') ? path.slice(1, -1).trim() : path
+}
+
 export const bindWorkspaceRequestSchema = z.object({
   path: nonEmpty.max(1000),
   name: z.string().trim().min(1).max(120).optional(),

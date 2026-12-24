@@ -29,6 +29,8 @@ import {
   artifactQuerySchema,
   atSeqQuerySchema,
   bindWorkspaceRequestSchema,
+  normalizeWorkspaceInput,
+  pickDirectoryRequestSchema,
   changesQuerySchema,
   createRunRequestSchema,
   eventsQuerySchema,
@@ -57,12 +59,14 @@ import { availableTerminals, defaultTerminal, WorkspaceError, inspectGit, isSens
 import type { EventHub } from './sse.js'
 import type { SecurityManager } from './security.js'
 import { ApiError } from './errors.js'
+import { selectedDirectory, type showWindowsPicker } from './directory-picker.js'
 import type { Runtime } from './runtime.js'
 import { applyInteractionAnswer } from './answers.js'
 import type { AppLogger } from '@se-workflow/observability'
 import type { ApprovalRow, Store, WorkspaceRow } from '@se-workflow/storage'
 
 export interface RouteContext {
+  showPicker: typeof showWindowsPicker
   store: Store
   runtime: Runtime
   reader: Runtime['reader']
@@ -194,7 +198,8 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
   app.post(`${API_PREFIX}/workspaces`, async (req, reply) =>
     mutation(req, reply, async (requestId, body) => {
       const input = parseOrThrow(bindWorkspaceRequestSchema, body)
-      let rawPath = input.path.trim()
+      let rawPath = normalizeWorkspaceInput(input.path)
+      if (!rawPath) throw new ApiError('VALIDATION_ERROR', '请填写工作区路径。')
       if (rawPath === '~' || rawPath.startsWith('~/')) rawPath = join(homedir(), rawPath.slice(1))
       let realRoot: string
       try {
@@ -258,6 +263,27 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     }),
   )
 
+  let activePicker: AbortController | undefined
+  app.addHook('preClose', async () => activePicker?.abort())
+  app.post(`${API_PREFIX}/directories/pick`, async (req, reply) =>
+    mutation(req, reply, async (_requestId, body) => {
+      const { mode } = parseOrThrow(pickDirectoryRequestSchema, body)
+      if (activePicker) throw new ApiError('CONFLICT', '已有选择窗口打开，请先完成或取消选择。')
+      const controller = new AbortController()
+      activePicker = controller
+      const cancel = () => controller.abort()
+      reply.raw.once('close', cancel)
+      try {
+        const selection = await ctx.showPicker(mode, controller.signal)
+        const path = selection === null ? null : await selectedDirectory(mode, selection)
+        return { body: { path } }
+      } finally {
+        reply.raw.off('close', cancel)
+        activePicker = undefined
+      }
+    }),
+  )
+
   const allowedBrowseRoots = (): string[] => {
     const roots = new Set<string>()
     for (const p of [homedir(), tmpdir(), process.cwd(), ...store.listWorkspaces(true).map((w) => w.realRoot)]) {
@@ -279,7 +305,7 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
     requireRead(req)
     const query = (req.query as { path?: string }) ?? {}
     const roots = allowedBrowseRoots()
-    const requested = query.path && query.path.trim().length > 0 ? query.path.trim() : roots[0]!
+    const requested = normalizeWorkspaceInput(query.path ?? '') || roots[0]!
     let real: string
     try {
       real = realpathSync(requested)

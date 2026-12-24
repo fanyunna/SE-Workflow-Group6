@@ -23,6 +23,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 |---|---|---|
 | GET /health，GET /session | 公开健康检查与会话引导 | `/health` 返回服务名与版本；`/session` 设置同源会话 Cookie（`sew_session`）并返回 CSRF 令牌 |
 | GET /workspaces，GET /directories?path= | 工作区列表与本机目录浏览 | 目录浏览返回当前路径、可访问的上一级、目录和文件条目的名称与路径 |
+| POST /directories/pick | 在本机 Windows 桌面打开选择窗口 | 请求体 `mode` 取 `directory` 或 `file`。响应含 `requestId` 和 `path`，选文件时返回所在目录的真实路径，取消时为 `null`。窗口已打开返回 409，平台不支持返回 400，超时或系统窗口不可用返回 503。绑定仍需单独提交 |
 | POST /workspaces | 绑定与检查 | path、真实根、gitReady、dirty、head |
 | POST /workspaces/:id/unbind，POST /workspaces/:id/init-requests | 解绑、请求初始化 | 解绑只写 `unbound_at`、保留历史；初始化创建一次 Git 命令审批，未批不执行 |
 | GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |

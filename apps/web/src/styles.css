@@ -2812,7 +2812,7 @@ fieldset {
   min-width: 0;
 }
 .dir-bar input {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 .dir-body {
