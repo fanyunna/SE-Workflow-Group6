@@ -782,6 +782,14 @@ CREATE TABLE objects (
 );
 `,
   },
+  {
+    version: 2,
+    name: 'cycles member ids and proposals recommendation',
+    sql: `
+ALTER TABLE cycles ADD COLUMN member_ids_json TEXT;
+ALTER TABLE proposals ADD COLUMN recommendation TEXT;
+`,
+  },
 ]
 
 export interface MigrationResult {
@@ -790,16 +798,52 @@ export interface MigrationResult {
   applied: number[]
 }
 
-export function currentSchemaVersion(db: Database.Database): number {
+function hasSchemaMigrationsTable(db: Database.Database): boolean {
   const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get() as
     | { name: string }
     | undefined
-  if (!row) return 0
+  return row != null
+}
+
+export function currentSchemaVersion(db: Database.Database): number {
+  if (!hasSchemaMigrationsTable(db)) return 0
   const r = db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations').get() as { v: number }
   return r.v
 }
 
-export function applyMigrations(db: Database.Database, onMigration?: (m: Migration) => void): MigrationResult {
+/**
+ * 校验已应用迁移的 checksum 是否与当前迁移定义一致。
+ * 迁移 SQL 被改动或 `schema_migrations` 被篡改时抛出明确错误，拒绝继续运行，避免在定义漂移的库上继续写入。
+ * 数据库中版本不在给定迁移列表内（如更高版本）时不在此处报错，由调用方决定如何处理。
+ */
+export function verifyAppliedMigrationChecksums(db: Database.Database, migrations: Migration[] = MIGRATIONS): void {
+  if (!hasSchemaMigrationsTable(db)) return
+  const applied = db.prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC').all() as Array<{
+    version: number
+    name: string
+    checksum: string
+  }>
+  if (applied.length === 0) return
+  const byVersion = new Map(migrations.map((m) => [m.version, m]))
+  for (const row of applied) {
+    const migration = byVersion.get(row.version)
+    if (!migration) continue
+    const expected = checksum(migration.sql)
+    if (row.checksum !== expected) {
+      throw new Error(
+        `迁移校验和不一致：schema_migrations 中 v${row.version}（${row.name}）的 checksum=${row.checksum}，` +
+          `当前 MIGRATIONS 中 v${migration.version}（${migration.name}）的 checksum=${expected}；` +
+          '迁移定义可能已被修改或数据库被篡改，拒绝继续运行',
+      )
+    }
+  }
+}
+
+export function applyMigrations(
+  db: Database.Database,
+  onMigration?: (m: Migration) => void,
+  migrations: Migration[] = MIGRATIONS,
+): MigrationResult {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.pragma('busy_timeout = 5000')
@@ -809,9 +853,11 @@ export function applyMigrations(db: Database.Database, onMigration?: (m: Migrati
     checksum TEXT NOT NULL,
     applied_at TEXT NOT NULL
   )`)
+  const list = [...migrations].sort((a, b) => a.version - b.version)
+  verifyAppliedMigrationChecksums(db, list)
   const from = currentSchemaVersion(db)
   const applied: number[] = []
-  for (const m of MIGRATIONS) {
+  for (const m of list) {
     if (m.version <= from) continue
     const run = db.transaction(() => {
       db.exec(m.sql)

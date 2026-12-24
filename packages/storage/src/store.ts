@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import type {
@@ -28,7 +28,8 @@ import type {
   UsageSummary,
 } from '@se-workflow/contracts'
 import { EVENT_DEF_MAP, EVENT_SCHEMA_VERSION, artifactVersionLabel, parseEventPayload } from '@se-workflow/contracts'
-import { MIGRATIONS, applyMigrations, currentSchemaVersion } from './migrations.js'
+import { MIGRATIONS, applyMigrations, currentSchemaVersion, verifyAppliedMigrationChecksums } from './migrations.js'
+import type { Migration } from './migrations.js'
 import * as schema from './schema.js'
 
 export interface Clock {
@@ -44,6 +45,39 @@ export const systemClock: Clock = {
 export interface StoreOptions {
   dataDir: string
   clock?: Clock
+  /** 仅测试用：覆盖迁移列表（缺省 MIGRATIONS）；用于模拟旧版本库与迁移失败。 */
+  migrations?: Migration[]
+}
+
+/** 迁移前对象清单条目：`hash` 为对象文件内容的 sha256，`path` 为相对 objects/ 的路径。 */
+export interface MigrationBackupObject {
+  hash: string
+  size: number
+  path: string
+}
+
+/**
+ * 迁移前备份清单（`backups/pre-migration-v{from}-{timestamp}.manifest.json`）。
+ * 记录备份时间、迁移前后版本、数据库备份文件摘要以及当前 objects/ 中对象的 hash 与 size。
+ */
+export interface MigrationBackupManifest {
+  /** 清单格式版本，当前为 1。 */
+  manifestVersion: 1
+  /** 备份时数据库 schema 版本（与 fromVersion 相同，保留简短字段便于读取）。 */
+  version: number
+  fromVersion: number
+  toVersion: number
+  /** 备份时间（UTC ISO 字符串，与 createdAt 相同）。 */
+  backupTime: string
+  createdAt: string
+  database: { file: string; sha256: string; size: number }
+  objects: MigrationBackupObject[]
+}
+
+interface MigrationBackup {
+  sqlitePath: string
+  manifestPath: string
+  manifest: MigrationBackupManifest
 }
 
 export interface WorkspaceRow {
@@ -308,6 +342,11 @@ function sha256Hex(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
+function describeError(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+
 export class Store {
   readonly dataDir: string
   readonly objectsDir: string
@@ -317,6 +356,7 @@ export class Store {
   readonly db: Database.Database
   readonly drizzleDb: ReturnType<typeof drizzle<typeof schema>>
   readonly clock: Clock
+  private readonly migrations: Migration[]
   private eventListeners: Array<(event: EventEnvelope) => void> = []
   private pendingEvents: EventEnvelope[] = []
   private txDepth = 0
@@ -329,6 +369,7 @@ export class Store {
     this.backupsDir = join(options.dataDir, 'backups')
     this.dbPath = join(options.dataDir, 'workflow.sqlite')
     this.clock = options.clock ?? systemClock
+    this.migrations = options.migrations ?? MIGRATIONS
     for (const dir of [this.dataDir, this.objectsDir, this.logsDir, this.backupsDir]) {
       mkdirSync(dir, { recursive: true })
     }
@@ -336,25 +377,143 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     this.db.pragma('busy_timeout = 5000')
-    this.backupBeforeMigration()
-    applyMigrations(this.db)
+    this.migrateExistingDatabase()
     this.drizzleDb = drizzle(this.db, { schema })
     this.seedDefaults()
   }
 
-  private backupBeforeMigration(): void {
+  /**
+   * 打开数据库时的迁移流程：
+   * 1. 校验已应用迁移的 checksum（定义漂移/篡改时拒绝启动）；
+   * 2. 旧版本库（0 < from < latest）迁移前做一致性备份并写对象清单，备份失败中止启动；
+   * 3. 执行迁移；失败时关闭连接、从备份恢复原库并清理 -wal/-shm，然后抛出带原因的错误。
+   */
+  private migrateExistingDatabase(): void {
+    const latest = this.migrations.reduce((max, m) => Math.max(max, m.version), 0)
     const from = currentSchemaVersion(this.db)
-    const latest = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0
-    if (from > 0 && from < latest && existsSync(this.dbPath)) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const dest = join(this.backupsDir, `pre-migration-v${from}-${stamp}.sqlite`)
-      try {
-        this.db.pragma('wal_checkpoint(TRUNCATE)')
-        copyFileSync(this.dbPath, dest)
-      } catch {
-        // 备份失败不阻塞首次迁移测试；生产会在 start 时检查 backups 目录可写
+    let backup: MigrationBackup | null = null
+    try {
+      // 迁移准备阶段（校验/备份）失败时数据库尚未改动，关闭连接后直接抛出明确错误
+      verifyAppliedMigrationChecksums(this.db, this.migrations)
+      if (from > 0 && from < latest) backup = this.backupBeforeMigration(from, latest)
+    } catch (err) {
+      this.closeDbQuietly()
+      throw err instanceof Error ? err : new Error(`迁移准备失败：${describeError(err)}`)
+    }
+    try {
+      applyMigrations(this.db, undefined, this.migrations)
+    } catch (err) {
+      this.recoverFromFailedMigration(err, backup)
+    }
+  }
+
+  private closeDbQuietly(): void {
+    try {
+      this.db.close()
+    } catch {
+      // 连接可能已关闭；忽略关闭异常，继续恢复流程
+    }
+  }
+
+  private removeSqliteWalFiles(): void {
+    rmSync(`${this.dbPath}-wal`, { force: true })
+    rmSync(`${this.dbPath}-shm`, { force: true })
+  }
+
+  /** 迁移前一致性备份：VACUUM INTO 生成独立数据库副本，并写对象清单。任一失败都抛错并清理半成品。 */
+  private backupBeforeMigration(from: number, targetVersion: number): MigrationBackup {
+    let sqlitePath: string | undefined
+    let manifestPath: string | undefined
+    try {
+      const backupTime = this.clock.nowIso()
+      const stamp = backupTime.replace(/[:.]/g, '-')
+      const baseName = `pre-migration-v${from}-${stamp}`
+      // 固定时钟（测试）下同一时间戳可能重复：追加序号避免覆盖已有备份
+      let sqliteName = `${baseName}.sqlite`
+      let manifestName = `${baseName}.manifest.json`
+      let suffix = 1
+      while (existsSync(join(this.backupsDir, sqliteName)) || existsSync(join(this.backupsDir, manifestName))) {
+        sqliteName = `${baseName}-${suffix}.sqlite`
+        manifestName = `${baseName}-${suffix}.manifest.json`
+        suffix += 1
+      }
+      sqlitePath = join(this.backupsDir, sqliteName)
+      manifestPath = join(this.backupsDir, manifestName)
+      // VACUUM INTO 通过当前连接读取已提交内容（含 WAL 中尚未 checkpoint 的部分），得到一致性副本
+      this.db.prepare('VACUUM INTO ?').run(sqlitePath)
+      const dbBuf = readFileSync(sqlitePath)
+      const manifest: MigrationBackupManifest = {
+        manifestVersion: 1,
+        version: from,
+        fromVersion: from,
+        toVersion: targetVersion,
+        backupTime,
+        createdAt: backupTime,
+        database: { file: sqliteName, sha256: sha256Hex(dbBuf), size: dbBuf.length },
+        objects: this.collectObjectManifest(),
+      }
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+      return { sqlitePath, manifestPath, manifest }
+    } catch (err) {
+      if (sqlitePath) {
+        try {
+          rmSync(sqlitePath, { force: true })
+        } catch {
+          // 清理失败不掩盖原始错误
+        }
+      }
+      if (manifestPath) {
+        try {
+          rmSync(manifestPath, { force: true })
+        } catch {
+          // 清理失败不掩盖原始错误
+        }
+      }
+      throw new Error(`迁移前备份失败（v${from} → v${targetVersion}），已中止启动：${describeError(err)}`, { cause: err })
+    }
+  }
+
+  /** 列出当前 objects/ 中全部对象文件（跳过写入中的 .tmp），记录内容 sha256 与字节数。 */
+  private collectObjectManifest(): MigrationBackupObject[] {
+    const objects: MigrationBackupObject[] = []
+    const walk = (dir: string, relDir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
+        const absPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          walk(absPath, relPath)
+        } else if (entry.isFile()) {
+          if (entry.name.endsWith('.tmp')) continue
+          const buf = readFileSync(absPath)
+          objects.push({ hash: sha256Hex(buf), size: buf.length, path: relPath })
+        }
       }
     }
+    walk(this.objectsDir, '')
+    objects.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    return objects
+  }
+
+  /** 迁移执行失败：关闭连接，从备份恢复原库并清理 -wal/-shm，随后抛出带原因的错误。 */
+  private recoverFromFailedMigration(err: unknown, backup: MigrationBackup | null): never {
+    const reason = describeError(err)
+    this.closeDbQuietly()
+    if (backup) {
+      try {
+        // 先清理旧 WAL/SHM，避免恢复后的原库回放半迁移日志
+        this.removeSqliteWalFiles()
+        copyFileSync(backup.sqlitePath, this.dbPath)
+        this.removeSqliteWalFiles()
+      } catch (restoreErr) {
+        throw new Error(
+          `数据库迁移失败（${reason}），且从备份恢复原库失败（${describeError(restoreErr)}）；` +
+            `备份仍保留在 ${backup.sqlitePath}，请人工恢复数据目录后重试`,
+          { cause: err },
+        )
+      }
+      throw new Error(`数据库迁移失败，已中止启动并从备份 ${basename(backup.sqlitePath)} 恢复原库：${reason}`, { cause: err })
+    }
+    throw new Error(`数据库迁移失败，已中止启动（无迁移前备份可恢复）：${reason}`, { cause: err })
   }
 
   close(): void {
@@ -990,6 +1149,33 @@ export class Store {
     return this.run("UPDATE outbox SET state = 'cancelled', finished_at = ? WHERE run_id = ? AND state IN ('pending','claimed')", this.clock.nowIso(), runId).changes
   }
 
+  /**
+   * 精准取消某个审批对应的待执行命令 outbox：仅处理该运行中 `kind='command.run'`、
+   * payload.approvalId 匹配、状态为 pending/claimed 的行，不影响该运行的其它 outbox
+   * （其它审批的命令、agent.turn、schedule 等）或其它运行。返回实际取消的行数。
+   */
+  cancelOutboxForApproval(runId: string, approvalId: string): number {
+    if (!runId || !approvalId) return 0
+    return this.tx(() => {
+      const now = this.clock.nowIso()
+      const rows = this.all<{ id: number; payload_json: string }>(
+        "SELECT id, payload_json FROM outbox WHERE run_id = ? AND kind = 'command.run' AND state IN ('pending','claimed')",
+        runId,
+      )
+      let cancelled = 0
+      for (const row of rows) {
+        const payload = parseJson<Record<string, unknown>>(row.payload_json, {})
+        if (payload.approvalId !== approvalId) continue
+        cancelled += this.run(
+          "UPDATE outbox SET state = 'cancelled', finished_at = ? WHERE id = ? AND state IN ('pending','claimed')",
+          now,
+          row.id,
+        ).changes
+      }
+      return cancelled
+    })
+  }
+
   getOutboxRow(id: number): { id: number; runId: string; operationId: string; kind: string; state: string; payload: Record<string, unknown> } | null {
     const r = this.get<{ id: number; run_id: string; operation_id: string; kind: string; state: string; payload_json: string }>('SELECT * FROM outbox WHERE id = ?', id)
     if (!r) return null
@@ -1584,29 +1770,40 @@ export class Store {
 
   // ───────────────────────── proposals / threads / topics ─────────────────────────
 
-  getBatches(runId: string): Array<{ batchNo: number; state: string; proposals: Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended: boolean }> }> {
+  getBatches(runId: string): Array<{
+    batchNo: number
+    state: string
+    proposals: Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended: boolean; recommendation?: string }>
+  }> {
     const batches = this.all<{ batch_no: number; state: string }>('SELECT batch_no, state FROM batches WHERE run_id = ? ORDER BY batch_no ASC', runId)
     return batches.map((b) => ({
       batchNo: b.batch_no,
       state: b.state,
-      proposals: this.all<{ proposal_id: string; title: string; content_ref: string; preview: string; recommended: number }>(
-        'SELECT proposal_id, title, content_ref, preview, recommended FROM proposals WHERE run_id = ? AND batch_no = ? ORDER BY id ASC',
+      proposals: this.all<{ proposal_id: string; title: string; content_ref: string; preview: string; recommended: number; recommendation: string | null }>(
+        'SELECT proposal_id, title, content_ref, preview, recommended, recommendation FROM proposals WHERE run_id = ? AND batch_no = ? ORDER BY id ASC',
         runId,
         b.batch_no,
-      ).map((p) => ({ proposalId: p.proposal_id, title: p.title, contentRef: p.content_ref, preview: p.preview, recommended: p.recommended === 1 })),
+      ).map((p) => ({
+        proposalId: p.proposal_id,
+        title: p.title,
+        contentRef: p.content_ref,
+        preview: p.preview,
+        recommended: p.recommended === 1,
+        ...(p.recommendation != null ? { recommendation: p.recommendation } : {}),
+      })),
     }))
   }
 
   createBatch(
     runId: string,
     batchNo: number,
-    items: Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended?: boolean }>,
+    items: Array<{ proposalId: string; title: string; contentRef: string; preview: string; recommended?: boolean; recommendation?: string }>,
   ): void {
     const now = this.clock.nowIso()
     this.run("INSERT INTO batches (run_id, batch_no, state, created_at) VALUES (?, ?, 'open', ?)", runId, batchNo, now)
     for (const item of items) {
       this.run(
-        'INSERT INTO proposals (run_id, batch_no, proposal_id, title, content_ref, preview, recommended, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO proposals (run_id, batch_no, proposal_id, title, content_ref, preview, recommended, recommendation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         runId,
         batchNo,
         item.proposalId,
@@ -1614,6 +1811,7 @@ export class Store {
         item.contentRef,
         item.preview,
         item.recommended ? 1 : 0,
+        item.recommendation ?? null,
         now,
       )
     }
@@ -1643,21 +1841,36 @@ export class Store {
     this.run('INSERT OR IGNORE INTO threads (run_id, thread_id, created_at) VALUES (?, ?, ?)', runId, threadId, this.clock.nowIso())
   }
 
-  createCycle(runId: string, threadId: string, cycleNo: number, opts: { issueRefs?: string[]; previousVersion?: string } = {}): void {
+  createCycle(
+    runId: string,
+    threadId: string,
+    cycleNo: number,
+    opts: { issueRefs?: string[]; previousVersion?: string; memberIds?: string[] } = {},
+  ): void {
     this.run(
-      `INSERT INTO cycles (run_id, thread_id, cycle_no, status, issue_refs_json, previous_version, created_at)
-       VALUES (?, ?, ?, 'open', ?, ?, ?)`,
+      `INSERT INTO cycles (run_id, thread_id, cycle_no, status, issue_refs_json, previous_version, member_ids_json, created_at)
+       VALUES (?, ?, ?, 'open', ?, ?, ?, ?)`,
       runId,
       threadId,
       cycleNo,
       opts.issueRefs ? JSON.stringify(opts.issueRefs) : null,
       opts.previousVersion ?? null,
+      opts.memberIds ? JSON.stringify(opts.memberIds) : null,
       this.clock.nowIso(),
     )
   }
 
-  getLatestCycle(runId: string): { threadId: string; cycleNo: number; status: string; issueRefs: string[]; previousVersion?: string } | null {
-    const row = this.get<{ thread_id: string; cycle_no: number; status: string; issue_refs_json: string | null; previous_version: string | null }>(
+  getLatestCycle(
+    runId: string,
+  ): { threadId: string; cycleNo: number; status: string; issueRefs: string[]; previousVersion?: string; memberIds: string[] } | null {
+    const row = this.get<{
+      thread_id: string
+      cycle_no: number
+      status: string
+      issue_refs_json: string | null
+      previous_version: string | null
+      member_ids_json: string | null
+    }>(
       'SELECT * FROM cycles WHERE run_id = ? ORDER BY id DESC LIMIT 1',
       runId,
     )
@@ -1667,8 +1880,14 @@ export class Store {
       cycleNo: row.cycle_no,
       status: row.status,
       issueRefs: parseJson<string[]>(row.issue_refs_json, []),
+      memberIds: parseJson<string[]>(row.member_ids_json, []),
       ...(row.previous_version ? { previousVersion: row.previous_version } : {}),
     }
+  }
+
+  /** 更新指定运行/届次的参会者列表（按 cycleNo 定位，覆盖写入 member_ids_json）。 */
+  updateCycleMembers(runId: string, cycleNo: number, memberIds: string[]): void {
+    this.run('UPDATE cycles SET member_ids_json = ? WHERE run_id = ? AND cycle_no = ?', JSON.stringify(memberIds), runId, cycleNo)
   }
 
   closeCycle(runId: string, cycleNo: number): void {
@@ -3136,10 +3355,14 @@ export class Store {
     approvalId: string,
     patch: Partial<{
       state: ApprovalState
-      decision: 'once' | 'deny' | 'all_for_run' | 'auto'
+      /** 传 null 清空为 SQL NULL；undefined 表示不修改该字段。 */
+      decision: 'once' | 'deny' | 'all_for_run' | 'auto' | null
       auto: boolean
-      reason: string
-      commandId: string
+      /** 传 null 清空为 SQL NULL；undefined 表示不修改该字段。 */
+      reason: string | null
+      /** 传 null 清空为 SQL NULL；undefined 表示不修改该字段。 */
+      commandId: string | null
+      /** 传 null 清空为 SQL NULL；undefined 表示不修改该字段。 */
       resolvedAt: string | null
     }>,
   ): ApprovalRow | null {
@@ -3151,7 +3374,7 @@ export class Store {
     }
     if (patch.decision !== undefined) {
       sets.push('decision = ?')
-      params.push(patch.decision)
+      params.push(patch.decision ?? null)
     }
     if (patch.auto !== undefined) {
       sets.push('auto = ?')
@@ -3159,15 +3382,15 @@ export class Store {
     }
     if (patch.reason !== undefined) {
       sets.push('reason = ?')
-      params.push(patch.reason)
+      params.push(patch.reason ?? null)
     }
     if (patch.commandId !== undefined) {
       sets.push('command_id = ?')
-      params.push(patch.commandId)
+      params.push(patch.commandId ?? null)
     }
     if (patch.resolvedAt !== undefined) {
       sets.push('resolved_at = ?')
-      params.push(patch.resolvedAt)
+      params.push(patch.resolvedAt ?? null)
     }
     if (sets.length === 0) return this.getApproval(approvalId)
     params.push(approvalId)

@@ -259,6 +259,7 @@ export const proposals = sqliteTable('proposals', {
   contentRef: text('content_ref').notNull(),
   preview: text('preview').notNull().default(''),
   recommended: integer('recommended').notNull().default(0),
+  recommendation: text('recommendation'),
   createdAt: text('created_at').notNull(),
 })
 
@@ -277,6 +278,7 @@ export const cycles = sqliteTable('cycles', {
   status: text('status').notNull().default('open'),
   issueRefsJson: text('issue_refs_json'),
   previousVersion: text('previous_version'),
+  memberIdsJson: text('member_ids_json'),
   createdAt: text('created_at').notNull(),
   closedAt: text('closed_at'),
 })
