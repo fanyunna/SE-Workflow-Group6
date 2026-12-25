@@ -46,6 +46,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | GET /roles，POST /roles，PATCH /roles/:id | 管理角色模板 | 新增可选 `modelRef` 覆盖；`PATCH /roles/:id` 的 `modelRef` 传 `null` 表示清除覆盖，缺省表示保持不变；新修订不影响进行中运行；角色 `modelRef` 在讨论者实例化时解析 |
 | GET /providers，POST /providers，PATCH /providers/:id | 管理供应商 | `credentialRef` 仅接受 `env:[A-Za-z_][A-Za-z0-9_]*`（创建/更新均校验，其他形式 422）；历史遗留的非 `env:` 引用在 provider 视图显示“（已隐藏：仅支持 env: 引用）”；配置及密钥引用状态；运行中修改不影响既有运行 |
 | POST /providers/:id/check，GET /models，POST /models，PATCH /models/:id | 探测和管理模型 | 连接检查：文本 ping；模型 `tools=true` 时追加一次无副作用工具回合（只提供 `noop_ping` 定义，服务端不执行），返回 `toolRound`；未返回工具调用则 `ok=false`/`MODEL_UNAVAILABLE`。会发起真实模型请求、可能计费 |
+| DELETE /models/:id | 删除本机模型配置，返回 `deletedModelId` | 普通模型提交 `{}`。删除默认模型时提交 `replacementModelId`，指定另一个支持工具调用且供应商已启用的模型。目标不存在返回 404，活动运行或当前模板引用、默认状态冲突返回 409，替代项缺失或无效返回 422 |
 | GET /settings，GET /openapi | 设置与接口描述 | 设置返回 values 和可选 terminals（id、label）。审批视图可选 terminal 表示固定的解释器 |
 | PATCH /settings/run-limits | 保存 `{"maxTopics":10,"maxSubAgents":3}`，两个字段均为整数且必填 | 需要会话、CSRF 和幂等键。返回更新后的设置，GET /settings 的 `values["run.limits"]` 可读取默认值 |
 | PATCH /settings/terminal | 保存默认终端，正文为 `{"terminal":"auto"}` 或可用终端 ID | 需要会话、CSRF 和幂等键，返回更新后的设置，非法选择返回 400 |

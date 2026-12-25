@@ -26,6 +26,77 @@ const CLARIFY_STEPS: FakeStep[] = [
   { when: { role: 'host', phase: 'propose' }, response: { text: '', toolCalls: [{ name: 'present_proposals', arguments: { items: [{ id: 'A', title: '方案 A', blockId: 'b1' }] } }] } },
 ]
 
+describe('删除本机模型配置', () => {
+  it('活动运行和讨论者阻止删除，取消运行后保留历史引用', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-model-in-use-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const repo = await makeTempGitRepo({ files: { 'README.md': '示例' } })
+    cleanups.push(() => removeTempDir(repo))
+    const { test, handle } = await startTestApp(CLARIFY_STEPS, { dataDir })
+    cleanups.push(() => handle.close())
+    const ws = await bindWorkspace(test, repo, 'model-in-use')
+    const runId = await createRun(test, ws, '确认项目范围')
+    const snap = await test.waitFor(runId, s => s.status === 'waiting')
+    handle.store.createAgent({
+      runId, agentId: 'custom-review', name: '审查员', role: 'discussant', sessionId: 'custom-review-session',
+      modelRef: { providerId: 'deepseek', modelId: 'deepseek-chat' },
+    })
+    const removeDefault = () => test.request('DELETE', '/api/v1/models/deepseek-flash', { replacementModelId: 'deepseek-chat' })
+    expect((await removeDefault()).status).toBe(409)
+    expect((await test.request('DELETE', '/api/v1/models/deepseek-chat')).status).toBe(409)
+    expect(handle.store.getSetting('model.id')).toBe('deepseek-flash')
+    await test.post(`/api/v1/runs/${runId}/cancel`, { expectedVersion: snap.version, reason: '验证历史引用' })
+    await test.waitFor(runId, s => s.status === 'cancelled')
+    expect((await removeDefault()).status).toBe(200)
+    expect(handle.store.getRun(runId)?.modelRef.modelId).toBe('deepseek-flash')
+    expect((await test.snapshot(runId)).status).toBe('cancelled')
+  })
+
+  it('保护当前模板和默认模型，跨供应商切换后重启不补回预置项', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-delete-model-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const { test, handle } = await startTestApp([], { dataDir })
+    const flash = '/api/v1/models/deepseek-flash'
+    const chat = '/api/v1/models/deepseek-chat'
+    try {
+      await test.post('/api/v1/roles', {
+        templateId: 'reviewer', name: '审查员', responsibility: '评审',
+        modelRef: { providerId: 'deepseek', modelId: 'deepseek-chat' },
+      })
+      expect((await test.request('DELETE', chat)).status).toBe(409)
+      expect((await test.request('PATCH', '/api/v1/roles/reviewer', { modelRef: null })).status).toBe(200)
+      const opts = { idempotencyKey: 'delete-chat-once' }
+      const deleted = await test.request('DELETE', chat, {}, opts)
+      expect(deleted.status).toBe(200)
+      expect((await test.request('DELETE', chat, {}, opts)).json).toEqual(deleted.json)
+      expect((await test.request('DELETE', chat)).status).toBe(404)
+      await test.post('/api/v1/providers', {
+        providerId: 'local', name: 'Local', protocol: 'responses',
+        baseUrl: 'http://127.0.0.1:9999', credentialRef: 'env:LOCAL_KEY', enabled: false,
+      })
+      await test.post('/api/v1/models', { providerId: 'local', modelId: 'next' })
+      await test.post('/api/v1/models', { providerId: 'deepseek', modelId: 'no-tools', tools: false })
+      for (const replacementModelId of [undefined, 'deepseek-flash', 'missing', 'no-tools', 'next']) {
+        expect((await test.request('DELETE', flash, { replacementModelId })).status).toBe(422)
+      }
+      expect(handle.store.getSetting('model.id')).toBe('deepseek-flash')
+      expect(handle.store.getModel('deepseek-flash')).toBeTruthy()
+      await test.request('PATCH', '/api/v1/providers/local', { enabled: true })
+      expect((await test.request('DELETE', flash, { replacementModelId: 'next' })).status).toBe(200)
+    } finally {
+      await handle.close()
+    }
+    const restarted = await startTestApp([], { dataDir })
+    cleanups.push(() => restarted.handle.close())
+    const store = restarted.handle.store
+    expect(store.getModel('deepseek-chat')).toBeFalsy()
+    expect(store.getModel('deepseek-flash')).toBeFalsy()
+    expect(store.getProvider('deepseek')?.credentialRef).toBe('env:DEEPSEEK_API_KEY')
+    expect(store.getSetting('model.id')).toBe('next')
+    expect(store.getSetting('model.provider')).toBe('local')
+  })
+})
+
 describe('运行保护：预算不足、供应商路由冻结与命令越界', () => {
   it('同一主持人回合可完成 25 次读取，然后进入等待澄清', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sew-long-turn-'))

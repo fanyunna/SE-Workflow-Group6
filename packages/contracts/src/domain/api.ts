@@ -170,6 +170,11 @@ export const modelCreateRequestSchema = z.object({
   cacheUsage: z.boolean().optional(),
 })
 
+export const modelDeleteRequestSchema = z.object({
+  replacementModelId: nonEmpty.max(80).optional(),
+}).strict()
+export type ModelDeleteRequest = z.infer<typeof modelDeleteRequestSchema>
+
 export const modelUpdateRequestSchema = z.object({
   window: z.number().int().min(1000).max(10_000_000).optional(),
   maxOutput: z.number().int().min(100).max(1_000_000).optional(),

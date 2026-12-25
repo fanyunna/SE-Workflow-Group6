@@ -39,6 +39,7 @@ import {
   initWorkspaceRequestSchema,
   lifecycleRequestSchema,
   modelCreateRequestSchema,
+  modelDeleteRequestSchema,
   modelUpdateRequestSchema,
   terminalUpdateRequestSchema,
   runLimitsSchema,
@@ -1127,6 +1128,36 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
         cacheUsage: input.cacheUsage ?? false,
       })
       return { status: 201, body: { model: modelViews().find((m) => m.modelId === input.modelId)! } }
+    }),
+  )
+
+  app.delete(`${API_PREFIX}/models/:id`, async (req, reply) =>
+    mutation(req, reply, (_requestId, body) => {
+      const { id } = params<{ id: string }>(req)
+      const { replacementModelId } = parseOrThrow(modelDeleteRequestSchema, body)
+      return store.tx(() => {
+        if (!store.getModel(id)) throw new ApiError('NOT_FOUND', `模型不存在：${id}`)
+        const active = store.getActiveRun()
+        if (active && (active.modelRef.modelId === id || store.listAgents(active.runId).some(a => a.modelRef?.modelId === id))) {
+          throw new ApiError('CONFLICT', '当前工作流正在使用此模型，请在运行结束后再删除。')
+        }
+        const roles = store.listUserTemplates().filter(t => t.modelRef?.modelId === id)
+        if (roles.length) {
+          throw new ApiError('CONFLICT', `请先更改或清除以下角色模板的模型设置：${roles.map(t => t.name).join('、')}`)
+        }
+        if (id === (store.getSetting('model.id') ?? 'deepseek-flash')) {
+          const next = replacementModelId && store.getModel(replacementModelId)
+          if (!next || next.modelId === id || !next.tools || !store.getProvider(next.providerId)?.enabled) {
+            throw new ApiError('INVALID_OPTION', '请选择另一个供应商已启用且支持工具调用的模型作为默认模型。')
+          }
+          store.setSetting('model.provider', next.providerId)
+          store.setSetting('model.id', next.modelId)
+        } else if (replacementModelId) {
+          throw new ApiError('CONFLICT', '默认模型已变更，请刷新后重试。')
+        }
+        store.deleteModel(id)
+        return { body: { deletedModelId: id } }
+      })
     }),
   )
 

@@ -3654,18 +3654,16 @@ export class Store {
         now,
         now,
       )
-      this.run(
-        `INSERT OR IGNORE INTO models (model_id, provider_id, window, max_output, thinking, effort, tools, images, cache_usage, created_at, updated_at)
-         VALUES ('deepseek-flash', 'deepseek', 128000, 8192, 1, 'high', 1, 0, 1, ?, ?)`,
-        now,
-        now,
-      )
-      this.run(
-        `INSERT OR IGNORE INTO models (model_id, provider_id, window, max_output, thinking, effort, tools, images, cache_usage, created_at, updated_at)
-         VALUES ('deepseek-chat', 'deepseek', 128000, 8192, 0, 'high', 1, 0, 1, ?, ?)`,
-        now,
-        now,
-      )
+      // model.id 与初始模型在同一事务写入。重启时保留用户主动删除的结果。
+      if (this.getSetting('model.id') === undefined) {
+        for (const [id, thinking] of [['deepseek-flash', 1], ['deepseek-chat', 0]] as const) {
+          this.run(
+            `INSERT OR IGNORE INTO models (model_id, provider_id, window, max_output, thinking, effort, tools, images, cache_usage, created_at, updated_at)
+             VALUES (?, 'deepseek', 128000, 8192, ?, 'high', 1, 0, 1, ?, ?)`,
+            id, thinking, now, now,
+          )
+        }
+      }
       const defaults: Record<string, unknown> = {
         'workflow.activeLimit': 1,
         'workflow.workspaceMode': 'shared',
@@ -3826,6 +3824,10 @@ export class Store {
       now,
       now,
     )
+  }
+
+  deleteModel(modelId: string): void {
+    this.run('DELETE FROM models WHERE model_id = ?', modelId)
   }
 
   getSetting<T = unknown>(key: string): T | undefined {

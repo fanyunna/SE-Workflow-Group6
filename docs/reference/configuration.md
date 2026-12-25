@@ -41,6 +41,8 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 
 ### 生效方式
 
+删除模型时，服务端在同一事务中检查活动运行、其 Agent 和角色模板最新版本的引用。删除默认模型还会同时更新 `model.provider` 和 `model.id`。预置模型只在首次初始化时写入，重启后保留删除结果。供应商、凭据和历史快照保持不变。
+
 - **随运行冻结**：`discussion.maxRounds`、`run.limits`、`scheduler.maxWorkers`、`shell.timeoutSec`、`shell.terminal`、`model.*`、`context.*`、`history.diffMaxBytes` 与 `RunConfig` 一起在运行创建时冻结，运行中修改设置不影响既有运行。`RunConfig.routeSnapshot` 冻结供应商/模型路由与能力（protocol、baseUrl、credentialRef、timeout、thinking/effort、tools/images/cacheUsage）；运行中 PATCH 供应商或模型只影响之后新建的运行。角色模板的 `modelRef` 在讨论者实例化时动态解析（角色覆盖），其他角色使用运行默认/冻结快照。
 - **启动时读取**：`logging.level`、`logging.retentionDays` 由服务启动时的 logger 使用；修改后需重启服务生效。
 - **固定行为（不写入 settings）**：`workflow.activeLimit`（固定 1）、`workflow.workspaceMode`（shared）、`discussion.allowInterruption`（false）、`proposals.count`（1～3 由主持人按批决定）、`documents.editable`（false）、`plan.requireConfirmation`（false）、`history.retention`（permanent）。生成目录 [设置与默认值（生成）](generated/config.md) 会对照列出这些固定项。

@@ -4,6 +4,7 @@ import type {
   ApprovalDecisionView,
   ApprovalView,
   InteractionKind,
+  ModelDeleteRequest,
   ModelView,
   Phase,
   PickDirectoryResult,
@@ -16,7 +17,7 @@ import type {
   ShellPolicyView,
   WorkspaceView,
 } from '@se-workflow/contracts'
-import { ApiError, apiPatch, apiPost, apiPut } from './api.js'
+import { ApiError, apiPatch, apiPost, apiPut, apiRequest } from './api.js'
 import { qk } from './queries.js'
 
 const enc = encodeURIComponent
@@ -427,6 +428,20 @@ export function useCreateModel() {
       apiPost<unknown>('/models', vars).then((res) => unwrapKey<ModelView>(res, 'model')),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.models })
+    },
+  })
+}
+
+export function useDeleteModel() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ modelId, ...body }: ModelDeleteRequest & { modelId: string }) =>
+      apiRequest<{ deletedModelId: string }>(`/models/${enc(modelId)}`, { method: 'DELETE', body }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.models }),
+        qc.invalidateQueries({ queryKey: qk.providers }),
+      ])
     },
   })
 }

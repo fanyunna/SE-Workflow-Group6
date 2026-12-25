@@ -6,7 +6,7 @@ import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback
 import { Icon } from '../../components/icons.js'
 import { Modal } from '../../components/Modal.js'
 import { StatusIcon } from '../../components/Status.js'
-import { useCreateModel, useUpdateModel } from '../../transport/mutations.js'
+import { useCreateModel, useDeleteModel, useUpdateModel } from '../../transport/mutations.js'
 import { useModels, useProviders } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
 
@@ -22,13 +22,16 @@ function capabilityTag(label: string, supported: boolean) {
 
 /**
  * 模型管理：列表、添加/编辑窗口、最大输出、思考强度、工具/图片/缓存能力。
- * “设为默认”按钮仅展示（后端未提供设置默认模型的接口），不提交任何默认设置。
+ * 删除默认模型时由用户选择替代模型。
  */
 export function ModelsSection() {
   const modelsQuery = useModels()
   const providersQuery = useProviders()
   const createModel = useCreateModel()
   const updateModel = useUpdateModel()
+  const deleteModel = useDeleteModel()
+  const [deleting, setDeleting] = useState<ModelView | null>(null)
+  const [replacement, setReplacement] = useState('')
   const showToast = useAppStore((s) => s.showToast)
 
   const [formOpen, setFormOpen] = useState(false)
@@ -50,7 +53,26 @@ export function ModelsSection() {
   const providerFor = (id: string) => providers.find(p => p.providerId === id) ?? { providerId: id }
   const deepSeek = isDeepSeek(providerFor(providerId))
   const providerName = (id: string) => providers.find((p) => p.providerId === id)?.name ?? id
-  const busy = createModel.isPending || updateModel.isPending
+  const busy = createModel.isPending || updateModel.isPending || deleteModel.isPending
+  const alternatives = deleting?.isDefault ? models.filter(m =>
+    m.modelId !== deleting.modelId && m.tools && providers.some(p => p.providerId === m.providerId && p.enabled),
+  ) : []
+  const canDelete = deleting && !busy && (!deleting.isDefault || alternatives.some(m => m.modelId === replacement))
+  const closeDelete = () => {
+    if (!busy) setDeleting(null)
+  }
+  const confirmDelete = () => {
+    if (!deleting || !canDelete) return
+    deleteModel.mutate({
+      modelId: deleting.modelId,
+      ...(deleting.isDefault ? { replacementModelId: replacement } : {}),
+    }, {
+      onSuccess: () => {
+        setDeleting(null)
+        showToast(`已删除模型「${deleting.modelId}」`)
+      },
+    })
+  }
 
   const openCreate = () => {
     setEditing(null)
@@ -199,6 +221,19 @@ export function ModelsSection() {
                   <Icon name="edit" />
                   <span>编辑</span>
                 </button>
+                <button
+                  type="button"
+                  className="btn sm danger"
+                  aria-label={`删除模型 ${model.modelId}`}
+                  onClick={() => {
+                    deleteModel.reset()
+                    setReplacement('')
+                    setDeleting(model)
+                  }}
+                >
+                  <Icon name="trash" />
+                  <span>删除</span>
+                </button>
               </div>
             </div>
             <div className="row wrap model-caps">
@@ -212,6 +247,36 @@ export function ModelsSection() {
           </article>
         ))}
       </div>
+
+      <Modal
+        open={Boolean(deleting)}
+        title={`删除模型「${deleting?.modelId}」？`}
+        onClose={closeDelete}
+        error={deleteModel.error}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={closeDelete} disabled={busy}>取消</button>
+            <button type="button" className="btn danger-solid" onClick={confirmDelete} disabled={!canDelete}>
+              <Icon name="trash" />{busy ? '删除中…' : '确认删除'}
+            </button>
+          </>
+        }
+      >
+        <p>仅删除本机模型配置，保留供应商、密钥和运行历史。此操作无法撤销。</p>
+        {deleting?.isDefault && (alternatives.length ? (
+          <div className="field">
+            <label htmlFor="replacement-model">新默认模型</label>
+            <select id="replacement-model" value={replacement} disabled={busy} onChange={e => setReplacement(e.target.value)}>
+              <option value="">请选择新默认模型</option>
+              {alternatives.map(m => (
+                <option key={m.modelId} value={m.modelId}>{providerName(m.providerId)} / {m.modelId}</option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <p className="form-error">没有可替代的默认模型。请先添加支持工具调用的模型，并启用其供应商。</p>
+        ))}
+      </Modal>
 
       <Modal
         open={formOpen}
