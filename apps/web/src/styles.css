@@ -4237,20 +4237,44 @@ button.dir-item:hover {
   padding-bottom: 4px;
 }
 
-/* ── 历史详情：三栏比例与窄屏时间线高度（修复 1040/760/390 时间线列表不可见） ── */
-.history-detail {
-  grid-template-columns: 260px minmax(0, 1fr);
+/* 历史回放保留隐藏栏的 DOM，移动端继续使用原有的流程/详情切换。 */
+.history-toggles {
+  display: flex;
+  gap: 6px;
+  flex: none;
 }
-.history-panels {
-  grid-template-columns: 40% minmax(0, 1fr);
+.history-toggles [aria-expanded="false"] {
+  color: var(--b);
+  background: var(--bg2);
 }
-@media (min-width: 1700px) {
+.history-detail, .history-panels {
+  position: relative;
+}
+@media (min-width: 1271px) {
   .history-detail {
-    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-columns: clamp(220px, var(--timeline-width, 240px), min(480px, 100% - 720px)) minmax(0, 1fr);
   }
+}
+@media (min-width: 761px) {
   .history-panels {
-    grid-template-columns: 42% minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(400px, var(--detail-width, 40%), 100% - 320px);
   }
+  .history-detail .panel { container-type: inline-size; }
+  .history-detail[data-timeline-closed="true"],
+  .history-detail[data-detail-closed="true"] .history-panels {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .history-detail[data-timeline-closed="true"] > :is(.timeline-panel, .run-divider),
+  .history-detail[data-detail-closed="true"] .history-panels > :is(.panel, .run-divider) {
+    display: none;
+  }
+}
+@media (max-width: 1270px) {
+  .history-detail > .run-divider { display: none; }
+}
+@media (max-width: 760px) {
+  .history-page .history-toggles, .history-panels > .run-divider { display: none; }
 }
 @media (max-width: 1270px) {
   .history-detail {
@@ -4568,6 +4592,10 @@ button.dir-item:hover {
 .run-page .conversation .markdown th { background: #f1f5fc; }
 .run-page .conversation .markdown tbody tr:nth-child(even) { background: #f9fbfe; }
 @container (max-width: 520px) {
+  .history-page .phead { padding: 10px 12px 0; }
+  .history-page .phead-row { flex-wrap: wrap; gap: 6px; }
+  .history-page .phead .tabs button { padding-inline: 4px; }
+  .history-page .scroll { padding-inline: 12px; }
   .run-page .phead { padding: 10px 12px 0; }
   .run-page .phead-row { gap: 6px; }
   .run-page .phead-title h2 { font-size: 16px; }

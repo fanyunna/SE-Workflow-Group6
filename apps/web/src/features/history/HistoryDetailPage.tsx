@@ -11,6 +11,7 @@ import { useActiveRun, useHistorySnapshot, useHistoryTimeline, useHistoryTimelin
 import { useAppStore } from '../../transport/store.js'
 import { FlowCanvas } from '../flow/FlowCanvas.js'
 import { useHistorySelection } from '../flow/useSelection.js'
+import { GridDivider } from '../runs/RunDivider.js'
 import { NodeDetailPanel } from '../runs/NodeDetailPanel.js'
 import type { DetailTab } from '../runs/NodeDetailPanel.js'
 import { useResolvedAttempt } from '../runs/useResolvedAttempt.js'
@@ -20,6 +21,17 @@ import { TimelinePanel, EMPTY_TIMELINE_FILTERS } from './TimelinePanel.js'
 import type { TimelineFilterState } from './TimelinePanel.js'
 import { historyDetailPath } from './historyQuery.js'
 import { FilePreviewProvider } from '../files/FilePreview.js'
+
+function useCollapsed(key: string) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(key) === 'true' } catch { return false }
+  })
+  function toggle() {
+    setCollapsed(!collapsed)
+    try { localStorage.setItem(key, String(!collapsed)) } catch { /* 仅在当前页面生效 */ }
+  }
+  return [collapsed, toggle] as const
+}
 
 /** 深 atSeq 时间线窗口：目标事件前最多回看 40 个序号，保证目标事件落在首批 50 条内。 */
 export const TIMELINE_LOOKBACK_SEQ = 40
@@ -36,6 +48,8 @@ export interface HistoryDetailPageProps {
  * - 活动运行待批时顶栏保留“返回当前运行 · 待办审批 N”入口（处理待办必须回活动运行）。
  */
 export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
+  const [timelineClosed, toggleTimeline] = useCollapsed('se-workflow.history.timelineClosed')
+  const [detailClosed, toggleDetail] = useCollapsed('se-workflow.history.detailClosed')
   const { search } = useLocation()
   const navigate = useNavigate()
   const atSeqParam = parseAtSeq(search)
@@ -316,6 +330,16 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
           <Icon name={mobilePane === 'map' ? 'doc' : 'flow'} />
           <span>{mobilePane === 'map' ? '详情' : '流程'}</span>
         </button>
+        <div className="history-toggles">
+          <button type="button" className="btn sm" aria-expanded={!timelineClosed}
+            aria-label={timelineClosed ? '展开事件时间线' : '收起事件时间线'} onClick={toggleTimeline}>
+            <Icon name={timelineClosed ? 'right' : 'left'} /> 时间线
+          </button>
+          <button type="button" className="btn sm" aria-expanded={!detailClosed}
+            aria-label={detailClosed ? '展开节点详情' : '收起节点详情'} onClick={toggleDetail}>
+            详情 <Icon name={detailClosed ? 'left' : 'right'} />
+          </button>
+        </div>
       </header>
 
       <div className="history-meta" aria-label="只读回放摘要">
@@ -369,7 +393,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
         </p>
       </div>
 
-      <div className={`history-detail ${mobilePane === 'map' ? 'map' : 'detail'}`}>
+      <div data-timeline-closed={timelineClosed} data-detail-closed={detailClosed} className={`history-detail ${mobilePane === 'map' ? 'map' : 'detail'}`}>
         <aside className="timeline-panel" aria-label="事件时间线">
           <TimelinePanel
             runId={runId}
@@ -403,6 +427,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
           />
         </aside>
 
+        <GridDivider pane="timeline" />
         <div className="panels history-panels">
           <FlowCanvas
             snapshot={canvasSnapshot!}
@@ -413,6 +438,7 @@ export function HistoryDetailPage({ runId }: HistoryDetailPageProps) {
             autoFocus
             emptyText="截至该事件时刻尚无已记录的节点"
           />
+          <GridDivider pane="detail" />
           <NodeDetailPanel
             onSelectNode={onSelectNode}
             runId={runId}

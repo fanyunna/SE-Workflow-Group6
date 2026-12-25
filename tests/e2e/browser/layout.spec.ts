@@ -183,12 +183,11 @@ for (const vp of VIEWPORTS) {
       const timelineListHeight = (await page.locator('.timeline-list').boundingBox())?.height ?? 0
       expect(timelineListHeight, '历史详情时间线列表高度').toBeGreaterThan(110)
       await expect(page.locator('button.hevent.chosen')).toHaveCount(1)
-      // 历史宽屏分栏：≥1280 时间线 260px + 画布/详情 40/60（详情列宽于画布）；≤1270 时间线上置
+      // 历史页优先给画布 60%，详情保留至少 400px。
       const hdetail = await page.evaluate(() => {
         const timeline = document.querySelector('.timeline-panel')?.getBoundingClientRect()
-        const panels = document.querySelector('.history-panels')?.children
-        const canvas = panels?.[0]?.getBoundingClientRect()
-        const detail = panels?.[1]?.getBoundingClientRect()
+        const canvas = document.querySelector('.history-panels > .canvas')?.getBoundingClientRect()
+        const detail = document.querySelector('.history-panels > .panel')?.getBoundingClientRect()
         return {
           timelineWidth: timeline?.width ?? 0,
           timelineTop: timeline?.top ?? 0,
@@ -198,8 +197,9 @@ for (const vp of VIEWPORTS) {
         }
       })
       if (vp.width >= 1280) {
-        expect(hdetail.timelineWidth, '宽屏历史详情时间线列 260px').toBeCloseTo(260, 0)
-        expect(hdetail.detailWidth, '宽屏历史详情列应宽于画布列（40/60）').toBeGreaterThan(hdetail.canvasWidth)
+        expect(hdetail.timelineWidth).toBeCloseTo(240, 0)
+        expect(hdetail.detailWidth).toBeCloseTo(Math.max(400, (hdetail.canvasWidth + hdetail.detailWidth) * 0.4), 0)
+        expect(hdetail.canvasWidth).toBeGreaterThanOrEqual(320)
       } else if (vp.width === 1040) {
         expect(hdetail.timelineTop, '≤1270 时间线应移到画布/详情上方').toBeLessThan(hdetail.canvasTop)
       }
@@ -456,6 +456,71 @@ test('画布随窗口缩放重新定位：390↔1440 往返后当前节点仍在
     expect((await withinCanvas()).ok, '放大到 1440 后当前节点应在画布内').toBe(true)
     await page.setViewportSize({ width: 390, height: 844 })
     expect((await withinCanvas()).ok, '缩回 390 后当前节点应在画布内').toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('历史回放双侧拖动、收起、刷新、键盘与窄屏恢复', async ({ page }) => {
+  const app = await startBrowserApp({ steps: makeSteps() })
+  try {
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await app.bindRepo('history-resize')
+    const id = await app.createRun('历史分栏')
+    await page.goto(`${app.url}/history/${id}`)
+    const left = page.getByRole('separator', { name: '调整事件时间线宽度' })
+    const right = page.getByRole('separator', { name: '调整节点详情宽度' })
+    const width = (selector: string) => page.locator(selector).evaluate(el => Math.round(el.getBoundingClientRect().width))
+    const timeline = () => width('.timeline-panel')
+    const detail = () => width('.history-panels > .panel')
+    const toggle = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await left.waitFor()
+    expect(await timeline()).toBe(240)
+    expect(await detail()).toBe(Math.round((await width('.history-panels')) * 0.4))
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1920)
+    async function drag(divider: typeof left, delta: number) {
+      const box = (await divider.boundingBox())!
+      const x = box.x + box.width / 2
+      await page.mouse.move(x, box.y + 140)
+      await page.mouse.down()
+      await page.mouse.move(x + delta, box.y + 140, { steps: 8 })
+      await page.mouse.up()
+    }
+    await drag(left, 80)
+    expect(await timeline()).toBe(320)
+    const initial = await detail()
+    await drag(right, -100)
+    expect(await detail()).toBe(initial + 100)
+    await toggle('收起事件时间线')
+    expect(await timeline()).toBe(0)
+    expect(await detail()).toBe(initial + 100)
+    await toggle('收起节点详情')
+    expect(await width('.history-panels > .canvas')).toBe(await width('.history-detail'))
+    await page.reload()
+    await expect(page.getByRole('button', { name: '展开节点详情' })).toBeVisible()
+    await expect(page.getByRole('separator')).toHaveCount(0)
+    await page.setViewportSize({ width: 760, height: 900 })
+    await expect(page.locator('.history-toggles')).toBeHidden()
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await toggle('展开事件时间线')
+    expect(await timeline()).toBe(320)
+    expect(await detail()).toBe(0)
+    await toggle('展开节点详情')
+    expect(await detail()).toBe(initial + 100)
+    await left.press('ArrowLeft')
+    await right.press('ArrowRight')
+    expect(await timeline()).toBe(304)
+    expect(await detail()).toBe(initial + 84)
+    await left.press('Enter')
+    await right.dblclick()
+    expect(await timeline()).toBe(240)
+    expect(await detail()).toBe(Math.round((await width('.history-panels')) * 0.4))
+    await page.setViewportSize({ width: 1040, height: 800 })
+    await expect(left).toBeHidden()
+    await expect(right).toBeVisible()
+    await toggle('收起事件时间线')
+    await expect(page.locator('.timeline-panel')).toBeHidden()
+    await expect(page.locator('.history-panels > .canvas')).toBeVisible()
   } finally {
     await app.close()
   }
