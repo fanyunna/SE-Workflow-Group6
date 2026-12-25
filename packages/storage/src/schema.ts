@@ -726,6 +726,11 @@ export const historyCheckpoints = sqliteTable('history_checkpoints', {
   createdAt: text('created_at').notNull(),
 })
 
+export const runTrash = sqliteTable('run_trash', {
+  runId: text('run_id').primaryKey().references(() => runs.id),
+  trashedAt: text('trashed_at').notNull(),
+})
+
 export const objects = sqliteTable('objects', {
   hash: text('hash').primaryKey(),
   length: integer('length').notNull(),
@@ -782,6 +787,7 @@ export const DRIZZLE_TABLES = {
   providers,
   models,
   settings,
+  runTrash,
   historyCheckpoints,
   objects,
 }

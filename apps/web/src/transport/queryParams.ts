@@ -3,6 +3,7 @@ import type { RunStatus } from '@se-workflow/contracts'
 
 /** 历史列表筛选条件（日期为本地 YYYY-MM-DD）。 */
 export interface RunListFilters {
+  trashed?: boolean
   workspaceId?: string
   q?: string
   status?: RunStatus | ''
@@ -14,6 +15,7 @@ export interface RunListFilters {
 
 /** 实际发送给 GET /runs 的查询参数。 */
 export interface RunListQueryParams {
+  trashed?: boolean
   [key: string]: string | number | boolean | undefined
   workspaceId?: string
   q?: string
@@ -68,6 +70,7 @@ export function isDateRangeInverted(filters: Pick<RunListFilters, 'startDate' | 
  */
 export function buildRunListQuery(filters: RunListFilters): RunListQueryParams {
   const query: RunListQueryParams = { limit: clampLimit(filters.limit) }
+  if (filters.trashed) query.trashed = true
   const workspaceId = filters.workspaceId?.trim()
   if (workspaceId) query.workspaceId = workspaceId
   const q = filters.q?.trim().slice(0, 100)

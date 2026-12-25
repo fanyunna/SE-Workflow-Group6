@@ -28,6 +28,7 @@ summary: "接口前缀 /api/v1。客户端提交意图，服务端计算状态�
 | POST /workspaces/:id/unbind，POST /workspaces/:id/init-requests | 解绑、请求初始化 | 解绑只写 `unbound_at`、保留历史；初始化创建一次 Git 命令审批，未批不执行 |
 | GET /runs，GET /runs/active | 历史、当前唯一活动运行 | 可按工作区筛选历史，活动查询全局 |
 | POST /runs | 新建 | workspaceId、idea、maxRounds、modelRef，可选 maxTopics（1～10）、maxSubAgents（1～40），未指定的项使用运行默认值；运行开始冻结模型路由/能力快照。modelRef.effort 可选，缺省使用所选模型的档位，DeepSeek 支持 low、high、max，兼容 medium |
+| DELETE /runs/:r，POST /runs/:r/restore | 移入回收站、恢复记录 | 仅限已结束运行。沿用会话、CSRF 和幂等键，成功返回 requestId、runId、trashed，未结束返回 409，不存在返回 404 |
 | GET /runs/:r | 快照 | phase、status、nodes、pending、lastSeq、versions、approvals、`commands` 读模型 |
 | POST /runs/:r/pause，/resume，/cancel | 生命周期命令 | expectedVersion、reason |
 | GET /runs/:r/nodes/:n | 节点详情 | attemptId、atSeq、`messageLimit`（1～200，取最近 N 条公开消息；缺省返回全部）、工具与关联文档 |
@@ -128,11 +129,11 @@ data: {"schema":1,"runId":"W-1","seq":218,"nodeId":"N7","attemptId":"A2","at":"2
 
 ## 历史查询
 
-全部路径沿用 /api/v1 前缀和同源身份检查。以下请求不产生执行操作。活动控制继续使用原有命令接口，历史页面不提供提交入口。
+全部路径沿用 /api/v1 前缀和同源身份检查。以下请求不产生执行操作。活动控制继续使用原有命令接口，只读回放不提供运行控制入口。列表整理使用上表的独立写接口。
 
 | 查询 | 输入 | 返回 |
 |---|---|---|
-| GET /runs | workspaceId、q、status、startedFrom、startedBefore、cursor、limit | items、nextCursor。省略工作区返回全部 |
+| GET /runs | workspaceId、q、status、startedFrom、startedBefore、trashed、cursor、limit | items、nextCursor。省略工作区返回所有工作区。trashed 默认为 false，true 只查询回收站。两个列表的游标不能混用 |
 | GET /runs/:r/history | 可选 atSeq | 运行摘要、状态、节点、各次尝试、当时待办的只读说明、asOfSeq、lastSeq、完整性 |
 | GET /runs/:r/history/timeline | throughSeq、afterSeq、beforeSeq、nodeId、agentId、kind、limit | 顺序事件、nextAfterSeq、hasMore、asOfSeq；`beforeSeq` 模式另返回 `hasMoreBefore`、`nextBeforeSeq`；摘要/命令/审批已脱敏 |
 | GET /runs/:r/nodes/:n | attemptId、atSeq、messageLimit | 当前运行内指定实例截至该序号的消息与工具；`messageLimit` 取最近 N 条公开消息（1～200） |

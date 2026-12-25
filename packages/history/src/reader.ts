@@ -64,6 +64,7 @@ function decodeCursor(cursor: string): { s: string; r: string; f: string } {
 
 function filterKey(q: RunListQuery): string {
   return JSON.stringify({
+    ...(q.trashed ? { trashed: true } : {}),
     workspaceId: q.workspaceId ?? null,
     q: (q.q ?? '').trim().toLowerCase(),
     status: q.status ?? null,
@@ -282,7 +283,7 @@ export class HistoryReader {
       cursor = decodeCursor(query.cursor)
       if (cursor.f !== key) throw new HistoryError('INVALID_CURSOR', '分页游标与当前筛选条件不一致；筛选变化后应重置游标')
     }
-    let rows = this.source.listRuns().filter((run) => {
+    let rows = this.source.listRuns(query.trashed).filter((run) => {
       if (query.workspaceId && run.workspaceId !== query.workspaceId) return false
       if (query.status && run.status !== query.status) return false
       if (query.startedFrom && run.startedAt < query.startedFrom) return false

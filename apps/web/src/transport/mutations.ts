@@ -432,6 +432,18 @@ export function useCreateModel() {
   })
 }
 
+export function useHistoryTrash() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ runId, trashed }: { runId: string; trashed: boolean }) =>
+      apiRequest<{ runId: string; trashed: boolean }>(
+        `/runs/${enc(runId)}${trashed ? '' : '/restore'}`,
+        { method: trashed ? 'DELETE' : 'POST', body: {} },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['historyList'] }),
+  })
+}
+
 export function useDeleteModel() {
   const qc = useQueryClient()
   return useMutation({

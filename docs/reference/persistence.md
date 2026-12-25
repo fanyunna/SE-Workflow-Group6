@@ -54,6 +54,7 @@ SQLite 是业务事实来源，tslog 负责诊断。目标项目目录不存放�
 | read_credentials | Agent 读取凭据（相对路径、真实路径、整文件摘要与 `epoch`）；写入前校验凭据是否仍匹配当前文件 |
 | workspace_epochs | 每个运行的写入纪元（`epoch`）；外部修改、命令执行或重新绑定后递增，使旧凭据与租约失效 |
 | write_log | 写入来源流水（`agent` / `command` / `external` / `unconfirmed`），用于变更归因与冲突说明 |
+| run_trash | 运行回收站。每条已移入的运行保存一个编号和移入时间，恢复时移除标记 |
 | history_checkpoints | 历史视图检查点（`through_seq`、`schema_version`、`projection_ref`、`hash`）；在阶段切换与每 N 条事件（`history.checkpointInterval`，默认 200）写入轻量记录，`hash` 为截至该序号的确定性事件摘要；当前回放仍从事件流重放，检查点用于定位/诊断，未实现从检查点折叠，禁止引用未来修订 |
 | objects | 内容对象元数据（`hash`、`length`、`content_type`、`reason`）；对象文件存于 `objects/`，业务表只持有引用 |
 | schema_migrations | 迁移记录（`version`、`name`、`checksum`、`applied_at`）；由 `applyMigrations` 创建并维护，不在 `MIGRATIONS` 的建表 SQL 内 |
@@ -85,7 +86,7 @@ slot 定义为 INTEGER NOT NULL DEFAULT 1 CHECK(slot = 1)，status 有完整枚�
 | 命令已启动后崩溃 | 无可信结束证据 | 标记 unknown 并暂停运行，保留差异现场，禁用自动重跑 |
 | 审查结束后文件变化 | 变更集摘要不同 | 重新计算并审查，保留过期版本 |
 
-启用外键、WAL 与有界忙等待。v1 创建初始结构。v2 添加 `cycles.member_ids_json` 和 `proposals.recommendation`。v3 重建裁决表，将表单唯一约束改为 `(run_id, interaction_id)`，保留已有裁决及其编号。
+启用外键、WAL 与有界忙等待。v1 创建初始结构。v2 添加 `cycles.member_ids_json` 和 `proposals.recommendation`。v3 重建裁决表，将表单唯一约束改为 `(run_id, interaction_id)`，保留已有裁决及其编号。v4 新增空表 `run_trash`，升级前的记录仍在正常列表中。
 
 启动时先校验 `schema_migrations` 中已应用迁移的 checksum。发现定义不一致时拒绝启动。升级旧库前停止派工，用 `VACUUM INTO` 写入 `backups/pre-migration-v{from}-{ts}.sqlite` 并生成同名 `.manifest.json` 对象清单。任一备份失败都中止启动。迁移逐版本在事务内执行，失败时关闭连接、用备份恢复原库、清理 `-wal`/`-shm` 并拒绝启动。修复迁移或数据后重启。禁止通过删除数据库解决版本冲突。
 

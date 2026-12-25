@@ -84,6 +84,45 @@ function seedRun(handle: Awaited<ReturnType<typeof startTestApp>>['handle'], opt
 }
 
 describe('A25/A26：运行历史索引、跨重启持久化、筛选与分页', () => {
+  it('回收站跨重启保留，独立分页，保留回放和运行编号', async () => {
+    const repo = await makeTempGitRepo({ files: { 'README.md': '# trash\n' } })
+    cleanups.push(() => removeTempDir(repo))
+    const dataDir = mkdtempSync(join(tmpdir(), 'sew-trash-'))
+    cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+    const first = await startTestApp([], { dataDir })
+    const workspaceId = await bindWorkspace(first.test, repo, 'trash')
+    const path = '/api/v1/runs'
+    try {
+      for (const [index, status] of (['completed', 'failed', 'cancelled'] as const).entries()) {
+        seedRun(first.handle, { workspaceId, runId: `W-${index + 1}`, status })
+      }
+      const before = first.handle.store.getAllEvents('W-3')
+      const remove = () => first.test.request('DELETE', path + '/W-3', {}, { idempotencyKey: 'trash-w3' })
+      const result = await remove()
+      expect(result.status).toBe(200)
+      expect((await remove()).json).toEqual(result.json)
+      expect(first.handle.store.getAllEvents('W-3')).toEqual(before)
+      expect((await first.test.request('DELETE', path + '/W-2')).status).toBe(200)
+      expect((await first.test.request('DELETE', path + '/W-99')).status).toBe(404)
+    } finally {
+      await first.handle.close()
+    }
+    const { test, handle } = await startTestApp([], { dataDir })
+    cleanups.push(() => handle.close())
+    expect(await test.get(path + '?trashed=false&limit=1')).toMatchObject({ items: [{ runId: 'W-1' }], nextCursor: null })
+    const trash = await test.get(path + '?trashed=true&limit=1')
+    expect(trash.items).toMatchObject([{ runId: 'W-3' }])
+    const cursor = encodeURIComponent(trash.nextCursor)
+    expect((await test.get(path + '?trashed=true&cursor=' + cursor)).items).toMatchObject([{ runId: 'W-2' }])
+    expect((await test.request('GET', path + '?cursor=' + cursor)).status).toBe(400)
+    expect((await test.get(path + '?trashed=true&status=failed&q=W-2')).items).toMatchObject([{ runId: 'W-2' }])
+    expect((await test.get(path + '/W-3/history')).readOnly).toBe(true)
+    expect(await createRun(test, workspaceId)).toBe('W-4')
+    expect((await test.post(path + '/W-3/restore')).status).toBe(200)
+    expect((await test.get(path + '?q=W-3')).items).toMatchObject([{ runId: 'W-3' }])
+    expect((await test.get(path + '/W-3/history')).status).toBe('cancelled')
+  })
+
   it('A25：同名运行分别交付/取消/失败 + 一次暂停；重启后查到 4 个独立 ID，最后一条仍占名额', async () => {
     const repo = await makeTempGitRepo({ files: { 'README.md': '# hist\n' } })
     cleanups.push(async () => removeTempDir(repo))
@@ -124,6 +163,9 @@ describe('A25/A26：运行历史索引、跨重启持久化、筛选与分页', 
     expect((busy.json as { details: { runId: string } }).details.runId).toBe('W-104')
     const active = await second.test.get<{ active: RunListItem | null }>('/api/v1/runs/active')
     expect(active.active?.runId).toBe('W-104')
+    expect((await second.test.request('DELETE', '/api/v1/runs/W-104')).status).toBe(409)
+    expect((await second.test.request('POST', '/api/v1/runs/W-104/restore', {})).status).toBe(409)
+    expect((await second.test.get('/api/v1/runs?trashed=true')).items).toEqual([])
   })
 
   it('A26：跨工作区 41 条记录按工作区/标题/状态/日期筛选，按 20 条游标翻页无重复，清空条件重新查到全部', async () => {

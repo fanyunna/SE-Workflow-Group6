@@ -416,7 +416,6 @@ export function useRunHistoryList(filters: RunListFilters, enabled = true) {
     retry: retryQuery,
     // 游标分页数据随时间变化：翻页/清空筛选时重新查询，不使用旧的游标页缓存。
     staleTime: 0,
-    placeholderData: (previous) => previous,
   })
 }
 

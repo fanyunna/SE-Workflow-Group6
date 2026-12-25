@@ -36,6 +36,7 @@ import {
   eventsQuerySchema,
   filePreviewQuerySchema,
   historyAtSeqQuerySchema,
+  isTerminalRunStatus,
   initWorkspaceRequestSchema,
   lifecycleRequestSchema,
   modelCreateRequestSchema,
@@ -400,6 +401,21 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       throw e
     }
   })
+
+  const setRunTrashed = (req: FastifyRequest, reply: FastifyReply, trashed: boolean) =>
+    mutation(req, reply, () => {
+      const { r } = params<{ r: string }>(req)
+      return store.tx(() => {
+        const run = store.getRun(r)
+        if (!run) throw new ApiError('NOT_FOUND', `运行不存在：${r}`)
+        if (!isTerminalRunStatus(run.status)) throw new ApiError('CONFLICT', '只能删除或恢复已结束的运行记录')
+        store.setRunTrashed(r, trashed)
+        return { body: { runId: r, trashed } }
+      })
+    })
+
+  app.delete(`${API_PREFIX}/runs/:r`, (req, reply) => setRunTrashed(req, reply, true))
+  app.post(`${API_PREFIX}/runs/:r/restore`, (req, reply) => setRunTrashed(req, reply, false))
 
   app.post(`${API_PREFIX}/runs/:r/pause`, async (req, reply) =>
     mutation(req, reply, async (requestId, body) => {

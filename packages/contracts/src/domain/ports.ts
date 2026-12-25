@@ -29,7 +29,7 @@ export interface RunRecord {
  */
 export interface HistorySource {
   getRun(runId: string): RunRecord | null
-  listRuns(): RunRecord[]
+  listRuns(trashed?: boolean): RunRecord[]
   listEvents(runId: string): EventEnvelope[]
   getObjectText(ref: string): string | null
 }

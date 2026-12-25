@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { RUN_STATUSES } from '@se-workflow/contracts'
-import type { RunStatus } from '@se-workflow/contracts'
+import { ConfirmDialog } from '../../components/Modal.js'
+import { useHistoryTrash } from '../../transport/mutations.js'
+import { RUN_STATUSES, isTerminalRunStatus } from '@se-workflow/contracts'
+import type { RunListItem, RunStatus } from '@se-workflow/contracts'
 import { Link } from '../../app/router.js'
 import { SidebarToggle } from '../../app/shell.js'
 import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback.js'
@@ -42,6 +44,9 @@ function isNarrowViewport(): boolean {
  * - 窄屏默认折叠筛选表单，点击“筛选”展开，避免挤压列表。
  */
 export function HistoryListPage() {
+  const trash = useHistoryTrash()
+  const [trashed, setTrashed] = useState(false)
+  const [target, setTarget] = useState<RunListItem | null>(null)
   const activeQuery = useActiveRun()
   const workspacesQuery = useWorkspaces()
   const active = activeQuery.data?.active ?? null
@@ -81,6 +86,7 @@ export function HistoryListPage() {
       status: filters.status,
       startDate: filters.startDate,
       endDate: filters.endDate,
+      trashed,
       cursor,
       limit: PAGE_LIMIT,
     },
@@ -94,6 +100,12 @@ export function HistoryListPage() {
   const fetching = listQuery.isFetching
   const hasFilter = hasActiveHistoryFilters(filters)
   const showFilters = !narrow || filtersOpen
+
+  useEffect(() => {
+    if (ready && listQuery.isSuccess && !fetching && !items.length && page > 1) {
+      setCursorStack((stack) => stack.slice(0, -1))
+    }
+  }, [ready, listQuery.isSuccess, fetching, items.length, page])
 
   const workspaceOptions = useMemo(() => {
     const options = workspaces.map((ws) => ({ id: ws.workspaceId, label: ws.name }))
@@ -131,7 +143,7 @@ export function HistoryListPage() {
         <SidebarToggle />
         <h1 className="run-title">运行历史</h1>
         <span className="tag tone-muted desktop-only">
-          <Icon name="lock" /> 只读查询
+          <Icon name="lock" /> 只读回放
         </span>
         <div className="push" />
         <ActiveRunTodoPill activeRunId={active?.runId ?? null} />
@@ -256,15 +268,30 @@ export function HistoryListPage() {
             <section className="card history-results" aria-label="历史运行列表" aria-busy={fetching}>
               <div className="section-head">
                 <h2>
-                  <Icon name="history" /> 运行记录
+                  <Icon name={trashed ? 'trash' : 'history'} /> {trashed ? '回收站' : '运行记录'}
                   <small>{items.length > 0 ? `本页 ${items.length} 条` : ''}</small>
                 </h2>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={trash.isPending}
+                  onClick={() => {
+                    trash.reset()
+                    setCursorStack([null])
+                    setTrashed(!trashed)
+                  }}
+                >
+                  <Icon name={trashed ? 'history' : 'trash'} />
+                  {trashed ? '返回运行记录' : '回收站'}
+                </button>
                 {fetching ? (
                   <span className="hint" role="status">
                     <span className="spinner size-sm" aria-hidden="true" /> 正在查询…
                   </span>
                 ) : null}
               </div>
+              {trashed && <p className="hint">记录仍保存在本机。恢复后可在运行记录中查看，工作流不会重新启动。</p>}
+              {!target && trash.isError && <ErrorBanner error={trash.error} title="恢复记录失败" />}
               {listQuery.isError ? (
                 <ErrorBanner
                   error={listQuery.error}
@@ -287,6 +314,8 @@ export function HistoryListPage() {
                   >
                     <p>可放宽关键词、切换为“全部工作区”或调整日期范围。</p>
                   </EmptyState>
+                ) : trashed ? (
+                  <EmptyState icon="trash" title="回收站为空" />
                 ) : (
                   <EmptyState
                     icon="history"
@@ -349,6 +378,24 @@ export function HistoryListPage() {
                             </small>
                           </span>
                         </Link>
+                        {isTerminalRunStatus(item.status) && (
+                          <button
+                            type="button"
+                            className={trashed ? 'btn sm' : 'btn sm text history-delete'}
+                            title={trashed ? '恢复记录' : '删除记录'}
+                            aria-label={`${trashed ? '恢复' : '删除'}记录 ${item.title}（${item.runId}）`}
+                            disabled={trash.isPending || fetching || listQuery.isError}
+                            onClick={() => {
+                              if (trashed) trash.mutate({ runId: item.runId, trashed: false })
+                              else {
+                                trash.reset()
+                                setTarget(item)
+                              }
+                            }}
+                          >
+                            {trashed ? '恢复' : <Icon name="trash" />}
+                          </button>
+                        )}
                       </li>
                     )
                   })}
@@ -372,6 +419,24 @@ export function HistoryListPage() {
             </section>
           ) : null}
 
+          <ConfirmDialog
+            open={!!target}
+            title="删除运行记录？"
+            confirmLabel="移入回收站"
+            danger
+            busy={trash.isPending}
+            error={trash.error}
+            onCancel={() => {
+              trash.reset()
+              setTarget(null)
+            }}
+            onConfirm={() => {
+              if (target) trash.mutate({ runId: target.runId, trashed: true }, { onSuccess: () => setTarget(null) })
+            }}
+          >
+            <p>将「{target?.title}」（{target?.runId}）移入回收站？</p>
+            <p>可随时恢复。记录仍占用本机空间，项目文件和 Git 提交不会改变。</p>
+          </ConfirmDialog>
           <p className="hint">
             <Icon name="info" /> 只读查询：不占用运行名额，不会执行命令或写入文件；已解绑工作区的历史仍可查看。
           </p>

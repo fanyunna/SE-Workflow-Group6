@@ -2987,7 +2987,26 @@ button.dir-item:hover {
   margin: 0;
   padding: 0;
 }
+.hlist > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hlist .btn.history-delete {
+  color: var(--m);
+  min-width: 36px;
+  min-height: 36px;
+}
+.hlist .btn.history-delete:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--r);
+  background: color-mix(in srgb, var(--r) 10%, transparent);
+}
+.history-list-page .modal-body {
+  overflow-wrap: anywhere;
+}
 .hitem {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) auto;
   gap: 11px;

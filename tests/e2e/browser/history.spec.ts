@@ -36,6 +36,35 @@ async function completedRun(app: BrowserApp, title = '实验室设备预约系�
   return runId
 }
 
+test('运行记录可取消删除、移入回收站和恢复', async ({ page }) => {
+  const app = await startBrowserApp({ steps: steps() })
+  try {
+    const id = await completedRun(app)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${app.url}/history`)
+    const remove = page.getByRole('button', { name: /删除记录/ })
+    await remove.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(id)
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(remove).toBeVisible()
+    await remove.click()
+    await dialog.getByRole('button', { name: '移入回收站' }).click()
+    await expect(page.getByText('还没有运行记录')).toBeVisible()
+    await expect(page).toHaveURL(/\/history$/)
+    await page.reload()
+    await page.getByRole('button', { name: '回收站' }).click()
+    await expect(page.locator('.hitem')).toContainText(id)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.getByRole('button', { name: /恢复记录/ }).click()
+    await expect(page.getByText('回收站为空')).toBeVisible()
+    await page.getByRole('button', { name: '返回运行记录' }).click()
+    await expect(remove).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('A25/R26：历史列表筛选/空态/清空；只读查询不占运行名额；历史详情只读回放、atSeq 深链与步进', async ({ page }) => {
   test.setTimeout(180_000)
   const app = await startBrowserApp({ steps: steps() })

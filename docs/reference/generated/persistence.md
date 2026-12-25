@@ -21,6 +21,7 @@ generated: true
 | 1 | initial schema |
 | 2 | cycles member ids and proposals recommendation |
 | 3 | scope decision interaction uniqueness to run |
+| 4 | run history trash |
 
 `schema_migrations` 表由 `applyMigrations` 创建（不在 `MIGRATIONS` 的建表 SQL 内），记录已应用迁移：
 
@@ -33,7 +34,7 @@ generated: true
 
 ## 表目录
 
-共 49 张业务表（按表名排序），另有 1 张迁移记录表 `schema_migrations`。
+共 50 张业务表（按表名排序），另有 1 张迁移记录表 `schema_migrations`。
 
 ### `agents`
 
@@ -894,6 +895,19 @@ _无显式索引_
 | 索引 | 列 | 唯一 | 条件（partial index） |
 |---|---|---|---|
 | `run_intervals_open` | `run_id`、`end_at` | 否 | — |
+
+### `run_trash`
+
+用途：运行回收站。每条已移入的运行保存一个编号和移入时间，恢复时移除标记
+
+| 列名 | 类型 | 约束 | 默认值 | 引用 |
+|---|---|---|---|---|
+| `run_id` | `TEXT` | PRIMARY KEY、NOT NULL | — | `runs(id)` |
+| `trashed_at` | `TEXT` | NOT NULL | — | — |
+
+索引：
+
+_无显式索引_
 
 ### `runs`
 

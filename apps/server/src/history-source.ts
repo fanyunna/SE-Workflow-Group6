@@ -10,8 +10,8 @@ export function createHistorySource(store: Store): HistorySource {
     getRun(runId: string): RunRecord | null {
       return store.getRun(runId)
     },
-    listRuns(): RunRecord[] {
-      return store.listRunsRaw()
+    listRuns(trashed): RunRecord[] {
+      return store.listHistoryRuns(trashed)
     },
     listEvents(runId: string): EventEnvelope[] {
       return store.getAllEvents(runId)

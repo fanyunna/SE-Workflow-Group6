@@ -187,6 +187,7 @@ export const modelUpdateRequestSchema = z.object({
 
 // ── 查询参数 ──
 export const runListQuerySchema = z.object({
+  trashed: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
   workspaceId: z.string().optional(),
   q: z.string().max(100).optional(),
   status: z.enum(RUN_STATUSES).optional(),

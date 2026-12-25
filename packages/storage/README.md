@@ -13,7 +13,7 @@ summary: "提供事务、运行版本、事件排序、内容寻址、迁移及�
 
 ## 实现位置与公开出口
 
-- 实现：`src/migrations.ts`（`MIGRATIONS`：v1 `initial schema`、v2 `cycles.member_ids_json` 与 `proposals.recommendation`、v3 裁决按运行与表单编号唯一；`applyMigrations`、`currentSchemaVersion`、checksum 校验与 `checksum()`）、`src/schema.ts`（Drizzle 表声明，与迁移列集合由单测比对）、`src/store.ts`（`Store`：`openStore`、`tx`、事件追加/查询、outbox、对象、运行/节点/消息/会议/交互/产物/审查/任务/审批/命令/基线/变更/租约/供应商/模型/设置等读写方法；迁移前 `VACUUM INTO` 备份 + `.manifest.json` 对象清单；迁移失败关闭连接/恢复备份/清理 `-wal`/`-shm` 后拒绝启动；`StoreOptions.migrations` 可注入迁移供测试）、`src/instance-lock.ts`（`acquireInstanceLock`）。
+- 实现：`src/migrations.ts`（`MIGRATIONS`：v1 `initial schema`、v2 `cycles.member_ids_json` 与 `proposals.recommendation`、v3 裁决按运行与表单编号唯一、v4 运行回收站标记；`applyMigrations`、`currentSchemaVersion`、checksum 校验与 `checksum()`）、`src/schema.ts`（Drizzle 表声明，与迁移列集合由单测比对）、`src/store.ts`（`Store`：`openStore`、`tx`、事件追加/查询、outbox、对象、运行/节点/消息/会议/交互/产物/审查/任务/审批/命令/基线/变更/租约/供应商/模型/设置等读写方法；迁移前 `VACUUM INTO` 备份 + `.manifest.json` 对象清单；迁移失败关闭连接/恢复备份/清理 `-wal`/`-shm` 后拒绝启动；`StoreOptions.migrations` 可注入迁移供测试）、`src/instance-lock.ts`（`acquireInstanceLock`）。
 - 公开出口：`@se-workflow/storage`（`src/index.ts` 重导出 migrations/schema/store 与实例锁）。
 - 依赖：`@se-workflow/contracts`、`better-sqlite3`、`drizzle-orm` 与 Node 内置；不依赖 fastify/react/workflow/team。
 - 调用方：`apps/server`（`app.ts` 打开/关闭 store；`runtime.ts`/`tool-exec.ts`/`answers.ts`/`routes.ts`/`history-source.ts` 读写）、`packages/history`（通过只读端口，不直接导入 storage）。
@@ -25,7 +25,7 @@ summary: "提供事务、运行版本、事件排序、内容寻址、迁移及�
 
 ## 失败与限制
 
-磁盘不可写或存储错误时由 server 映射为 503 `UNAVAILABLE`（不假成功）；迁移前保留一致备份，备份失败中止启动、迁移失败恢复后拒绝启动；不可对仍有历史引用的对象做清理。实现限制：迁移版本为 v1 至 v3；`schema_migrations` 由 `applyMigrations` 维护（`version`/`name`/`checksum`/`applied_at`）；不提供自动对象回收；`runs`/`workspaces` 外键禁止级联删除历史（解绑只写 `unbound_at`）；敏感文件在基线表只留路径/摘要，不存内容；`baseline_meta` 未持久化 `sensitive`/`truncated` 等扩展字段（扫描时按路径兜底）；`scanChanges` 的 `mode` 不参与 modified 判定。SQLite 只读/满/忙/IO 错误的 503 映射与调度恢复由 `apps/server` 处理（`tests/integration/security.spec.ts` 覆盖）；迁移备份/失败恢复/checksum 见 `packages/storage/tests/migration-recovery.spec.ts`。
+磁盘不可写或存储错误时由 server 映射为 503 `UNAVAILABLE`（不假成功）；迁移前保留一致备份，备份失败中止启动、迁移失败恢复后拒绝启动；不可对仍有历史引用的对象做清理。实现限制：迁移版本为 v1 至 v4；`schema_migrations` 由 `applyMigrations` 维护（`version`/`name`/`checksum`/`applied_at`）；不提供自动对象回收；`runs`/`workspaces` 外键禁止级联删除历史（解绑只写 `unbound_at`）；敏感文件在基线表只留路径/摘要，不存内容；`baseline_meta` 未持久化 `sensitive`/`truncated` 等扩展字段（扫描时按路径兜底）；`scanChanges` 的 `mode` 不参与 modified 判定。SQLite 只读/满/忙/IO 错误的 503 映射与调度恢复由 `apps/server` 处理（`tests/integration/security.spec.ts` 覆盖）；迁移备份/失败恢复/checksum 见 `packages/storage/tests/migration-recovery.spec.ts`。
 
 ## 测试入口
 

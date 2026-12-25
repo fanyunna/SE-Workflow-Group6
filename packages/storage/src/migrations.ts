@@ -816,6 +816,16 @@ DROP TABLE decisions;
 ALTER TABLE decisions_new RENAME TO decisions;
 `,
   },
+  {
+    version: 4,
+    name: 'run history trash',
+    sql: `
+CREATE TABLE run_trash (
+  run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id),
+  trashed_at TEXT NOT NULL
+);
+`,
+  },
 ]
 
 export interface MigrationResult {

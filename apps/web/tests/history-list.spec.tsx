@@ -74,6 +74,34 @@ function installHistoryRoutes() {
 }
 
 describe('运行历史列表（HistoryListPage）', () => {
+  it('等待中的运行没有删除入口，失败后保留记录，删除末条后退回上一页', async () => {
+    let attempts = 0
+    installFetchMock([
+      sessionRoute,
+      { method: 'GET', path: '/api/v1/runs/active', handler: () => jsonResponse({ active: null }) },
+      { method: 'GET', path: '/api/v1/workspaces', handler: () => jsonResponse({ items: [] }) },
+      { method: 'GET', path: '/api/v1/runs', handler: ({ url }) => jsonResponse(
+        url.searchParams.has('cursor')
+          ? { items: attempts < 2 ? [item3] : [], nextCursor: null }
+          : { items: [{ ...item1, status: 'waiting', endedAt: null }], nextCursor: attempts < 2 ? 'next' : null },
+      ) },
+      { method: 'DELETE', path: '/api/v1/runs/W-14', handler: () => ++attempts === 1
+        ? jsonResponse({ code: 'CONFLICT', message: '操作冲突', requestId: 'conflict', retryable: false }, 409)
+        : jsonResponse({ runId: 'W-14', trashed: true }) },
+    ])
+    renderWithApp(<HistoryListPage />, { path: '/history' })
+    await screen.findByText('#W-17')
+    expect(screen.queryByRole('button', { name: /删除记录/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    fireEvent.click(await screen.findByRole('button', { name: /删除记录.*W-14/ }))
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    await screen.findByText(/操作冲突/)
+    expect(screen.getByText('#W-14')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '移入回收站' }))
+    await screen.findByText('#W-17')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('默认查询构造：limit=20，无空参数；本地日期转为 UTC 左闭右开；清空筛选恢复为空条件', async () => {
     const { listCalls } = installHistoryRoutes()
     renderWithApp(<HistoryListPage />, { path: '/history' })

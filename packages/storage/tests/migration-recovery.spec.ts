@@ -88,7 +88,7 @@ function backupsOf(dataDir: string): { sqlite: string[]; manifests: string[] } {
 }
 
 describe('迁移备份、失败恢复与 checksum 校验', () => {
-  it('v2→v3：保留历史裁决，允许不同运行回答同编号表单', () => {
+  it('v2→v4：保留历史裁决，允许不同运行回答同编号表单', () => {
     const dataDir = tempDir()
     const raw = new Database(join(dataDir, 'workflow.sqlite'))
     try {
@@ -122,10 +122,10 @@ describe('迁移备份、失败恢复与 checksum 校验', () => {
     expect(store.listDecisions('W-3')).toEqual([expect.objectContaining({ decisionId: 'DEC-01', text: '本次裁决' })])
     expect(() => store.insertDecision({ ...nextDecision, decisionId: 'DEC-02' })).toThrow(/UNIQUE constraint failed: decisions.run_id, decisions.interaction_id/)
     expect(() => store.insertDecision({ ...nextDecision, interactionId: 'INT-4' })).toThrow(/UNIQUE constraint failed: decisions.run_id, decisions.decision_id/)
-    expect(currentSchemaVersion(store.db)).toBe(3)
+    expect(currentSchemaVersion(store.db)).toBe(4)
   })
 
-  it('v1→v3：迁移前生成一致性备份与对象清单，迁移后保留旧数据并启用新列', () => {
+  it('v1→v4：迁移前生成一致性备份与对象清单，迁移后保留旧数据并启用新列', () => {
     const { dataDir, objectHash, objectSize } = createV1Fixture()
 
     const store = trackStore(openStore({ dataDir }))
@@ -143,7 +143,7 @@ describe('迁移备份、失败恢复与 checksum 校验', () => {
     expect(manifest.manifestVersion).toBe(1)
     expect(manifest.version).toBe(1)
     expect(manifest.fromVersion).toBe(1)
-    expect(manifest.toVersion).toBe(3)
+    expect(manifest.toVersion).toBe(4)
     expect(manifest.backupTime).toBe(manifest.createdAt)
     expect(Number.isNaN(Date.parse(manifest.backupTime))).toBe(false)
     const backupBuf = readFileSync(join(dataDir, 'backups', sqliteFile))
@@ -173,8 +173,8 @@ describe('迁移备份、失败恢复与 checksum 校验', () => {
       backupDb.close()
     }
 
-    // 已迁移到 v3，旧数据保留
-    expect(currentSchemaVersion(store.db)).toBe(3)
+    // 已迁移到 v4，旧数据保留
+    expect(currentSchemaVersion(store.db)).toBe(4)
     expect(store.getLatestCycle('W-1')).toEqual({
       threadId: 'H-1',
       cycleNo: 1,
@@ -277,7 +277,7 @@ CREATE TABLE broken_v2 (id INTEGER PRIMARY KEY, ;
     // 失败后连接应已关闭，数据库文件仍可正常打开
     const check = new Database(join(dataDir, 'workflow.sqlite'), { readonly: true })
     try {
-      expect(currentSchemaVersion(check)).toBe(3)
+      expect(currentSchemaVersion(check)).toBe(4)
     } finally {
       check.close()
     }

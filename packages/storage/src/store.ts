@@ -1073,6 +1073,21 @@ export class Store {
     return { status: row.status, startAt: row.start_at, startSeq: row.start_seq }
   }
 
+  listHistoryRuns(trashed = false): RunRecord[] {
+    const match = trashed ? 'EXISTS' : 'NOT EXISTS'
+    return this.all<Record<string, unknown>>(
+      `SELECT * FROM runs WHERE ${match} (SELECT 1 FROM run_trash WHERE run_id = runs.id)`,
+    ).map((row) => this.runRowToRecord(row))
+  }
+
+  setRunTrashed(runId: string, trashed: boolean): void {
+    if (trashed) {
+      this.run('INSERT INTO run_trash (run_id, trashed_at) VALUES (?, ?) ON CONFLICT(run_id) DO NOTHING', runId, this.clock.now().toISOString())
+    } else {
+      this.run('DELETE FROM run_trash WHERE run_id = ?', runId)
+    }
+  }
+
   listRunsRaw(): RunRecord[] {
     return this.all<Record<string, unknown>>('SELECT * FROM runs ORDER BY started_at DESC, id DESC').map((r) => this.runRowToRecord(r))
   }
