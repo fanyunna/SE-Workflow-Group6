@@ -807,7 +807,8 @@ body.resizing-sidebar {
 /* 侧栏拖动调节柄：绝对定位在侧栏右缘，不占网格列 */
 .sidebar-resizer {
   position: absolute;
-  left: calc(var(--left) - 5px);
+  left: var(--left);
+  transform: translateX(-100%);
   top: 0;
   bottom: 0;
   width: 10px;
