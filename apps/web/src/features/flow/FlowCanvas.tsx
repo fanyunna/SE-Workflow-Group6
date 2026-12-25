@@ -190,6 +190,7 @@ function FlowCanvasInner(props: FlowCanvasProps) {
         <div className="flow-wrap" ref={wrapRef} role="region" aria-label="工作流节点画布（可缩放和平移）">
           <FlowInteractionContext.Provider value={interaction}>
             <ReactFlow
+              forceColorMode="light"
               nodes={graph.nodes}
               edges={graph.edges}
               nodeTypes={nodeTypes}
@@ -213,7 +214,7 @@ function FlowCanvasInner(props: FlowCanvasProps) {
               multiSelectionKeyCode={null}
               onMoveEnd={onMoveEnd}
             >
-              <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="#d7dfed" />
+              <Background bgColor="var(--bg3)" variant={BackgroundVariant.Dots} gap={16} size={1} color="#d7dfed" />
               <Controls showInteractive={false} position="bottom-left" />
             </ReactFlow>
           </FlowInteractionContext.Provider>

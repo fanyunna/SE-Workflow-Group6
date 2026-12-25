@@ -379,6 +379,27 @@ test('≤760 画布/详情切换：默认图，选中节点自动进详情，流
 })
 
 
+test('系统深浅模式切换时，运行和回放画布始终为浅色', async ({ page }) => {
+  const app = await startBrowserApp({ steps: makeSteps() })
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await app.bindRepo('light-ws')
+    const runId = await app.createRun('画布背景')
+    await waitSnapshot(app, runId, (s) => (s.interactions ?? []).some((item: { state: string }) => item.state === 'open'), 'clarify')
+    for (const route of ['runs', 'history']) {
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await page.goto(`${app.url}/${route}/${runId}`)
+      for (const colorScheme of ['dark', 'light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await expect(page.locator('.react-flow')).toHaveCSS('color-scheme', 'light')
+        await expect(page.locator('.react-flow__background')).toHaveCSS('background-color', 'rgb(248, 250, 254)')
+      }
+    }
+  } finally {
+    await app.close()
+  }
+})
+
 test('顶栏多宽度不溢出：360～1440 下运行/首页/历史/设置顶栏控件不越界，窄屏保留文字', async ({ page }) => {
   test.setTimeout(150_000)
   const app = await startBrowserApp({ steps: makeSteps() })
