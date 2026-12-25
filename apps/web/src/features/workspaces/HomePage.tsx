@@ -7,7 +7,7 @@ import { EmptyState, ErrorBanner, LoadingBlock } from '../../components/Feedback
 import { Icon } from '../../components/icons.js'
 import { ConfirmDialog } from '../../components/Modal.js'
 import { RunStatusTag, StatusIcon } from '../../components/Status.js'
-import { formatDateTime, formatElapsed, phaseTitle } from '../../app/format.js'
+import { formatDateTime, formatElapsed, phaseTitle, runStatusTone } from '../../app/format.js'
 import { useBindWorkspace, useInitWorkspace, usePickDirectory, useUnbindWorkspace } from '../../transport/mutations.js'
 import { useActiveRun, useWorkspaces } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
@@ -23,7 +23,7 @@ function gitStateInfo(workspace: WorkspaceView): { label: string; tone: 'ok' | '
 
 function ActiveRunCard({ active }: { active: RunListItem }) {
   return (
-    <section className="card active-card" aria-label="当前活动运行">
+    <section className={`card active-card tone-${runStatusTone(active.status)}`} aria-label="当前活动运行">
       <div className="row between wrap">
         <div className="row wrap">
           <span className="tag tone-info">
@@ -299,7 +299,7 @@ export function HomePage() {
           ) : active ? (
             <ActiveRunCard active={active} />
           ) : (
-            <section className="card active-empty" aria-label="当前没有活动运行">
+            <section className="card active-empty tone-ok" aria-label="当前没有活动运行">
               <div className="row wrap">
                 <span className="tag tone-ok">
                   <StatusIcon tone="ok" /> 当前没有活动运行
@@ -379,7 +379,10 @@ export function HomePage() {
                     const gitInfo = gitStateInfo(ws)
                     const isSelected = ws.workspaceId === selectedWorkspaceId
                     return (
-                      <li key={ws.workspaceId} className={`ws-card ${isSelected ? 'selected' : ''}`.trim()}>
+                      <li
+                        key={ws.workspaceId}
+                        className={`ws-card tone-${gitInfo.tone} ${isSelected ? 'selected' : ''}`.trim()}
+                      >
                         <div className="row between wrap">
                           <div className="row wrap">
                             <b>{ws.name}</b>

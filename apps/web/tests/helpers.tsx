@@ -67,6 +67,7 @@ installDomPolyfills()
 const INITIAL_STORE = {
   sidebarCollapsed: false,
   sidebarOpen: false,
+  sidebarWidth: null,
   mobilePane: 'map' as const,
   flowView: 'graph' as const,
   selections: {},

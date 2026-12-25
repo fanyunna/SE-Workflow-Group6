@@ -5,6 +5,33 @@ import type { DeltaMap, DeltaPayload, DeltaUpdate, LiveDelta } from './sse.js'
 export type MobilePane = 'map' | 'detail'
 export type FlowView = 'graph' | 'list'
 
+export const SIDEBAR_MIN_WIDTH = 180
+export const SIDEBAR_MAX_WIDTH = 360
+const SIDEBAR_WIDTH_KEY = 'sew.sidebarWidth'
+
+function readSidebarWidth(): number | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY)
+    if (!raw) return null
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return null
+    return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, value)))
+  } catch {
+    return null
+  }
+}
+
+function persistSidebarWidth(width: number | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (width === null) window.localStorage.removeItem(SIDEBAR_WIDTH_KEY)
+    else window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width))
+  } catch {
+    // 隐私模式或禁用存储时忽略，仅在本次会话内生效
+  }
+}
+
 export interface SelectionState {
   runId: string
   nodeId: string
@@ -22,6 +49,8 @@ export interface AppStore {
   // 布局与画布
   sidebarCollapsed: boolean
   sidebarOpen: boolean
+  /** 桌面侧栏宽度（px）；null 表示跟随响应式默认值，用户拖动后记忆到此值。 */
+  sidebarWidth: number | null
   mobilePane: MobilePane
   flowView: FlowView
   // 每个 run 的当前选中节点（以 runId 为键，不同运行互不覆盖；切回原运行保留原选中）
@@ -41,6 +70,7 @@ export interface AppStore {
 
   setSidebarCollapsed(collapsed: boolean): void
   setSidebarOpen(open: boolean): void
+  setSidebarWidth(width: number | null): void
   setMobilePane(pane: MobilePane): void
   setFlowView(view: FlowView): void
   selectNode(runId: string, nodeId: string, opts?: { pinned?: boolean; switchPane?: boolean }): void
@@ -69,6 +99,7 @@ export const detailScrollKey = (mode: 'run' | 'history', runId: string, nodeId: 
 export const useAppStore = create<AppStore>((set) => ({
   sidebarCollapsed: false,
   sidebarOpen: false,
+  sidebarWidth: readSidebarWidth(),
   mobilePane: 'map',
   flowView: 'graph',
   selections: {},
@@ -84,6 +115,11 @@ export const useAppStore = create<AppStore>((set) => ({
   },
   setSidebarOpen(open) {
     set({ sidebarOpen: open })
+  },
+  setSidebarWidth(width) {
+    const safe = width === null ? null : Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)))
+    persistSidebarWidth(safe)
+    set({ sidebarWidth: safe })
   },
   setMobilePane(pane) {
     set({ mobilePane: pane })
