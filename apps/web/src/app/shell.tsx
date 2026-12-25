@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { Link, useLocation } from './router.js'
 import { Icon, Logo } from '../components/icons.js'
 import { Toast } from '../components/Toast.js'
 import { useActiveRun, useWorkspaces } from '../transport/queries.js'
-import { useAppStore } from '../transport/store.js'
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, useAppStore } from '../transport/store.js'
 
 const NARROW_QUERY = '(max-width: 1050px)'
 
@@ -63,6 +63,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const collapsed = useAppStore((s) => s.sidebarCollapsed)
   const open = useAppStore((s) => s.sidebarOpen)
   const setSidebarOpen = useAppStore((s) => s.setSidebarOpen)
+  const sidebarWidth = useAppStore((s) => s.sidebarWidth)
+  const setSidebarWidth = useAppStore((s) => s.setSidebarWidth)
   const activeQuery = useActiveRun()
   const workspacesQuery = useWorkspaces()
   const clearToast = useAppStore((s) => s.clearToast)
@@ -74,6 +76,66 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isSettings = path === '/settings'
   const isRun = path.startsWith('/runs/')
   const asideRef = useRef<HTMLElement | null>(null)
+  const narrow = useIsNarrowViewport()
+  const [resizing, setResizing] = useState(false)
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+
+  // 仅桌面展开侧栏时应用用户自定义宽度；收起或窄屏抽屉沿用 CSS 响应式默认。
+  const desktopResizable = !narrow && !collapsed
+  const appStyle: CSSProperties | undefined =
+    desktopResizable && sidebarWidth !== null ? ({ '--left': `${sidebarWidth}px` } as CSSProperties) : undefined
+
+  useEffect(() => {
+    if (!resizing) return
+    document.body.classList.add('resizing-sidebar')
+    return () => document.body.classList.remove('resizing-sidebar')
+  }, [resizing])
+
+  const currentSidebarWidth = () => {
+    const measured = asideRef.current?.getBoundingClientRect().width ?? 0
+    return measured > 0 ? measured : (sidebarWidth ?? 218)
+  }
+  const onResizeDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const startWidth = currentSidebarWidth()
+    dragRef.current = { startX: event.clientX, startWidth }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setResizing(true)
+  }
+  const onResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    setSidebarWidth(drag.startWidth + (event.clientX - drag.startX))
+  }
+  const onResizeEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    setResizing(false)
+  }
+  const onResizeKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const current = currentSidebarWidth()
+    const step = event.shiftKey ? 32 : 16
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      setSidebarWidth(current - step)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      setSidebarWidth(current + step)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setSidebarWidth(SIDEBAR_MIN_WIDTH)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setSidebarWidth(SIDEBAR_MAX_WIDTH)
+    } else if (event.key === 'Enter' || event.key === 'Backspace' || event.key === 'Delete') {
+      event.preventDefault()
+      setSidebarWidth(null)
+    }
+  }
 
   // 切换页面时自动关闭窄屏抽屉，并清理上一页的轻提示（避免只读历史页残留“已批准一次…”等提示）。
   useEffect(() => {
@@ -124,7 +186,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [open, setSidebarOpen])
 
   return (
-    <div className={`app ${collapsed ? 'slim' : ''} ${open ? 'open' : ''}`.trim()}>
+    <div
+      className={`app ${collapsed ? 'slim' : ''} ${open ? 'open' : ''} ${resizing ? 'resizing' : ''}`.trim()}
+      style={appStyle}
+    >
       <aside
         className="sidebar"
         aria-label="主导航"
@@ -206,6 +271,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
+      {desktopResizable ? (
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调节侧栏宽度"
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
+          aria-valuemax={SIDEBAR_MAX_WIDTH}
+          aria-valuenow={Math.round(currentSidebarWidth())}
+          tabIndex={0}
+          title="拖动调节宽度，双击恢复默认；方向键微调"
+          onPointerDown={onResizeDown}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeEnd}
+          onPointerCancel={onResizeEnd}
+          onKeyDown={onResizeKey}
+          onDoubleClick={() => setSidebarWidth(null)}
+        >
+          <span className="sidebar-resizer-grip" aria-hidden="true" />
+        </div>
+      ) : null}
       {open ? (
         <button type="button" className="sidebar-backdrop" aria-label="关闭导航抽屉" onClick={() => setSidebarOpen(false)} />
       ) : null}
