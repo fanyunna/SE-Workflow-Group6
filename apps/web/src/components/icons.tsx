@@ -139,8 +139,23 @@ export function Icon({ name, title, className, size, ...rest }: IconProps) {
 export function Logo({ size = 31 }: { size?: number }) {
   return (
     <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <rect width="32" height="32" rx="9" fill="#345be5" />
-      <path d="M7 9h11l6 6H13l-6 6h11l6-6" fill="none" stroke="white" strokeWidth="2.7" strokeLinejoin="round" strokeLinecap="round" />
+      <rect x="1" y="1" width="30" height="30" rx="6" fill="#111111" />
+      <path
+        d="M10 14 A6 6 0 1 1 16 22 A6 6 0 0 1 22 14"
+        stroke="#ffffff"
+        strokeWidth="2.4"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M10 14 L7 17 L10 20"
+        stroke="#ffffff"
+        strokeWidth="2.4"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }
