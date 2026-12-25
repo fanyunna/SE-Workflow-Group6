@@ -29,9 +29,11 @@ import {
   type TaskStatus,
 } from '@se-workflow/contracts'
 import {
+  alignOrdinalAfterToolGroup,
   buildContextMessages,
   buildSummaryRequestMessages,
   computeBudget,
+  dropOrphanToolMessages,
   estimateMessagesTokens,
   planCompaction,
   trimLongToolOutputs,
@@ -1223,7 +1225,9 @@ export class Runtime {
         messages.push({ role: row.role as 'user' | 'system', content: this.store.getObjectText(row.contentRef) ?? '' })
       }
     }
-    return { messages, checkpoint: cp ? { summary: cp.summary, fromOrdinal: cp.fromOrdinal, toOrdinal: cp.toOrdinal } : null }
+    // 防御：检查点可能切在工具组中间（旧数据/中断恢复），投影前丢弃无配对前置 assistant 的孤立 tool，
+    // 否则模型接口会拒绝整次请求（Messages with role 'tool' must be a response to a preceding message with 'tool_calls'）。
+    return { messages: dropOrphanToolMessages(messages), checkpoint: cp ? { summary: cp.summary, fromOrdinal: cp.fromOrdinal, toOrdinal: cp.toOrdinal } : null }
   }
 
   private routeForAgent(run: RunRecord, agent: AgentRow): ModelRoute {
@@ -1362,6 +1366,9 @@ export class Runtime {
       counted += 1
     }
     toOrdinal = Math.min(toOrdinal, Math.max(0, (rows[rows.length - 1]?.ordinal ?? 0)))
+    // 切点不得落在「带 toolCalls 的 assistant 与其 tool 结果之间」或连续 tool 组中间，
+    // 否则投影给模型的剩余历史首条会是孤立 tool，导致模型接口拒收；推进到完整工具组末尾。
+    toOrdinal = alignOrdinalAfterToolGroup(rows, toOrdinal)
     const fromOrdinal = context.checkpoint?.toOrdinal ?? 0
     if (toOrdinal <= fromOrdinal) return { compacted: false, reason: 'nothing_to_summarize' }
     const checkpointId = `CP-${randomUUID().slice(0, 8)}`

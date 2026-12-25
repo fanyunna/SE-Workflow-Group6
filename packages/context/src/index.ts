@@ -33,6 +33,8 @@ export {
   type TrimLongToolOutputsResult,
 } from './trim.js'
 export {
+  alignOrdinalAfterToolGroup,
+  dropOrphanToolMessages,
   leadingSystemCount,
   planCompaction,
   resolvePrefixCount,

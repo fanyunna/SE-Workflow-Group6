@@ -26,12 +26,20 @@ import {
 import type { HistoryFilterState } from './historyQuery.js'
 
 const PAGE_LIMIT = 20
+const NARROW_FILTER_QUERY = '(max-width: 760px)'
+
+function isNarrowViewport(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(NARROW_FILTER_QUERY).matches
+    : false
+}
 
 /**
  * 运行历史列表 /history：
  * - 默认筛选当前工作区（有活动运行取其工作区，否则全部工作区），可切“全部工作区”；
  * - 关键词（≤100 字符）、状态、开始日期起止（本地日 → UTC 左闭右开）；
- * - 每页 20 条，使用游标栈上一页/下一页；筛选变化重置游标；清空筛选。
+ * - 每页 20 条，使用游标栈上一页/下一页；筛选变化重置游标；清空筛选；
+ * - 窄屏默认折叠筛选表单，点击“筛选”展开，避免挤压列表。
  */
 export function HistoryListPage() {
   const activeQuery = useActiveRun()
@@ -42,6 +50,17 @@ export function HistoryListPage() {
   const [filters, setFilters] = useState<HistoryFilterState>(EMPTY_HISTORY_FILTERS)
   const [defaultApplied, setDefaultApplied] = useState(false)
   const [cursorStack, setCursorStack] = useState<Array<string | null>>([null])
+  const [narrow, setNarrow] = useState(isNarrowViewport)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia(NARROW_FILTER_QUERY)
+    const onChange = () => setNarrow(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   // 默认工作区：有活动运行时取其工作区；否则全部工作区。只应用一次，之后由用户控制。
   useEffect(() => {
@@ -74,6 +93,7 @@ export function HistoryListPage() {
   const page = cursorStack.length
   const fetching = listQuery.isFetching
   const hasFilter = hasActiveHistoryFilters(filters)
+  const showFilters = !narrow || filtersOpen
 
   const workspaceOptions = useMemo(() => {
     const options = workspaces.map((ws) => ({ id: ws.workspaceId, label: ws.name }))
@@ -124,78 +144,100 @@ export function HistoryListPage() {
         <div className="content history-list-content">
           <section className="card" aria-label="历史筛选">
             <div className="section-head">
-              <h2>
-                <Icon name="search" /> 查找运行
-              </h2>
+              <div className="hfilter-head">
+                <h2>
+                  <Icon name="search" /> 查找运行
+                </h2>
+                {narrow ? (
+                  <button
+                    type="button"
+                    className="btn sm hfilter-toggle"
+                    aria-expanded={filtersOpen}
+                    aria-controls="history-filter-form"
+                    onClick={() => setFiltersOpen((open) => !open)}
+                  >
+                    <Icon name="settings" />
+                    <span>{filtersOpen ? '收起筛选' : '筛选'}</span>
+                    {hasFilter ? <span className="tag tone-info">已启用</span> : null}
+                  </button>
+                ) : null}
+              </div>
               <small className="hint">默认跟随活动运行的工作区；无活动运行时为全部。同名记录看短 ID 与开始时间。</small>
             </div>
-            <form className="hfilter" onSubmit={(event) => event.preventDefault()} aria-label="运行历史筛选表单">
-              <div className="field">
-                <label htmlFor="hf-q">关键词（标题或运行 ID）</label>
-                <input
-                  id="hf-q"
-                  type="text"
-                  maxLength={100}
-                  value={filters.q}
-                  placeholder="例如 实验室预约 或 W-17"
-                  onChange={(event) => updateFilters({ q: event.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="hf-ws">工作区</label>
-                <select
-                  id="hf-ws"
-                  value={filters.workspaceId}
-                  onChange={(event) => updateFilters({ workspaceId: event.target.value })}
-                >
-                  <option value="">全部工作区</option>
-                  {workspaceOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="hf-status">状态</label>
-                <select
-                  id="hf-status"
-                  value={filters.status}
-                  onChange={(event) => updateFilters({ status: event.target.value as RunStatus | '' })}
-                >
-                  <option value="">全部状态</option>
-                  {RUN_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {runStatusTitle(status)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="hf-start">开始日期从</label>
-                <input
-                  id="hf-start"
-                  type="date"
-                  value={filters.startDate}
-                  onChange={(event) => updateFilters({ startDate: event.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="hf-end">开始日期到</label>
-                <input
-                  id="hf-end"
-                  type="date"
-                  value={filters.endDate}
-                  onChange={(event) => updateFilters({ endDate: event.target.value })}
-                />
-              </div>
-              <div className="hfilter-actions">
-                <button type="button" className="btn" onClick={clearFilters} disabled={!hasFilter}>
-                  <Icon name="refresh" />
-                  <span>清空筛选</span>
-                </button>
-              </div>
-            </form>
+            {showFilters ? (
+              <form
+                id="history-filter-form"
+                className="hfilter"
+                onSubmit={(event) => event.preventDefault()}
+                aria-label="运行历史筛选表单"
+              >
+                <div className="field">
+                  <label htmlFor="hf-q">关键词（标题或运行 ID）</label>
+                  <input
+                    id="hf-q"
+                    type="text"
+                    maxLength={100}
+                    value={filters.q}
+                    placeholder="例如 实验室预约 或 W-17"
+                    onChange={(event) => updateFilters({ q: event.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="hf-ws">工作区</label>
+                  <select
+                    id="hf-ws"
+                    value={filters.workspaceId}
+                    onChange={(event) => updateFilters({ workspaceId: event.target.value })}
+                  >
+                    <option value="">全部工作区</option>
+                    {workspaceOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="hf-status">状态</label>
+                  <select
+                    id="hf-status"
+                    value={filters.status}
+                    onChange={(event) => updateFilters({ status: event.target.value as RunStatus | '' })}
+                  >
+                    <option value="">全部状态</option>
+                    {RUN_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {runStatusTitle(status)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="hf-start">开始日期从</label>
+                  <input
+                    id="hf-start"
+                    type="date"
+                    value={filters.startDate}
+                    onChange={(event) => updateFilters({ startDate: event.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="hf-end">开始日期到</label>
+                  <input
+                    id="hf-end"
+                    type="date"
+                    value={filters.endDate}
+                    onChange={(event) => updateFilters({ endDate: event.target.value })}
+                  />
+                </div>
+                <div className="hfilter-actions">
+                  <button type="button" className="btn" onClick={clearFilters} disabled={!hasFilter}>
+                    <Icon name="refresh" />
+                    <span>清空筛选</span>
+                  </button>
+                </div>
+              </form>
+            ) : null}
             <p className="hint">{inverted ? '结束日期不能早于开始日期，请调整日期范围。' : rangeHint}</p>
             {inverted ? (
               <p className="form-error" role="alert">

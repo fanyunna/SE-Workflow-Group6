@@ -4,7 +4,9 @@ import {
   CHECKPOINT_HEADER,
   SUMMARY_SYSTEM_PROMPT,
   SUMMARY_TOOLS,
+  alignOrdinalAfterToolGroup,
   buildContextMessages,
+  dropOrphanToolMessages,
   buildSummaryRequestMessages,
   computeBudget,
   estimateMessagesTokens,
@@ -628,5 +630,90 @@ describe('buildContextMessages：system + 检查点摘要 + 历史 + 本轮注�
     expect(assembled[5].content).toContain('DEC-07')
     // 末尾注入仍可见，摘要不能替代关键裁决
     expect(assembled[assembled.length - 1].content).toContain('不得改动 package.json')
+  })
+})
+
+describe('alignOrdinalAfterToolGroup：检查点切点对齐到完整工具组', () => {
+  const rows = [
+    { ordinal: 0, role: 'user' },
+    { ordinal: 1, role: 'assistant' },
+    { ordinal: 2, role: 'tool' },
+    { ordinal: 3, role: 'tool' },
+    { ordinal: 4, role: 'assistant' },
+    { ordinal: 5, role: 'tool' },
+    { ordinal: 6, role: 'user' },
+  ]
+
+  it('切点落在 assistant 与 tool 之间时推进到连续 tool 末尾', () => {
+    expect(alignOrdinalAfterToolGroup(rows, 1)).toBe(3)
+    expect(alignOrdinalAfterToolGroup(rows, 4)).toBe(5)
+  })
+
+  it('切点落在连续 tool 中间时推进到该组末尾', () => {
+    expect(alignOrdinalAfterToolGroup(rows, 2)).toBe(3)
+  })
+
+  it('切点已在完整单元边界或非 tool 之前时保持不变', () => {
+    expect(alignOrdinalAfterToolGroup(rows, 0)).toBe(0)
+    expect(alignOrdinalAfterToolGroup(rows, 3)).toBe(3)
+    expect(alignOrdinalAfterToolGroup(rows, 5)).toBe(5)
+    expect(alignOrdinalAfterToolGroup(rows, 6)).toBe(6)
+  })
+
+  it('空列表或切点之后无消息时返回原切点', () => {
+    expect(alignOrdinalAfterToolGroup([], 7)).toBe(7)
+    expect(alignOrdinalAfterToolGroup(rows, 6)).toBe(6)
+  })
+})
+
+describe('dropOrphanToolMessages：丢弃无配对前置 assistant 的孤立 tool', () => {
+  it('投影首条即为孤立 tool 时丢弃，并保留后续配对的 assistant/tool 组', () => {
+    // 复现真实故障：检查点 toOrdinal=81 切在 assistant(toolCalls) 与 tool 之间，
+    // 剩余历史首条 orphan(c1) 被丢弃，随后 assistant(c2) + tool(c2) 完整保留。
+    const projected: ModelMessage[] = [
+      toolMsg('孤立结果', 'c1'),
+      assistant('继续', [call('c2', 'read', '{}')]),
+      toolMsg('正常结果', 'c2'),
+    ]
+    expect(dropOrphanToolMessages(projected)).toEqual([
+      assistant('继续', [call('c2', 'read', '{}')]),
+      toolMsg('正常结果', 'c2'),
+    ])
+  })
+
+  it('并行 toolCalls 全部配对时原样保留', () => {
+    const msgs: ModelMessage[] = [
+      user('开始'),
+      assistant('并行读取', [call('c1', 'read', '{}'), call('c2', 'grep', '{}')]),
+      toolMsg('A', 'c1'),
+      toolMsg('B', 'c2'),
+      user('继续'),
+    ]
+    expect(dropOrphanToolMessages(msgs)).toEqual(msgs)
+  })
+
+  it('丢弃夹在中间的孤立 tool 与缺少 toolCallId 的 tool，不破坏合法配对', () => {
+    const msgs: ModelMessage[] = [
+      assistant('读取', [call('c1', 'read', '{}')]),
+      toolMsg('orphan-before', 'x0'),
+      toolMsg('正常结果', 'c1'),
+      toolMsg('orphan-after', 'x1'),
+    ]
+    expect(dropOrphanToolMessages(msgs)).toEqual([
+      assistant('读取', [call('c1', 'read', '{}')]),
+      toolMsg('正常结果', 'c1'),
+    ])
+  })
+
+  it('遇到 user/system 消息重置待配对集合，后续孤立 tool 被丢弃', () => {
+    const msgs: ModelMessage[] = [
+      assistant('读取', [call('c1', 'read', '{}')]),
+      user('插入一条用户消息'),
+      toolMsg('残留结果', 'c1'),
+    ]
+    expect(dropOrphanToolMessages(msgs)).toEqual([
+      assistant('读取', [call('c1', 'read', '{}')]),
+      user('插入一条用户消息'),
+    ])
   })
 })

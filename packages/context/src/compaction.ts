@@ -60,6 +60,59 @@ export interface CompactionPlan {
   reason?: 'within_trigger' | 'nothing_to_summarize'
 }
 
+/**
+ * 把检查点切分点对齐到「完整工具调用组」之后。
+ *
+ * 检查点覆盖 ordinal <= toOrdinal，剩余历史从 toOrdinal + 1 开始投影给模型。
+ * 若切点落在「带 toolCalls 的 assistant 与其 tool 结果之间」或连续 tool 组中间，
+ * 则剩余历史的首条会是孤立 tool 消息，模型接口（如 DeepSeek）会拒绝整次请求
+ * （Messages with role 'tool' must be a response to a preceding message with 'tool_calls'）。
+ * 本函数把切点向后推进到紧随其后的连续 tool 末尾，使切点之后不再以 tool 开头，
+ * 从而保证被摘要覆盖的 assistant 与它的工具结果同侧、不会拆散调用对。
+ *
+ * rows 需按 ordinal 升序；返回对齐后的 ordinal（<= rows 最后一条的 ordinal）。
+ */
+export function alignOrdinalAfterToolGroup(
+  rows: readonly { ordinal: number; role: string }[],
+  ordinal: number,
+): number {
+  let aligned = ordinal
+  let index = rows.findIndex((r) => r.ordinal > ordinal)
+  while (index !== -1 && rows[index].role === 'tool') {
+    aligned = rows[index].ordinal
+    index += 1
+  }
+  return aligned
+}
+
+/**
+ * 丢弃没有配对前置 assistant.toolCalls 的孤立 tool 消息。
+ *
+ * 用于从持久化历史投影给模型前的防御性清洗：即使旧检查点或中断/恢复留下了
+ * 切在工具组中间的坏数据，也不会把孤立 tool 消息发给模型导致整次请求被拒。
+ * 配对规则：最近一条 assistant 的 toolCalls.callId 集合内的 tool 消息按序消费；
+ * 遇到 user/system 消息或新的 assistant 时重置待配对集合。
+ */
+export function dropOrphanToolMessages(messages: readonly ModelMessage[]): ModelMessage[] {
+  const result: ModelMessage[] = []
+  let pending = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      const id = message.toolCallId
+      if (id !== undefined && id !== '' && pending.has(id)) {
+        pending.delete(id)
+        result.push(message)
+      }
+      continue
+    }
+    pending = message.role === 'assistant'
+      ? new Set((message.toolCalls ?? []).map((call) => call.callId))
+      : new Set()
+    result.push(message)
+  }
+  return result
+}
+
 /** 开头连续 system 消息的数量。 */
 export function leadingSystemCount(messages: readonly ModelMessage[]): number {
   let count = 0

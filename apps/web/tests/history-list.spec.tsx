@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RunListItem } from '@se-workflow/contracts'
@@ -178,5 +178,50 @@ describe('运行历史列表（HistoryListPage）', () => {
       expect(last.url.searchParams.has('cursor')).toBe(false)
     })
     expect(screen.getByRole('button', { name: /上一页/ })).toBeDisabled()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('窄屏默认折叠筛选表单，点击“筛选”展开且保留已启用条件', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === '(max-width: 760px)',
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }) as unknown as MediaQueryList,
+    )
+    const user = userEvent.setup()
+    const { listCalls } = installHistoryRoutes()
+    renderWithApp(<HistoryListPage />, { path: '/history' })
+    await screen.findByRole('link', { name: /查看运行 实验室预约系统（W-17）/ })
+
+    const toggle = screen.getByRole('button', { name: /筛选/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('form', { name: '运行历史筛选表单' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/关键词/)).not.toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: /收起筛选/ })).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.change(screen.getByLabelText(/关键词/), { target: { value: '预约' } })
+    await waitFor(() => {
+      expect(listCalls().at(-1)!.url.searchParams.get('q')).toBe('预约')
+    })
+    expect(screen.getByText('已启用')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /收起筛选/ }))
+    expect(screen.getByRole('button', { name: /筛选/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText(/关键词/)).not.toBeInTheDocument()
+    expect(screen.getByText('已启用')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /筛选/ }))
+    expect(screen.getByLabelText(/关键词/)).toHaveValue('预约')
   })
 })

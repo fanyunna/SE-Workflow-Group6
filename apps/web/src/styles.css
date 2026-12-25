@@ -2876,6 +2876,15 @@ button.dir-item:hover {
   flex-direction: column;
   gap: 13px;
 }
+.hfilter-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hfilter-toggle {
+  margin-left: auto;
+}
 .hfilter {
   display: grid;
   grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr auto;
@@ -2936,12 +2945,15 @@ button.dir-item:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 .hitem-title b {
   font-size: 14.5px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hshort {
   font: 12px/1.5 var(--mono);
