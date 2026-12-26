@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ModelView, ProviderView, RoleTemplateView } from '@se-workflow/contracts'
 import { SettingsPage } from '../src/features/settings/SettingsPage.js'
+import { applyThemeToDocument, resolveTheme, useAppStore, watchSystemTheme } from '../src/transport/store.js'
 import {
   CSRF_TOKEN,
   findCalls,
@@ -190,5 +191,50 @@ describe('设置页（SettingsPage）', () => {
     expect(screen.queryByRole('button', { name: /设为默认/ })).toBeNull()
     expect(findCalls(calls, 'PATCH', '/api/v1/models')).toHaveLength(0)
     expect(findCalls(calls, 'POST', '/api/v1/models')).toHaveLength(0)
+  })
+})
+
+describe('外观主题设置', () => {
+  it('浅色 / 深色 / 跟随系统三选一，切换即同步 data-theme 并保存在本机', async () => {
+    const user = userEvent.setup()
+    installSettingsRoutes()
+    renderWithApp(<SettingsPage />, { path: '/settings' })
+    await user.click(screen.getByRole('tab', { name: '外观' }))
+    expect(await screen.findByRole('radio', { name: /浅色/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /深色/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /跟随系统/ })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: /深色/ }))
+    expect(useAppStore.getState().theme).toBe('dark')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(window.localStorage.getItem('sew.theme')).toBe('dark')
+    expect(screen.getByText(/当前生效：深色/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: /浅色/ }))
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(window.localStorage.getItem('sew.theme')).toBe('light')
+    expect(screen.getByText(/当前生效：浅色/)).toBeInTheDocument()
+
+    // 跟随系统时监听 prefers-color-scheme 变化
+    let dark = true
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return query === '(prefers-color-scheme: dark)' ? dark : false },
+      media: query,
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      addListener: (fn: () => void) => listeners.add(fn),
+      removeListener: (fn: () => void) => listeners.delete(fn),
+    }))
+    await user.click(screen.getByRole('radio', { name: /跟随系统/ }))
+    expect(resolveTheme('system')).toBe('dark')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(screen.getByText(/当前生效：深色（跟随系统）/)).toBeInTheDocument()
+    const unwatch = watchSystemTheme(() => applyThemeToDocument('system'))
+    dark = false
+    listeners.forEach((fn) => fn())
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    unwatch()
+    vi.unstubAllGlobals()
   })
 })

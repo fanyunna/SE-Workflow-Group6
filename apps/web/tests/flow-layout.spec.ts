@@ -171,7 +171,7 @@ describe('工作流画布布局（纯函数）', () => {
     // 任务依赖边
     expect(hasEdge('T1', 'T2', 'task')).toBeTruthy()
     expect(hasEdge('T1', 'T3', 'task')).toBeTruthy()
-    expect(hasEdge('T1', 'T2', 'task')!.style?.stroke).toBe('#6f8bdb')
+    expect(hasEdge('T1', 'T2', 'task')!.style?.stroke).toBe('var(--edge-task)')
 
     // 返工边：需求审查 → 复议轮（同一需求审查之后出现的讨论节点）；代码审查 → 修复任务
     const rework = graph.edges.filter((e) => String(e.id).includes(':rework:'))

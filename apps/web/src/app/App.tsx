@@ -1,4 +1,4 @@
-import { Component } from 'react'
+import { Component, useEffect } from 'react'
 import type { ErrorInfo, ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Link, RouterProvider, matchRoute, useLocation } from './router.js'
@@ -7,6 +7,7 @@ import { EmptyState, ErrorBanner, LoadingBlock, Spinner } from '../components/Fe
 import { Icon, Logo } from '../components/icons.js'
 import { createQueryClient, useSessionQuery } from '../transport/queries.js'
 import { describeError } from '../transport/api.js'
+import { useAppStore, watchSystemTheme } from '../transport/store.js'
 import { HomePage } from '../features/workspaces/HomePage.js'
 import { RunPage } from '../features/runs/RunPage.js'
 import { HistoryListPage } from '../features/history/HistoryListPage.js'
@@ -158,6 +159,17 @@ function SessionGate() {
   )
 }
 
+/** 将外观偏好同步到文档根，并在“跟随系统”时响应系统深浅色变化。 */
+function ThemeSync() {
+  const theme = useAppStore((s) => s.theme)
+  const syncTheme = useAppStore((s) => s.syncTheme)
+  useEffect(() => {
+    syncTheme()
+  }, [theme, syncTheme])
+  useEffect(() => watchSystemTheme(() => syncTheme()), [syncTheme])
+  return null
+}
+
 /**
  * 应用入口：启动先 GET /api/v1/session 获取 CSRF 令牌；随后按自定义 history 路由渲染页面。
  * 路由：/、/runs/:runId、/history、/history/:runId、/settings。
@@ -165,6 +177,7 @@ function SessionGate() {
 export function App() {
   return (
     <QueryClientProvider client={appQueryClient}>
+      <ThemeSync />
       <RouterProvider>
         <SessionGate />
       </RouterProvider>

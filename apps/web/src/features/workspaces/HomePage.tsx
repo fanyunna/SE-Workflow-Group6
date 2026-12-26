@@ -310,15 +310,13 @@ export function HomePage() {
                 <p>绑定一个真实项目根目录，写下想做的功能即可开始；运行会依次完成澄清、方案、审查与交付。</p>
               </div>
               <svg className="active-empty-art" viewBox="0 0 210 118" aria-hidden="true" focusable="false">
-                <path d="M28 34 H74 M74 34 V82 M74 34 H120 M120 34 H166" stroke="#c7d6fb" strokeWidth="2" fill="none" strokeLinecap="round" />
-                <path d="M74 82 H120 M120 82 V34" stroke="#dbe4fb" strokeWidth="2" fill="none" strokeLinecap="round" />
-                <rect x="10" y="24" width="36" height="20" rx="6" fill="#eaf0ff" stroke="#b9cbfa" />
-                <rect x="56" y="24" width="36" height="20" rx="6" fill="#345be5" />
-                <rect x="102" y="24" width="36" height="20" rx="6" fill="#eaf0ff" stroke="#b9cbfa" />
-                <rect x="148" y="24" width="36" height="20" rx="6" fill="#e7f6f0" stroke="#bfe6d8" />
-                <rect x="102" y="72" width="36" height="20" rx="6" fill="#eaf0ff" stroke="#b9cbfa" />
-                <circle cx="74" cy="34" r="3" fill="#345be5" />
-                <circle cx="120" cy="34" r="3" fill="#345be5" />
+                <path d="M28 34 H74 M74 34 V82 M74 34 H120 M120 34 H166" stroke="var(--b-border-2)" strokeWidth="2" fill="none" strokeLinecap="round" />
+                <path d="M74 82 H120 M120 82 V34" stroke="var(--b-border)" strokeWidth="2" fill="none" strokeLinecap="round" />
+                <rect x="10" y="24" width="36" height="20" rx="6" fill="var(--bt)" stroke="var(--b-border)" />
+                <rect x="56" y="24" width="36" height="20" rx="6" fill="var(--brand-solid)" />
+                <rect x="102" y="24" width="36" height="20" rx="6" fill="var(--bt)" stroke="var(--b-border)" />
+                <rect x="148" y="24" width="36" height="20" rx="6" fill="var(--gt)" stroke="var(--g-border)" />
+                <rect x="102" y="72" width="36" height="20" rx="6" fill="var(--bt)" stroke="var(--b-border)" />
               </svg>
             </section>
           )}

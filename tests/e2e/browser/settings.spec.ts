@@ -257,3 +257,52 @@ test('运行限制保存后刷新，工作台只覆盖本次运行', async ({ pa
     await app.close()
   }
 })
+
+test('外观：浅色 / 深色 / 跟随系统切换、刷新持久化与系统联动', async ({ page }) => {
+  const app = await startBrowserApp({ steps: [] })
+  const issues = trackPageIssues(page)
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.goto(`${app.url}/settings`, { waitUntil: 'networkidle' })
+    await page.getByRole('tab', { name: '外观' }).click()
+    const radio = (name: RegExp) => page.getByRole('radio', { name })
+    await expect(radio(/浅色/)).toBeChecked()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+    // 深色：立即生效并写入本机偏好
+    await radio(/深色/).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.getByText(/当前生效：深色/)).toBeVisible()
+    const stored = await page.evaluate(() => localStorage.getItem('sew.theme'))
+    expect(stored).toBe('dark')
+    await page.screenshot({ path: join(SHOT_DIR, '05-appearance-dark.png') })
+    await page.goto(app.url, { waitUntil: 'networkidle' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await page.screenshot({ path: join(SHOT_DIR, '06-home-dark.png') })
+
+    await page.goto(`${app.url}/settings`, { waitUntil: 'networkidle' })
+    await page.getByRole('tab', { name: '外观' }).click()
+    await expect(radio(/深色/)).toBeChecked()
+
+    // 跟随系统：随系统深浅色变化自动切换
+    await radio(/跟随系统/).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.getByText(/当前生效：深色（跟随系统）/)).toBeVisible()
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+    await radio(/浅色/).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.reload({ waitUntil: 'networkidle' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+    expect(issues.pageErrors).toEqual([])
+    expect(issues.consoleErrors).toEqual([])
+    expect(issues.failedRequests).toEqual([])
+  } finally {
+    await app.close()
+  }
+})

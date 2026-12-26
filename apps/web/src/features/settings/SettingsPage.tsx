@@ -7,13 +7,14 @@ import { SidebarToggle } from '../../app/shell.js'
 import { Icon } from '../../components/icons.js'
 import { Tabs, tabPanelId } from '../../components/Tabs.js'
 import type { TabItem } from '../../components/Tabs.js'
+import { AppearanceSection } from './AppearanceSection.js'
 import { ModelsSection } from './ModelsSection.js'
 import { ProvidersSection } from './ProvidersSection.js'
 import { RolesSection } from './RolesSection.js'
 
 import { RunLimitsSection } from './RunLimits.js'
 
-type SettingsTab = 'limits' | 'roles' | 'providers' | 'models' | 'terminal'
+type SettingsTab = 'limits' | 'roles' | 'providers' | 'models' | 'terminal' | 'appearance'
 
 const TABS: Array<TabItem<SettingsTab>> = [
   { id: 'roles', label: '角色模板', icon: 'users' },
@@ -21,10 +22,11 @@ const TABS: Array<TabItem<SettingsTab>> = [
   { id: 'models', label: '模型', icon: 'code' },
   { id: 'limits', label: '运行限制', icon: 'flow' },
   { id: 'terminal', label: '终端', icon: 'terminal' },
+  { id: 'appearance', label: '外观', icon: 'sun' },
 ]
 
 /**
- * 设置页 /settings：角色模板、供应商、模型和默认终端。
+ * 设置页 /settings：角色模板、供应商、模型、运行限制、默认终端和外观主题。
  * 只展示/管理配置，不显示明文密钥；错误统一展示 message、错误码与 requestId。
  */
 export function SettingsPage() {
@@ -66,6 +68,7 @@ export function SettingsPage() {
             {tab === 'models' ? <ModelsSection /> : null}
             {tab === 'limits' && <RunLimitsSection />}
             {tab === 'terminal' && <TerminalSection />}
+            {tab === 'appearance' && <AppearanceSection />}
           </div>
         </div>
       </div>

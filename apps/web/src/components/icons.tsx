@@ -30,6 +30,8 @@ import {
   Maximize,
   MessageSquareText,
   Minus,
+  Monitor,
+  Moon,
   Package,
   PanelLeft,
   Pause,
@@ -43,6 +45,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Sun,
   Terminal,
   Trash2,
   TriangleAlert,
@@ -107,6 +110,9 @@ const icons = {
   lock: Lock,
   history: History,
   home: House,
+  sun: Sun,
+  moon: Moon,
+  monitor: Monitor,
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof icons
@@ -139,10 +145,10 @@ export function Icon({ name, title, className, size, ...rest }: IconProps) {
 export function Logo({ size = 31 }: { size?: number }) {
   return (
     <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <rect x="1" y="1" width="30" height="30" rx="6" fill="#111111" />
+      <rect x="1" y="1" width="30" height="30" rx="6" fill="var(--logo-bg, #111111)" />
       <path
         d="M10 14 A6 6 0 1 1 16 22 A6 6 0 0 1 22 14"
-        stroke="#ffffff"
+        stroke="var(--logo-fg, #ffffff)"
         strokeWidth="2.4"
         fill="none"
         strokeLinecap="round"
@@ -150,7 +156,7 @@ export function Logo({ size = 31 }: { size?: number }) {
       />
       <path
         d="M10 14 L7 17 L10 20"
-        stroke="#ffffff"
+        stroke="var(--logo-fg, #ffffff)"
         strokeWidth="2.4"
         fill="none"
         strokeLinecap="round"

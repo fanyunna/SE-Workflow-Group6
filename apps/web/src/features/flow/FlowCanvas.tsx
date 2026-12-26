@@ -54,6 +54,7 @@ export interface FlowCanvasProps {
 function FlowCanvasInner(props: FlowCanvasProps) {
   const { snapshot, selectedNodeId, onSelectNode, viewportKey, autoFocus, focusCurrent } = props
   const flowView = useAppStore((s) => s.flowView)
+  const resolvedTheme = useAppStore((s) => s.resolvedTheme)
   const setFlowView = useAppStore((s) => s.setFlowView)
   const savedViewport = useAppStore((s) => s.viewports[viewportKey])
   const setViewport = useAppStore((s) => s.setViewport)
@@ -190,7 +191,7 @@ function FlowCanvasInner(props: FlowCanvasProps) {
         <div className="flow-wrap" ref={wrapRef} role="region" aria-label="工作流节点画布（可缩放和平移）">
           <FlowInteractionContext.Provider value={interaction}>
             <ReactFlow
-              forceColorMode="light"
+              forceColorMode={resolvedTheme}
               nodes={graph.nodes}
               edges={graph.edges}
               nodeTypes={nodeTypes}
@@ -214,7 +215,7 @@ function FlowCanvasInner(props: FlowCanvasProps) {
               multiSelectionKeyCode={null}
               onMoveEnd={onMoveEnd}
             >
-              <Background bgColor="var(--bg3)" variant={BackgroundVariant.Dots} gap={16} size={1} color="#d7dfed" />
+              <Background bgColor="var(--bg3)" variant={BackgroundVariant.Dots} gap={16} size={1} color="var(--canvas-dot)" />
               <Controls showInteractive={false} position="bottom-left" />
             </ReactFlow>
           </FlowInteractionContext.Provider>

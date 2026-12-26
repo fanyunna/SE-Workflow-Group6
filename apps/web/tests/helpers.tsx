@@ -68,6 +68,8 @@ const INITIAL_STORE = {
   sidebarCollapsed: false,
   sidebarOpen: false,
   sidebarWidth: null,
+  theme: 'light' as const,
+  resolvedTheme: 'light' as const,
   mobilePane: 'map' as const,
   flowView: 'graph' as const,
   selections: {},
@@ -84,6 +86,8 @@ beforeEach(() => {
   useAppStore.setState({ ...INITIAL_STORE })
   if (typeof window !== 'undefined') {
     window.history.replaceState(null, '', '/')
+    window.localStorage.removeItem('sew.theme')
+    document.documentElement.removeAttribute('data-theme')
   }
 })
 

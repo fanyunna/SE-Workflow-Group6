@@ -38,6 +38,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D21 已定 | 联合开发入口直接使用当前 Node 启动服务端和 Vite，二者共用后端端口配置 | 避免 Windows 启动批处理文件失败。若 CLI 入口或最低 Node 版本变化，重新验证启动和退出。见[开发服务启动](../../.agents/notes/implemented/bug-fix/2026-12-24-dev-windows-spawn.md) |
 | D22 已定 | 运行页与回放共用按任务切换的 Agent 对话，工具过程按会话和回合折叠 | 同一执行者可负责多个任务，按节点与尝试隔离输出。若支持同任务多人同时执行，重新评估选择粒度。见[并行输出](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D23 已定 | Windows 后台命令不创建独立控制台，取消时先终止整棵进程树 | 保留命令审批和输出捕获。若引入交互终端或更换进程宿主，重新验证可见性及子进程清理。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md)与[跨平台测试夹具](../../.agents/notes/implemented/testing/2026-12-24-portable-test-fixtures.md) |
+| D24 已定 | 界面提供浅色、深色与跟随系统三选一，默认浅色，偏好仅保存在本机浏览器 | 白天/夜间自选并跟随系统，避免白底与深色文字冲突；全站样式收敛为语义色板，浅色主色紫（#705697）、深色柔和蓝，卡片采用便当网格、侧栏与顶栏局部玻璃拟态。若深色对比度或队友样式改动引发冲突，重新评估色板与合并顺序。见[深浅色自选主题与语义色板](../../.agents/notes/implemented/feature/2026-12-25-light-dark-theme.md) |
 | D24 已定 | 默认终端只对新运行生效，审批与执行使用同一解释器 | 若支持自定义路径或运行中切换，需重新评估程序来源与旧授权失效条件。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D25 已定 | 群聊发言和执行总结跨运行唯一，旧消息保持原 ID | 若改变消息主键范围或引入历史导入，重新检查引用和去重方式。见[群聊消息](../../.agents/notes/implemented/bug-fix/2026-12-24-discussion-stream-rendering.md) |
 | D27 已定 | 议题按每次议程限制，执行子 Agent 按运行累计，允许创建时覆盖默认值 | 若执行者允许销毁并释放配额，重新评估计数。见[运行限制](../../.agents/notes/implemented/feature/2026-12-24-run-limits.md) |

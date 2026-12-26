@@ -226,9 +226,9 @@ function stageLayout(kind: NodeKind, nodes: NodeView[], tasks: TaskView[]): Stag
 }
 
 function edgeStyle(kind: 'stage' | 'task' | 'rework'): { color: string; dashed: boolean } {
-  if (kind === 'task') return { color: '#6f8bdb', dashed: false }
-  if (kind === 'rework') return { color: '#d9912d', dashed: true }
-  return { color: '#9fb0cf', dashed: false }
+  if (kind === 'task') return { color: 'var(--edge-task)', dashed: false }
+  if (kind === 'rework') return { color: 'var(--edge-rework)', dashed: true }
+  return { color: 'var(--edge-normal)', dashed: false }
 }
 
 /** 构建受控 nodes/edges。输入快照的 nodes 顺序视为创建顺序。 */
@@ -357,10 +357,10 @@ export function buildFlowGraph({ snapshot, selectedNodeId }: BuildFlowInput): Bu
       },
       label: label ?? undefined,
       labelShowBg: true,
-      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.94 },
+      labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.94 },
       labelBgPadding: [4, 2] as [number, number],
       labelBgBorderRadius: 4,
-      labelStyle: { fill: kind === 'rework' ? '#955812' : '#5d6b80', fontSize: 12, fontWeight: 600 },
+      labelStyle: { fill: kind === 'rework' ? 'var(--w-ink)' : 'var(--m)', fontSize: 12, fontWeight: 600 },
       zIndex: kind === 'rework' ? 2 : 0,
       data: { kind, label: label ?? '', laneX },
     })
