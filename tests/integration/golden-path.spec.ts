@@ -148,7 +148,7 @@ describe('端到端主线：从想法到交付（A01/A03/A05/A07/A08/A09/A10/A12
     const workspaceId = await bindWorkspace(test, repo, 'lab')
 
     // 新建运行
-    const runId = await createRun(test, workspaceId, '做个实验室设备预约系统')
+    const runId = await createRun(test, workspaceId, '做个实验室设备预约系统', { maxRounds: 3 })
     expect(runId).toMatch(/^W-\d+$/)
     let snap = await test.waitFor(runId, (s) => s.phase === 'clarify' && s.interactions.some((i) => i.kind === 'clarification' && i.state === 'open'), { label: 'clarification open' })
     expect(snap.status).toBe('waiting')

@@ -16,7 +16,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | workflow.activeLimit | 1 | 全应用固定，包含等待和暂停 |
 | workflow.workspaceMode | shared | 直接写入已绑定 Git 根，固定 |
 | run.limits | {"maxTopics":10,"maxSubAgents":3} | 每次议程 1～10 题，每次运行累计 1～40 个执行子 Agent，创建时可逐项覆盖 |
-| discussion.maxRounds | 3 | 启动前输入正整数，按题计数 |
+| discussion.maxRounds | 1 | 工作台默认填入 1，启动前可改为 1～10 的整数，按题计数。请求省略轮数时沿用已保存的设置 |
 | discussion.allowInterruption | false | 固定，限主持人提交的裁决 |
 | proposals.count | 1～3 | 每版由主持人决定 |
 | documents.editable | false | 需求和设计均固定只读 |

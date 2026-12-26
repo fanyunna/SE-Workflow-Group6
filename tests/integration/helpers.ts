@@ -97,8 +97,8 @@ export async function bindWorkspace(test: TestApp, path: string, name?: string):
   return res.json.workspace.workspaceId
 }
 
-export async function createRun(test: TestApp, workspaceId: string, idea = '做个实验室设备预约系统'): Promise<string> {
-  const res = await test.post<{ runId: string }>('/api/v1/runs', { workspaceId, idea })
+export async function createRun(test: TestApp, workspaceId: string, idea = '做个实验室设备预约系统', options: { maxRounds?: number } = {}): Promise<string> {
+  const res = await test.post<{ runId: string }>('/api/v1/runs', { workspaceId, idea, ...options })
   return res.json.runId
 }
 

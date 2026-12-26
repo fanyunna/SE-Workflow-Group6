@@ -25,7 +25,7 @@ generated: true
 | `context.retainRatio` | `0.16` | 压缩时保留的近端上下文预算占比（必须小于触发比例） |
 | `context.triggerRatio` | `0.8` | 触发摘要压缩的上下文预算占比 |
 | `discussion.allowInterruption` | `false` | 是否允许用户主动打断常规讨论；固定为 `false`，仅主持人提交裁决 |
-| `discussion.maxRounds` | `3` | 每个议题默认最大讨论轮数；启动前可调整，按题计数 |
+| `discussion.maxRounds` | `1` | 每个议题默认最大讨论轮数；启动前可调整，按题计数 |
 | `history.checkpointInterval` | `200` | 每多少条事件（及阶段切换）建立历史视图检查点 |
 | `history.diffMaxBytes` | `2097152` | 每个可审查文本文件每版保存的差异材料上限（字节） |
 | `history.pageSize` | `20` | 运行历史列表每页条数（上限 100） |
@@ -71,7 +71,7 @@ generated: true
 | `workflow.activeLimit` | 1 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：1 |
 | `workflow.workspaceMode` | shared | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：shared |
 | `run.limits` | {"maxTopics":10,"maxSubAgents":3} | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：{"maxTopics":10,"maxSubAgents":3} |
-| `discussion.maxRounds` | 3 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：3 |
+| `discussion.maxRounds` | 1 | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：1 |
 | `discussion.allowInterruption` | false | 是 | 默认值取自全新数据目录的 `listSettings()`；文档默认：false |
 | `proposals.count` | 1～3 | 否 | 每批 1～3 个方案，由主持人按批决定，不作为持久化设置项 |
 | `documents.editable` | false | 否 | 需求与设计全文固定只读（`false`），无编辑入口 |

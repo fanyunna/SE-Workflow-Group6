@@ -27,7 +27,7 @@ import type {
   TaskStatus,
   UsageSummary,
 } from '@se-workflow/contracts'
-import { DEFAULT_RUN_LIMITS, EVENT_DEF_MAP, EVENT_SCHEMA_VERSION, artifactVersionLabel, parseEventPayload } from '@se-workflow/contracts'
+import { DEFAULT_MAX_ROUNDS, DEFAULT_RUN_LIMITS, EVENT_DEF_MAP, EVENT_SCHEMA_VERSION, artifactVersionLabel, parseEventPayload } from '@se-workflow/contracts'
 import { MIGRATIONS, applyMigrations, currentSchemaVersion, verifyAppliedMigrationChecksums } from './migrations.js'
 import type { Migration } from './migrations.js'
 import * as schema from './schema.js'
@@ -3682,7 +3682,7 @@ export class Store {
       const defaults: Record<string, unknown> = {
         'workflow.activeLimit': 1,
         'workflow.workspaceMode': 'shared',
-        'discussion.maxRounds': 3,
+        'discussion.maxRounds': DEFAULT_MAX_ROUNDS,
         'run.limits': DEFAULT_RUN_LIMITS,
         'discussion.allowInterruption': false,
         'scheduler.maxWorkers': 3,

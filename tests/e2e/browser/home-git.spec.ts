@@ -184,6 +184,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     const realWs = wsList.find((w) => w.realRoot === app.repo)!
     await page.selectOption('#run-workspace', realWs.workspaceId)
     await page.locator('#run-idea').fill('做一个实验室设备预约系统')
+    await expect(page.locator('#run-max-rounds')).toHaveValue('1')
     await page.locator('#run-max-rounds').fill('2')
     await page.selectOption('#run-provider', 'deepseek')
     await app.api('PATCH', '/api/v1/models/deepseek-chat', { effort: 'low', thinking: true })

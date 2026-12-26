@@ -28,7 +28,8 @@ it('运行限制随创建冻结，超限议程重提，执行者按 ID 累计并
     expect((await test.request('PATCH', url, limits)).status).toBe(200)
     const id = await createRun(test, ws)
     expect((await test.request('PATCH', url, { maxTopics: 5, maxSubAgents: 5 })).status).toBe(200)
-    expect(handle.store.getRun(id)?.config).toMatchObject(limits)
+    expect(handle.store.getSetting('discussion.maxRounds')).toBe(1)
+    expect(handle.store.getRun(id)?.config).toMatchObject({ ...limits, maxRounds: 1 })
     await driveToShellApproval(test, id, answer)
     expect(handle.store.listTopics(id).map(t => t.title)).toEqual(['执行方式'])
     const runtime = handle.runtime
