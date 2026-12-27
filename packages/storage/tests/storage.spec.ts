@@ -54,6 +54,35 @@ function seedRun(store: Store, id: string, workspaceId: string): void {
   })
 }
 
+describe('预置模型', () => {
+  it('首次建库按模型设置上下文窗口、输出预算和能力', () => {
+    const { store } = makeStore()
+    const shared = { providerId: 'deepseek', effort: 'high', tools: true, images: false, cacheUsage: true }
+    expect(store.getModel('deepseek-flash')).toEqual({
+      ...shared, modelId: 'deepseek-flash', window: 1_000_000, maxOutput: 65_536, thinking: true,
+    })
+    expect(store.getModel('deepseek-chat')).toEqual({
+      ...shared, modelId: 'deepseek-chat', window: 128_000, maxOutput: 8_192, thinking: false,
+    })
+  })
+
+  it('重新打开数据库保留自定义预算、缓存用量设置和删除结果', () => {
+    const dataDir = tempDir()
+    const store = openStore({ dataDir })
+    const custom = { ...store.getModel('deepseek-flash')!, window: 256_000, maxOutput: 16_384, cacheUsage: false }
+    try {
+      store.upsertModel(custom)
+      store.deleteModel('deepseek-chat')
+    } finally {
+      store.close()
+    }
+    const reopened = openStore({ dataDir })
+    stores.push(reopened)
+    expect(reopened.getModel('deepseek-flash')).toEqual(custom)
+    expect(reopened.getModel('deepseek-chat')).toBeNull()
+  })
+})
+
 describe('storage 迁移与 Drizzle 表结构', () => {
   it('迁移后可查询表，Drizzle 声明列与实际 SQLite 列一致', () => {
     const { store } = makeStore()

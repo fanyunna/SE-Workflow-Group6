@@ -38,10 +38,10 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D21 已定 | 联合开发入口直接使用当前 Node 启动服务端和 Vite，二者共用后端端口配置 | 避免 Windows 启动批处理文件失败。若 CLI 入口或最低 Node 版本变化，重新验证启动和退出。见[开发服务启动](../../.agents/notes/implemented/bug-fix/2026-12-24-dev-windows-spawn.md) |
 | D22 已定 | 运行页与回放共用按任务切换的 Agent 对话，工具过程按会话和回合折叠 | 同一执行者可负责多个任务，按节点与尝试隔离输出。若支持同任务多人同时执行，重新评估选择粒度。见[并行输出](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D23 已定 | Windows 后台命令不创建独立控制台，取消时先终止整棵进程树 | 保留命令审批和输出捕获。若引入交互终端或更换进程宿主，重新验证可见性及子进程清理。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md)与[跨平台测试夹具](../../.agents/notes/implemented/testing/2026-12-24-portable-test-fixtures.md) |
-| D24 已定 | 界面提供浅色、深色与跟随系统三选一，默认浅色，偏好仅保存在本机浏览器 | 白天/夜间自选并跟随系统，避免白底与深色文字冲突；全站样式收敛为语义色板，浅色主色紫（#705697）、深色柔和蓝，卡片采用便当网格、侧栏与顶栏局部玻璃拟态。若深色对比度或队友样式改动引发冲突，重新评估色板与合并顺序。见[深浅色自选主题与语义色板](../../.agents/notes/implemented/feature/2026-12-25-light-dark-theme.md) |
+| D24 已定 | 界面提供浅色、深色与跟随系统三选一，默认浅色，偏好仅保存在本机浏览器 | 白天/夜间自选并跟随系统，避免白底与深色文字冲突；全站样式收敛为语义色板，浅色采用明亮蓝（#1D5FD1）与浅蓝选中背景、深色柔和蓝，卡片采用便当网格、侧栏与顶栏局部玻璃拟态。若深色对比度或队友样式改动引发冲突，重新评估色板与合并顺序。见[深浅色自选主题与语义色板](../../.agents/notes/implemented/feature/2026-12-25-light-dark-theme.md) |
 | D24 已定 | 默认终端只对新运行生效，审批与执行使用同一解释器 | 若支持自定义路径或运行中切换，需重新评估程序来源与旧授权失效条件。见[后台命令](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D25 已定 | 群聊发言和执行总结跨运行唯一，旧消息保持原 ID | 若改变消息主键范围或引入历史导入，重新检查引用和去重方式。见[群聊消息](../../.agents/notes/implemented/bug-fix/2026-12-24-discussion-stream-rendering.md) |
-| D27 已定 | 议题按每次议程限制，执行子 Agent 按运行累计，允许创建时覆盖默认值 | 若执行者允许销毁并释放配额，重新评估计数。见[运行限制](../../.agents/notes/implemented/feature/2026-12-24-run-limits.md) |
+| D27 已定 | 每题默认最多讨论 1 轮，议题按每次议程限制，执行子 Agent 按运行累计，允许创建时覆盖默认值 | 若用户裁决过于频繁，重新评估默认轮数。若执行者允许销毁并释放配额，重新评估计数。见[运行限制](../../.agents/notes/implemented/feature/2026-12-24-run-limits.md) |
 | D26 已定 | 思考行只展示 Agent 明确给出的公开摘要，和工具按事件顺序排列 | 若模型提供独立的公开摘要通道，重新评估首行约定。见[Agent 输出](../../.agents/notes/implemented/bug-fix/2026-12-24-parallel-output.md) |
 | D28 已定 | 新运行采用所选模型的思考强度，允许运行和角色显式覆盖。DeepSeek 使用低、高、最高，旧中档映射为高 | 若供应商调整档位或历史推理回传规则，重新核对双协议。见[模型覆盖](../../.agents/notes/implemented/feature/2026-12-24-role-model-override.md) |
 | D29 已定 | 需求复议只处理用户勾选和补充的问题，每项只归入一个议题。发言优先补充新信息，保留必要依据 | 若需要把同一问题拆成多个独立裁决，重新评估分配规则。见[复议范围](../../.agents/notes/implemented/bug-fix/2026-12-24-review-scope.md) |
@@ -51,6 +51,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D33 已定 | 工作台通过现有白名单浏览子目录和普通文件名，选择目录后由用户确认绑定 | 真实路径按宿主平台的路径层级校验。若大目录难以定位，再评估分页。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
 | D34 已定 | 工作台通过 Windows 系统窗口跨盘符选择项目文件夹，回填选中的这一层 | 网页目录列表仍按白名单读取。若增加远程部署或其他桌面平台，再评估窗口归属和系统适配。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
 | D35 已定 | 删除默认模型时由用户选择替代项，活动运行和当前角色模板引用的模型不能删除 | 若支持无默认模型启动或显式迁移角色引用，再评估。见[删除本机模型配置](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
+| D36 已定 | 首次建库时为 DeepSeek Flash 设置 1,000,000 tokens 窗口和 65,536 tokens 输出预算，保留已保存的模型设置 | 若模型容量变化或长会话输入费用过高，再评估默认预算。见[预置模型初始化与删除](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
 
 ## 重新评估条件
 

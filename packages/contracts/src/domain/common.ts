@@ -44,6 +44,7 @@ export const runLimitsSchema = z.object({
   maxSubAgents: z.number().int().min(1).max(40),
 }).strict()
 export type RunLimits = z.infer<typeof runLimitsSchema>
+export const DEFAULT_MAX_ROUNDS = 1
 export const DEFAULT_RUN_LIMITS: RunLimits = { maxTopics: 10, maxSubAgents: 3 }
 
 export const runConfigSchema = z.object({

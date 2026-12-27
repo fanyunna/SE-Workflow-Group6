@@ -154,7 +154,7 @@ describe('工作台（HomePage）', () => {
     })
   })
 
-  it('无活动运行时可新建：选工作区、填想法、默认 maxRounds=3；提交 POST /runs 后跳转 /runs/:runId', async () => {
+  it('无活动运行时可新建：选工作区、填想法、默认 maxRounds=1；提交 POST /runs 后跳转 /runs/:runId', async () => {
     const user = userEvent.setup()
     const { calls } = installFetchMock([
       sessionRoute,
@@ -181,7 +181,7 @@ describe('工作台（HomePage）', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: '工作区' })).toHaveValue('ws-1')
     })
-    expect(screen.getByLabelText('最大讨论轮次')).toHaveValue(3)
+    expect(screen.getByLabelText('最大讨论轮次')).toHaveValue(1)
 
     // 必填校验：空想法不提交
     await user.click(screen.getByRole('button', { name: /创建并开始运行/ }))
@@ -197,7 +197,7 @@ describe('工作台（HomePage）', () => {
     expect(createCall.body).toEqual({
       workspaceId: 'ws-1',
       idea: '做一个图书借阅提醒工具，到期前一天提醒借阅人。',
-      maxRounds: 3,
+      maxRounds: 1,
     })
     expect(createCall.headers['x-csrf-token']).toBe(CSRF_TOKEN)
     expect(createCall.headers['idempotency-key']).toBeTruthy()

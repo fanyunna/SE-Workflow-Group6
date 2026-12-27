@@ -2,7 +2,7 @@ import { LimitFields, useLimitDraft } from '../settings/RunLimits.js'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { WorkspaceView } from '@se-workflow/contracts'
+import { DEFAULT_MAX_ROUNDS, type WorkspaceView } from '@se-workflow/contracts'
 import { useNavigate } from '../../app/router.js'
 import { ErrorBanner } from '../../components/Feedback.js'
 import { Icon } from '../../components/icons.js'
@@ -19,7 +19,7 @@ export interface NewRunFormProps {
 }
 
 /**
- * 新建运行表单：工作区 + 想法 + 最大轮次（默认 3）+ 可选模型（默认全局默认）。
+ * 新建运行表单：工作区 + 想法 + 最大轮次 + 可选模型（默认全局默认）。
  * 仅在没有活动运行时渲染；全局唯一运行名额由后端校验（RUN_BUSY 时刷新活动运行状态并提示）。
  */
 export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace, workspacesLoading }: NewRunFormProps) {
@@ -32,7 +32,7 @@ export function NewRunForm({ workspaces, selectedWorkspaceId, onSelectWorkspace,
   const modelsQuery = useModels()
 
   const [idea, setIdea] = useState('')
-  const [maxRounds, setMaxRounds] = useState('3')
+  const [maxRounds, setMaxRounds] = useState(String(DEFAULT_MAX_ROUNDS))
   const [providerId, setProviderId] = useState('')
   const [modelId, setModelId] = useState('')
   const [error, setError] = useState<unknown>(null)
