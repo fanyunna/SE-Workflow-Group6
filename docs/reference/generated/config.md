@@ -60,7 +60,7 @@ generated: true
 | modelId | providerId | 上下文窗口 | 最大输出 | thinking | 默认 effort | 工具调用 | 图片 | 缓存用量 |
 |---|---|---|---|---|---|---|---|---|
 | `deepseek-chat` | `deepseek` | 128000 | 8192 | 否 | `high` | 是 | 否 | 是 |
-| `deepseek-flash` | `deepseek` | 128000 | 8192 | 是 | `high` | 是 | 否 | 是 |
+| `deepseek-flash` | `deepseek` | 1000000 | 65536 | 是 | `high` | 是 | 否 | 是 |
 
 ## 与手写配置文档的覆盖对照
 

@@ -3671,11 +3671,14 @@ export class Store {
       )
       // model.id 与初始模型在同一事务写入。重启时保留用户主动删除的结果。
       if (this.getSetting('model.id') === undefined) {
-        for (const [id, thinking] of [['deepseek-flash', 1], ['deepseek-chat', 0]] as const) {
+        for (const model of [
+          { id: 'deepseek-flash', window: 1_000_000, maxOutput: 65_536, thinking: 1 },
+          { id: 'deepseek-chat', window: 128_000, maxOutput: 8_192, thinking: 0 },
+        ]) {
           this.run(
             `INSERT OR IGNORE INTO models (model_id, provider_id, window, max_output, thinking, effort, tools, images, cache_usage, created_at, updated_at)
-             VALUES (?, 'deepseek', 128000, 8192, ?, 'high', 1, 0, 1, ?, ?)`,
-            id, thinking, now, now,
+             VALUES (?, 'deepseek', ?, ?, ?, 'high', 1, 0, 1, ?, ?)`,
+            model.id, model.window, model.maxOutput, model.thinking, now, now,
           )
         }
       }
