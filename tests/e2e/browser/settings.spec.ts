@@ -269,11 +269,18 @@ test('外观：浅色 / 深色 / 跟随系统切换、刷新持久化与系统�
     const radio = (name: RegExp) => page.getByRole('radio', { name })
     await expect(radio(/浅色/)).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    const selected = page.locator('.appearance-card.chosen')
+    const lightBlue = 'rgb(29, 95, 209)'
+    const darkBlue = 'rgb(110, 168, 248)'
+    await expect(selected).toHaveCSS('border-top-color', lightBlue)
+    await expect(page.locator('[data-preview="system"] .short')).toHaveCSS('background-image', /rgb\(29, 95, 209\).*rgb\(110, 168, 248\)/)
 
     // 深色：立即生效并写入本机偏好
     await radio(/深色/).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect(page.getByText(/当前生效：深色/)).toBeVisible()
+    await expect(selected).toHaveCSS('border-top-color', darkBlue)
+    await expect(page.locator('[data-preview="light"] .short')).toHaveCSS('background-color', lightBlue)
     const stored = await page.evaluate(() => localStorage.getItem('sew.theme'))
     expect(stored).toBe('dark')
     await page.screenshot({ path: join(SHOT_DIR, '05-appearance-dark.png') })
@@ -288,9 +295,11 @@ test('外观：浅色 / 深色 / 跟随系统切换、刷新持久化与系统�
     // 跟随系统：随系统深浅色变化自动切换
     await radio(/跟随系统/).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(selected).toHaveCSS('border-top-color', lightBlue)
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect(page.getByText(/当前生效：深色（跟随系统）/)).toBeVisible()
+    await expect(selected).toHaveCSS('border-top-color', darkBlue)
     await page.emulateMedia({ colorScheme: 'light' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
@@ -298,6 +307,9 @@ test('外观：浅色 / 深色 / 跟随系统切换、刷新持久化与系统�
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await page.reload({ waitUntil: 'networkidle' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    expect(await page.evaluate(() => localStorage.getItem('sew.theme'))).toBe('light')
+    await page.getByRole('tab', { name: '外观' }).click()
+    await expect(selected).toHaveCSS('border-top-color', lightBlue)
 
     expect(issues.pageErrors).toEqual([])
     expect(issues.consoleErrors).toEqual([])

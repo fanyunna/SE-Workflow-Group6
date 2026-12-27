@@ -120,7 +120,12 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     await expect(page.locator('[aria-label="当前没有活动运行"]')).toBeVisible()
 
     // 空路径：前端校验，不请求绑定
-    await page.getByRole('button', { name: '绑定工作区', exact: true }).click()
+    const bindButton = page.getByRole('button', { name: '绑定工作区', exact: true })
+    await expect(page.locator('.sidebar .sidebtn.active')).toHaveCSS('background-color', 'rgb(229, 239, 255)')
+    await expect(bindButton).toHaveCSS('background-color', 'rgb(29, 95, 209)')
+    await bindButton.hover()
+    await expect(bindButton).toHaveCSS('background-color', 'rgb(23, 77, 176)')
+    await bindButton.click()
     await expect(page.locator('.form-error[role="alert"]')).toContainText('请填写工作区路径')
 
     // 不存在的路径：明确错误，不产生工作区
@@ -184,6 +189,7 @@ test('A01/R01：非法路径、非 Git 初始化审批、批准/拒绝与解绑�
     const realWs = wsList.find((w) => w.realRoot === app.repo)!
     await page.selectOption('#run-workspace', realWs.workspaceId)
     await page.locator('#run-idea').fill('做一个实验室设备预约系统')
+    await expect(page.locator('#run-max-rounds')).toHaveValue('1')
     await page.locator('#run-max-rounds').fill('2')
     await page.selectOption('#run-provider', 'deepseek')
     await app.api('PATCH', '/api/v1/models/deepseek-chat', { effort: 'low', thinking: true })

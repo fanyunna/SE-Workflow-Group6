@@ -139,7 +139,7 @@ async function runToCompletion(mode: Revision = 'combined'): Promise<{ test: Tes
   writeFileSync(join(repo, 'README.md'), '# demo\n\nuser edit before run\n')
   writeFileSync(join(repo, 'notes.txt'), 'untracked note\n')
   const ws = await bindWorkspace(test, repo, 'lab')
-  const runId = await createRun(test, ws, '做个实验室设备预约系统')
+  const runId = await createRun(test, ws, '做个实验室设备预约系统', { maxRounds: 3 })
   let snap = await test.waitFor(runId, (s) => s.interactions.some((i) => i.state === 'open'), { label: 'first interaction' })
   // 澄清
   const clar = snap.interactions.find((i) => i.kind === 'clarification' && i.state === 'open')!

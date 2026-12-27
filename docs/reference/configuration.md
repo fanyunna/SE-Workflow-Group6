@@ -16,7 +16,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | workflow.activeLimit | 1 | 全应用固定，包含等待和暂停 |
 | workflow.workspaceMode | shared | 直接写入已绑定 Git 根，固定 |
 | run.limits | {"maxTopics":10,"maxSubAgents":3} | 每次议程 1～10 题，每次运行累计 1～40 个执行子 Agent，创建时可逐项覆盖 |
-| discussion.maxRounds | 3 | 启动前输入正整数，按题计数 |
+| discussion.maxRounds | 1 | 工作台默认填入 1，启动前可改为 1～10 的整数，按题计数。请求省略轮数时沿用已保存的设置 |
 | discussion.allowInterruption | false | 固定，限主持人提交的裁决 |
 | proposals.count | 1～3 | 每版由主持人决定 |
 | documents.editable | false | 需求和设计均固定只读 |
@@ -40,6 +40,8 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 | ui.autoFollow | true | 界面默认跟随偏好；当前前端以页面状态实现自动跟随，未读取该设置键 |
 
 ### 生效方式
+
+首次建库时，`deepseek-flash` 的上下文窗口为 1,000,000 tokens，最大输出为 65,536 tokens，默认开启返回缓存用量。`deepseek-chat` 的窗口和最大输出仍为 128,000 和 8,192 tokens。升级后保留本机已保存的设置。
 
 删除模型时，服务端在同一事务中检查活动运行、其 Agent 和角色模板最新版本的引用。删除默认模型还会同时更新 `model.provider` 和 `model.id`。预置模型只在首次初始化时写入，重启后保留删除结果。供应商、凭据和历史快照保持不变。
 

@@ -27,7 +27,7 @@ import type {
   TaskStatus,
   UsageSummary,
 } from '@se-workflow/contracts'
-import { DEFAULT_RUN_LIMITS, EVENT_DEF_MAP, EVENT_SCHEMA_VERSION, artifactVersionLabel, parseEventPayload } from '@se-workflow/contracts'
+import { DEFAULT_MAX_ROUNDS, DEFAULT_RUN_LIMITS, EVENT_DEF_MAP, EVENT_SCHEMA_VERSION, artifactVersionLabel, parseEventPayload } from '@se-workflow/contracts'
 import { MIGRATIONS, applyMigrations, currentSchemaVersion, verifyAppliedMigrationChecksums } from './migrations.js'
 import type { Migration } from './migrations.js'
 import * as schema from './schema.js'
@@ -3671,18 +3671,21 @@ export class Store {
       )
       // model.id 与初始模型在同一事务写入。重启时保留用户主动删除的结果。
       if (this.getSetting('model.id') === undefined) {
-        for (const [id, thinking] of [['deepseek-flash', 1], ['deepseek-chat', 0]] as const) {
+        for (const model of [
+          { id: 'deepseek-flash', window: 1_000_000, maxOutput: 65_536, thinking: 1 },
+          { id: 'deepseek-chat', window: 128_000, maxOutput: 8_192, thinking: 0 },
+        ]) {
           this.run(
             `INSERT OR IGNORE INTO models (model_id, provider_id, window, max_output, thinking, effort, tools, images, cache_usage, created_at, updated_at)
-             VALUES (?, 'deepseek', 128000, 8192, ?, 'high', 1, 0, 1, ?, ?)`,
-            id, thinking, now, now,
+             VALUES (?, 'deepseek', ?, ?, ?, 'high', 1, 0, 1, ?, ?)`,
+            model.id, model.window, model.maxOutput, model.thinking, now, now,
           )
         }
       }
       const defaults: Record<string, unknown> = {
         'workflow.activeLimit': 1,
         'workflow.workspaceMode': 'shared',
-        'discussion.maxRounds': 3,
+        'discussion.maxRounds': DEFAULT_MAX_ROUNDS,
         'run.limits': DEFAULT_RUN_LIMITS,
         'discussion.allowInterruption': false,
         'scheduler.maxWorkers': 3,

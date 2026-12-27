@@ -18,6 +18,7 @@ import {
   type Phase,
   type RunConfig,
   type RunLimits,
+  DEFAULT_MAX_ROUNDS,
   DEFAULT_RUN_LIMITS,
   runLimitsSchema,
   type RunRecord,
@@ -1010,7 +1011,7 @@ export class Runtime {
     }
     const idea = input.idea.trim()
     if (idea.length === 0) throw new ApiError('VALIDATION_ERROR', '原始需求不能为空')
-    const maxRounds = input.maxRounds ?? Number(this.store.getSetting<number>('discussion.maxRounds') ?? 3)
+    const maxRounds = input.maxRounds ?? Number(this.store.getSetting<number>('discussion.maxRounds') ?? DEFAULT_MAX_ROUNDS)
     if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 10) {
       throw new ApiError('VALIDATION_ERROR', 'maxRounds 必须是 1～10 的整数')
     }

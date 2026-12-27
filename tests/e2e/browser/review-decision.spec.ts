@@ -99,7 +99,7 @@ test('A06/A08：群聊三轮未收敛 → 用户裁决（选项/自定义互斥�
   try {
     await page.setViewportSize({ width: 1440, height: 900 })
     await bindWorkspaceViaUi(page, app, { name: 'decision-ws' })
-    const runId = await createRunViaUi(page, app, '裁决与审查表单交互验证')
+    const runId = await createRunViaUi(page, app, '裁决与审查表单交互验证', { rounds: '3' })
     await answerClarificationViaUi(page, '范围确认：允许排队需要裁决')
     // 方案选择：直接 API 提交以简化本用例对裁决/审查的关注（方案 UI 已在主流程覆盖）
     const propSnap = await waitSnapshot(app, runId, (s) => (s.interactions ?? []).some((i: any) => i.kind === 'proposal' && i.state === 'open'), 'proposal')
