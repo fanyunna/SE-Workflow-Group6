@@ -33,6 +33,7 @@ import {
   buildContextMessages,
   buildSummaryRequestMessages,
   computeBudget,
+  dropIncompleteToolCalls,
   dropOrphanToolMessages,
   estimateMessagesTokens,
   planCompaction,
@@ -1225,9 +1226,11 @@ export class Runtime {
         messages.push({ role: row.role as 'user' | 'system', content: this.store.getObjectText(row.contentRef) ?? '' })
       }
     }
-    // 防御：检查点可能切在工具组中间（旧数据/中断恢复），投影前丢弃无配对前置 assistant 的孤立 tool，
-    // 否则模型接口会拒绝整次请求（Messages with role 'tool' must be a response to a preceding message with 'tool_calls'）。
-    return { messages: dropOrphanToolMessages(messages), checkpoint: cp ? { summary: cp.summary, fromOrdinal: cp.fromOrdinal, toOrdinal: cp.toOrdinal } : null }
+    // 防御：检查点/暂停恢复/任务中断可能切在工具组中间，投影前先丢弃孤立 tool，
+    // 再丢弃 tool_calls 结果未收齐的残缺 assistant 组，避免模型接口以
+    // insufficient tool messages following tool_calls message 拒绝整次请求。
+    const safeMessages = dropIncompleteToolCalls(dropOrphanToolMessages(messages))
+    return { messages: safeMessages, checkpoint: cp ? { summary: cp.summary, fromOrdinal: cp.fromOrdinal, toOrdinal: cp.toOrdinal } : null }
   }
 
   private routeForAgent(run: RunRecord, agent: AgentRow): ModelRoute {

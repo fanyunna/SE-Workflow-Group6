@@ -113,6 +113,43 @@ export function dropOrphanToolMessages(messages: readonly ModelMessage[]): Model
   return result
 }
 
+/**
+ * 丢弃「assistant 带 toolCalls，但紧随其后的 tool 结果未收齐」的整组消息。
+ *
+ * 运行暂停/恢复时的状态注入、任务中断或检查点切分，可能把 user 消息插进尚未收齐结果的
+ * 工具组中间，导致投影给模型的请求里 assistant.tool_calls 多于后续 tool 消息数量，
+ * 被严格校验的模型接口以 `insufficient tool messages following tool_calls message` 拒绝。
+ * 与 dropOrphanToolMessages 串联使用，可保证投影中每个工具组都完整配对。
+ */
+export function dropIncompleteToolCalls(messages: readonly ModelMessage[]): ModelMessage[] {
+  const result: ModelMessage[] = []
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]
+    const calls = message.role === 'assistant' ? (message.toolCalls ?? []) : []
+    if (calls.length === 0) {
+      result.push(message)
+      continue
+    }
+    const expected = new Set(calls.map((call) => call.callId))
+    let j = i + 1
+    const got = new Set<string>()
+    while (j < messages.length && messages[j].role === 'tool') {
+      const id = messages[j].toolCallId
+      if (id && expected.has(id)) got.add(id)
+      j += 1
+    }
+    const complete = expected.size === calls.length
+      && (j - i - 1) === expected.size
+      && [...expected].every((id) => got.has(id))
+    if (complete) {
+      result.push(message)
+      for (let k = i + 1; k < j; k += 1) result.push(messages[k])
+    }
+    i = j - 1
+  }
+  return result
+}
+
 /** 开头连续 system 消息的数量。 */
 export function leadingSystemCount(messages: readonly ModelMessage[]): number {
   let count = 0

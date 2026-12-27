@@ -6,6 +6,7 @@ import {
   SUMMARY_TOOLS,
   alignOrdinalAfterToolGroup,
   buildContextMessages,
+  dropIncompleteToolCalls,
   dropOrphanToolMessages,
   buildSummaryRequestMessages,
   computeBudget,
@@ -715,5 +716,41 @@ describe('dropOrphanToolMessages：丢弃无配对前置 assistant 的孤立 too
       assistant('读取', [call('c1', 'read', '{}')]),
       user('插入一条用户消息'),
     ])
+  })
+})
+
+describe('dropIncompleteToolCalls：丢弃 tool_calls 结果未收齐的残缺组', () => {
+  it('并行 toolCalls 只回部分结果且被状态注入打断时剔除整组', () => {
+    const msgs: ModelMessage[] = [
+      user('先前上下文'),
+      assistant('并行调用', [call('c1', 'read', '{}'), call('c2', 'read', '{}')]),
+      toolMsg('部分结果', 'c1'),
+      user('## 当前状态（暂停恢复注入）'),
+    ]
+    expect(dropIncompleteToolCalls(dropOrphanToolMessages(msgs))).toEqual([
+      user('先前上下文'),
+      user('## 当前状态（暂停恢复注入）'),
+    ])
+  })
+
+  it('完整配对的并行组与后续正常组保持不变', () => {
+    const msgs: ModelMessage[] = [
+      assistant('并行调用', [call('c1', 'read', '{}'), call('c2', 'grep', '{}')]),
+      toolMsg('A', 'c1'),
+      toolMsg('B', 'c2'),
+      user('继续'),
+      assistant('读取', [call('c3', 'read', '{}')]),
+      toolMsg('C', 'c3'),
+    ]
+    expect(dropIncompleteToolCalls(dropOrphanToolMessages(msgs))).toEqual(msgs)
+  })
+
+  it('assistant 无任何 tool 结果跟随的残缺组也被剔除', () => {
+    const msgs: ModelMessage[] = [
+      user('开始'),
+      assistant('调用', [call('c1', 'read', '{}')]),
+      user('恢复'),
+    ]
+    expect(dropIncompleteToolCalls(msgs)).toEqual([user('开始'), user('恢复')])
   })
 })

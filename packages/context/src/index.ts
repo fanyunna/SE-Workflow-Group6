@@ -34,6 +34,7 @@ export {
 } from './trim.js'
 export {
   alignOrdinalAfterToolGroup,
+  dropIncompleteToolCalls,
   dropOrphanToolMessages,
   leadingSystemCount,
   planCompaction,
