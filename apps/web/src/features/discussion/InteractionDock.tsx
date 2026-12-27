@@ -4,6 +4,7 @@ import { ApiError } from '../../transport/api.js'
 import { useAnswerInteraction } from '../../transport/mutations.js'
 import { useProposals } from '../../transport/queries.js'
 import { useAppStore } from '../../transport/store.js'
+import { DockDivider } from './DockDivider.js'
 import { InteractionPanel } from './InteractionPanel.js'
 import {
   INTERACTION_DRAFT_FIELDS,
@@ -131,36 +132,40 @@ export function InteractionDock({ runId, snapshot }: InteractionDockProps) {
 
   const paused = snapshot.status === 'paused' || snapshot.status === 'pausing'
   return (
-    <div className="dock" id="interaction-dock" aria-label="待处理表单" ref={dockRef}>
-      {paused ? (
-        <p className="warn-box" role="status">
-          <b>运行已暂停：</b>请先在顶栏恢复运行，再提交表单；暂停期间提交会被服务端拒绝（409）。你的草稿仍保留在本页。
-        </p>
-      ) : null}
-      {open.map((interaction, index) => (
-        <InteractionPanel
-          key={`${interaction.interactionId}:${interaction.version}`}
-          interaction={interaction}
-          runId={runId}
-          contents={contents}
-          contentHint={contentHint}
-          batches={batches}
-          feedbackSource={feedbackSource}
-          reviews={snapshot.reviews}
-          paused={paused}
-          submitting={submittingId === interaction.interactionId}
-          error={errorState?.interactionId === interaction.interactionId ? errorState.error : undefined}
-          headingPrefix={open.length > 1 ? `待办 ${index + 1}/${open.length}` : undefined}
-          onSubmit={(payload) => handleSubmit(interaction, payload)}
-        />
-      ))}
-    </div>
+    <>
+      <DockDivider page="run" />
+      <div className="dock" id="interaction-dock" aria-label="待处理表单" ref={dockRef}>
+        {paused ? (
+          <p className="warn-box" role="status">
+            <b>运行已暂停：</b>请先在顶栏恢复运行，再提交表单；暂停期间提交会被服务端拒绝（409）。你的草稿仍保留在本页。
+          </p>
+        ) : null}
+        {open.map((interaction, index) => (
+          <InteractionPanel
+            key={`${interaction.interactionId}:${interaction.version}`}
+            interaction={interaction}
+            runId={runId}
+            contents={contents}
+            contentHint={contentHint}
+            batches={batches}
+            feedbackSource={feedbackSource}
+            reviews={snapshot.reviews}
+            paused={paused}
+            submitting={submittingId === interaction.interactionId}
+            error={errorState?.interactionId === interaction.interactionId ? errorState.error : undefined}
+            headingPrefix={open.length > 1 ? `待办 ${index + 1}/${open.length}` : undefined}
+            onSubmit={(payload) => handleSubmit(interaction, payload)}
+          />
+        ))}
+      </div>
+    </>
   )
 }
 
 export interface HistoryInteractionDockProps {
   runId: string
   snapshot: RunSnapshot
+  page?: 'run' | 'history'
   nodeDetail?: NodeDetailView | null
 }
 
@@ -168,7 +173,7 @@ export interface HistoryInteractionDockProps {
  * 历史详情底部只读待办区：当时仍 open 的表单 + 当前选中节点相关用户操作。
  * 只读展示，不渲染任何回答/裁决/审批按钮。
  */
-export function HistoryInteractionDock({ runId, snapshot, nodeDetail }: HistoryInteractionDockProps) {
+export function HistoryInteractionDock({ runId, snapshot, nodeDetail, page = 'history' }: HistoryInteractionDockProps) {
   const items = useMemo(() => {
     const map = new Map<string, InteractionView>()
     for (const interaction of snapshot.interactions ?? []) {
@@ -198,23 +203,26 @@ export function HistoryInteractionDock({ runId, snapshot, nodeDetail }: HistoryI
       : undefined
   if (items.length === 0) return null
   return (
-    <div className="dock readonly-dock" id="history-interaction-dock" aria-label="当时的待办与用户操作（只读）">
-      {items.map((interaction) => (
-        <InteractionPanel
-          key={interaction.interactionId}
-          interaction={interaction}
-          runId={runId}
-          readOnly
-          contents={contents}
-          contentHint={contentHint}
-          batches={batches}
-          feedbackSource={feedbackSource}
-          reviews={snapshot.reviews}
-          onSubmit={() => {
-            /* 只读回放：不提交任何回答 */
-          }}
-        />
-      ))}
-    </div>
+    <>
+      <DockDivider page={page} />
+      <div className="dock readonly-dock" id="history-interaction-dock" aria-label="当时的待办与用户操作（只读）">
+        {items.map((interaction) => (
+          <InteractionPanel
+            key={interaction.interactionId}
+            interaction={interaction}
+            runId={runId}
+            readOnly
+            contents={contents}
+            contentHint={contentHint}
+            batches={batches}
+            feedbackSource={feedbackSource}
+            reviews={snapshot.reviews}
+            onSubmit={() => {
+              /* 只读回放：不提交任何回答 */
+            }}
+          />
+        ))}
+      </div>
+    </>
   )
 }

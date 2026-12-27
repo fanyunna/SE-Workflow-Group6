@@ -2325,13 +2325,35 @@ body.resizing-sidebar {
 }
 
 /* ── 表单面板（待办 Dock） ── */
+.dock-divider {
+  flex: 0 0 12px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.dock-divider::after {
+  content: "";
+  width: 42px;
+  height: 4px;
+  border-radius: 6px;
+  background: var(--scrollbar);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.dock-divider:is(:hover, :focus-visible, :active) {
+  background-image: linear-gradient(var(--b-border-2), var(--b-border-2));
+  background-size: 100% 2px;
+}
+.dock-divider:is(:hover, :focus-visible, :active)::after { background: var(--b); }
 .dock {
-  flex: none;
-  border-top: 1px solid var(--line);
+  flex: 0 1 auto;
+  height: var(--dock-height, auto);
   background: var(--surface);
   padding: 11px 20px;
   overflow-y: auto;
-  max-height: 46%;
+  max-height: min(var(--dock-limit, 100%), var(--dock-height, 46%));
   box-shadow: 0 -4px 12px rgba(40, 67, 140, 0.03);
   scrollbar-width: thin;
 }
@@ -4009,7 +4031,7 @@ button.dir-item:hover {
   }
   .dock {
     padding: 9px 12px;
-    max-height: 52%;
+    max-height: min(var(--dock-limit, 100%), var(--dock-height, 52%));
   }
   .stats {
     padding: 6px 12px;

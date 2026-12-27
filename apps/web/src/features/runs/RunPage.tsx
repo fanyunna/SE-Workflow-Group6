@@ -194,7 +194,7 @@ export function RunPage({ runId }: RunPageProps) {
 
   const dock = readOnlyView ? (
     todo.openInteractions.length > 0 ? (
-      <HistoryInteractionDock runId={runId} snapshot={snapshot} nodeDetail={detailQuery.data} />
+      <HistoryInteractionDock page="run" runId={runId} snapshot={snapshot} nodeDetail={detailQuery.data} />
     ) : null
   ) : (
     <InteractionDock runId={runId} snapshot={snapshot} />

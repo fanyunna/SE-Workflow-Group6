@@ -582,3 +582,61 @@ test('运行页拖动分栏、刷新记忆、键盘微调和恢复默认', async
     await app.close()
   }
 })
+
+test('节点详情上下拖动、独立记忆、缩放与复位', async ({ page }) => {
+  const app = await startBrowserApp({ steps: makeSteps() })
+  try {
+    await page.setViewportSize({ width: 1600, height: 960 })
+    await app.bindRepo('dock-height')
+    const id = await app.createRun('上下调节')
+    await waitSnapshot(app, id, s => s.interactions?.some((i: any) => i.kind === 'clarification' && i.state === 'open'), 'clarify')
+    await answerOpenInteraction(app, id, 'clarification', { answers: { scope: '单任务' } })
+    await waitSnapshot(app, id, s => s.interactions?.some((i: any) => i.kind === 'proposal' && i.state === 'open'), 'proposal')
+    const divider = page.getByRole('separator', { name: '调整底部操作区高度' })
+    const height = (selector = '.dock') => page.locator(selector).evaluate(el => Math.round(el.getBoundingClientRect().height))
+    const ratio = async () => {
+      const bottom = await height()
+      return Math.round(100 * bottom / (bottom + await height('.tab-scroll')))
+    }
+    async function drag(dy: number) {
+      const box = (await divider.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + dy, { steps: 6 })
+      await page.mouse.up()
+    }
+    await page.goto(`${app.url}/runs/${id}`)
+    await page.locator('[aria-label="方案选择表单"]').waitFor()
+    const initial = await height()
+    await drag(-64)
+    await expect.poll(height).toBe(initial + 64)
+    await divider.press('ArrowDown')
+    await expect.poll(height).toBe(initial + 48)
+    const saved = await ratio()
+    await page.reload()
+    await expect.poll(ratio).toBe(saved)
+    await page.setViewportSize({ width: 1600, height: 740 })
+    await expect.poll(ratio).toBe(saved)
+    await page.goto(`${app.url}/history/${id}`)
+    await page.locator('#history-interaction-dock .interaction-panel').first().waitFor()
+    await expect(divider).toHaveAttribute('aria-orientation', 'horizontal')
+    await drag(450)
+    await expect.poll(height).toBe(120)
+    await page.reload()
+    await expect.poll(height).toBe(120)
+    await divider.press('ArrowUp')
+    await expect.poll(height).toBe(136)
+    await divider.dblclick()
+    await expect.poll(height).toBeGreaterThan(136)
+    await page.goto(`${app.url}/runs/${id}`)
+    await expect.poll(ratio).toBe(saved)
+    await page.setViewportSize({ width: 1600, height: 960 })
+    await expect.poll(height).toBe(initial + 48)
+    await divider.press('Enter')
+    await expect.poll(height).toBe(initial)
+  } finally {
+    await app.close()
+  }
+})
