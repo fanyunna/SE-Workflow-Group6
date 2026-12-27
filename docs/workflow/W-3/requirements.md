@@ -1,3 +1,10 @@
+---
+title: "图书馆管理系统需求规格"
+kind: specification
+status: archived
+summary: "原运行 W-3 的图书馆管理系统需求规格，保留供历史查阅。"
+---
+
 ## 1. 文档信息
 
 | 项 | 内容 |
