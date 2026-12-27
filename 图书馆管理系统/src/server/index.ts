@@ -11,6 +11,8 @@
  */
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { DEMO_NAME, lockDemo } from './db/demo';
 import type { FastifyInstance } from 'fastify';
 import { applyTimezone, loadConfig, type AppConfig } from './config';
 import { buildApp } from './app';
@@ -43,6 +45,26 @@ export async function startServer(options: { quiet?: boolean } = {}): Promise<St
   fs.mkdirSync(config.dataDir, { recursive: true });
   fs.mkdirSync(config.logDir, { recursive: true });
 
+  const demo = path.basename(config.dbPath).toLowerCase() === DEMO_NAME;
+  if (!demo) return listen(config, quiet, false);
+  const lock = lockDemo(config.dataDir);
+  try {
+    if (!fs.existsSync(config.dbPath)) throw new Error('请先运行 npm run seed:demo 生成演示库');
+    const server = await listen(config, quiet, true);
+    let closing: Promise<void> | undefined;
+    return {
+      ...server,
+      close() {
+        return closing ??= server.close().finally(() => lock.close());
+      },
+    };
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+async function listen(config: AppConfig, quiet: boolean, demo: boolean): Promise<StartedServer> {
   const db = openDatabase(config.dbPath, { projectRoot: config.projectRoot });
   let seed: SeedResult;
   try {
@@ -74,6 +96,8 @@ export async function startServer(options: { quiet?: boolean } = {}): Promise<St
         `[初始化] 一次性初始口令（仅本次启动打印一次，不写入日志，首次登录后必须修改）：${seed.initialPassword}`,
       );
       console.log('[初始化] 首次登录管理员端将强制要求修改初始口令');
+    } else if (demo) {
+      console.log('[演示] 停止服务后可运行 npm run seed:demo 重建演示数据');
     } else {
       console.log('[启动] 数据库已初始化，本次未写入初始数据（如需重置，请删除 data/library.db* 后重新启动）');
     }
@@ -94,6 +118,11 @@ export async function startServer(options: { quiet?: boolean } = {}): Promise<St
 }
 
 async function main(): Promise<void> {
+  if (process.argv.includes('--demo')) {
+    process.env.DB_PATH = path.join('data', DEMO_NAME);
+    process.env.HOST = '127.0.0.1';
+    delete process.env.LIB_FIXED_NOW;
+  }
   const started = await startServer();
   const shutdown = (signal: string): void => {
     console.log(`[停止] 收到 ${signal}，正在关闭服务…`);
