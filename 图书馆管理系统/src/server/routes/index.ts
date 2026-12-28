@@ -305,16 +305,22 @@ export function registerAllRouteModules(
  * - `onListen`：启动每日到期失效定时任务（`startExpiryScheduler(ctx.db)`：启动补扫一次 + 每日本地 00:10）；
  * - `onClose`：停止定时任务（`stop()`），保证 `app.close()` / 进程退出后无遗留定时器。
  */
-export function registerRoutes(app: FastifyInstance, ctx?: AppContext): void {
+export function registerRoutes(
+  app: FastifyInstance,
+  ctx?: AppContext,
+  options: { startScheduler?: boolean } = {},
+): void {
   // 兼容 T-01 占位签名：无上下文时不装配任何路由（`buildApp` 始终传入 ctx）。
   if (ctx === undefined) return;
 
+  const startScheduler = options.startScheduler ?? true;
   let scheduler: ExpirySchedulerHandle | null = null;
 
-  // 只在服务真正 listen（= `startServer` 启动服务）后启动定时任务：
-  // 用 `app.inject()` 的 API 测试不触发 onListen，因此不会有定时清扫副作用。
+  // 只在服务真正 listen（= `startServer` 启动服务）且该实例负责调度后启动定时任务：
+  // 用 `app.inject()` 的 API 测试不触发 onListen，因此不会有定时清扫副作用；
+  // 双站点部署时仅用户端实例启动，避免两份定时器重复补扫。
   app.addHook('onListen', async () => {
-    if (scheduler !== null) return;
+    if (!startScheduler || scheduler !== null) return;
     scheduler = startExpiryScheduler(ctx.db);
   });
 

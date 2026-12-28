@@ -90,6 +90,22 @@ export const ADMIN_HOME_HASH = PAGE_ROUTES['A-2'].hash;
 export const READER_HOME_HASH = PAGE_ROUTES['R-2'].hash;
 export const READER_CHANGE_PASSWORD_HASH = PAGE_ROUTES['R-6'].hash;
 
+/**
+ * 按浏览器端口判定当前站点侧别（双站点部署：8080 用户端、8081 管理端）。
+ * 其他端口（如 Vite 开发模式 5173）返回 null，沿用按登录身份区分两端的行为。
+ */
+export function siteSideForPort(port: string): Side | null {
+  if (port === '8080') return 'reader';
+  if (port === '8081') return 'admin';
+  return null;
+}
+
+/** 读取浏览器当前所在站点侧别（SSR/非浏览器环境返回 null）。 */
+export function currentSiteSide(): Side | null {
+  if (typeof window === 'undefined') return null;
+  return siteSideForPort(window.location.port);
+}
+
 export interface NavItem {
   pageId: PageId;
   label: string;

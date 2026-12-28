@@ -25,8 +25,36 @@ import { findSessionWithAccount, touchSession, type ReaderStatus, type ReaderTyp
 // 主体类型等值域类型统一来自 `repo/auth.ts`，在 guard 层再导出便于路由 / service 只从 guards 取类型。
 export type { ReaderStatus, ReaderType, SubjectType } from '../repo/auth';
 
-/** 会话 Cookie 名（DES-80）。 */
+/** 默认会话 Cookie 名（DES-80；单端口模式与 app.inject() 测试沿用）。 */
 export const SESSION_COOKIE_NAME = 'lib_sid';
+/** 双站点部署：用户端监听端口与独立会话 Cookie 名。 */
+export const READER_SITE_PORT = 8080;
+export const READER_SESSION_COOKIE_NAME = 'lib_reader_sid';
+/** 双站点部署：管理端监听端口与独立会话 Cookie 名。 */
+export const ADMIN_SITE_PORT = 8081;
+export const ADMIN_SESSION_COOKIE_NAME = 'lib_admin_sid';
+/**
+ * 按请求到达的监听端口决定会话 Cookie 名，使同主机不同端口的两站点会话互不覆盖
+ * （浏览器 Cookie 按域名+路径隔离、不按端口隔离，因此仅靠端口无法隔离同名 Cookie）。
+ * 未绑定上述双站点端口（如 app.inject() 测试或单端口启动）时回退默认 `lib_sid`。
+ */
+export function requestSitePort(request: FastifyRequest): number | null {
+  const localPort = request.raw?.socket?.localPort;
+  if (typeof localPort === 'number' && localPort > 0) return localPort;
+  const host = request.headers.host;
+  if (typeof host === 'string') {
+    const port = Number(host.split(':').pop());
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+  }
+  return null;
+}
+
+export function cookieNameForRequest(request: FastifyRequest): string {
+  const port = requestSitePort(request);
+  if (port === READER_SITE_PORT) return READER_SESSION_COOKIE_NAME;
+  if (port === ADMIN_SITE_PORT) return ADMIN_SESSION_COOKIE_NAME;
+  return SESSION_COOKIE_NAME;
+}
 /** 滑动有效期：无操作 8 小时失效（REQ-04 规则①）。 */
 export const SESSION_TTL_MINUTES = 8 * 60;
 export const SESSION_TTL_SECONDS = SESSION_TTL_MINUTES * 60;
@@ -119,32 +147,32 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return result;
 }
 
-/** 从请求 Cookie 中读取会话令牌；未携带时返回 null。 */
-export function readSessionToken(request: FastifyRequest): string | null {
+/** 从请求 Cookie 中读取会话令牌；未携带时返回 null。Cookie 名按请求端口派生。 */
+export function readSessionToken(request: FastifyRequest, cookieName: string = cookieNameForRequest(request)): string | null {
   const raw = request.headers.cookie;
   const header = Array.isArray(raw) ? raw.join('; ') : raw;
-  const token = parseCookies(header)[SESSION_COOKIE_NAME];
+  const token = parseCookies(header)[cookieName];
   return typeof token === 'string' && token.length > 0 ? token : null;
 }
 
 /** `Set-Cookie` 值：HttpOnly + SameSite=Lax + Path=/（DES-80）。 */
-export function buildSessionCookie(token: string): string {
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
+export function buildSessionCookie(token: string, cookieName: string = SESSION_COOKIE_NAME): string {
+  return `${cookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
 }
 
 /** 清除会话 Cookie 的 `Set-Cookie` 值（退出登录）。 */
-export function buildClearSessionCookie(): string {
-  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+export function buildClearSessionCookie(cookieName: string = SESSION_COOKIE_NAME): string {
+  return `${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
 /** 在响应上设置会话 Cookie（登录成功后调用）。 */
-export function setSessionCookie(reply: FastifyReply, token: string): void {
-  reply.header('Set-Cookie', buildSessionCookie(token));
+export function setSessionCookie(reply: FastifyReply, token: string, cookieName: string = SESSION_COOKIE_NAME): void {
+  reply.header('Set-Cookie', buildSessionCookie(token, cookieName));
 }
 
 /** 在响应上清除会话 Cookie（退出登录时调用）。 */
-export function clearSessionCookie(reply: FastifyReply): void {
-  reply.header('Set-Cookie', buildClearSessionCookie());
+export function clearSessionCookie(reply: FastifyReply, cookieName: string = SESSION_COOKIE_NAME): void {
+  reply.header('Set-Cookie', buildClearSessionCookie(cookieName));
 }
 
 // ---------------------------------------------------------------------------

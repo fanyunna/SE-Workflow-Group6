@@ -21,7 +21,7 @@
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppContext } from '../app';
-import { clearSessionCookie, getAuth, requireSession, setSessionCookie } from '../guards/session';
+import { clearSessionCookie, cookieNameForRequest, getAuth, requireSession, setSessionCookie } from '../guards/session';
 import {
   adminLogin,
   changeOwnPassword,
@@ -44,25 +44,25 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
   // 步 1 守卫（会话有效 + 凭据版本回库比对）；不含步 2 / 步 3
   const sessionOnly = requireSession(ctx);
 
-  // POST /api/auth/admin/login —— 匿名，成功写 Cookie
+  // POST /api/auth/admin/login —— 匿名，成功写当前站点对应的会话 Cookie
   app.post('/api/auth/admin/login', async (request, reply) => {
     const result = adminLogin(ctx.db, bodyOf(request) as AdminLoginInput);
-    setSessionCookie(reply, result.token);
+    setSessionCookie(reply, result.token, cookieNameForRequest(request));
     reply.code(200).send({ data: result.subject });
   });
 
-  // POST /api/auth/reader/login —— 匿名，成功写 Cookie
+  // POST /api/auth/reader/login —— 匿名，成功写当前站点对应的会话 Cookie
   app.post('/api/auth/reader/login', async (request, reply) => {
     const result = readerLogin(ctx.db, bodyOf(request) as ReaderLoginInput);
-    setSessionCookie(reply, result.token);
+    setSessionCookie(reply, result.token, cookieNameForRequest(request));
     reply.code(200).send({ data: result.subject });
   });
 
-  // POST /api/auth/logout —— 步 1；作废当前会话并清 Cookie
+  // POST /api/auth/logout —— 步 1；作废当前会话并清当前站点 Cookie
   app.post('/api/auth/logout', { preHandler: sessionOnly }, async (request, reply) => {
     const auth = getAuth(request);
     logout(ctx.db, auth.sessionId);
-    clearSessionCookie(reply);
+    clearSessionCookie(reply, cookieNameForRequest(request));
     reply.code(200).send({ data: { loggedOut: true } });
   });
 

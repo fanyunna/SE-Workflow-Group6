@@ -18,6 +18,7 @@ import {
   READER_HOME_HASH,
   READER_LOGIN_HASH,
   READER_NAV,
+  currentSiteSide,
   getPageComponent,
   navigate,
   useHashLocation,
@@ -39,21 +40,34 @@ export interface RedirectInput {
   me: Me | null;
   /** 首次 `GET /api/auth/me` 是否仍在进行。 */
   loading: boolean;
+  /** 双站点部署下当前端口归属的侧别；单端口/开发环境为 null。 */
+  siteSide?: Side | null;
 }
 
 /**
  * 计算需要重定向到的哈希（不需重定向返回 null）。
  * 规则：
+ * - 双站点端口隔离：`siteSide` 非 null 时，访问对侧页面一律跳回本站入口（8080 → `#/books`，8081 → `#/admin/login`）；
  * - `/` 落地：管理员 → A-2（未改密 → A-1）；读者 → R-2（未改密 → R-6）；匿名 → R-2（匿名可访问）；
+ *   在 8080 站点一律落 R-2，在 8081 站点管理员落 A-2、未登录落 A-1；
  * - 匿名：仅 A-1 与 R-2 可访问，其余跳对应登录入口；
  * - 读者：不出现管理端页面（跳读者入口）；未改初始口令时除 R-6 外一律跳 R-6；已登录访问 R-1 跳读者入口；
  * - 管理员：不出现读者端页面（跳管理员入口）；未改初始口令时除 A-1 外一律跳 A-1；已改密访问 A-1 跳 A-2；
  * - 未匹配路径（pageId === null）不做重定向，由页面显示「页面不存在」。
  */
-export function computeRedirect({ path, pageId, me, loading }: RedirectInput): string | null {
+export function computeRedirect({ path, pageId, me, loading, siteSide = null }: RedirectInput): string | null {
   if (loading) return null;
 
+  if (siteSide !== null && pageId !== null && PAGE_ROUTES[pageId].side !== siteSide) {
+    return siteSide === 'reader' ? READER_HOME_HASH : ADMIN_LOGIN_HASH;
+  }
+
   if (path === '/') {
+    if (siteSide === 'reader') return READER_HOME_HASH;
+    if (siteSide === 'admin') {
+      if (me?.subjectType === 'admin') return me.mustChangePassword ? ADMIN_LOGIN_HASH : PAGE_ROUTES['A-2'].hash;
+      return ADMIN_LOGIN_HASH;
+    }
     if (me?.subjectType === 'admin') {
       return me.mustChangePassword ? ADMIN_LOGIN_HASH : PAGE_ROUTES['A-2'].hash;
     }
@@ -105,7 +119,8 @@ function Shell(): ReactElement {
   const location = useHashLocation();
   const { me, loading, logout } = useAuth();
   const { path, pageId, query } = location;
-  const redirect = computeRedirect({ path, pageId, me, loading });
+  const siteSide = currentSiteSide();
+  const redirect = computeRedirect({ path, pageId, me, loading, siteSide });
 
   useEffect(() => {
     if (redirect) navigate(redirect, { replace: true });
@@ -120,7 +135,7 @@ function Shell(): ReactElement {
 
   // 未匹配路径：页面不存在（匿名也可看到，不跳转，避免死循环）
   if (pageId === null) {
-    const side: Side = me?.subjectType === 'admin' ? 'admin' : 'reader';
+    const side: Side = siteSide ?? (me?.subjectType === 'admin' ? 'admin' : 'reader');
     const homeHash = side === 'admin' ? PAGE_ROUTES['A-2'].hash : READER_HOME_HASH;
     return (
       <div className="app-shell">
@@ -142,7 +157,7 @@ function Shell(): ReactElement {
     );
   }
 
-  const side: Side = PAGE_ROUTES[pageId].side;
+  const side: Side = siteSide ?? PAGE_ROUTES[pageId].side;
   const routeLabel = PAGE_ROUTES[pageId].label;
   const showNav = side === 'admin' ? me?.subjectType === 'admin' : me?.subjectType === 'reader';
   const navItems = side === 'admin' ? ADMIN_NAV : READER_NAV;

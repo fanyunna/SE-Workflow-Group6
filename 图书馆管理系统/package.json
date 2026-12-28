@@ -2,7 +2,7 @@
   "name": "library-management-system",
   "version": "1.0.0",
   "private": true,
-  "description": "图书馆管理系统：单进程本机 Web 应用（Fastify + SQLite + React/Vite）",
+  "description": "图书馆管理系统：本机双站点 Web 应用（Fastify + SQLite + React/Vite）",
   "license": "UNLICENSED",
   "engines": {
     "node": "20.x"

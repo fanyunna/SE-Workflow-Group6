@@ -16,6 +16,8 @@ import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { AppConfig } from './config';
 import type { Database } from './db/connection';
+import { AppError } from './errors';
+import { ADMIN_SITE_PORT, READER_SITE_PORT, requestSitePort } from './guards/session';
 import { registerRoutes } from './routes';
 
 /** 应用上下文：路由层、guard、service 通过它取得数据库连接与运行配置。 */
@@ -181,6 +183,53 @@ export function isApiPath(url: string): boolean {
   return pathname === '/api' || pathname.startsWith('/api/');
 }
 
+/** 双站点部署中的站点侧别。 */
+export type SiteSide = 'reader' | 'admin';
+
+/** 按监听端口判定站点侧别；非 8080/8081（单端口模式与 app.inject() 测试）返回 null。 */
+export function siteSideForPort(port: number | null): SiteSide | null {
+  if (port === READER_SITE_PORT) return 'reader';
+  if (port === ADMIN_SITE_PORT) return 'admin';
+  return null;
+}
+
+/** 两端共用的 API 精确路径（健康检查、会话接口）。 */
+const SITE_COMMON_API_PATHS: readonly string[] = Object.freeze([
+  '/api/health',
+  '/api/auth/me',
+  '/api/auth/logout',
+  '/api/auth/password/change',
+]);
+/** 两端共用的 API 目录前缀（图书检索与详情：匿名/读者/管理员均可访问）。 */
+const SITE_COMMON_API_PREFIXES: readonly string[] = Object.freeze(['/api/books']);
+
+/** 各站点额外允许访问的 API 精确路径或目录前缀。 */
+const SITE_API_ALLOW: Readonly<Record<SiteSide, readonly string[]>> = Object.freeze({
+  reader: Object.freeze(['/api/auth/reader/login', '/api/reader/']),
+  admin: Object.freeze(['/api/auth/admin/login', '/api/admin/']),
+});
+
+/** 判断某 API 路径是否允许由指定站点访问。 */
+export function isApiAllowedForSite(url: string, side: SiteSide): boolean {
+  const pathname = url.split('?')[0].split('#')[0];
+  if (SITE_COMMON_API_PATHS.includes(pathname)) return true;
+  if (SITE_COMMON_API_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return true;
+  return SITE_API_ALLOW[side].some((entry) =>
+    entry.endsWith('/') ? pathname.startsWith(entry) : pathname === entry,
+  );
+}
+
+/** 注册端口级 API 隔离钩子：8080 仅放行读者/公开接口，8081 仅放行管理接口。 */
+export function registerSiteIsolation(app: FastifyInstance): void {
+  app.addHook('onRequest', async (request) => {
+    const side = siteSideForPort(requestSitePort(request));
+    if (side === null) return;
+    const url = request.raw.url ?? '/';
+    if (!isApiPath(url)) return;
+    if (!isApiAllowedForSite(url, side)) throw new AppError('E_FORBIDDEN', 'DEFAULT');
+  });
+}
+
 /**
  * 尝试同源静态托管 `dist/web`。返回 true 表示已发送响应。
  * - `/api`、`/api/*` 不参与静态托管（交给路由 / 404 兜底）；
@@ -275,11 +324,13 @@ export function registerErrorHandler(app: FastifyInstance, webDistDir: string = 
 export interface BuildAppOptions {
   /** 是否开启 Fastify 内置日志（默认 false：避免请求日志记录 Cookie/令牌，运行日志由独立日志模块负责） */
   logger?: boolean;
+  /** 是否由该实例启动到期失效定时任务（双站点部署时只让其中一个实例为 true，默认 true） */
+  scheduler?: boolean;
 }
 
 /**
  * 构建 Fastify 应用实例（不监听端口；监听由 index.ts 负责，便于测试注入）。
- * 装配顺序：错误兜底 → 路由装配（routes/index.ts）→ 静态托管（404 兜底中处理）。
+ * 装配顺序：错误兜底 → 端口隔离钩子 → 路由装配（routes/index.ts）→ 静态托管（404 兜底中处理）。
  */
 export function buildApp(ctx: AppContext, options: BuildAppOptions = {}): FastifyInstance {
   const app = Fastify({
@@ -288,7 +339,8 @@ export function buildApp(ctx: AppContext, options: BuildAppOptions = {}): Fastif
     trustProxy: false,
     });
   registerErrorHandler(app, ctx.config.webDistDir);
-  registerRoutes(app, ctx);
+  registerSiteIsolation(app);
+  registerRoutes(app, ctx, { startScheduler: options.scheduler ?? true });
 
   // 健康检查占位：仅返回服务存活，不含任何业务数据（T-10 可按需扩展/覆盖）
   app.get('/api/health', async () => ({ data: { status: 'ok' } }));

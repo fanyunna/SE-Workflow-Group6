@@ -2,7 +2,8 @@
  * 前端统一 API client（DES-40、DES-86、NFR-12、NFR-13、DEC-09）。
  *
  * 约定（与后端 src/server/routes、src/server/app.ts 对齐）：
- * - 同源请求 `/api/*`，凭据走 HttpOnly Cookie `lib_sid`（`credentials: 'same-origin'`，前端不接触令牌）；
+ * - 同源请求 `/api/*`，凭据走 HttpOnly Cookie（双站点部署：8080 用 `lib_reader_sid`、8081 用 `lib_admin_sid`；
+ *   单端口/开发模式沿用 `lib_sid`；`credentials: 'same-origin'`，前端不接触令牌）；
  * - 成功响应 `{ data, pagination?: { total, page, pageSize } }`；
  * - 失败响应 `{ code, message, field?, details? }`：`message` 是表 A-3 服务端渲染结果，
  *   前端**只原样展示 `message`，不做拼接、不自造业务文案**（NFR-12）；
