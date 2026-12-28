@@ -5,6 +5,7 @@ status: archived
 summary: "原运行 W-3 的图书馆管理系统技术设计，保留供历史查阅。"
 ---
 
+
 # 图书馆管理系统 技术设计规格（design v1）
 
 ## 1. 设计目标和上游版本
@@ -87,10 +88,7 @@ summary: "原运行 W-3 的图书馆管理系统技术设计，保留供历史�
 
 ### DES-12 部署形态与仓库结构
 
-- 部署：单机本机双站点（同一进程启动两份 Fastify 实例，共享一个 SQLite 数据库），用户端监听 `127.0.0.1:8080`、管理端监听 `127.0.0.1:8081`；`HOST` 默认仅本机回环，**不暴露公网**（NFR-16）。
-  - 浏览器 Cookie 按域名+路径隔离、不按端口隔离，因此两端使用不同会话 Cookie：用户端 `lib_reader_sid`、管理端 `lib_admin_sid`（单端口模式与测试仍沿用 `lib_sid`）；
-  - 端口级 API 隔离：8080 仅放行 `/api/books*`、`/api/auth/reader/login`、`/api/reader/*` 及共用接口（健康检查、会话、本人改密），8081 仅放行 `/api/auth/admin/login`、`/api/admin/*` 及共用接口；跨端请求返回 `403 E_FORBIDDEN`；
-  - 前端按 `location.port` 限定站点侧别与落地页，到期失效定时任务仅由 8080 实例启动一次；`PORT` 仅作用于单端口模式（测试/兼容）。
+- 部署：单机单进程，监听 `127.0.0.1:8080`（可由 `PORT` 覆盖）；`HOST` 默认仅本机回环，**不暴露公网**（NFR-16）。
 - 一条启动命令：`npm ci && npm run start`（先构建前端与后端，再启动服务）；清库重建 = 删除 `data/library.db*` 后重跑同一条命令（REQ-32、NFR-19）。
 - 仓库结构（单仓库）：
 
@@ -286,7 +284,7 @@ tests/             unit/ api/ smoke/
 | 项 | 约定 |
 | --- | --- |
 | 形态 | 本机 HTTP/JSON，前缀 `/api`；页面为同源 SPA 静态资源 |
-| 鉴权 | 登录写 HttpOnly Cookie（双站点：8080 写 `lib_reader_sid`、8081 写 `lib_admin_sid`；单端口模式 `lib_sid`；`SameSite=Lax`、`Path=/`、8 小时滑动）；每请求由 guard 回库比对凭据版本 |
+| 鉴权 | 登录写 HttpOnly Cookie `lib_sid`（`SameSite=Lax`、`Path=/`、8 小时滑动）；每请求由 guard 回库比对凭据版本 |
 | 成功响应 | `{ "data": ..., "pagination"?: { "total", "page", "pageSize" } }` |
 | 失败响应 | `{ "code": "<表 A-1 码名>", "message": "<表 A-3 模板渲染结果>", "field"?: "<字段名>", "details"?: {...} }`，`code` 只取表 A-1 的 25 个 |
 | HTTP 映射 | 401：`E_SESSION_EXPIRED`、`E_AUTH_FAILED`；403：`E_FORBIDDEN`、`E_ACCOUNT_LOCKED`、`E_ACCOUNT_DISABLED`、`E_MUST_CHANGE_PWD`；404：`E_NOT_FOUND`；400：`E_VALIDATION`、`E_PARAM_RANGE`；409：其余业务冲突码；500：未捕获异常，通用文案，不泄露堆栈与 SQL |
@@ -447,7 +445,7 @@ reader(1) ──< notification(n) ; biblio(1) ──< reservation(n)
 
 | 项 | 约定 |
 | --- | --- |
-| 启动 | `npm run start`：建目录与库文件 → 执行 `schema.sql`（`CREATE TABLE IF NOT EXISTS`）→ 若为初始库则 `seed.ts` 事务内写初始化数据 → 构建用户端与管理端两份实例 → 分别监听 `127.0.0.1:8080`（用户端，启动定时任务）与 `127.0.0.1:8081`（管理端）→ 控制台打印两端访问地址、初始管理员用户名与一次性初始口令 |
+| 启动 | `npm run start`：建目录与库文件 → 执行 `schema.sql`（`CREATE TABLE IF NOT EXISTS`）→ 若为初始库则 `seed.ts` 事务内写初始化数据 → 启动定时任务 → 监听 `127.0.0.1:8080` → 控制台打印访问地址、初始管理员用户名与一次性初始口令 |
 | 初始化数据（REQ-32） | 1 条 `admin_account`（`username=admin`，`cred_version=0`，`must_change_pwd=1`）；3 条 `rule_param`（学生 10/30/1/30/3/3、教师 20/60/2/30/5/5、其他读者 5/15/1/15/2/3）；1 条 `sys_config`（`fine_unit_fen=10`）；预置基础分类字典（文学、科技、历史、艺术、教育、其他）。**不写任何示例书目/副本/读者** |
 | 初始化原子性 | 全部建表与初始化在同一事务；任一步失败即回滚并无初始状态残留（REQ-32 失败反馈） |
 | 初始口令 | 启动时随机生成一次性口令，仅打印一次，不写日志文件（NFR-16）；口令为初始状态 → 首次登录强制改密 |
@@ -640,7 +638,7 @@ service.registerLost(copyId):
 
 - 口令：`crypto.scrypt`（N=16384、r=8、p=1、16 字节盐），存储格式 `scrypt$N$r$p$salt$hash`；校验用 `timingSafeEqual`；任何响应、日志、报表不出现明文口令（NFR-07）。
 - 口令策略：长度 ≥ 8、同时含字母与数字、不得与当前口令相同；不合规返回 `E_VALIDATION`（表 A-3「新口令不合规」分支），**不计入登录失败次数**（REQ-03 规则⑤）。
-- 会话：32 字节随机令牌（`crypto.randomBytes(32).toString('base64url')`），库内只存 `sha256(token)`；双站点按接收端口分别使用 Cookie `lib_reader_sid`（8080）与 `lib_admin_sid`（8081），单端口模式沿用 `lib_sid`（均 `HttpOnly`、`SameSite=Lax`、`Path=/`）；滑动 8 小时；退出、停用、口令变更按 DES-78 处理。
+- 会话：32 字节随机令牌（`crypto.randomBytes(32).toString('base64url')`），库内只存 `sha256(token)`；Cookie `lib_sid`（`HttpOnly`、`SameSite=Lax`、`Path=/`）；滑动 8 小时；退出、停用、口令变更按 DES-78 处理。
 - 凭据版本：每次请求由 guard 以一次联表查询回库比对（`session.cred_version = account.cred_version`，不缓存），不一致返回 401 `E_SESSION_EXPIRED` 与中性文案「登录已失效，请重新登录」，不提示口令被重置。
 - 失败锁定：按账号计数，5 次 / 15 分钟；第 5 次仍 `E_AUTH_FAILED`，锁定由同一事务写入；锁定期内即使口令正确也返回 `E_ACCOUNT_LOCKED`，不累加计数，不影响已登录会话。
 - 管理员口令重置只经部署主机上的命令行脚本完成；Web 端不提供找回入口与接口（O-07、NFR-16）。
@@ -671,8 +669,8 @@ service.registerLost(copyId):
 
 | 项 | 约定 |
 | --- | --- |
-| 启动 | `npm ci && npm run start`；控制台输出用户端 `http://127.0.0.1:8080` 与管理端 `http://127.0.0.1:8081` 地址、初始管理员用户名与一次性初始口令、首次登录须改密的提示 |
-| 环境变量 | `PORT`（单端口模式监听端口，默认 8080；双站点模式固定 8080/8081）、`HOST`（默认 127.0.0.1）、`DB_PATH`（默认 `data/library.db`）、`TZ`（本地时区）、`LIB_FIXED_NOW`（仅验收注入时钟） |
+| 启动 | `npm ci && npm run start`；控制台输出访问地址、初始管理员用户名与一次性初始口令、首次登录须改密的提示 |
+| 环境变量 | `PORT`（默认 8080）、`HOST`（默认 127.0.0.1）、`DB_PATH`（默认 `data/library.db`）、`TZ`（本地时区）、`LIB_FIXED_NOW`（仅验收注入时钟） |
 | 口令重置脚本 | `npm run reset-admin-password -- --password <新口令>`（或交互输入）；独立连接 DB；白名单 SQL 只更新 `admin_account` 的 `password_hash`、`must_change_pwd=1`、`failed_count=0`、`locked_until=NULL`、`cred_version=cred_version+1`；不写 `session`、不读写业务表；口令不合规则规则拒绝修改并返回退出码 2；连接失败或参数缺失返回非零退出码并打印原因 |
 | 定时任务 | 进程内每日 00:10 + 启动补扫；结果写运行日志；README 说明 |
 | 重建/备份 | 重置 = 删除 `data/library.db*` 后重跑启动命令；备份 = 停机复制 `data/library.db`（不提供页面化备份恢复，O-08） |
