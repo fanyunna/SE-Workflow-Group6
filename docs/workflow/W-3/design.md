@@ -1,3 +1,10 @@
+---
+title: "图书馆管理系统技术设计"
+kind: architecture
+status: archived
+summary: "原运行 W-3 的图书馆管理系统技术设计，保留供历史查阅。"
+---
+
 # 图书馆管理系统 技术设计规格（design v1）
 
 ## 1. 设计目标和上游版本

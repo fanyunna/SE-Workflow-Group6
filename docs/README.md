@@ -33,6 +33,11 @@
 - [设置与默认行为](reference/configuration.md)　设置项区分用户已经确认的约束和初版默认值。
 - [生成目录](reference/README.md#生成目录)　`docs/reference/generated/` 下的工具、事件、配置与表结构由 `pnpm docs:generate` 从源码声明生成；`pnpm docs:check` 拦截漂移。
 
+## 工作流历史材料
+
+- W-1 本地书签管理[需求复议稿](workflow/W-1/requirements.md)
+- W-3 图书馆管理系统[需求规格](workflow/W-3/requirements.md)与[技术设计](workflow/W-3/design.md)
+
 ## 术语速查
 
 | 名词 | 含义 |

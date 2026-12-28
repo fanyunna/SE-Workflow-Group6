@@ -32,7 +32,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D15 已定 | 历史采用只读时间线与节点详情 | 查阅时不触发模型、工具、审批或真实目录读取。需要继续操作时返回唯一活动运行，终态不能恢复执行。时间线目标定位与向前分页的工程取舍见[历史时间线以目标序号锚定并支持向前分页](../../.agents/notes/implemented/bug-fix/2026-12-24-history-timeline-forward-paging.md) |
 | D16 已定 | 前后端同仓库、模块化单体、同源 HTTP 与 SSE | 采用总体设计列出的技术组合。工作区并行上限默认为 3 个执行者，命令独占执行 |
 | D17 已定 | 中文为权威正文，首版按目录登记文档与负责人 | 源码声明生成可枚举目录，设计与接口说明手工维护，本地门禁阻止缺少文档的结构变更。文档范围见 [docs/README.md](../README.md)；Agent Notes 的目录/格式/归档由 `verify-notes` 校验 |
-| D18 已定 | 展示名为 SE-Workflow | 左侧工作区和历史，中间流程图，右侧节点详情。运行页允许拖动分隔线并在本机记住比例，历史回放可独立调宽与收起时间线和详情，本机分别记忆布局。若最小宽度影响操作可达性则重新评估。窄屏用切换方式显示图与详情。界面降噪、控件分组与窄屏修复见[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)；旧展示名与旧兼容链接的移除见[移除冗余根入口与旧产品展示名](../../.agents/notes/implemented/simplification/2026-12-24-remove-redundant-root-entry-and-legacy-brand.md) |
+| D18 已定 | 展示名为 SE-Workflow | 左侧工作区和历史，中间流程图，右侧节点详情。运行页允许拖动分隔线并在本机记住比例，历史回放可独立调宽与收起时间线和详情，本机分别记忆布局。节点详情有底部操作区时允许上下拖动，工作台和历史页分别记住高度比例。若最小宽度或高度影响操作可达性则重新评估。窄屏用切换方式显示图与详情。界面降噪、控件分组与窄屏修复见[前端设计清理](../../.agents/notes/implemented/simplification/2026-12-24-frontend-design-cleanup.md)；旧展示名与旧兼容链接的移除见[移除冗余根入口与旧产品展示名](../../.agents/notes/implemented/simplification/2026-12-24-remove-redundant-root-entry-and-legacy-brand.md) |
 | D19 已定 | 旧运行资料只读归档 | 旧系统代码、文档与交互稿已移除（[清理记录](../../.agents/notes/implemented/simplification/2026-12-24-remove-pre-refactor-legacy-and-local-agent.md)）；旧运行数据保留原位置，不自动导入，也不将旧审批和命令重新排队。新版历史从首次实际创建运行起记录 |
 | D20 已定 | 群聊生成时保留 Markdown，分批更新并在完成时补齐正文 | 让长发言期间的切换和滚动保持响应。若生成时排版仍阻塞交互或延迟影响阅读，重新评估刷新策略。见[群聊长发言](../../.agents/notes/implemented/bug-fix/2026-12-24-discussion-stream-rendering.md) |
 | D21 已定 | 联合开发入口直接使用当前 Node 启动服务端和 Vite，二者共用后端端口配置 | 避免 Windows 启动批处理文件失败。若 CLI 入口或最低 Node 版本变化，重新验证启动和退出。见[开发服务启动](../../.agents/notes/implemented/bug-fix/2026-12-24-dev-windows-spawn.md) |
@@ -52,6 +52,12 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D34 已定 | 工作台通过 Windows 系统窗口跨盘符选择项目文件夹，回填选中的这一层 | 网页目录列表仍按白名单读取。若增加远程部署或其他桌面平台，再评估窗口归属和系统适配。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
 | D35 已定 | 删除默认模型时由用户选择替代项，活动运行和当前角色模板引用的模型不能删除 | 若支持无默认模型启动或显式迁移角色引用，再评估。见[删除本机模型配置](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
 | D36 已定 | 首次建库时为 DeepSeek Flash 设置 1,000,000 tokens 窗口和 65,536 tokens 输出预算，保留已保存的模型设置 | 若模型容量变化或长会话输入费用过高，再评估默认预算。见[预置模型初始化与删除](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
+
+## 图书馆管理系统示例项目
+
+| 编号 | 决定 | 重新评估条件 |
+| --- | --- | --- |
+| D37 已定 | 图书馆答辩使用独立演示库，显式生成和启动。重建保留上一版，不向日常库导入样例 | 若要支持多人同时演练或保留多套场景，再评估隔离和备份方式。见[演示数据与日常库隔离](../../.agents/notes/implemented/feature/2026-12-27-library-demo.md) |
 
 ## 重新评估条件
 

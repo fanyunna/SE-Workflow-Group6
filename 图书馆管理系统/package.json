@@ -13,6 +13,8 @@
     "build:server": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.mkdirSync('dist/server/db',{recursive:true});fs.copyFileSync('src/server/db/schema.sql','dist/server/db/schema.sql');\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "npm run build && node dist/server/index.js",
+    "seed:demo": "npm run build:server && node dist/server/scripts/seed-demo.js",
+    "start:demo": "npm run build && node dist/server/index.js --demo",
     "test": "vitest run --passWithNoTests",
     "reset-admin-password": "node dist/server/scripts/reset-admin-password.js"
   },
