@@ -60,6 +60,8 @@ import { sliceSection } from '@se-workflow/workflow'
 import { availableTerminals, defaultTerminal, WorkspaceError, inspectGit, isSensitivePath, readTextFile } from '@se-workflow/workspace'
 import type { EventHub } from './sse.js'
 import type { SecurityManager } from './security.js'
+import { libraryAction } from '@se-workflow/contracts'
+import { library, changeLibrary, binding, saveBinding } from './capabilities.js'
 import { ApiError } from './errors.js'
 import { selectedDirectory, type showWindowsPicker } from './directory-picker.js'
 import type { Runtime } from './runtime.js'
@@ -860,10 +862,18 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
       origin: 'builtin' as const,
       description: `${ROLE_CATEGORY_TITLES[r.category]} · ${r.description}`,
     }))
+  app.get(`${API_PREFIX}/capabilities`, async req => {
+    requireRead(req)
+    return library(store)
+  })
+  app.post(`${API_PREFIX}/capabilities`, async (req, reply) =>
+    mutation(req, reply, async (_, body) => ({ body: await changeLibrary(store, parseOrThrow(libraryAction, body)) })))
+
   const userRoleViews = (): RoleTemplateView[] =>
     store.listUserTemplates().map((t) => ({
       templateId: t.templateId,
       revision: t.revision,
+      ...binding(store, t.templateId, t.revision),
       name: t.name,
       responsibility: t.responsibility,
       focus: t.focus,
@@ -891,14 +901,18 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
         while (builtinIds.has(`user-role-${n}`) || userTemplates.some((t) => t.templateId === `user-role-${n}`)) n += 1
         templateId = `user-role-${n}`
       }
-      store.createUserTemplate({
-        templateId,
-        revision: 1,
-        name: input.name,
-        responsibility: input.responsibility,
-        focus: input.focus ?? [],
-        ...(input.prompt ? { prompt: input.prompt } : {}),
-        ...(input.modelRef ? { modelRef: input.modelRef } : {}),
+      const roleId = templateId
+      store.tx(() => {
+        saveBinding(store, roleId, 1, input)
+        store.createUserTemplate({
+          templateId: roleId,
+          revision: 1,
+          name: input.name,
+          responsibility: input.responsibility,
+          focus: input.focus ?? [],
+          ...(input.prompt ? { prompt: input.prompt } : {}),
+          ...(input.modelRef ? { modelRef: input.modelRef } : {}),
+        })
       })
       const created = userRoleViews().find((t) => t.templateId === templateId)!
       return { status: 201, body: { role: created } }
@@ -927,7 +941,10 @@ export function registerRoutes(app: FastifyInstance, ctx: RouteContext): void {
             ? { modelRef: latest.modelRef }
             : {}),
       }
-      store.createUserTemplate(next)
+      store.tx(() => {
+        saveBinding(store, id, next.revision, input)
+        store.createUserTemplate(next)
+      })
       const updated = userRoleViews().find((t) => t.templateId === id)!
       return { body: { role: updated } }
     }),

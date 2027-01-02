@@ -115,8 +115,9 @@ export const shellPolicyRequestSchema = z.object({
 })
 export type ShellPolicyRequest = z.infer<typeof shellPolicyRequestSchema>
 
-// ── 角色模板 ──
+import { capabilityFields } from './capabilities.js'
 export const roleCreateRequestSchema = z.object({
+  ...capabilityFields,
   templateId: z.string().regex(/^[A-Za-z0-9_-]{2,40}$/).optional(),
   name: nonEmpty.max(60),
   responsibility: nonEmpty.max(500),
@@ -127,6 +128,7 @@ export const roleCreateRequestSchema = z.object({
 export type RoleCreateRequest = z.infer<typeof roleCreateRequestSchema>
 
 export const roleUpdateRequestSchema = z.object({
+  ...capabilityFields,
   name: nonEmpty.max(60).optional(),
   responsibility: nonEmpty.max(500).optional(),
   focus: z.array(nonEmpty.max(120)).max(8).optional(),

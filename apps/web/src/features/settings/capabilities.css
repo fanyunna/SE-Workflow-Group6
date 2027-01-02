@@ -1,0 +1,13 @@
+.cap-library { margin-block: 1rem; padding: 1rem; border: 1px solid color-mix(in srgb,currentColor 18%,transparent); border-radius: 12px; }
+.cap-library summary { cursor: pointer; font-weight: 600; }
+.cap-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); gap: 2rem; border: 0; padding: 1rem 0 0; min-width: 0; }
+.cap-columns > div, .cap-options { min-width: 0; overflow-wrap: anywhere; }
+.cap-body { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+.cap-options label { display: flex; align-items: flex-start; gap: .6rem; padding: .45rem; cursor: pointer; }
+.cap-options small { display: block; margin: 0 0 .5rem 2rem; max-height: 4.5em; overflow: auto; }
+.cap-options input, .cap-columns input[type=checkbox] { width: 1rem; height: 1rem; flex-shrink: 0; }
+.cap-options label:has(:checked) { background: color-mix(in srgb,currentColor 5%,transparent); border-radius: 8px; }
+
+/* 关闭时不让浏览器为折叠区内的表单保留可测量的控件区域。 */
+.cap-library:not([open]) > :not(summary),
+.cap-library details:not([open]) > :not(summary) { display: none; }

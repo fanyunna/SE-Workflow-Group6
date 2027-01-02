@@ -298,6 +298,8 @@ export interface RoleCreateVars {
   name: string
   responsibility: string
   focus?: string[]
+  skillIds?: string[]
+  mcpToolIds?: string[]
   prompt?: string
   modelRef?: RoleModelRefVars
 }
@@ -307,6 +309,8 @@ export interface RoleUpdateVars {
   name?: string
   responsibility?: string
   focus?: string[]
+  skillIds?: string[]
+  mcpToolIds?: string[]
   prompt?: string
   /** null 清除角色模型覆盖，回到运行默认。 */
   modelRef?: RoleModelRefVars | null

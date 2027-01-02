@@ -52,6 +52,7 @@ D01～D06、D12～D13 记录用户要求，其余为本版已定的设计选择�
 | D34 已定 | 工作台通过 Windows 系统窗口跨盘符选择项目文件夹，回填选中的这一层 | 网页目录列表仍按白名单读取。若增加远程部署或其他桌面平台，再评估窗口归属和系统适配。见[Windows 目录浏览与文件列表](../../.agents/notes/implemented/bug-fix/2026-12-24-windows-directory-browser.md) |
 | D35 已定 | 删除默认模型时由用户选择替代项，活动运行和当前角色模板引用的模型不能删除 | 若支持无默认模型启动或显式迁移角色引用，再评估。见[删除本机模型配置](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
 | D36 已定 | 首次建库时为 DeepSeek Flash 设置 1,000,000 tokens 窗口和 65,536 tokens 输出预算，保留已保存的模型设置 | 若模型容量变化或长会话输入费用过高，再评估默认预算。见[预置模型初始化与删除](../../.agents/notes/implemented/feature/2026-12-25-delete-model.md) |
+| D38 已定 | 讨论者按角色修订加载技能，只调用已绑定的本机只读 MCP 工具。移除服务立即撤销后续调用 | 若要启动外部程序、访问远程凭据或允许写入，先重新评估进程隔离和逐次审批。见[角色能力](../../.agents/notes/implemented/feature/2026-12-30-role-capabilities.md) |
 
 ## 图书馆管理系统示例项目
 

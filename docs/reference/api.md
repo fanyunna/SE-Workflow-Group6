@@ -172,3 +172,16 @@ q 按标题或 ID 做大小写不敏感的字面量子串匹配，限制 100 字
 上例为详情摘要的字段节选。历史只返回可公开投影（含 public 过程摘要），不重发授权令牌、运行时私有推理字段或未脱敏请求/命令；审批原始命令只在当次待批 API 中出现。当前不提供按运行导出事件的 HTTP 接口，事件/时间线/SSE 本身不携带明文密钥。
 
 运行快照的 agents 可选返回 modelRef、thinking 和 thinkingAttemptId，分别表示最近回合路由、思考开关和正在接收推理增量的尝试。agent.turn.started 可携带 modelRef、thinking，agent.thinking 仅通知 agentId 与 active。
+
+## 角色能力
+
+`GET /capabilities` 返回 skills 和 services，服务包含 tools。沿用会话、CSRF 和幂等保护的 `POST /capabilities` 以 action 区分操作。
+
+| action | 参数 | 返回 |
+| --- | --- | --- |
+| skill | name、body | 更新后的库 |
+| discover | name、url | tools 和空 output，不保存 |
+| connect | name、url、trusted 为 true | 重新发现并保存后的库 |
+| remove | id 为自定义技能或服务 UUID | 更新后的库 |
+
+角色创建、修改与视图增加可选字符串数组 skillIds、mcpToolIds。PATCH 省略保留原值，空数组清除。无效新引用拒绝整个修订。调用沿用既有工具事件，没有新增事件。见[讨论者配置](../subsystems/discussion.md)。

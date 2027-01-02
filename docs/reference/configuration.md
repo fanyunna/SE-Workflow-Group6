@@ -63,3 +63,7 @@ summary: "设置项区分用户已经确认的约束和初版默认值。运行�
 - `DEEPSEEK_API_KEY`：默认 DeepSeek 供应商的凭据引用 `env:DEEPSEEK_API_KEY` 从服务端进程环境读取；也可在设置中改用其他 `env:VAR` 引用（当前仅解析环境变量引用，不读取系统凭据库）。
 - `SE_WORKFLOW_PORT`：本机服务监听端口，默认 `3088`，始终只绑定 `127.0.0.1`。
 - `SE_WORKFLOW_DATA_DIR`：数据目录覆盖；未设置时使用系统应用数据目录下的 `se-workflow`。
+
+## 角色技能和 MCP
+
+设置表按 `role.library` 保存自定义技能与服务，按 `role.binding.<模板编号>.<修订>` 保存技能快照和工具标识。只接受本机 Streamable HTTP 地址 `http://127.0.0.1:端口/mcp`，端口为 1024 至 65535，不跟随重定向，不启动进程或保存凭据。仅接纳 readOnlyHint 为 true 且未显式声明破坏性的工具。每次连接限时 12 秒，单个响应最多 256 KiB，清单最多 8 页、64 个合格工具，每个输入结构最多 4096 字符。见[配置步骤](../subsystems/discussion.md)。
