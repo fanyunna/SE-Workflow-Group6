@@ -96,9 +96,21 @@ test('群聊长发言期间保留 Markdown，切换标签后仍能跟随并接�
       const scroller = element.closest('.scroll')!
       return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
     })).toBeLessThan(2)
+    const expand = page.getByRole('button', { name: /展开全部议题/ })
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.flow-node[data-node-id="N-disc"]')).toContainText('2 个议题')
+    await expect(page.locator('[data-node-id="N-prev"]')).toHaveCount(0)
+    await expand.click()
     await page.locator('[data-node-id="N-prev"]').first().click()
     await expect(page.locator('[data-message-id="prev"]')).toContainText('此前发言')
     await expect(live).toHaveCount(0)
+    await page.getByRole('button', { name: /收起议题/ }).click()
+    await expect(page.locator('[data-message-id="prev"]')).toContainText('此前发言')
+    await page.getByRole('button', { name: '切换为节点列表视图' }).click()
+    await expect(page.locator('.node-list [data-node-id="N-prev"]')).toContainText('2 个议题')
+    await expand.click()
+    await expect(page.locator('.node-list [data-node-id]')).toHaveCount(2)
+    await page.getByRole('button', { name: '切换为流程图视图' }).click()
     await page.locator('[data-node-id="N-disc"]').first().click()
     await expect(live).toContainText('末')
     done = true
