@@ -1376,6 +1376,17 @@ body.resizing-sidebar {
   flex: 1;
   min-height: 0;
 }
+.flow-canvas .discussion-toggle {
+  flex: none;
+  margin: 0 14px 6px;
+  justify-content: flex-start;
+  color: var(--b);
+}
+.discussion-toggle span {
+  margin-left: auto;
+  color: var(--m);
+  font-size: 12px;
+}
 .cvtop {
   display: flex;
   align-items: center;

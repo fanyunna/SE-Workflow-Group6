@@ -1,6 +1,57 @@
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { startBrowserApp, trackPageIssues } from './harness.js'
+
+test('设置：发现本机 MCP、绑定只读工具、刷新回填和撤销', async ({ page }) => {
+  const app = await startBrowserApp({ steps: [] })
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const part of req) body += part
+    const { method, id } = JSON.parse(body)
+    if (!id) { res.writeHead(202).end(); return }
+    const result = method === 'initialize'
+      ? { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
+      : { tools: [{ name: 'lookup', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }] }
+    res.setHeader('content-type', 'text/event-stream')
+    res.end('data: ' + JSON.stringify({ id, jsonrpc: '2.0', result }) + '\n\n')
+  })
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error()
+    await page.goto(app.url + '/settings')
+    const library = page.locator('.cap-library')
+    await library.getByText(/管理技能与 MCP 服务/).click()
+    await library.getByLabel('服务名称').fill('本机测试')
+    await library.getByLabel('服务地址').fill('http://127.0.0.1:' + address.port + '/mcp')
+    await library.getByText('测试连接并发现工具').click()
+    await expect(library.getByRole('status')).toContainText('发现 1 个只读工具')
+    await library.getByLabel(/我已核实/).check()
+    await library.getByText('保存服务').click()
+    await expect(library.getByRole('status')).toContainText('已保存')
+    await page.getByRole('button', { name: /新建用户模板/ }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('角色名称').fill('资料员')
+    await dialog.getByLabel('职责').fill('查阅资料')
+    const tool = dialog.getByRole('checkbox', { name: /本机测试.*lookup/ })
+    await tool.check()
+    await dialog.getByRole('button', { name: '创建模板' }).click()
+    await expect(dialog).toHaveCount(0)
+    await page.reload()
+    await page.getByRole('button', { name: /编辑角色模板 资料员/ }).click()
+    await expect(tool).toBeChecked()
+    await page.keyboard.press('Escape')
+    await library.getByText(/管理技能与 MCP 服务/).click()
+    await library.getByText(/本机测试 · 1 个工具/).click()
+    page.once('dialog', d => d.accept())
+    await library.getByText('移除服务').click()
+    await expect(library.getByRole('status')).toContainText('已移除')
+  } finally {
+    server.close()
+    await app.close()
+  }
+})
 
 const SHOT_DIR = join(process.cwd(), 'test-results', 'e2e-artifacts', 'settings')
 
@@ -25,12 +76,23 @@ test('设置：角色模板新建/校验/编辑（生成新修订）；供应商
     await expect(page.locator('.role-card').first()).not.toContainText('内置只读')
     await page.screenshot({ path: join(SHOT_DIR, '01-settings-roles.png') })
 
+    await page.getByText(/管理技能与 MCP 服务/).click()
+    await page.getByLabel('导入 SKILL.md').setInputFiles({
+      name: 'SKILL.md', mimeType: 'text/markdown', buffer: Buffer.from('---\nname: 性能基线\n---\n记录 P95 延迟'),
+    })
+    await expect(page.getByLabel('技能名称')).toHaveValue('性能基线')
+    await page.getByRole('button', { name: '保存技能' }).click()
+    await expect(page.locator('.cap-library summary').filter({ hasText: '性能基线' })).toBeVisible()
+    await page.getByText(/管理技能与 MCP 服务/).click()
+
     // ── 新建用户角色模板：空提交校验 → 修正输入错误即时消失 ──
     await page.getByRole('button', { name: /新建用户模板/ }).click()
     let dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('新建用户角色模板')
     await dialog.locator('.modal-actions').getByRole('button', { name: '创建模板' }).click()
     await expect(dialog.locator('.form-error')).toContainText('请填写角色名称')
+    await dialog.getByRole('checkbox', { name: '性能基线' }).check()
+    await dialog.getByRole('checkbox', { name: /测试用例设计/ }).check()
     await dialog.getByLabel('角色名称').fill('性能审查员')
     await expect(dialog.locator('.form-error')).toHaveCount(0)
     await dialog.getByLabel('职责').fill('关注响应时间与资源占用')
@@ -49,6 +111,8 @@ test('设置：角色模板新建/校验/编辑（生成新修订）；供应商
     // 编辑用户模板 → 保存新修订（v2）；刷新后仍在
     await newRole.getByRole('button', { name: /编辑角色模板/ }).click()
     dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('checkbox', { name: '性能基线' })).toBeChecked()
+    await expect(dialog.getByRole('checkbox', { name: /测试用例设计/ })).toBeChecked()
     await dialog.getByLabel('职责').fill('关注响应时间、资源占用与长尾延迟')
     await dialog.locator('.modal-actions').getByRole('button', { name: '保存新修订' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 })

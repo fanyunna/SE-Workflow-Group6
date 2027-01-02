@@ -528,7 +528,9 @@ export const directoryListingSchema = z.object({
 })
 export type DirectoryListing = z.infer<typeof directoryListingSchema>
 
+import { capabilityFields } from './capabilities.js'
 export const roleTemplateViewSchema = z.object({
+  ...capabilityFields,
   templateId: z.string(),
   revision: z.number().int().min(1),
   name: z.string(),

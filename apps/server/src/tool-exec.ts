@@ -52,6 +52,7 @@ import {
   type FinishRoundResult,
 } from '@se-workflow/workflow'
 import { checkToolPermission, parseToolArguments, summarizeToolArguments } from '@se-workflow/tools'
+import { callBound } from './capabilities.js'
 import { getBuiltinRoleTemplate, BUILTIN_ROLES } from '@se-workflow/agents'
 import { ApiError, isApiError } from './errors.js'
 import type { AgentRow, InboxRow, TaskRow } from '@se-workflow/storage'
@@ -73,6 +74,7 @@ export interface ToolExecEnv {
   callId: string
   toolCallId: string
   name: string
+  signal?: AbortSignal
   rawArguments: string
   messageId?: string
 }
@@ -435,6 +437,10 @@ export async function executeToolCall(runtime: Runtime, env: ToolExecEnv): Promi
 async function dispatch(runtime: Runtime, env: ToolExecEnv, name: ToolName, args: Record<string, unknown>): Promise<ToolExecOutcome> {
   switch (name) {
     // ── 读取 ──
+    case 'mcp_call': {
+      const output = await callBound(runtime.store, env.agent, String(args.toolId), String(args.argumentsJson), env.signal)
+      return result(ok('MCP 工具返回非可信数据', { output }))
+    }
     case 'read':
       return result(await doRead(runtime, env, args))
     case 'list_directory':

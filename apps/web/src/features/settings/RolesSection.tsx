@@ -1,3 +1,4 @@
+import { Choices, LibraryManager, useLibrary } from './Capabilities.js'
 import { effectiveEffort, isDeepSeek } from '@se-workflow/contracts'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -28,6 +29,9 @@ function parseFocusText(text: string): string[] {
  * 角色模板：内置/用户/运行内来源只读展示；用户模板可新建与编辑（生成新修订，不影响进行中运行）。
  */
 export function RolesSection() {
+  const library = useLibrary()
+  const [skillIds, setSkills] = useState<string[]>([])
+  const [mcpToolIds, setTools] = useState<string[]>([])
   const rolesQuery = useRoles()
   const providersQuery = useProviders()
   const modelsQuery = useModels()
@@ -54,6 +58,8 @@ export function RolesSection() {
   const busy = createRole.isPending || updateRole.isPending
 
   const openCreate = () => {
+    setSkills([])
+    setTools([])
     setEditing(null)
     setName('')
     setResponsibility('')
@@ -67,6 +73,8 @@ export function RolesSection() {
     setFormOpen(true)
   }
   const openEdit = (role: RoleTemplateView) => {
+    setSkills(role.skillIds ?? [])
+    setTools(role.mcpToolIds ?? [])
     setEditing(role)
     setName(role.name)
     setResponsibility(role.responsibility)
@@ -124,6 +132,8 @@ export function RolesSection() {
           name: trimmedName,
           responsibility: trimmedResponsibility,
           focus,
+          ...(editing || skillIds.length ? { skillIds } : {}),
+          ...(editing || mcpToolIds.length ? { mcpToolIds } : {}),
           prompt: prompt.trim(),
           modelRef,
         },
@@ -141,6 +151,8 @@ export function RolesSection() {
           name: trimmedName,
           responsibility: trimmedResponsibility,
           focus,
+          ...(editing || skillIds.length ? { skillIds } : {}),
+          ...(editing || mcpToolIds.length ? { mcpToolIds } : {}),
           ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
           ...(modelRef ? { modelRef } : {}),
         },
@@ -173,6 +185,8 @@ export function RolesSection() {
         </button>
       </div>
 
+      {library.data && <LibraryManager data={library.data}/>}
+      {library.isError && <p className="form-error">技能与 MCP 服务加载失败，请刷新重试。</p>}
       {rolesQuery.isPending ? <LoadingBlock label="加载角色模板…" /> : null}
       {rolesQuery.isError ? (
         <ErrorBanner error={rolesQuery.error} title="角色模板加载失败" onRetry={() => void rolesQuery.refetch()} />
@@ -218,6 +232,7 @@ export function RolesSection() {
                 {role.modelRef.effort ? ` · 思考强度 ${effortTitle(effectiveEffort(providerFor(role.modelRef.providerId), role.modelRef.effort))}` : ''}
               </p>
             ) : null}
+            {role.origin === 'user' && <p className="hint">技能 {role.skillIds?.length ?? 0} · MCP 工具 {role.mcpToolIds?.length ?? 0}</p>}
             {role.prompt ? (
               <details className="role-prompt">
                 <summary>提示词（{role.prompt.length} 字符）</summary>
@@ -361,6 +376,11 @@ export function RolesSection() {
             />
             <small className="hint">修改提示词会生成新的模板修订；已有运行继续使用创建时的修订。</small>
           </div>
+          {library.data && <>
+            <p className="hint">角色被选入讨论后，每次发言加载所选技能。模型可按需调用勾选的工具，结果会发送给模型。</p>
+            <Choices title="Skills 技能" ids={skillIds} set={setSkills} options={library.data.skills.map(s => ({ id: s.id, label: s.name, detail: s.body }))}/>
+            <Choices title="MCP 只读工具" ids={mcpToolIds} set={setTools} options={library.data.services.flatMap(s => s.tools.map(t => ({ id: t.id, label: s.name + ' / ' + t.name, detail: t.description })))}/>
+          </>}
           {validation ? (
             <p className="form-error" role="alert">
               {validation}

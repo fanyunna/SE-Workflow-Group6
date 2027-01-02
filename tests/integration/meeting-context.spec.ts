@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +30,57 @@ describe('群聊消息跨运行持久化', () => {
     cleanups.push(() => app.handle.close())
     return { ...app, ws: await bindWorkspace(app.test, repo, 'discussion') }
   }
+
+  it('讨论者加载技能快照，实际调用已绑定 MCP 并把结果交回模型', async () => {
+    const calls: unknown[] = []
+    const server = createServer(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const { method, id, params } = JSON.parse(body)
+      if (!id) { res.writeHead(202).end(); return }
+      let result
+      if (method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} } }
+      if (method === 'tools/list') result = { tools: [
+        { name: 'lookup', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+        { name: 'write', inputSchema: { type: 'object' } },
+      ] }
+      if (method === 'tools/call') {
+        calls.push(params)
+        result = { content: [{ type: 'text', text: 'MCP-EVIDENCE-69' }] }
+      }
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => { server.close() })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error()
+    const args = { toolId: '', argumentsJson: '{"query":"check"}' }
+    const flow: FakeStep[] = JSON.parse(JSON.stringify(singleTaskShellSteps({ command: 'echo test', reviewSubject: 'CS-1' })).replaceAll('architect', 'tester'))
+    flow.splice(5, 0, { when: { phase: 'speak' }, response: { text: '', toolCalls: [{ name: 'mcp_call', arguments: args }] } })
+    const { test, fake, ws, handle } = await setup(flow)
+    const path = '/api/v1/capabilities'
+    const input = { action: 'connect', name: 'demo', trusted: true, url: 'http://127.0.0.1:' + address.port + '/mcp' }
+    expect((await test.request('POST', path, { ...input, url: 'http://example.org/mcp' })).status).toBeGreaterThanOrEqual(400)
+    const service = (await test.post(path, input)).json.services[0]
+    expect(service.tools.map((t: { name: string }) => t.name)).toEqual(['lookup'])
+    args.toolId = service.tools[0].id
+    const skill = (await test.post(path, { action: 'skill', name: '取证', body: 'SKILL-EVIDENCE-42' })).json.skills.at(-1)
+    const role = { templateId: 'tester', responsibility: '核查', name: '测试者', skillIds: [skill.id], mcpToolIds: [args.toolId] }
+    expect((await test.request('POST', '/api/v1/roles', { ...role, mcpToolIds: ['other'] })).status).toBeGreaterThanOrEqual(400)
+    expect((await test.post('/api/v1/roles', role)).status).toBe(201)
+    await test.post(path, { action: 'remove', id: skill.id })
+    const runId = await createRun(test, ws, '核查工具')
+    await driveToShellApproval(test, runId, answer)
+    const requests = fake.requests.filter(r => r.meta.phase === 'speak')
+    expect(JSON.stringify(requests[0])).toContain('SKILL-EVIDENCE-42')
+    expect(requests[0]!.tools.some(t => t.name === 'mcp_call')).toBe(true)
+    expect(calls).toEqual([{ name: 'lookup', arguments: { query: 'check' } }])
+    expect(JSON.stringify(requests[1])).toContain('MCP-EVIDENCE-69')
+    expect(handle.store.listToolCallsByRun(runId).some(t => t.name === 'mcp_call')).toBe(true)
+    await test.post(path, { action: 'remove', id: service.id })
+    expect((await test.get(path)).services).toEqual([])
+  })
 
   it('旧发言与新运行共存，主键冲突回滚后只发布一次发言和执行总结', async () => {
     const flow = (name: string, reviewSubject: string) => singleTaskShellSteps({
